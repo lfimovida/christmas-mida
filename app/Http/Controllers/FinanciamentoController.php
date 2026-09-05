@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
+use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -28,6 +29,11 @@ class FinanciamentoController extends Controller
                 'insuranceContractsNumber' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_number', ''),
                 'insuranceContractsValidityPeriod' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_validity_period', ''),
             ],
+            // LF-264 — o atalho para o simulador de crédito só aparece com a
+            // superfície pública LIGADA. Ela sai desligada de origem, e um
+            // convite em destaque que leva sempre a "temporariamente
+            // indisponível" é pior do que convite nenhum.
+            'creditSimulatorEnabled' => (bool) \App\Services\CreditSimulatorSettings::all()['simulador_publico_ativo'],
         ]);
     }
 
@@ -37,12 +43,24 @@ class FinanciamentoController extends Controller
         $validated = $request->validate([
             'requested_capital' => 'required|numeric|min:0',
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
+                // «Crédito Pessoal» é o produto do Novo Banco (LF-1142) e
+                // «Crédito ao Consumo» o produto empresarial; a exclusividade
+                // vive em App\Support\BankEligibility, não aqui.
                 'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                'Crédito ao Consumo',
             ])],
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|string|email|max:255',
             'client_phone' => 'required|string|max:255',
+            // Optional by design: marketing consent must never gate a
+            // financing request.
+            'marketing_consent' => 'sometimes|boolean',
         ]);
+
+        // Kept out of $validated so it does not leak into the notification
+        // template's payload.
+        unset($validated['marketing_consent']);
+        $marketingConsent = $request->boolean('marketing_consent');
 
         try {
             DB::beginTransaction();
@@ -98,6 +116,16 @@ class FinanciamentoController extends Controller
 
             DB::commit();
 
+            // After the commit, like the notification below: losing the consent
+            // row must not cost us the lead.
+            MarketingConsent::record(
+                MarketingConsent::SOURCE_FINANCING,
+                $validated['client_email'],
+                $marketingConsent,
+                $proposal,
+                $validated['client_name'],
+            );
+
             // Send email notification
             try {
                 EmailNotificationService::send('new_funding_proposal', [
@@ -138,13 +166,28 @@ class FinanciamentoController extends Controller
             // Dispatch RGPD consent to every holder + advance stage, keeping the
             // public form in lockstep with the staff create flow. Best-effort:
             // a failure here must never block the submission.
+            // Best-effort quanto a bloquear a submissão, mas NUNCA silencioso: um
+            // false (nada enviado) é registado pelo próprio dispatchForProposal,
+            // com o motivo — e é o gestor(a) que tem de o corrigir.
             try {
-                ProposalRgpdConsent::dispatchForProposal($proposal);
+                ProposalRgpdConsent::dispatchForProposal($proposal, 'public funding submission');
             } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
+                Log::error('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }
+
+            // CRM capture: mirror this public funding request into the leads
+            // pipeline (de-duped by phone/email) and link it to the proposal we
+            // just created, so the commercial team sees it on the board.
+            \App\Services\LeadCaptureService::capture([
+                'source' => 'microsite',
+                'interest' => 'financiamento',
+                'name' => $validated['client_name'],
+                'email' => $validated['client_email'],
+                'phone' => $validated['client_phone'],
+                'proposal_id' => $proposal->id,
+            ]);
 
             return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {

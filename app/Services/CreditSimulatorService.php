@@ -1,0 +1,541 @@
+<?php
+
+namespace App\Services;
+
+// LF-264 — motor do simulador de crédito genérico (público + privado).
+//
+// Produz cenários no MESMO formato que o Mapa de Simulações da GC consome no
+// frontend (resources/js/lib/simulationMap.js): um cenário por tipo de taxa,
+// com uma única "coluna" (a estimativa L&F), para que as vistas
+// Mensal/Anual/Até-ao-fim e os totais sejam calculados pela biblioteca
+// partilhada — os números que o cliente vê são os mesmos que a GC veria.
+//
+// Regra D2 (20/08): a prestação calculada é SEMPRE a do período inicial; a
+// prestação futura de taxa variável nunca é projetada — a estrutura da taxa
+// é comunicada por extenso na linha "Estrutura da taxa".
+class CreditSimulatorService
+{
+    public const COLUMN_LABEL = 'Estimativa L&F';
+
+    /**
+     * Prestação mensal por anuidade (sistema francês).
+     *
+     * @param float $principal capital em dívida (€)
+     * @param float $tanPct    TAN anual em percentagem (ex.: 3.30)
+     * @param int   $months    prazo em meses
+     */
+    public static function annuityPayment(float $principal, float $tanPct, int $months): float
+    {
+        if ($principal <= 0 || $months <= 0) {
+            return 0.0;
+        }
+        $i = ($tanPct / 100) / 12;
+        if (abs($i) < 1e-12) {
+            return round($principal / $months, 2);
+        }
+        $payment = $principal * $i / (1 - pow(1 + $i, -$months));
+
+        return round($payment, 2);
+    }
+
+    /**
+     * IMT — habitação própria e permanente, Continente (tabela em config).
+     * ESTIMATIVA: a tabela de 2026 aguarda confirmação da L&F, e outros
+     * regimes (2.ª habitação, IMT Jovem, Açores/Madeira) não são considerados.
+     * O algoritmo (marginal por escalão com parcela a abater, taxa única no
+     * topo) está fixado por testes; os VALORES não.
+     */
+    public static function imt(float $acquisitionValue): float
+    {
+        return self::imtWith(config('credit_simulator.imt_hpp_continente'), $acquisitionValue);
+    }
+
+    /**
+     * O MESMO algoritmo, aplicado a uma tabela arbitrária.
+     *
+     * Existe para a pré-visualização do backoffice (M-B): quem edita a tabela
+     * vê o IMT que a tabela PROPOSTA produziria, lado a lado com o da tabela em
+     * vigor, antes de guardar. Se a pré-visualização usasse uma segunda cópia
+     * do algoritmo, deixaria de provar seja o que for — por isso é esta função
+     * que ambos os caminhos chamam.
+     *
+     * @param  array<int, array{limit: ?float, rate: float, abate: ?float}>  $brackets
+     */
+    public static function imtWith(array $brackets, float $acquisitionValue): float
+    {
+        if ($acquisitionValue <= 0) {
+            return 0.0;
+        }
+        foreach ($brackets as $bracket) {
+            $limit = $bracket['limit'] ?? null;
+            if ($limit !== null && $acquisitionValue > $limit) {
+                continue;
+            }
+            $imt = $acquisitionValue * ($bracket['rate'] ?? 0) / 100;
+            if (($bracket['abate'] ?? null) !== null) {
+                $imt -= $bracket['abate'];
+            }
+
+            return round(max(0.0, $imt), 2);
+        }
+
+        return 0.0; // unreachable com a tabela por defeito
+    }
+
+    /**
+     * Os impostos de escritura DECOMPOSTOS. Existe para a TAEG: a lei separa
+     * os encargos do CRÉDITO (Selo verba 17.1 sobre o capital mutuado) dos
+     * custos da AQUISIÇÃO do imóvel (IMT e Selo verba 1.1), que se pagam com
+     * ou sem crédito. deedTaxes() continua a devolver a soma — o número que a
+     * linha "Impostos de escritura" do mapa mostra é exatamente o mesmo.
+     *
+     * @return array{imt: float, selo_aquisicao: float, selo_credito: float}
+     */
+    public static function deedTaxesBreakdown(float $loanAmount, ?float $acquisitionValue, int $years): array
+    {
+        $selo = config('credit_simulator.selo');
+        $parts = ['imt' => 0.0, 'selo_aquisicao' => 0.0, 'selo_credito' => 0.0];
+
+        if ($acquisitionValue !== null && $acquisitionValue > 0) {
+            $parts['imt'] = self::imt($acquisitionValue);
+            $parts['selo_aquisicao'] = $acquisitionValue * $selo['aquisicao_pct'] / 100;
+        }
+        if ($loanAmount > 0 && $years > 0) {
+            $creditPct = $years >= 5
+                ? $selo['credito_pct_5_ou_mais_anos']
+                : $selo['credito_pct_ate_5_anos'];
+            $parts['selo_credito'] = $loanAmount * $creditPct / 100;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * TAEG — Taxa Anual de Encargos Efetiva Global.
+     *
+     * É CALCULADA, nunca escrita à mão: é a taxa que iguala, na data do
+     * contrato, o valor atual do que o consumidor RECEBE ao valor atual do que
+     * PAGA (DL 74-A/2017, Anexo I; DL 133/2009, Anexo I). Com um plano francês
+     * de prestação constante os fluxos são:
+     *
+     *   t = 0        + capital − encargos iniciais incluídos
+     *   t = 1..n     − (prestação + encargos mensais incluídos)
+     *
+     * Resolve-se em i (taxa MENSAL) a equação
+     *
+     *   (capital − encargos iniciais) = P · [1 − (1+i)^−n] / i
+     *
+     * por bisseção (o lado direito é estritamente decrescente em i, logo a raiz
+     * é única), e converte-se para taxa anual efetiva: TAEG = (1+i)^12 − 1.
+     *
+     * Devolve null quando não há TAEG definida (sem encargos e sem juros, ou
+     * fluxos impossíveis) — a página mostra uma explicação em vez de um número
+     * inventado (M-D) e nunca "0,0%" (L-B).
+     *
+     * ARREDONDAMENTO (M-C): o Anexo I manda arredondar À DÉCIMA, e é aqui que
+     * isso acontece — uma só vez. A versão anterior arredondava a duas casas
+     * aqui e o React voltava a arredondar à décima com `toFixed(1)`; o
+     * arredondamento duplo divergia da lei em 353 combinações realistas
+     * (4,1466% → a lei diz 4,1%, saía 4,2%).
+     *
+     * @param  float  $loanAmount      capital mutuado (€)
+     * @param  float  $monthlyPayment  prestação de capital e juros (€)
+     * @param  int    $months          número de prestações
+     * @param  float  $upfrontCharges  encargos pagos no início (€)
+     * @param  float  $monthlyCharges  encargos mensais recorrentes (€)
+     * @return float|null              TAEG em percentagem, à décima (ex.: 4.9)
+     */
+    public static function taeg(
+        float $loanAmount,
+        float $monthlyPayment,
+        int $months,
+        float $upfrontCharges = 0.0,
+        float $monthlyCharges = 0.0
+    ): ?float {
+        return self::taegFromPhases(
+            $loanAmount,
+            [['payment' => $monthlyPayment, 'months' => $months]],
+            $upfrontCharges,
+            $monthlyCharges
+        );
+    }
+
+    /**
+     * A TAEG de um plano com prestação em FASES (H-C).
+     *
+     * A taxa mista não tem uma prestação só: os primeiros anos correm à taxa
+     * fixa e o resto do prazo à taxa variável. Descontar 360 prestações da taxa
+     * fixa — o que a versão anterior fazia — dava uma TAEG estruturalmente
+     * subestimada (medido: 3,4% na mista contra 4,0% na variável 6M, para dois
+     * créditos economicamente quase iguais a partir do 3.º ano), e um
+     * consumidor a comparar separadores era empurrado para a mista por um
+     * número que não descrevia o crédito.
+     *
+     * O Anexo I resolve isto explicitamente: quando a taxa é variável, a TAEG
+     * calcula-se no pressuposto de que a taxa em vigor à data se MANTÉM até ao
+     * fim. Não colide com a regra D2 (20/08): D2 proíbe MOSTRAR uma prestação
+     * futura projetada — e continuamos a não mostrar nenhuma, a prestação
+     * apresentada é sempre a do período inicial. A TAEG é outra coisa: uma
+     * figura única, definida por lei, cuja definição obriga a projetar a taxa
+     * corrente. Esconder essa projeção do cálculo não cumpre D2, deforma a TAEG.
+     *
+     * @param  array<int, array{payment: float, months: int}>  $phases  fases consecutivas
+     */
+    public static function taegFromPhases(
+        float $loanAmount,
+        array $phases,
+        float $upfrontCharges = 0.0,
+        float $monthlyCharges = 0.0
+    ): ?float {
+        $net = $loanAmount - $upfrontCharges;
+        $months = 0;
+        $totalPaid = 0.0;
+        $flows = [];
+
+        foreach ($phases as $phase) {
+            $n = (int) $phase['months'];
+            $payment = (float) $phase['payment'] + $monthlyCharges;
+            if ($n <= 0 || $payment <= 0) {
+                continue;
+            }
+            $flows[] = ['payment' => $payment, 'months' => $n, 'offset' => $months];
+            $months += $n;
+            $totalPaid += $payment * $n;
+        }
+
+        if ($net <= 0 || $months <= 0 || $flows === []) {
+            return null;
+        }
+        // Sem custo total do crédito não há taxa a encontrar.
+        if ($totalPaid <= $net) {
+            return null;
+        }
+
+        // f(i) = valor atual dos pagamentos − líquido recebido. Cada fase é uma
+        // anuidade diferida: soma de funções estritamente decrescentes em i,
+        // logo f é decrescente e a raiz é única (a bisseção continua válida).
+        $f = function (float $i) use ($flows, $net, $totalPaid): float {
+            if ($i < 1e-12) {
+                return $totalPaid - $net;
+            }
+            $pv = 0.0;
+            foreach ($flows as $flow) {
+                $annuity = $flow['payment'] * (1 - pow(1 + $i, -$flow['months'])) / $i;
+                $pv += $annuity * pow(1 + $i, -$flow['offset']);
+            }
+
+            return $pv - $net;
+        };
+
+        $lo = 0.0;      // f(lo) > 0, garantido acima
+        $hi = 1.0;      // 100 % ao mês — muito acima de qualquer caso real
+        if ($f($hi) > 0) {
+            return null; // fora do intervalo: não apresentamos TAEG
+        }
+
+        for ($k = 0; $k < 200; $k++) {
+            $mid = ($lo + $hi) / 2;
+            if ($f($mid) > 0) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+        $i = ($lo + $hi) / 2;
+
+        // L-B — a página promete "nunca 0%". Um plano cujo custo total do
+        // crédito é só o cêntimo do arredondamento da prestação dá uma taxa que
+        // arredonda a 0,0: isso não é uma TAEG de zero, é a ausência de TAEG.
+        $taeg = round((pow(1 + $i, 12) - 1) * 100, 1);
+
+        return $taeg > 0 ? $taeg : null;
+    }
+
+    /**
+     * Capital em dívida depois de `$paid` prestações de um plano francês.
+     * Usado pela TAEG da taxa mista para saber o que sobra para amortizar à
+     * taxa variável quando o período fixo termina.
+     */
+    public static function remainingBalance(float $principal, float $tanPct, float $payment, int $paid): float
+    {
+        if ($paid <= 0) {
+            return $principal;
+        }
+        $i = ($tanPct / 100) / 12;
+        if (abs($i) < 1e-12) {
+            return max(0.0, $principal - $payment * $paid);
+        }
+        $growth = pow(1 + $i, $paid);
+
+        return max(0.0, $principal * $growth - $payment * ($growth - 1) / $i);
+    }
+
+    /**
+     * Encargos iniciais que entram na TAEG, conforme os visto/não-visto
+     * configurados em `credit_simulator.taeg_charges`.
+     *
+     * @param  array{imt: float, selo_aquisicao: float, selo_credito: float}  $taxes
+     */
+    private static function taegUpfrontCharges(array $taxes, array $onetime): float
+    {
+        $charges = config('credit_simulator.taeg_charges', []);
+        $total = 0.0;
+
+        if ($charges['custos_contratuais'] ?? false) {
+            $total += (float) $onetime['custos_contratuais'];
+        }
+        if ($charges['dpa'] ?? false) {
+            $total += (float) $onetime['dpa'];
+        }
+        if ($charges['imposto_selo_credito'] ?? false) {
+            $total += $taxes['selo_credito'];
+        }
+        if ($charges['impostos_aquisicao'] ?? false) {
+            $total += $taxes['imt'] + $taxes['selo_aquisicao'];
+        }
+
+        return $total;
+    }
+
+    /**
+     * Impostos de escritura (IMT + Imposto do Selo), como a linha
+     * "impostosEscritura" do mapa de simulações:
+     *  - IMT sobre o valor de aquisição (quando existe aquisição);
+     *  - Selo verba 1.1 sobre o valor de aquisição (quando existe aquisição);
+     *  - Selo sobre o capital mutuado, SEMPRE que há crédito: verba 17.1.2 em
+     *    prazos inferiores a 5 anos, verba 17.1.3 de 5 anos em diante. Um
+     *    crédito curto paga selo — a versão anterior devolvia 0 € abaixo de 5
+     *    anos, o que subestimava a escritura.
+     */
+    public static function deedTaxes(float $loanAmount, ?float $acquisitionValue, int $years): float
+    {
+        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years)), 2);
+    }
+
+    /** Percentagem no formato PT do mapa ("3,65"). */
+    private static function fmtPct(float $p): string
+    {
+        return number_format($p, 2, ',', '.');
+    }
+
+    /**
+     * Os quatro cenários de taxa que o simulador produz, com a TAN e — o ponto
+     * importante — o spread e a TAN que vão ser ESCRITOS nas linhas "Spread" e
+     * "TAN" do mapa.
+     *
+     * Fonte única de verdade a dois clientes: buildScenarios() escreve estes
+     * valores nas células, e CreditSimulatorController cota o seguro de vida
+     * com EXATAMENTE os mesmos valores. É essa a correção do M-1: a cotação
+     * pública passava spread/euribor a zero e uma única cotação era reutilizada
+     * nos quatro cenários, pelo que o prémio divergia do que a GC obtém ao
+     * clicar em "simular seguro" no mapa dela para os mesmos inputs. Agora o
+     * par (spread, euribor) enviado ao segurador é o mesmo par que a GC enviaria
+     * a partir deste mapa — e é um par por cenário, porque as quatro TAN são
+     * diferentes.
+     *
+     * `spread` é null no cenário de taxa fixa (a célula "Spread" fica vazia,
+     * como no mapa), e `euribor` é sempre a TAN do cenário: é isso que a linha
+     * "TAN" do mapa transporta (SIM_RATE_ROWS: key "euribor", label "TAN").
+     *
+     * @return array<int, array{type:string, tan:float, spread:?float, euribor:float, estrutura:string}>
+     */
+    public static function scenarioDefinitions(): array
+    {
+        $rates = config('credit_simulator.rates');
+        $spread = (float) $rates['spread'];
+
+        $tanVar6 = $rates['euribor_6m'] + $spread;
+        $tanVar12 = $rates['euribor_12m'] + $spread;
+
+        return [
+            [
+                'type' => 'variavel_6m',
+                'tan' => $tanVar6,
+                'spread' => $spread,
+                'euribor' => $tanVar6,
+                'estrutura' => sprintf(
+                    'Euribor 6M (%s%%) + spread %s%% — a prestação é revista a cada 6 meses conforme a Euribor em vigor.',
+                    self::fmtPct($rates['euribor_6m']),
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'variavel_12m',
+                'tan' => $tanVar12,
+                'spread' => $spread,
+                'euribor' => $tanVar12,
+                'estrutura' => sprintf(
+                    'Euribor 12M (%s%%) + spread %s%% — a prestação é revista a cada 12 meses conforme a Euribor em vigor.',
+                    self::fmtPct($rates['euribor_12m']),
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'mista',
+                'tan' => (float) $rates['mista_tan_fixa'],
+                'spread' => $spread,
+                'euribor' => (float) $rates['mista_tan_fixa'],
+                // H-C — a TAEG da mista corre em duas fases: `tan` durante o
+                // período fixo, depois a taxa variável CORRENTE (Euribor 6M +
+                // spread) até ao fim. Estes dois campos existem só para a TAEG;
+                // a prestação apresentada continua a ser a do período inicial.
+                'taeg_fixed_months' => max(0, (int) $rates['mista_anos_fixos']) * 12,
+                'taeg_variable_tan' => $tanVar6,
+                'estrutura' => sprintf(
+                    'Fixa %s%% nos primeiros %d anos; depois Euribor 6M + spread %s%%, conforme a Euribor em vigor nessa data.',
+                    self::fmtPct($rates['mista_tan_fixa']),
+                    $rates['mista_anos_fixos'],
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'fixa',
+                'tan' => (float) $rates['fixa_tan'],
+                'spread' => null,
+                'euribor' => (float) $rates['fixa_tan'],
+                'estrutura' => sprintf('Taxa fixa %s%% durante todo o prazo — a prestação não varia.', self::fmtPct($rates['fixa_tan'])),
+            ],
+        ];
+    }
+
+    /**
+     * Constrói os cenários (variável 6M / variável 12M / mista / fixa) para os
+     * inputs dados, no formato "backend scenario" que simulationMap.js já sabe
+     * mapear (banks[] com uma coluna).
+     *
+     * @param float      $loanAmount       montante do empréstimo (€)
+     * @param float|null $acquisitionValue valor de aquisição (€) — para IMT/Selo
+     * @param int        $years            prazo (anos)
+     * @param float|array<string, float|null>|null $lifeInsurance prémio mensal do
+     *   seguro de vida (€): um float aplica-se a todos os cenários, um array
+     *   traz o prémio POR TIPO de cenário (['fixa' => 24.10, ...]), e null (ou
+     *   a ausência da chave) deixa a linha vazia — nunca 0,00 €.
+     * @return array<int, array<string, mixed>>
+     */
+    public function buildScenarios(float $loanAmount, ?float $acquisitionValue, int $years, float|array|null $lifeInsurance): array
+    {
+        $onetime = config('credit_simulator.onetime');
+        $months = $years * 12;
+        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years);
+        $taxes = round(array_sum($breakdown), 2);
+        $taegUpfront = self::taegUpfrontCharges($breakdown, $onetime);
+        $taegChargesLife = (bool) (config('credit_simulator.taeg_charges.seguro_vida') ?? false);
+
+        $money = fn (float $v) => number_format($v, 2, ',', '.');
+
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife) {
+            $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
+            $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
+            $life = is_numeric($life) ? (float) $life : null;
+
+            // M-A — o prémio só entra na TAEG deste cenário se a cotação DESTE
+            // cenário existir. A cotação é por cenário e pode falhar em uns e
+            // não noutros, por isso a resposta é por cenário — não a bandeira
+            // global, que fica falsa assim que UM cenário tenha prémio.
+            $lifeInTaeg = $taegChargesLife && $life !== null;
+
+            // A TAEG é calculada por cenário: cada tipo de taxa tem a sua TAN,
+            // a sua prestação e o seu prémio de seguro. H-C: a mista corre em
+            // duas fases.
+            $taeg = self::taegFromPhases(
+                $loanAmount,
+                self::taegPaymentPhases($def, $loanAmount, $months, $prestacao),
+                $taegUpfront,
+                $lifeInTaeg ? $life : 0.0
+            );
+
+            return [
+                'type' => $def['type'],
+                'name' => '',
+                'tan' => $def['tan'],
+                'prestacao' => $prestacao,
+                'taeg' => $taeg,
+                // M-A — a frase "a TAEG inclui …" passa a descrever o que
+                // ENTROU no cálculo deste cenário, não o que está ligado na
+                // configuração. Antes a página podia dizer "inclui seguro de
+                // vida" sobre uma TAEG calculada sem prémio nenhum.
+                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg),
+                // M-D — quando não há TAEG, dizer porquê em vez de a linha
+                // simplesmente desaparecer.
+                'taeg_note' => $taeg === null
+                    ? self::taegUnavailableNote($loanAmount, $taegUpfront)
+                    : null,
+                'banks' => [[
+                    'bank_name' => self::COLUMN_LABEL,
+                    'valor_aquisicao' => $acquisitionValue ? $money($acquisitionValue) : '',
+                    'loan_amount' => $money($loanAmount),
+                    'prestacao' => $money($prestacao),
+                    'duracao' => (string) $years,
+                    'seguro_vida' => $life !== null ? $money($life) : '',
+                    'seguro_vida_fonte' => $life !== null ? 'simulador_lf' : '',
+                    'multirriscos' => '',
+                    'outras_obrigacoes' => $money($onetime['custos_contratuais']),
+                    'custos_operacao' => $money($onetime['dpa']),
+                    'impostos_escritura' => $money($taxes),
+                    'spread' => $def['spread'] === null ? '' : self::fmtPct($def['spread']).'%',
+                    'euribor' => self::fmtPct($def['euribor']).'%',
+                    'estrutura_taxa' => $def['estrutura'],
+                ]],
+            ];
+        }, self::scenarioDefinitions());
+    }
+
+    /**
+     * H-C — as fases de prestação que a TAEG desconta.
+     *
+     * Um cenário normal tem uma fase (a prestação do plano, do princípio ao
+     * fim). A taxa mista tem duas: a prestação do período fixo e, a partir daí,
+     * a prestação que amortiza o capital ainda em dívida à taxa variável
+     * corrente. Se o período fixo cobrir o prazo todo (mista de 30 anos fixos
+     * num crédito a 20), volta a haver uma só fase.
+     *
+     * @param  array<string, mixed>  $def  um cenário de scenarioDefinitions()
+     * @return array<int, array{payment: float, months: int}>
+     */
+    public static function taegPaymentPhases(array $def, float $loanAmount, int $months, ?float $payment = null): array
+    {
+        $payment ??= self::annuityPayment($loanAmount, (float) $def['tan'], $months);
+        $single = [['payment' => $payment, 'months' => $months]];
+
+        $fixedMonths = (int) ($def['taeg_fixed_months'] ?? 0);
+        $variableTan = $def['taeg_variable_tan'] ?? null;
+
+        if ($fixedMonths <= 0 || $variableTan === null || $fixedMonths >= $months) {
+            return $single;
+        }
+
+        $balance = self::remainingBalance($loanAmount, (float) $def['tan'], $payment, $fixedMonths);
+        $remainingMonths = $months - $fixedMonths;
+        $secondPayment = self::annuityPayment($balance, (float) $variableTan, $remainingMonths);
+
+        if ($secondPayment <= 0) {
+            return $single;
+        }
+
+        return [
+            ['payment' => $payment, 'months' => $fixedMonths],
+            ['payment' => $secondPayment, 'months' => $remainingMonths],
+        ];
+    }
+
+    /**
+     * M-D — a razão, em português, por que não há TAEG a mostrar.
+     *
+     * O caso alcançável a partir da página: com "IMT e Selo da aquisição"
+     * ligados nos encargos, um empréstimo pequeno sobre um imóvel caro tem
+     * encargos iniciais maiores do que o capital, o líquido recebido fica
+     * negativo e a equação da TAEG deixa de ter solução. Antes a linha
+     * desaparecia sem uma palavra.
+     */
+    private static function taegUnavailableNote(float $loanAmount, float $upfrontCharges): string
+    {
+        if ($upfrontCharges >= $loanAmount) {
+            return 'Não é possível apresentar a TAEG nesta simulação: os encargos incluídos no cálculo '
+                .'(nomeadamente os impostos da aquisição) igualam ou ultrapassam o montante financiado. '
+                .'Fale connosco para uma análise ajustada ao seu caso.';
+        }
+
+        return 'Não é possível apresentar a TAEG nesta simulação com os pressupostos usados. '
+            .'Fale connosco para uma análise ajustada ao seu caso.';
+    }
+}

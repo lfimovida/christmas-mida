@@ -37,38 +37,59 @@
         </td>
     </tr>
 
+    {{-- ============ ÂMBITO CONSENTIDO (dados + documentos + resposta ao marketing) ============ --}}
+    {{-- O mesmo bloco do pedido e do lembrete, agora já preenchido: o cliente fica
+         com o registo exato do que autorizou, incluindo a resposta que deu à caixa
+         de marketing, que até aqui só o gestor via. --}}
+    @include('emails.partials.consent-scope')
+
     {{-- ============ DETALHES DO PROCESSO ============ --}}
     @php
-        $hasConsentData = !empty($data['client_name']) || !empty($data['client_email']) || !empty($data['client_nif']) || !empty($data['client_phone']);
         $hasProcessData = !empty($data['proposal_number']) || !empty($data['proposal_id']) || !empty($data['financing_type']) || !empty($data['signed_at_formatted']);
     @endphp
-    @if($hasConsentData || $hasProcessData)
+    @if($hasProcessData)
         <tr>
             <td style="padding: 14px 32px 0;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
                     <tr>
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                            @if($hasConsentData)
-                                <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Dados consentidos</p>
-                                @if(!empty($data['client_name']))<strong>Nome:</strong> {{ $data['client_name'] }}<br>@endif
-                                @if(!empty($data['client_email']))<strong>Email:</strong> {{ $data['client_email'] }}<br>@endif
-                                @if(!empty($data['client_nif']))<strong>NIF:</strong> {{ $data['client_nif'] }}<br>@endif
-                                @if(!empty($data['client_phone']))<strong>Contacto Telefónico:</strong> {{ $data['client_phone'] }}<br>@endif
+                            @if(!empty($data['proposal_number']))
+                                <strong>Processo:</strong> {{ $data['proposal_number'] }}<br>
+                            @elseif(!empty($data['proposal_id']))
+                                <strong>Processo:</strong> #{{ $data['proposal_id'] }}<br>
                             @endif
-                            @if($hasProcessData)
-                                @if($hasConsentData)<div style="border-top: 1px solid #D4D4D4; margin: 10px 0;"></div>@endif
-                                @if(!empty($data['proposal_number']))
-                                    <strong>Processo:</strong> {{ $data['proposal_number'] }}<br>
-                                @elseif(!empty($data['proposal_id']))
-                                    <strong>Processo:</strong> #{{ $data['proposal_id'] }}<br>
-                                @endif
-                                @if(!empty($data['financing_type']))
-                                    <strong>Tipo de financiamento:</strong> {{ $data['financing_type'] }}<br>
-                                @endif
-                                @if(!empty($data['signed_at_formatted']))
-                                    <strong>Registado em:</strong> {{ $data['signed_at_formatted'] }}
-                                @endif
+                            @if(!empty($data['financing_type']))
+                                <strong>Tipo de financiamento:</strong> {{ $data['financing_type'] }}<br>
                             @endif
+                            @if(!empty($data['signed_at_formatted']))
+                                <strong>Registado em:</strong> {{ $data['signed_at_formatted'] }}
+                            @endif
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- ============ COMUNICAÇÕES DE MARKETING: A SAÍDA ============ --}}
+    {{-- Só para quem marcou a caixa opcional. A subscrição já está ativa — a caixa
+         de correio foi provada pelo token que o trouxe à página de assinatura, e a
+         assinatura é prova mais forte do que um clique de confirmação seria. O que
+         este bloco dá é a saída a um clique, que é também a rede de segurança para
+         o caso de alguém ter escrito aqui o endereço de outra pessoa. --}}
+    @if(!empty($data['marketing_unsubscribe_url']))
+        <tr>
+            <td style="padding: 20px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                    <tr>
+                        <td align="center" style="padding: 20px 28px;">
+                            <p style="margin: 0 0 6px; color: #000000; font-size: 14px; font-weight: bold;">Comunicações de marketing</p>
+                            <p style="margin: 0; color: #000000; font-size: 13px; line-height: 1.6;">
+                                Autorizaste receber as nossas novidades, oportunidades e campanhas. Se não
+                                foste tu, ou se mudares de ideias,
+                                <a href="{{ $data['marketing_unsubscribe_url'] }}" style="color: #E2A90C; font-weight: bold; text-decoration: underline;">cancela aqui</a>
+                                — o teu processo de crédito segue exatamente na mesma.
+                            </p>
                         </td>
                     </tr>
                 </table>

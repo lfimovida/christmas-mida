@@ -6,13 +6,22 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
+/**
+ * A autenticação existe — vive em /iniciar-sessao e /sair (routes/auth.php:
+ * login / logout). O scaffold do Breeze batia em /login e /logout, URLs que
+ * esta aplicação nunca teve (regra da casa: nomes de rota em inglês, segmentos
+ * de URL em português), pelo que três dos quatro casos morriam num 404 antes
+ * de chegarem às asserções.
+ *
+ * Corrigidos os URLs; nenhuma asserção foi enfraquecida. (LF-100136)
+ */
 class AuthenticationTest extends TestCase
 {
     use RefreshDatabase;
 
     public function test_login_screen_can_be_rendered(): void
     {
-        $response = $this->get('/login');
+        $response = $this->get('/iniciar-sessao');
 
         $response->assertStatus(200);
     }
@@ -21,7 +30,7 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->post('/login', [
+        $response = $this->post('/iniciar-sessao', [
             'email' => $user->email,
             'password' => 'password',
         ]);
@@ -34,7 +43,7 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->post('/login', [
+        $this->post('/iniciar-sessao', [
             'email' => $user->email,
             'password' => 'wrong-password',
         ]);
@@ -46,7 +55,7 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->post('/logout');
+        $response = $this->actingAs($user)->post('/sair');
 
         $this->assertGuest();
         $response->assertRedirect('/');

@@ -137,6 +137,29 @@ class FineReportWriterPromptTest extends TestCase
     }
 
     /**
+     * LF-1126 (Francisco 28/08): asked for one per-bank escritura number while
+     * holding only its two parts, the model summed them (202,80 + 915 =
+     * 1.117,80€) and the provenance guard rejected every regeneration — a loop.
+     * The prompt now forbids ALL arithmetic, shows that exact failure as the
+     * negative example, and points the escritura list at the system-computed
+     * subtotal line instead of the parts.
+     */
+    public function test_prompt_forbids_all_arithmetic_and_points_at_the_precomputed_escritura_total(): void
+    {
+        $prompt = $this->writer()->systemPrompt();
+
+        $this->assertStringContainsString('NADA DE ARITMÉTICA', $prompt);
+        $this->assertStringContainsString('cada número que escreves tem de ser um número que', $prompt);
+        // The exact real-world failure, spelled out as the negative example.
+        $this->assertStringContainsString('202,80€', $prompt);
+        $this->assertStringContainsString('915,00€', $prompt);
+        $this->assertStringContainsString('1.117,80€', $prompt);
+        // Structure item 4 uses the pre-computed line, never the parts.
+        $this->assertStringContainsString('Valor aproximado a pagar de Escritura', $prompt);
+        $this->assertStringContainsString('NUNCA o calcules tu a partir das parcelas', $prompt);
+    }
+
+    /**
      * Row-340, behavioural: the seguro-de-vida line is labelled "nosso — Real
      * Vida" ONLY when the map's provenance confirms it. Any other provenance
      * (including the null of a pre-#190 map) must NOT claim it is ours — that

@@ -8,11 +8,15 @@ use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Notifications\FundingApprovedClientNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -91,12 +95,27 @@ class FundingApprovedClientEmailTest extends TestCase
             'requested_capital' => 150000,
         ]);
 
-        (new AccountHolder())->forceFill([
+        $holder = (new AccountHolder())->forceFill([
             'funding_proposal_id' => $details->id,
             'name'                => 'Cliente Teste',
             'email'               => $email,
             'phone_number'        => '910000000',
             'first_holder'        => true,
+        ]);
+        $holder->save();
+
+        // A healthy post-flow process always carries a signed consent per
+        // holder; without one the RGPD gate (LF-100141) now refuses every
+        // stage advance this file drives. This file tests client emails, not
+        // the gate, so the fixture satisfies it rather than bypassing it.
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => $email,
+            'client_name'       => 'Cliente Teste',
+            'token'             => Str::random(48),
+            'sent_at'           => now()->subDays(2),
+            'signed_at'         => now()->subDay(),
         ])->save();
 
         return $proposal;
@@ -128,6 +147,42 @@ class FundingApprovedClientEmailTest extends TestCase
             ->patch(route('process.update-stage-detail', ['id' => $proposal->id]), ['stage' => $stage]);
     }
 
+
+    /**
+     * Nothing at all left the building — asserted at the TRANSPORT, which is
+     * the only layer that sees everything (LF-100150).
+     *
+     * Not Mail::fake(): Illuminate\Support\Testing\Fakes\MailFake::raw() is
+     * an EMPTY METHOD. It records nothing, so Mail::assertNothingOutgoing()
+     * is blind to exactly the call this test has to catch — a bare
+     * Mail::raw() to the client, which is what a mutation of the
+     * EmailNotificationService::send() call site produces. Verified: with that
+     * mutation applied, Mail::fake() + assertNothingOutgoing() stayed green.
+     *
+     * phpunit.xml pins MAIL_MAILER=array, so the real mailer's Symfony
+     * transport collects every message actually handed to it — raw text,
+     * Mailable, anything. That is the assertion with no hole in it.
+     */
+    private function assertNoMailLeftTheBuilding(): void
+    {
+        $transport = Mail::mailer()->getSymfonyTransport();
+
+        $this->assertInstanceOf(
+            ArrayTransport::class,
+            $transport,
+            'MAIL_MAILER must be "array" (phpunit.xml) for this assertion to mean anything'
+        );
+        $this->assertCount(0, $transport->messages(), 'an email reached the mail transport');
+    }
+
+    private function flushMailTransport(): void
+    {
+        $transport = Mail::mailer()->getSymfonyTransport();
+        if ($transport instanceof ArrayTransport) {
+            $transport->flush();
+        }
+    }
+
     public function test_client_is_emailed_when_the_process_reaches_credito_aprovado(): void
     {
         Notification::fake();
@@ -147,19 +202,26 @@ class FundingApprovedClientEmailTest extends TestCase
     /**
      * The toggle in Admin → Definições de Email is the only switch: with the
      * type disabled nothing may reach the client.
+     *
+     * Asserted on the TRANSPORT, not on one notification class (LF-100150).
+     * `assertNotSentTo(..., FundingApprovedClientNotification::class)` is
+     * trivially satisfied by code that sends something ELSE: under a mutation
+     * replacing the EmailNotificationService::send() call with a bare
+     * Mail::raw() to the client, this test stayed green while the email left
+     * the building — the toggle is checked INSIDE send(), so bypassing send()
+     * bypasses the toggle. See assertNoMailLeftTheBuilding().
      */
     public function test_no_client_email_when_the_type_is_disabled(): void
     {
         Notification::fake();
+        $this->flushMailTransport();
         $this->seedType(false);
         $proposal = $this->makeProposal();
 
         $this->moveToStage($proposal, 'Crédito Aprovado')->assertSuccessful();
 
-        Notification::assertNotSentTo(
-            Notification::route('mail', self::CLIENT_EMAIL),
-            FundingApprovedClientNotification::class
-        );
+        Notification::assertNothingSentTo(Notification::route('mail', self::CLIENT_EMAIL));
+        $this->assertNoMailLeftTheBuilding();
     }
 
     public function test_other_stages_do_not_send_the_approved_email(): void
@@ -215,15 +277,18 @@ class FundingApprovedClientEmailTest extends TestCase
         );
     }
 
+    /** Same transport-level assertion for the second, duplicated write path. */
     public function test_detail_page_path_respects_the_toggle(): void
     {
         Notification::fake();
+        $this->flushMailTransport();
         $this->seedType(false);
         $proposal = $this->makeProposal();
 
         $this->moveToStageFromDetail($proposal, 'Crédito Aprovado')->assertRedirect();
 
         Notification::assertNothingSentTo(Notification::route('mail', self::CLIENT_EMAIL));
+        $this->assertNoMailLeftTheBuilding();
     }
 
     /**

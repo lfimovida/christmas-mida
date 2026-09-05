@@ -250,16 +250,33 @@ class ProcessReassignmentTest extends TestCase
             'creator_id' => $ceo->id,
         ]);
 
+        // LF-100150 — CORRECTED, and the correction is the finding.
+        //
+        // This test (and the three below) had never executed a single
+        // assertion: Proposal::factory() did not exist, so all four errored in
+        // setUp-time with "Class Database\\Factories\\ProposalFactory not
+        // found" and were filed as chronic. Once the factory exists they run,
+        // and they fail — because they were written against an API that no
+        // longer exists. The endpoint takes `assigned_id`, not `creator_id`,
+        // and it writes `assigned_id`: creator_id is the ORIGINAL SUBMITTER and
+        // stays put by design ("creator_id stays as original submitter",
+        // ProcessManagementController:8277). The old expectation would have
+        // rewritten history.
+        //
+        // Non-Inertia PATCH answers with JSON, not a redirect.
         $response = $this
             ->actingAs($ceo)
             ->patch(route('process.update-assignment', ['id' => $proposal->id]), [
-                'creator_id' => $consultant->id,
+                'assigned_id' => $consultant->id,
             ]);
 
-        $response->assertRedirect();
+        $response->assertOk();
+        $response->assertJson(['success' => true]);
 
         $proposal->refresh();
-        $this->assertEquals($consultant->id, $proposal->creator_id);
+        $this->assertEquals($consultant->id, $proposal->assigned_id, 'the process moves to the new responsible');
+        $this->assertEquals($ceo->id, $proposal->creator_id, 'the original submitter is never rewritten');
+        $this->assertNotNull($proposal->assigned_at);
     }
 
     /**
@@ -282,13 +299,15 @@ class ProcessReassignmentTest extends TestCase
         $response = $this
             ->actingAs($ceo)
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), [
-                'creator_id' => $consultant->id,
+                'assigned_id' => $consultant->id,
             ]);
 
-        $response->assertRedirect();
+        $response->assertOk();
+        $response->assertJson(['success' => true]);
 
         $proposal->refresh();
-        $this->assertEquals($consultant->id, $proposal->creator_id);
+        $this->assertEquals($consultant->id, $proposal->assigned_id);
+        $this->assertEquals($ceo->id, $proposal->creator_id, 'the original submitter is never rewritten');
     }
 
     /**
@@ -308,13 +327,28 @@ class ProcessReassignmentTest extends TestCase
             'creator_id' => $consultant->id,
         ]);
 
-        $response = $this
+        // The denial is REAL — but it is not a 403 on this path, and never was.
+        // App\Http\Middleware\RoleMiddleware (aliased as `role:`) answers a
+        // non-JSON request from a user without the role with a 302 to the
+        // homepage, and only a JSON/XHR request with 403. assertForbidden() on
+        // a plain ->patch() could therefore never have held; it simply never
+        // ran. Both halves are asserted here, plus the thing that actually
+        // matters: nothing was reassigned.
+        $this
             ->actingAs($consultant)
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), [
-                'creator_id' => $otherConsultant->id,
-            ]);
+                'assigned_id' => $otherConsultant->id,
+            ])
+            ->assertRedirect(route('homepage'));
 
-        $response->assertForbidden();
+        $this
+            ->actingAs($consultant)
+            ->patchJson(route('proposals.update-assignment', ['id' => $proposal->id]), [
+                'assigned_id' => $otherConsultant->id,
+            ])
+            ->assertForbidden();
+
+        $this->assertNull($proposal->fresh()->assigned_id, 'a consultant must not be able to reassign anything');
     }
 
     /**
@@ -325,19 +359,35 @@ class ProcessReassignmentTest extends TestCase
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
 
+        // "Already assigned" means assigned_id, which is what the endpoint
+        // compares — a proposal whose creator_id happens to be the CEO has
+        // assigned_id NULL and therefore is NOT already assigned, so the
+        // original fixture could never reach the branch it was testing.
         $proposal = Proposal::factory()->create([
             'business_sector_id' => 1,
-            'creator_id' => $ceo->id,
+            'creator_id'  => $ceo->id,
+            'assigned_id' => $ceo->id,
         ]);
 
-        $response = $this
+        // The friendly "já está atribuída" redirect is the Inertia branch; a
+        // plain request gets the JSON equivalent. Both are asserted — plain
+        // first, because withHeaders() persists for the rest of the test.
+        $this
             ->actingAs($ceo)
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), [
-                'creator_id' => $ceo->id, // Assign to self (already assigned)
-            ]);
+                'assigned_id' => $ceo->id,
+            ])
+            ->assertOk()
+            ->assertJson(['success' => true, 'message' => 'Proposal is already assigned to this user']);
 
-        $response->assertRedirect();
-        $response->assertSessionHas('info');
+        $this
+            ->actingAs($ceo)
+            ->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => ''])
+            ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), [
+                'assigned_id' => $ceo->id,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('info');
     }
 
     /**

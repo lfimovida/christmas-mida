@@ -235,6 +235,7 @@ class SendDailyBankReminders extends Command
         // Sender: the process's credit manager, so bank replies land in her
         // inbox (falls back to the app-wide sender when unassigned).
         $gc = $proposal->creditManager;
+        $senderEmail = ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) ? $gc->email : null;
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -270,8 +271,8 @@ class SendDailyBankReminders extends Command
                     outgoingMessageId: $messageId,
                     keepSubjectNotice: true,
                 );
-                if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
-                    $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
+                if ($senderEmail) {
+                    $mail->from($senderEmail, $gc->name)->replyTo($senderEmail, $gc->name);
                 }
                 Mail::to($email)->send($mail);
                 $sent++;
@@ -297,6 +298,27 @@ class SendDailyBankReminders extends Command
                     'bank'        => $log->recipient_name,
                     'error'       => $e->getMessage(),
                 ]);
+
+                // A reminder fires with nobody at the screen, so a failure
+                // that lives only in the server log is a failure the GC never
+                // learns about — process 240 collected four silent 550s that
+                // way. Write it into the process's email history as a FAILED
+                // row, with the actionable reason when the relay rejected her
+                // own address (LF-1118). Own type key: nothing that reads
+                // 'documents_sent_to_bank' may count this as a contact.
+                $reason = ProcessManagementController::bankSenderRejectionMessage($e, $senderEmail);
+                ProcessManagementController::logBankEmail($proposal, [
+                    'recipient_email' => $email,
+                    'recipient_name'  => $log->recipient_name,
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name'      => $log->recipient_name,
+                        'daily_reminder' => true,
+                        'failed'         => true,
+                        'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
+                        'body_preview'   => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
+                    ],
+                ], null, ProcessManagementController::BANK_EMAIL_FAILED_TYPE);
             }
         }
 
