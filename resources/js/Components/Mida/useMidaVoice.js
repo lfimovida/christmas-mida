@@ -50,6 +50,10 @@ function stripMarkdownForSpeech(md) {
         .replace(/^\s{0,3}\d+\.\s+/gm, "")
         // emphasis / strikethrough markers
         .replace(/[*_~]/g, "")
+        // emoji and other pictographs: neural voices read them out by name
+        // ("cara sorridente"), which nobody wants. Also drop the joiners and
+        // variation selectors that travel with them, keycap markers and flags.
+        .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu, " ")
         // collapse whitespace
         .replace(/\s+/g, " ")
         .trim();
