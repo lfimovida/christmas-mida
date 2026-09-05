@@ -10,6 +10,7 @@ use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -37,6 +38,23 @@ class CreditSimulatorController extends Controller
 
     /** Campo-armadilha do formulário público (invisível para pessoas). */
     private const HONEYPOT_FIELD = 'website';
+
+    /**
+     * Revisão #267 — teto de emails da simulação POR ENDEREÇO.
+     *
+     * O passo de contacto manda um email para o endereço que vier no
+     * formulário, sem confirmação prévia, e volta a mandá-lo a cada pedido
+     * (o dedupe reaproveita a lead, não o envio). Sem este teto, o simulador
+     * era um repetidor: 10 pedidos/min por sessão × sessões à vontade (o balde
+     * é por cookie, LF-100138) até 300/min por IP — tudo para a caixa de
+     * correio de uma terceira pessoa que nunca pediu nada, com a reputação do
+     * nosso domínio no remetente. Três por hora chegam para "email → nova
+     * simulação → email" de uma pessoa real; a partir daí a lead fica na
+     * mesma e a página diz "registámos o pedido", que é a verdade.
+     */
+    private const SIMULATION_EMAILS_PER_ADDRESS = 3;
+
+    private const SIMULATION_EMAIL_WINDOW_SECONDS = 3600;
 
     /**
      * Rótulos dos cenários no email da simulação — os MESMOS da página
@@ -120,12 +138,16 @@ class CreditSimulatorController extends Controller
             return redirect()->route('credit-simulator.public');
         }
 
-        $validated = $request->validate([
-            // M-7 — honeypot. O campo é invisível e não focável no formulário;
-            // só um robô que preenche tudo lhe toca. "prohibited" falha assim
-            // que venha preenchido.
-            self::HONEYPOT_FIELD => 'prohibited',
-        ] + $this->simulationRules($request), $this->simulationMessages());
+        // M-7 — honeypot. O campo é invisível e não focável no formulário;
+        // só um robô que preenche tudo lhe toca. Revisão #267: a resposta é
+        // a MESMA de uma submissão boa (redirect para os resultados, que sem
+        // simulação em sessão devolvem ao formulário) e não um 422 a dizer
+        // "website" — um 422 nomeava o campo-armadilha ao robô.
+        if ($this->honeypotTripped($request)) {
+            return redirect()->route('credit-simulator.public.results');
+        }
+
+        $validated = $request->validate($this->simulationRules($request), $this->simulationMessages());
 
         // Uma simulação nova começa do zero: as cotações (B-1) dependem dos
         // inputs, e o passo de contacto anterior — se o houve — dizia respeito
@@ -196,6 +218,13 @@ class CreditSimulatorController extends Controller
             return redirect()->route('credit-simulator.public');
         }
 
+        // M-7 — honeypot, silencioso (ver publicStore): o robô recebe a
+        // confirmação de sempre e nada é gravado nem enviado.
+        if ($this->honeypotTripped($request)) {
+            return redirect()->route('credit-simulator.public.results')
+                ->with('success', $this->contactSuccessMessage($request->boolean('request_email'), $request->boolean('request_call'), false));
+        }
+
         // Só normalizar o que JÁ É texto (ver o histórico no #240: um
         // `client_email[]=x` chegava ao Str::lower() como array e dava 500).
         $email = $request->input('client_email');
@@ -215,7 +244,6 @@ class CreditSimulatorController extends Controller
             'data_consent' => 'accepted',
             'privacy_consent' => 'accepted',
             'marketing_consent' => 'sometimes|boolean',
-            self::HONEYPOT_FIELD => 'prohibited',
         ], [
             'client_email.required_without' => 'Indique um email ou um telefone para o podermos contactar.',
             'client_phone.required_without' => 'Indique um email ou um telefone para o podermos contactar.',
@@ -318,6 +346,29 @@ class CreditSimulatorController extends Controller
     }
 
     /**
+     * O campo-armadilha veio preenchido? Um array conta como preenchido — o
+     * formulário só sabe mandar texto.
+     */
+    private function honeypotTripped(Request $request): bool
+    {
+        $value = $request->input(self::HONEYPOT_FIELD);
+
+        if (is_array($value)) {
+            return true;
+        }
+
+        $tripped = is_string($value) && trim($value) !== '';
+
+        if ($tripped) {
+            Log::info('Simulador de crédito: honeypot preenchido — submissão ignorada em silêncio.', [
+                'rota' => $request->route()?->getName(),
+            ]);
+        }
+
+        return $tripped;
+    }
+
+    /**
      * O que a página de resultados precisa de saber sobre o passo de contacto:
      * se já foi dado (e o quê), para mostrar a confirmação em vez do formulário.
      * Nunca devolve os contactos em si — não há razão para os pôr na página.
@@ -407,7 +458,22 @@ class CreditSimulatorController extends Controller
      */
     private function sendSimulationEmail(CreditSimulationLead $lead, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array &$state): bool
     {
+        $bucket = 'cs-sim-email:'.mb_strtolower(trim((string) $lead->email));
+
+        if (RateLimiter::tooManyAttempts($bucket, self::SIMULATION_EMAILS_PER_ADDRESS)) {
+            Log::notice('Simulador de crédito: teto de emails da simulação atingido para este endereço — pedido registado, email não enviado.', [
+                'lead_id' => $lead->id,
+                'segundos_ate_libertar' => RateLimiter::availableIn($bucket),
+            ]);
+
+            return false;
+        }
+
         try {
+            // Conta a TENTATIVA, não o sucesso: um transporte em baixo não pode
+            // transformar o teto numa porta aberta.
+            RateLimiter::hit($bucket, self::SIMULATION_EMAIL_WINDOW_SECONDS);
+
             $result = $this->resolveResults($simulator, $insurer, $state);
             $display = CreditSimulatorSettings::display(public: true);
             $inputs = $state['inputs'];

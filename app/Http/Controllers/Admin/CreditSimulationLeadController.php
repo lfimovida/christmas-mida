@@ -277,6 +277,11 @@ class CreditSimulationLeadController extends Controller
             'Consentimento de Dados',
             'Política de Privacidade',
             'Marketing',
+            // LF-100171 (revisão #267) — o que a pessoa pediu no passo de
+            // contacto. É a razão de a lead existir e o que separa "deixou o
+            // contacto" de "está à espera de uma chamada"; o detalhe já o
+            // mostrava, mas é do CSV que a GC trabalha a lista de follow-up.
+            'Pedido',
         ];
 
         $filename = 'leads-simulador-credito-' . now()->format('Y-m-d-His') . '.csv';
@@ -323,6 +328,7 @@ class CreditSimulationLeadController extends Controller
                             $row['privacy_consent'] ? 'Sim' : 'Não',
                             self::MARKETING_LABELS[$row['marketing_state']]
                                 ?? self::MARKETING_LABELS['unknown'],
+                            self::requestLabel($row['request_email'], $row['request_call']),
                         ]), ';');
                     }
                 });
@@ -471,6 +477,20 @@ class CreditSimulationLeadController extends Controller
     /**
      * Números no CSV com vírgula decimal (convenção PT do Excel).
      */
+    /**
+     * O pedido do passo de contacto (LF-100171) numa palavra para a folha.
+     * Vazio nas leads anteriores ao #267, que nasceram sem pedido nenhum.
+     */
+    public static function requestLabel(bool $requestEmail, bool $requestCall): string
+    {
+        return match (true) {
+            $requestEmail && $requestCall => 'Email + Chamada',
+            $requestCall => 'Chamada',
+            $requestEmail => 'Email',
+            default => '',
+        };
+    }
+
     private function csvNumber(?float $value): ?string
     {
         return $value === null ? null : number_format($value, 2, ',', '');

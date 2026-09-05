@@ -581,19 +581,132 @@ class CreditSimulatorTest extends TestCase
      * M-7 — o campo-armadilha, nos DOIS formulários. Invisível e fora do tab
      * order: só um robô o preenche, e nada é escrito quando isso acontece.
      */
+    /**
+     * M-7 / revisão #267 — o honeypot é SILENCIOSO nos dois formulários: o
+     * robô recebe a resposta de uma submissão boa (nunca um 422 a nomear o
+     * campo-armadilha) e nada fica em sessão, na base de dados ou no correio.
+     */
     public function test_a_filled_honeypot_stores_nothing(): void
     {
+        Notification::fake();
+
         $this->simulate(['website' => 'http://spam.example'])
-            ->assertSessionHasErrors('website');
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('credit-simulator.public.results'));
+        // Nada em sessão: os resultados mandam de volta para o formulário.
         $this->get(route('credit-simulator.public.results'))
             ->assertRedirect(route('credit-simulator.public'));
 
         $this->mockInsurerQuote();
         $this->simulate();
-        $this->requestContact(['website' => 'http://spam.example'])
-            ->assertSessionHasErrors('website');
+        $this->requestContact(['website' => 'http://spam.example', 'request_email' => true, 'request_call' => true])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('credit-simulator.public.results'));
+        // Um array no campo também é um robô (o formulário só manda texto).
+        $this->requestContact(['website' => ['x']])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('credit-simulator.public.results'));
 
         $this->assertSame(0, CreditSimulationLead::count());
+        Notification::assertNothingSent();
+        // E a página continua a OFERECER o passo de contacto — não ficou
+        // "submetido" por causa do robô.
+        $this->get(route('credit-simulator.public.results'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('contactRequest.submitted', false));
+    }
+
+    /**
+     * Revisão #267 — o email da simulação vai para um endereço que ninguém
+     * confirmou, e cada pedido volta a enviá-lo (o dedupe reaproveita a
+     * lead, não o envio). Sem teto por endereço o simulador era um repetidor
+     * para a caixa de correio de terceiros. A partir do teto a lead fica na
+     * mesma e a página diz "registámos", não "enviámos".
+     */
+    public function test_the_simulation_email_is_capped_per_address(): void
+    {
+        $this->mockInsurerQuote();
+        Notification::fake();
+
+        $this->simulate();
+        for ($i = 1; $i <= 3; $i++) {
+            $this->requestContact(['request_email' => true, 'request_call' => false])
+                ->assertSessionHasNoErrors()
+                ->assertSessionHas('success', fn ($message) => str_contains($message, 'Enviámos'));
+        }
+        Notification::assertSentOnDemandTimes(CreditSimulationSentNotification::class, 3);
+
+        // O quarto, mesmo com uma simulação nova, já não sai.
+        $this->simulate(['term_years' => 20]);
+        $this->requestContact(['request_email' => true, 'request_call' => false])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($message) => str_contains($message, 'Registámos'));
+        Notification::assertSentOnDemandTimes(CreditSimulationSentNotification::class, 3);
+
+        // A lead ficou (uma só: dedupe) com a simulação mais recente — e a
+        // página diz a verdade sobre ESTA simulação: pedido registado, email
+        // não enviado.
+        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(20, CreditSimulationLead::first()->term_years);
+        $this->get(route('credit-simulator.public.results'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('contactRequest.submitted', true)
+                ->where('contactRequest.requestEmail', true)
+                ->where('contactRequest.emailSent', false)
+            );
+
+        // O teto é POR ENDEREÇO: outra pessoa (mesma sessão, mesmo IP) recebe.
+        $this->requestContact(['request_email' => true, 'request_call' => false, 'client_email' => 'outra@example.com'])
+            ->assertSessionHas('success', fn ($message) => str_contains($message, 'Enviámos'));
+        Notification::assertSentOnDemandTimes(CreditSimulationSentNotification::class, 4);
+    }
+
+    /**
+     * O nome entra pelo formulário público e sai em DOIS emails HTML (o da
+     * pessoa e o aviso interno): tem de chegar escapado aos dois.
+     */
+    public function test_the_name_is_escaped_in_both_emails(): void
+    {
+        $this->mockInsurerQuote(23.45);
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $name = '<img src=x onerror=alert(1)>Maria';
+
+        $this->simulate();
+        $this->requestContact(['request_email' => true, 'request_call' => true, 'client_name' => $name])
+            ->assertSessionHasNoErrors();
+
+        $messages = collect(app('mailer')->getSymfonyTransport()->messages());
+        $this->assertCount(2, $messages, 'esperava o email da pessoa e o aviso interno');
+
+        foreach ($messages as $sent) {
+            $body = $sent->getOriginalMessage()->getHtmlBody();
+            $this->assertStringNotContainsString('<img src=x', $body);
+            $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;Maria', $body);
+        }
+    }
+
+    /**
+     * Só telefone + caixa de marketing: NÃO nasce linha em marketing_consents
+     * (o registo canónico é por email — sem email não há duplo opt-in nem link
+     * de cancelamento). A flag fica na lead e o estado lê-se como "por
+     * confirmar", nunca como "Sim".
+     */
+    public function test_a_phone_only_lead_keeps_marketing_out_of_the_canonical_register(): void
+    {
+        $this->mockInsurerQuote();
+        $this->simulate();
+
+        $this->requestContact(['client_email' => '', 'client_phone' => '912345678', 'marketing_consent' => true])
+            ->assertSessionHasNoErrors();
+
+        $lead = CreditSimulationLead::firstOrFail();
+        $this->assertNull($lead->email);
+        $this->assertTrue($lead->marketing_consent);
+        $this->assertSame('pending', $lead->marketingState());
+
+        $this->assertSame(0, \App\Models\MarketingConsent::query()->count());
+        $this->assertSame(0, \App\Models\MarketingConsent::query()->whereNull('email')->orWhere('email', '')->count());
     }
 
     /**
