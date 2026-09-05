@@ -259,6 +259,27 @@ class EmailNotificationService
                 break;
         }
 
+        // LF-100152 — rede de segurança. Num tipo que serve o cliente
+        // (EmailNotificationType::CLIENT_FACING_KEYS) o endereço externo entra
+        // SEMPRE, mesmo que a linha gravada diga «só funções» ou «só emails»:
+        // a página já não deixa gravar isso, mas uma linha anterior a esta
+        // correcção (ou escrita por fora da página) não pode transformar o
+        // pedido RGPD num email só para dentro de casa com sent_at preenchido.
+        // Fica um aviso no log porque a configuração foi, nesse ponto, ignorada.
+        if ($dynamicEmail
+            && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)
+            && !$setting->includesFormEmail()) {
+            $type = $setting->notificationType;
+            if ($type && $type->isClientFacing()) {
+                $recipients[] = $dynamicEmail;
+                Log::warning(
+                    "Email notification '{$type->key}' is client-facing but its recipient configuration does not include the client"
+                    . " (recipient_type '{$setting->recipient_type}', user_related_field '" . ($setting->user_related_field ?? 'null') . "'):"
+                    . ' the client address was added anyway — fix it in Administração → Definições de Email'
+                );
+            }
+        }
+
         // Add the direct supervisor (responsável hierárquico) when enabled. The
         // base person is the notification's main user-related recipient — usually
         // the consultant (creator_id) or policy owner (user_id), and the newly
