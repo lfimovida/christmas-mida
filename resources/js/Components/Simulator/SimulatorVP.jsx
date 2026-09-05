@@ -61,6 +61,15 @@ export default function SimulatorVP({
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): skeleton and error panel take the result block's
+    // own spacing — the `mt-8 pb-12` wrapper (pb as mb here: PrintableVPResult
+    // has no bottom padding, the gradient ends where the content ends) plus
+    // PrintableVPResult's `pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40` — so
+    // the heading stays at the same pixel across the swap (123 → 128 before).
+    const resultsSlotProps = {
+        align: "left",
+        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+    };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -998,8 +1007,8 @@ export default function SimulatorVP({
                     </form>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
-                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <PrintableVPResult 

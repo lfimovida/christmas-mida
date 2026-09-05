@@ -11,7 +11,6 @@ import NifInput from "../NifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
-import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
@@ -33,6 +32,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): the result here is a white card with a small h2
+    // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
+    // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap
+    // is a content swap, not a theme swap. No full-page Loader overlay while
+    // the slot is loading: the skeleton IS the loading indicator.
+    const resultsSlotProps = { variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -399,7 +404,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
     return (
         <>
-            {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Acidentes Pessoais">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
@@ -617,8 +621,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                     </form>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton cards={4} />}
-                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">

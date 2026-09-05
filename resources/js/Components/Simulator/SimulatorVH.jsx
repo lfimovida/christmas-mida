@@ -35,6 +35,15 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): skeleton and error panel take the result block's
+    // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
+    // heading stays at the same pixel across the swap (measured 123 → 160 px
+    // before). Keep in sync with the "results" block below.
+    const resultsSlotProps = {
+        align: "left",
+        wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4",
+    };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -757,8 +766,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
-                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
                     <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                         <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
