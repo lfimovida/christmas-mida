@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/Utils/apiUrl";
+import { stripMarkdownForSpeech } from "./speechText";
 
 // Tier-2 voice for Mida: Azure Speech (neural pt-PT voice + cloud recognition),
 // used when the backend reports `midaSpeech: true`. The browser talks to Azure
@@ -14,27 +15,6 @@ import { apiUrl } from "@/Utils/apiUrl";
 // synthesises; the widget forwards them to the avatar for lip-sync.
 
 export const AZURE_LANG = "pt-PT";
-
-// Markdown → prose, same rules as the browser tier (kept local to avoid a
-// circular import; the two hooks are alternatives, never both active).
-function stripMarkdownForSpeech(md) {
-    return String(md ?? "")
-        .replace(/```[\s\S]*?```/g, " ")
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        .replace(/`([^`]*)`/g, "$1")
-        .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ")
-        .replace(/\|/g, ", ")
-        .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
-        .replace(/^\s{0,3}\d+\.\s+/gm, "")
-        .replace(/[*_~]/g, "")
-        // emoji and other pictographs: neural voices read them out by name
-        // ("cara sorridente"), which nobody wants. Also drop the joiners and
-        // variation selectors that travel with them, keycap markers and flags.
-        .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-}
 
 const escapeXml = (s) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

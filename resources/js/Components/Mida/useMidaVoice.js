@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stripMarkdownForSpeech } from "./speechText";
 
 // Tier-1 voice support for Mida: browser-native Web Speech API only — no backend,
 // no Azure spend. Speech-to-text uses SpeechRecognition (webkit-prefixed in
@@ -25,38 +26,6 @@ function refreshVoices() {
 if (ttsSupported) {
     refreshVoices();
     window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
-}
-
-// Replies come back as markdown (tables, links, **bold**, `code`). Speaking the
-// raw source reads the symbols aloud ("asterisco", "barra barra…", whole URLs),
-// so flatten it to plain prose before handing it to the synthesiser.
-function stripMarkdownForSpeech(md) {
-    return String(md ?? "")
-        // fenced code blocks → drop entirely
-        .replace(/```[\s\S]*?```/g, " ")
-        // images ![alt](url) → keep nothing (alt is rarely useful spoken)
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-        // links [text](url) → text
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        // inline code `code` → code
-        .replace(/`([^`]*)`/g, "$1")
-        // table separator rows (| --- | :--: |) → drop the line
-        .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ")
-        // remaining table pipes → sentence breaks so columns don't run together
-        .replace(/\|/g, ", ")
-        // headings, blockquotes and list bullets at line start
-        .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
-        // ordered list markers "1. "
-        .replace(/^\s{0,3}\d+\.\s+/gm, "")
-        // emphasis / strikethrough markers
-        .replace(/[*_~]/g, "")
-        // emoji and other pictographs: neural voices read them out by name
-        // ("cara sorridente"), which nobody wants. Also drop the joiners and
-        // variation selectors that travel with them, keycap markers and flags.
-        .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu, " ")
-        // collapse whitespace
-        .replace(/\s+/g, " ")
-        .trim();
 }
 
 /**
