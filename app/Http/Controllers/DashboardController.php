@@ -1611,9 +1611,16 @@ class DashboardController extends Controller
      */
     private function guardTeamTab(string $reference)
     {
-        $role = Auth::user()?->getRoleNames()->first();
+        // hasAnyRole() e não getRoleNames()->first(): o middleware
+        // DashboardAccess decide com a primeira e este método decidia com a
+        // segunda, o que dava DOIS resultados a partir da MESMA lista. Um CEO
+        // que também fosse Consultor(a) ou Gestor(a) de Crédito passava o
+        // middleware e era mandado embora aqui, porque ->first() colapsa o
+        // utilizador ao papel que calhou ser gravado primeiro. hasAnyRole([])
+        // é falso, portanto a recusa por omissão mantém-se.
+        $user = Auth::user();
 
-        if (in_array($role, self::teamTabRoles($reference), true)) {
+        if ($user && $user->hasAnyRole(self::teamTabRoles($reference))) {
             return null;
         }
 
@@ -2346,7 +2353,13 @@ class DashboardController extends Controller
                 'data' => $monthlyFundingsArray,
                 'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
             ],
-            'top_users' => $topUsersByFunding
+            'top_users' => $topUsersByFunding,
+            // LF-100124 — o cartão "Total Financiamentos" deste painel navega
+            // para /painel/producao (CreditPanel.jsx), e as duas audiências não
+            // se cruzam fora do CEO/SuperAdmin: um CreditManager abre o painel
+            // de crédito e o cartão levava-o a um 403. O cartão só é clicável
+            // quando o destino aceita quem está a ver.
+            'can_open_production' => Auth::user()->hasAnyRole(DashboardAccess::ROUTE_ROLES['dashboard.production']),
         ];
 
         $props = [

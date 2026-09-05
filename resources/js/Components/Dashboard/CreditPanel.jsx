@@ -60,23 +60,34 @@ export default function CreditPanel({ resultados }) {
         }
     };
 
+    // LF-100124 — /painel/producao tem audiência própria (CEO, SuperAdmin,
+    // Diretor(a) Financeiro, Coordenador(a)) e ela NÃO inclui o Super Gestor(a)
+    // de Crédito, que é quem este painel serve. Sem esta verificação os dois
+    // cartões de topo levavam-no a um "Acesso Negado".
+    const canOpenProduction = resultados?.can_open_production === true;
+
     const handleFundingsClick = () => {
+        if (!canOpenProduction) return;
         router.visit(route("dashboard.production"));
     };
+
+    const fundingsCardClass = canOpenProduction
+        ? "bg-lf-light-blue rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
+        : "bg-lf-light-blue rounded-lg p-4 sm:p-6";
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
             {/* Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
                 <div
-                    className="bg-lf-light-blue rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
+                    className={fundingsCardClass}
                     onClick={handleFundingsClick}
                 >
                     <div className="text-xs sm:text-sm text-gray-600 mb-2">Total Financiamentos</div>
                     <div className="text-2xl sm:text-3xl font-bold text-primary">{fundings.total || 0}</div>
                 </div>
                 <div
-                    className="bg-lf-light-blue rounded-lg p-4 sm:p-6 cursor-pointer hover:opacity-90 transition-opacity"
+                    className={fundingsCardClass}
                     onClick={handleFundingsClick}
                 >
                     <div className="text-xs sm:text-sm text-gray-600 mb-2">Valor Total</div>
