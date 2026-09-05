@@ -911,9 +911,26 @@ class CCDocumentController extends Controller
      * Trainer, NorthCoordinator, SouthCoordinator, RealEstateAgent e Trainee
      * continuam recusados, e quem quiser acrescentar um cargo acrescenta-o
      * aqui e na matriz — não por omissão.
+     *
+     * LF-100123, revisão adversarial de 06/09/2026: o parâmetro é ?Proposal e
+     * não Proposal. Os chamadores de leitura e de apagar passam
+     * $document->proposal, que é null num Document que não pertence a nenhuma
+     * proposta — o CC de um candidato da Academia (candidate_id), um documento
+     * de um imóvel, uma peça da biblioteca. Com o tipo não-nulável isso era um
+     * TypeError, que não é uma Exception e escapava ao catch(\Exception) dos
+     * chamadores: saía 500, os guards nunca corriam e o 500 distinguia «id
+     * existe mas não é de proposta» de «id não existe» — exatamente o oráculo
+     * de existência que o 404 do default-deny se dá ao trabalho de não dar.
      */
-    private function checkProposalAccess(Proposal $proposal): void
+    private function checkProposalAccess(?Proposal $proposal): void
     {
+        // Sem proposta não há nada aqui para autorizar: estas rotas servem
+        // documentos de identidade DE PROPOSTAS. Mesma recusa por omissão do
+        // fim da função.
+        if (!$proposal) {
+            abort(404);
+        }
+
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
 
@@ -984,8 +1001,14 @@ class CCDocumentController extends Controller
      * porque isso daria a uma GC marcada como EXTERNA o CC de qualquer
      * processo de crédito, e isso ninguém pediu.
      */
-    private function checkCreditDocumentsAccess(Proposal $proposal): void
+    private function checkCreditDocumentsAccess(?Proposal $proposal): void
     {
+        // Ver checkProposalAccess(): um Document sem proposta não chega aqui
+        // autorizado por omissão.
+        if (!$proposal) {
+            abort(404);
+        }
+
         if ((int) $proposal->business_sector_id !== 2) {
             return;
         }
@@ -1000,7 +1023,16 @@ class CCDocumentController extends Controller
         // ticada perderia o acesso que o André acabou de confirmar (LF-100191).
         // Este cargo é interno por definição; não depende de uma coluna que
         // ninguém manteve.
-        if (in_array($userRole, ['CEO', 'CreditManager', 'FinancialDirector'])) {
+        // SuperAdmin acrescentado na revisão adversarial de 06/09/2026, pelo
+        // mesmo argumento e pela mesma razão: está na allow-list de topo do
+        // checkProposalAccess() («SuperAdmin sees everything everywhere else in
+        // the app»), mas aqui não estava — e com is_interno por ticar, que é o
+        // estado real das linhas antigas, levava abort(403) em qualquer CC de
+        // um processo de crédito. A matriz não o apanhava porque o helper de
+        // teste cria os utilizadores com is_interno = true, distribuição que
+        // produção não tem. Coberto por
+        // test_cross_sector_role_reads_a_credit_cc_with_the_production_default_of_is_interno.
+        if (in_array($userRole, ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector'])) {
             return;
         }
 
