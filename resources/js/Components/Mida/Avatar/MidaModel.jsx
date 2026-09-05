@@ -3,7 +3,16 @@ import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
-const MODEL_URL = "/mida/avatar/mida.glb";
+// Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
+// (and the CDN/proxy) do not keep serving the previous model.
+export const MODEL_VERSION = "2026-09-05-v8";
+const MODEL_URL = `/mida/avatar/mida.glb?v=${MODEL_VERSION}`;
+
+// The mouth-open morph used for the wave-1 pseudo lip-sync. The MakeHuman/MPFB
+// export names visemes after the Microsoft viseme table (aa_02 = viseme id 2,
+// "aa"), which is also what Azure Speech emits — so the first name that exists
+// wins.
+const MOUTH_OPEN_CANDIDATES = ["viseme_aa", "aa_02", "aa_ah_ax_01", "jawOpen"];
 
 const rand = (min, max) => min + Math.random() * (max - min);
 
@@ -140,13 +149,14 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
 
         // Wave-1 speaking mouth movement: no viseme data yet, so drive
         // viseme_aa with a pseudo-random envelope while TTS plays.
-        if (hasMorph("viseme_aa")) {
+        const mouthOpen = MOUTH_OPEN_CANDIDATES.find(hasMorph);
+        if (mouthOpen) {
             const target =
                 state === "speaking"
                     ? Math.max(0, Math.min(0.6, 0.3 + 0.3 * Math.sin(t * 8 * 2 * Math.PI) * (0.7 + Math.random() * 0.3)))
                     : 0;
             visemeRef.current = THREE.MathUtils.lerp(visemeRef.current, target, state === "speaking" ? 0.35 : 0.2);
-            setMorph("viseme_aa", visemeRef.current);
+            setMorph(mouthOpen, visemeRef.current);
         }
     });
 

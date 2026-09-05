@@ -14,8 +14,10 @@ export default function MidaAvatarScene({ state = "idle", reducedMotion = false 
             gl={{ alpha: true, antialias: true }}
             dpr={[1, 2]}
             frameloop={reducedMotion ? "demand" : "always"}
-            camera={{ position: [0, 0, 0.9], fov: 30 }}
-            onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
+            // Bust framing for a ~220px hero: the head centre is the model
+            // origin, so a 30° camera 0.62 m out shows hairline to collar.
+            camera={{ position: [0, -0.02, 0.62], fov: 30 }}
+            onCreated={({ camera }) => camera.lookAt(0, -0.02, 0)}
         >
             <ambientLight intensity={0.6} />
             {/* Warm key light, front-top-right. */}
