@@ -53,6 +53,16 @@ for (const file of CONVERTED) {
         assert.equal((src.match(/setLoading\(true\)/g) || []).length, 1, 'loading is switched on in exactly one place');
     });
 
+    // Post-Chrome fix of 05/09: the error panel is the skeleton with a message
+    // laid over it, so it only keeps the skeleton's footprint if the slot hands
+    // BOTH elements the same props (cards / variant / wrapperClassName / …).
+    test(`${file}: skeleton and error panel receive identical props`, () => {
+        const skeleton = src.match(/resultsSlot === "loading" && <SimulatorResultSkeleton([^>]*)\/>/);
+        const error = src.match(/resultsSlot === "error" && <SimulatorResultError([^>]*)\/>/);
+        assert.ok(skeleton && error, 'both slot elements are self-closing JSX tags');
+        assert.equal(error[1].trim(), skeleton[1].trim());
+    });
+
     test(`${file}: every failure branch marks the slot as failed`, () => {
         // Each `setLoading(false)` that is followed by an error toast (the
         // `!response.ok` branch and the `catch`) must also flag the failure.
@@ -65,3 +75,24 @@ for (const file of CONVERTED) {
         }
     });
 }
+
+// Post-Chrome fix of 05/09 (#263): the error panel used to be its own section
+// with `min-h-[70vh]` (537 px at 768 tall) replacing a 768–1176 px skeleton —
+// the slot shrank and the footer entered the viewport (CLS 0.051 / 0.025 /
+// 0.142). It must now BE the skeleton (same wrapper, cards, grid) with the
+// message laid over the shapes, and forward every layout prop it receives.
+test('SimulatorResultError renders SimulatorResultSkeleton and owns no box of its own', () => {
+    const src = readFileSync(join(dir, 'SimulatorResultError.jsx'), 'utf8');
+    assert.match(src, /import SimulatorResultSkeleton from "\.\/SimulatorResultSkeleton"/);
+    assert.match(src, /<SimulatorResultSkeleton \{\.\.\.skeletonProps\} error=\{message\} \/>/);
+    assert.doesNotMatch(src, /min-h-/);
+    assert.doesNotMatch(src, /className=/);
+});
+
+test('SimulatorResultSkeleton takes its classes from resultSkeletonClasses and overlays the error panel', () => {
+    const src = readFileSync(join(dir, 'SimulatorResultSkeleton.jsx'), 'utf8');
+    assert.match(src, /resultSkeletonClasses\(\{ variant, align, wrapperClassName, headingClassName, error: Boolean\(error\) \}\)/);
+    assert.match(src, /role="alert" className="absolute inset-0/);
+    // The two variants render the same outer element from the same class hook.
+    assert.equal((src.match(/<section \{\.\.\.live\} className=\{c\.wrapper\}>/g) || []).length, 2);
+});

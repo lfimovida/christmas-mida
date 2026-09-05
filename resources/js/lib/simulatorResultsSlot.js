@@ -40,3 +40,59 @@ export function resultsSlotState({ loading, isResult, resultData, failed = false
     }
     return 'idle';
 }
+
+/**
+ * Class strings for SimulatorResultSkeleton (and, through it, for the error
+ * panel) — LF-100172 / LF-100176, post-Chrome fixes of 05/09.
+ *
+ * Measured on the pr263/pr268 stagings at 1366×768: the swap skeleton → result
+ * only stays still when BOTH occupy the same box. Three things went wrong:
+ *
+ *   - the error panel had its own `min-h-[70vh]` (537 px) while the skeleton
+ *     it replaced measured 768 px (health, VH, VP) or ~1176 px (Acidentes
+ *     Pessoais, 4 cards): the slot shrank and the footer entered the viewport
+ *     (CLS 0.051 / 0.025 / 0.142). The error is therefore rendered INSIDE the
+ *     skeleton (same wrapper, same cards) instead of in a separate box;
+ *   - VH / VP wrap their result in `mt-4 md:mt-8` + `lg:px-40` that the
+ *     skeleton did not have: the heading moved 123 → 160 / 128 px. Callers now
+ *     pass the result block's own wrapper classes (`wrapperClassName`) and, for
+ *     VH, the heading section's extra spacing (`headingClassName`);
+ *   - the Acidentes Pessoais result is a white card with a small h2 and four
+ *     columns; the blue «RESULTADOS DA SIMULAÇÃO» skeleton read as a flash.
+ *     `variant: 'card'` mirrors that result.
+ *
+ * Defaults are the health result's wrapper (SimulatorHealthResult.jsx) for
+ * `gradient` and the Acidentes Pessoais result's wrapper for `card`.
+ */
+export const RESULT_SKELETON_WRAPPER = {
+    gradient: 'pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue min-h-[70vh]',
+    card: 'mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40',
+};
+
+/**
+ * @param {{variant?: 'gradient'|'card', align?: 'center'|'left', wrapperClassName?: string, headingClassName?: string, error?: boolean}} o
+ * @returns {{variant: 'gradient'|'card', wrapper: string, heading: string, title: string, status: string, grid: string}}
+ */
+export function resultSkeletonClasses({
+    variant = 'gradient',
+    align = 'center',
+    wrapperClassName,
+    headingClassName,
+    error = false,
+} = {}) {
+    const v = variant === 'card' ? 'card' : 'gradient';
+    const left = align === 'left';
+    // While loading the shapes pulse; on error they stay (same height) but
+    // fade behind the "unavailable" panel.
+    const motion = error ? 'opacity-40' : 'animate-pulse';
+    return {
+        variant: v,
+        wrapper: wrapperClassName || RESULT_SKELETON_WRAPPER[v],
+        heading: ['flex justify-center mb-8', headingClassName].filter(Boolean).join(' '),
+        title: left ? 'w-full flex justify-between items-center' : 'w-full text-center',
+        status: left ? 'text-left' : 'text-center',
+        grid: v === 'card'
+            ? `grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 ${motion}`
+            : `grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 ${motion}`,
+    };
+}

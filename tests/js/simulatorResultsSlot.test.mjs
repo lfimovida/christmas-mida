@@ -5,7 +5,7 @@
 //   node --test tests/js/simulatorResultsSlot.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resultsSlotState } from '../../resources/js/lib/simulatorResultsSlot.js';
+import { resultsSlotState, resultSkeletonClasses, RESULT_SKELETON_WRAPPER } from '../../resources/js/lib/simulatorResultsSlot.js';
 
 test('nothing under the form before the first simulation', () => {
     assert.equal(resultsSlotState({ loading: false, isResult: false, resultData: null }), 'idle');
@@ -54,4 +54,51 @@ test('re-submitting after a failure shows the skeleton, not the error', () => {
 test('callers that do not track failures keep the old three states', () => {
     assert.equal(resultsSlotState({ loading: false, isResult: true, resultData: { x: 1 } }), 'results');
     assert.equal(resultsSlotState({ loading: false, isResult: false, resultData: null }), 'idle');
+});
+
+// Post-Chrome fixes of 05/09 (#263/#268) — the skeleton's classes are the
+// result's classes, and the error state keeps the skeleton's box.
+const HEALTH_RESULT_WRAPPER = 'pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue';
+
+test('gradient skeleton defaults to the health result wrapper (plus the min height)', () => {
+    const c = resultSkeletonClasses();
+    assert.equal(c.variant, 'gradient');
+    assert.ok(c.wrapper.startsWith(HEALTH_RESULT_WRAPPER), c.wrapper);
+    assert.equal(c.heading, 'flex justify-center mb-8');
+    assert.equal(c.title, 'w-full text-center');
+    assert.match(c.grid, /md:grid-cols-3/);
+    assert.match(c.grid, /animate-pulse/);
+});
+
+test('wrapperClassName replaces the wrapper wholesale (VH / VP pass their result block classes)', () => {
+    const vh = 'pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue';
+    const c = resultSkeletonClasses({ wrapperClassName: vh, headingClassName: 'mt-4 md:mt-8 pl-2 md:pl-4', align: 'left' });
+    assert.equal(c.wrapper, vh);
+    assert.equal(c.heading, 'flex justify-center mb-8 mt-4 md:mt-8 pl-2 md:pl-4');
+    assert.equal(c.title, 'w-full flex justify-between items-center');
+    assert.equal(c.status, 'text-left');
+});
+
+test('card variant mirrors the Acidentes Pessoais result: its wrapper and a 4-column grid', () => {
+    const c = resultSkeletonClasses({ variant: 'card' });
+    assert.equal(c.variant, 'card');
+    assert.equal(c.wrapper, RESULT_SKELETON_WRAPPER.card);
+    assert.equal(c.wrapper, 'mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40');
+    assert.match(c.grid, /lg:grid-cols-4/);
+    assert.doesNotMatch(c.wrapper, /bg-gradient/);
+});
+
+test('unknown variants fall back to gradient', () => {
+    assert.equal(resultSkeletonClasses({ variant: 'nope' }).variant, 'gradient');
+});
+
+test('error state keeps the same wrapper and grid, only stops the pulse', () => {
+    for (const variant of ['gradient', 'card']) {
+        const loading = resultSkeletonClasses({ variant });
+        const failed = resultSkeletonClasses({ variant, error: true });
+        assert.equal(failed.wrapper, loading.wrapper);
+        assert.equal(failed.heading, loading.heading);
+        assert.equal(failed.grid.replace('opacity-40', 'animate-pulse'), loading.grid);
+        assert.doesNotMatch(failed.grid, /animate-pulse/);
+    }
 });
