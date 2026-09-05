@@ -10,6 +10,7 @@ import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import CheckboxInput from "../CheckboxInput";
 import NifInput from "../NifInput";
+import PublicNifInput from "@/Components/Simulator/PublicNifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
@@ -638,16 +639,11 @@ export default function SimulatorVP({
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
                                     <div className="flex-1">
-                                        <NifInput
-                                            name="policyHolderNIF"
-                                            title="NIF do Tomador"
-                                            className={`bg-white text-primary p-4`}
+                                        <PublicNifInput
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             isForeign={formData.policyHolderNIFIsForeign}
                                             onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
-                                            optional
-                                            noUppercase={true}
                                         />
                                     </div>
                                     <div className="flex-1">

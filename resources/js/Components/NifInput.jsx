@@ -15,6 +15,8 @@ export default forwardRef(function NifInput(
         isForeign = false,
         onForeignChange = null,
         noUppercase = false,
+        hint = null,
+        placeholder = "",
         ...props
     },
     ref
@@ -77,8 +79,12 @@ export default forwardRef(function NifInput(
                 onChange={handleInputChange}
                 disabled={disabled}
                 maxLength={isForeign ? 20 : 9}
-                placeholder={isForeign ? "Ex: AB123456789" : ""}
+                placeholder={isForeign ? "Ex: AB123456789" : placeholder}
             />
+
+            {hint && (
+                <p className="mt-1 text-xs text-primary">{hint}</p>
+            )}
 
             {onForeignChange && (
                 <div className="mt-2">
