@@ -29,8 +29,8 @@ use Tests\TestCase;
  * propostas de SEGUROS aquela função era a decisão de acesso inteira.
  *
  * Resultado: qualquer utilizador autenticado com um cargo fora das três listas
- * — FinancialDirector, OperationsDirector, MarketingDirector, RealEstateAgent,
- * Trainee — carregava ou apagava o CC de QUALQUER proposta de seguros, por id.
+ * — OperationsDirector, MarketingDirector, RealEstateAgent, Trainee —
+ * carregava ou apagava o CC de QUALQUER proposta de seguros, por id.
  *
  * A matriz corre sobre uma proposta de seguros criada por um consultor sem
  * qualquer relação com o utilizador que a pede, que é o caso interessante.
@@ -42,6 +42,16 @@ use Tests\TestCase;
  * da função) e ao mesmo cenário num processo de CRÉDITO com utilizadores
  * INTERNOS, onde o segundo guard (checkCreditDocumentsAccess) deixa passar e o
  * default-deny volta a ser a única decisão.
+ *
+ * DECISÃO DO ANDRÉ, 05/09/2026 (LF-100191): a pergunta que o LF-100123 deixou
+ * em aberto — se o default-deny cortou alguém legítimo — tem resposta.
+ * FinancialDirector e CreditTeamManager DEVEM ver os Cartões de Cidadão; o
+ * acesso transversal da direção financeira e da equipa de crédito é
+ * intencional. Os dois passaram do grupo recusado para o autorizado, com o
+ * mesmo alcance do CEO. Todos os outros — OperationsDirector,
+ * MarketingDirector, AcademyDirector, Trainer, NorthCoordinator,
+ * SouthCoordinator, RealEstateAgent, Trainee e o utilizador sem cargo —
+ * continuam recusados, e é isso que a metade de baixo desta matriz garante.
  */
 class CcDocumentAccessMatrixTest extends TestCase
 {
@@ -221,21 +231,22 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     public static function deniedRoles(): array
     {
+        // Decisão do André de 05/09/2026 (LF-100191): FinancialDirector e
+        // CreditTeamManager SAÍRAM desta lista — ver allowedRoles(). Todos os
+        // que aqui ficam continuam recusados; acrescentar um cargo à
+        // allow-list é uma decisão da L&F, escrita no controlador e aqui, e
+        // não algo que aconteça por omissão.
         return [
-            'FinancialDirector'  => ['FinancialDirector'],
             'OperationsDirector' => ['OperationsDirector'],
             'MarketingDirector'  => ['MarketingDirector'],
             'RealEstateAgent'    => ['RealEstateAgent'],
             'Trainee'            => ['Trainee'],
             'AcademyDirector'    => ['AcademyDirector'],
+            'Trainer'            => ['Trainer'],
             // Estes dois nunca estiveram em nenhuma das listas e caíam por
             // baixo autorizados; ficam explicitamente no default-deny.
             'NorthCoordinator'   => ['NorthCoordinator'],
             'SouthCoordinator'   => ['SouthCoordinator'],
-            // A CTM só existe no crédito: numa proposta de SEGUROS o
-            // checkCreditDocumentsAccess é no-op e nada lhe daria scope —
-            // ver os testes de crédito abaixo para o caminho onde ela passa.
-            'CreditTeamManager'  => ['CreditTeamManager'],
         ];
     }
 
@@ -299,6 +310,12 @@ class CcDocumentAccessMatrixTest extends TestCase
             'CEO'                       => ['CEO'],
             'CreditManager'             => ['CreditManager'],
             'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
+            // LF-100191, decisão do André de 05/09/2026: a direção financeira
+            // e a equipa de crédito veem os Cartões de Cidadão de forma
+            // transversal — também numa proposta de SEGUROS sem qualquer
+            // ligação a elas, que é a proposta em que esta matriz corre.
+            'FinancialDirector'         => ['FinancialDirector'],
+            'CreditTeamManager'         => ['CreditTeamManager'],
         ];
     }
 
@@ -540,6 +557,10 @@ class CcDocumentAccessMatrixTest extends TestCase
     /**
      * Cargos internos que não estão em ramo nenhum do checkProposalAccess() e
      * que o checkCreditDocumentsAccess() deixaria passar por serem is_interno.
+     *
+     * O FinancialDirector saiu desta lista em 05/09/2026 (decisão do André,
+     * LF-100191): passou a estar na allow-list, e o caso dele no crédito está
+     * agora em test_the_financial_director_reads_a_credit_cc_document().
      */
     public static function deniedInternalRoles(): array
     {
@@ -547,7 +568,6 @@ class CcDocumentAccessMatrixTest extends TestCase
             'MarketingDirector'  => ['MarketingDirector'],
             'AcademyDirector'    => ['AcademyDirector'],
             'OperationsDirector' => ['OperationsDirector'],
-            'FinancialDirector'  => ['FinancialDirector'],
             'NorthCoordinator'   => ['NorthCoordinator'],
             'SouthCoordinator'   => ['SouthCoordinator'],
             'Trainer'            => ['Trainer'],
@@ -574,5 +594,99 @@ class CcDocumentAccessMatrixTest extends TestCase
 
         $this->viewCc($this->user('CEO'), $document)->assertSuccessful();
         $this->downloadCc($this->user('SuperAdmin'), $document)->assertSuccessful();
+    }
+
+    // ——— LF-100191: a decisão do André no caminho de CRÉDITO ———
+
+    /**
+     * A direção financeira lê o CC de um processo de crédito com que não tem
+     * ligação nenhuma — e COM is_interno = false, que é o ponto do teste.
+     *
+     * O checkProposalAccess() deixa-a passar pela allow-list, mas quem decide
+     * a seguir é o checkCreditDocumentsAccess(): sem o ramo explícito do
+     * FinancialDirector ela cairia no `if (!$user->is_interno) abort(403)`, e
+     * is_interno entrou na base com ->default(false) e nunca foi preenchido
+     * para trás. Ou seja: o acesso que o André confirmou dependeria de uma
+     * caixa que ninguém manteve. Mesma razão pela qual o
+     * DocumentsController::userCanSeeProposal() a põe à frente daquele portão.
+     */
+    public function test_the_financial_director_reads_a_credit_cc_document(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $fd = $this->user('FinancialDirector', interno: false);
+        $this->assertFalse((bool) $fd->is_interno, 'o caso interessante é o is_interno por preencher');
+
+        $view = $this->viewCc($fd, $document);
+        $view->assertSuccessful();
+        $this->assertSame('conteudo', $view->streamedContent());
+
+        $this->downloadCc($fd, $document)->assertSuccessful();
+    }
+
+    /** E na escrita também: carrega e apaga o CC do processo de crédito. */
+    public function test_the_financial_director_writes_on_a_credit_cc_document(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $fd = $this->user('FinancialDirector', interno: false);
+
+        $this->actingAs($fd)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'back',
+            ]
+        )->assertSuccessful();
+
+        $this->deleteDoc($fd, $document)->assertSuccessful();
+        $this->assertDatabaseMissing('documents', ['id' => $document->id]);
+    }
+
+    /**
+     * Uma GC INTERNA que não está atribuída ao processo continua a alcançar o
+     * CC de qualquer processo de crédito, pelo fallback genérico is_interno do
+     * checkCreditDocumentsAccess(). É deliberado e está confirmado no
+     * LF-100191 — fica pinado aqui para que deixar de ser verdade seja uma
+     * decisão e não um efeito colateral. (O que ficou em aberto no LF-100191 é
+     * só o registo de auditoria destes acessos fora da atribuição.)
+     */
+    public function test_an_internal_ctm_outside_her_assignment_still_reads_a_credit_cc(): void
+    {
+        $owner = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($owner);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $other = $this->user('CreditTeamManager', interno: true);
+
+        $this->viewCc($other, $document)->assertSuccessful();
+        $this->downloadCc($other, $document)->assertSuccessful();
+    }
+
+    /**
+     * E a linha que a decisão do André NÃO atravessa: uma GC marcada como
+     * EXTERNA, fora da sua atribuição, continua a levar 403 no crédito. Ao
+     * contrário do FinancialDirector, a CreditTeamManager não foi posta à
+     * frente do portão is_interno — ninguém pediu para dar o CC de qualquer
+     * processo de crédito a uma GC externa.
+     */
+    public function test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit(): void
+    {
+        $owner = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($owner);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $external = $this->user('CreditTeamManager', interno: false);
+
+        $this->viewCc($external, $document)->assertForbidden();
+        $this->downloadCc($external, $document)->assertForbidden();
+        $this->assertDatabaseHas('documents', ['id' => $document->id]);
     }
 }
