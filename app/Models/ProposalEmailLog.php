@@ -106,13 +106,17 @@ class ProposalEmailLog extends Model
                 'recipient_email' => $email ?: '—',
                 'recipient_name'  => $name,
                 'subject'         => $subject,
-                'context'         => [
+                'context'         => array_filter([
                     'failed'             => true,
                     'audience'           => 'client',
                     'attempted_type_key' => $attemptedTypeKey,
                     'error'              => $error,
                     'attempts'           => 1,
-                ],
+                    // Which titular this address belonged to at the time. It
+                    // is what lets a later send to that titular's CORRECTED
+                    // address resolve the failure (see pendingFor()).
+                    'holder_id'          => self::holderIdForAddress($proposal, $email),
+                ], fn ($v) => $v !== null),
                 'sent_at'         => now(),
             ]);
         } catch (\Throwable $e) {
@@ -163,19 +167,70 @@ class ProposalEmailLog extends Model
 
         $successes = self::where('proposal_id', $proposal->id)
             ->whereIn('email_type_key', $attemptedKeys->all())
-            ->get(['email_type_key', 'recipient_email', 'sent_at', 'context']);
+            ->get(['id', 'email_type_key', 'recipient_email', 'sent_at', 'context']);
 
-        return $failed->filter(function (self $row) use ($successes) {
+        // The titulares' CURRENT addresses, by holder id. The most common
+        // failure of all is garbage in the `email` column that the GC then
+        // corrects: the retry goes to the new address, so "same address" alone
+        // would keep the warning red forever, exactly after she did what it
+        // asked. A send to another titular never resolves this one's failure.
+        $currentHolderEmails = self::currentHolderEmails($proposal);
+
+        return $failed->filter(function (self $row) use ($successes, $currentHolderEmails) {
             $key = $row->context['attempted_type_key'] ?? null;
-            $address = mb_strtolower((string) $row->recipient_email);
+            $addresses = array_filter([
+                mb_strtolower((string) $row->recipient_email),
+                $currentHolderEmails[(int) ($row->context['holder_id'] ?? 0)] ?? null,
+            ]);
 
             return !$successes->contains(fn (self $ok) => $ok->email_type_key === $key
-                && mb_strtolower((string) $ok->recipient_email) === $address
+                && in_array(mb_strtolower((string) $ok->recipient_email), $addresses, true)
                 && !($ok->context['failed'] ?? false)
                 && $ok->sent_at !== null
                 && $row->sent_at !== null
-                && $ok->sent_at->greaterThanOrEqualTo($row->sent_at));
+                // Later than the failure; within the same second the row id
+                // decides, so a retry right after the failure still resolves
+                // it and a send that preceded it does not.
+                && ($ok->sent_at->greaterThan($row->sent_at)
+                    || ($ok->sent_at->equalTo($row->sent_at) && $ok->id > $row->id)));
         })->values();
+    }
+
+    /**
+     * Current email of every titular of the process, keyed by holder id
+     * (lowercased, trimmed; empty addresses omitted). Explicit query — no lazy
+     * loading — because preventLazyLoading is on outside production.
+     *
+     * @return array<int, string>
+     */
+    private static function currentHolderEmails(Proposal $proposal): array
+    {
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        if (!$details) {
+            return [];
+        }
+
+        return $details->accountHolders()->get(['id', 'email'])
+            ->mapWithKeys(fn (AccountHolder $h) => [(int) $h->id => mb_strtolower(trim((string) $h->email))])
+            ->filter()
+            ->all();
+    }
+
+    /**
+     * The titular whose address this is right now, if any — resolved when the
+     * failure is recorded, because that is the only moment the (address →
+     * titular) link is still true.
+     */
+    private static function holderIdForAddress(Proposal $proposal, ?string $email): ?int
+    {
+        $email = mb_strtolower(trim((string) $email));
+        if ($email === '') {
+            return null;
+        }
+
+        $id = array_search($email, self::currentHolderEmails($proposal), true);
+
+        return $id === false ? null : (int) $id;
     }
 
     /**

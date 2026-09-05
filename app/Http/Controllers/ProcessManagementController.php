@@ -888,7 +888,16 @@ class ProcessManagementController extends Controller
         if (!$ok) {
             // Nothing went out — release the claim so it can be retried today.
             \Illuminate\Support\Facades\Cache::forget($claimKey);
-            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
+            // LF-1133: quando foi o CLIENTE que não foi alcançado (relay a
+            // recusar, endereço inválido) diz-se o motivo — já está no
+            // histórico; «verifica a configuração» só vale quando não houve
+            // falha registada (tipo desligado).
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['docs_reminder' => $why
+                ?: 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
 
         // Unlike the devolution resend, this one gets a history row: an email to

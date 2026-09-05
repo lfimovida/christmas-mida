@@ -41,7 +41,8 @@ class RgpdConsentWithdrawalService
     // 'attempted_type_key', 'audience' and 'attempts' are the structure of a
     // client email that did not go out (LF-1133); the relay's 'error' text is
     // dropped with the rest because it usually quotes the address.
-    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed', 'attempted_type_key', 'audience', 'attempts'];
+    // 'holder_id' is the titular's row id — a structural link, not a name.
+    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed', 'attempted_type_key', 'audience', 'attempts', 'holder_id'];
 
     /**
      * Returns one of the RESULT_* constants describing the outcome.
