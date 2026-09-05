@@ -35,3 +35,21 @@ export function keepClientRecipient(setting) {
         user_related_field: "form_email",
     };
 }
+
+/**
+ * Aplica keepClientRecipient a um mapa {typeId: setting} para todos os tipos
+ * marcados is_client_facing. É o que o ecrã faz ao carregar E ao «Cancelar»:
+ * repor o «original» tal como está gravado devolvia ao estado uma linha sem o
+ * cliente (recipient_type 'roles'), que o <select> restrito já não sabe
+ * mostrar — e a gravação seguinte de qualquer outro tipo era recusada pelo
+ * servidor por causa de uma linha que o admin não tocou.
+ */
+export function keepClientRecipients(settingsById, notificationTypes) {
+    const fixed = { ...settingsById };
+    notificationTypes.forEach((type) => {
+        if (type.is_client_facing && fixed[type.id]) {
+            fixed[type.id] = keepClientRecipient(fixed[type.id]);
+        }
+    });
+    return fixed;
+}

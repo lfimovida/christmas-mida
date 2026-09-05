@@ -6,7 +6,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reachesFormEmail, keepClientRecipient } from "../../resources/js/lib/emailSettingsClientFacing.js";
+import {
+    reachesFormEmail,
+    keepClientRecipient,
+    keepClientRecipients,
+} from "../../resources/js/lib/emailSettingsClientFacing.js";
 
 test("reachesFormEmail: só user_related/mixed com form_email chegam ao cliente", () => {
     assert.equal(reachesFormEmail("user_related", "form_email"), true);
@@ -54,4 +58,38 @@ test("keepClientRecipient: user_related com outro campo volta a form_email sem m
     const fixed = keepClientRecipient({ recipient_type: "user_related", user_related_field: "creator_id" });
     assert.equal(fixed.recipient_type, "user_related");
     assert.equal(fixed.user_related_field, "form_email");
+});
+
+// «Cancelar» repõe o original gravado. Numa linha anterior à correcção o
+// original é 'roles' sem cliente: se voltasse ao estado tal e qual, o <select>
+// restrito não o sabia mostrar e o «Guardar» seguinte (de outro tipo qualquer)
+// era recusado pelo servidor por causa desta linha.
+test("keepClientRecipients: só corrige os tipos client-facing e deixa os de staff intactos", () => {
+    const types = [
+        { id: 1, is_client_facing: true },
+        { id: 2, is_client_facing: false },
+        { id: 3, is_client_facing: true },
+    ];
+    const original = {
+        1: { recipient_type: "roles", recipient_roles: ["CreditManager"], recipient_emails: [], user_related_field: null },
+        2: { recipient_type: "roles", recipient_roles: ["CEO"], recipient_emails: [], user_related_field: null },
+        3: { recipient_type: "user_related", recipient_roles: [], recipient_emails: [], user_related_field: "form_email" },
+    };
+
+    const fixed = keepClientRecipients(original, types);
+
+    assert.equal(fixed[1].recipient_type, "mixed");
+    assert.equal(fixed[1].user_related_field, "form_email");
+    assert.deepEqual(fixed[1].recipient_roles, ["CreditManager"]);
+    // Tipo de staff: exactamente o que estava.
+    assert.equal(fixed[2], original[2]);
+    // Já correcto: o mesmo objecto.
+    assert.equal(fixed[3], original[3]);
+    // O original não é mutado — é ele que o ecrã compara para saber se há alterações.
+    assert.equal(original[1].recipient_type, "roles");
+});
+
+test("keepClientRecipients: ignora tipos sem linha no mapa", () => {
+    const fixed = keepClientRecipients({}, [{ id: 9, is_client_facing: true }]);
+    assert.deepEqual(fixed, {});
 });

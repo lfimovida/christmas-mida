@@ -7,7 +7,7 @@ import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
 import { handleToast } from "@/Components/toast";
-import { reachesFormEmail, keepClientRecipient } from "@/lib/emailSettingsClientFacing";
+import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -703,8 +703,17 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                             <div className="flex gap-3">
                                 <SecondaryButton
                                     onClick={() => {
-                                        // Reset to original settings
-                                        setSettings(JSON.parse(JSON.stringify(originalSettings)));
+                                        // Reset to original settings. LF-100152: numa linha
+                                        // gravada sem o cliente (anterior à correcção) o
+                                        // original é «só funções»; repô-lo tal e qual deixava
+                                        // o <select> restrito sem valor e a gravação seguinte
+                                        // de qualquer outro tipo recusada por esta linha.
+                                        setSettings(
+                                            keepClientRecipients(
+                                                JSON.parse(JSON.stringify(originalSettings)),
+                                                notificationTypes
+                                            )
+                                        );
                                         setHasChanges(false);
                                     }}
                                     disabled={saving}
