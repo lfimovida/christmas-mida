@@ -97,9 +97,30 @@ class HealthSimulatorValidationTest extends TestCase
         ], $overrides);
     }
 
+    /**
+     * Validation runs before the token is fetched, so a rejected request must
+     * not reach Real Vida at all — not even the authentication call.
+     */
     private function assertRealVidaWasNotQuoted(): void
     {
         Http::assertNotSent(fn (ClientRequest $request) => str_contains($request->url(), 'sims/health'));
+        Http::assertNothingSent();
+    }
+
+    /** The `agregados` array the controller posted to sims/health/aggregate/ext. */
+    private function quotedHousehold(): array
+    {
+        $sent = null;
+        Http::assertSent(function (ClientRequest $request) use (&$sent) {
+            if (! str_contains($request->url(), 'sims/health')) {
+                return false;
+            }
+            $sent = $request['agregados'];
+
+            return true;
+        });
+
+        return $sent;
     }
 
     // ---------------------------------------------------------------- spouse
@@ -233,6 +254,121 @@ class HealthSimulatorValidationTest extends TestCase
         ]));
 
         $response->assertOk()->assertJsonPath('success', true);
+    }
+
+    // ------------------------------------------- revisão adversarial (#272, 05/09)
+
+    public function test_a_household_that_is_not_an_array_is_a_422_not_a_500(): void
+    {
+        // "abc" and 5 used to pass the rules (they only saw the normalised copy)
+        // and crash in getSimulationResultForHealth's foreach with a 500 — after
+        // the Real Vida token had been fetched.
+        foreach (['abc', 5, true] as $notAnArray) {
+            $response = $this->postJson(route('simulate-health-public'), $this->payload([
+                'houseHolders' => $notAnArray,
+            ]));
+
+            $response->assertStatus(422)
+                ->assertJsonPath('success', false)
+                ->assertJsonPath('error', 'Agregado familiar inválido');
+        }
+
+        $this->assertRealVidaWasNotQuoted();
+        $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_a_missing_or_null_household_means_no_household(): void
+    {
+        $payload = $this->payload();
+        unset($payload['houseHolders']);
+        $this->postJson(route('simulate-health-public'), $payload)->assertOk();
+
+        $this->postJson(route('simulate-health-public'), $this->payload(['houseHolders' => null]))->assertOk();
+    }
+
+    public function test_a_newborn_aged_0_is_quoted_not_silently_dropped(): void
+    {
+        // The form accepts "0" (a newborn); the payload builder used !empty()
+        // and dropped the row, so the parent got a quote without the child.
+        $response = $this->postJson(route('simulate-health-public'), $this->payload([
+            'houseHolders' => [['age' => '0', 'relationship' => '3']],
+        ]));
+
+        $response->assertOk()->assertJsonPath('success', true);
+        $this->assertSame([
+            ['idade' => 31, 'grauParentesco' => 1],
+            ['idade' => 0, 'grauParentesco' => 3],
+        ], $this->quotedHousehold());
+    }
+
+    public function test_a_household_of_just_a_newborn_is_a_quote_not_a_500(): void
+    {
+        // Same !empty(): with no policyholder the row was the only person, the
+        // builder ended up with nobody and threw «Pelo menos um agregado…» as
+        // a 500 after spending the token.
+        $response = $this->postJson(route('simulate-health-public'), $this->payload([
+            'policyHolderAge' => '',
+            'houseHolders' => [['age' => 0, 'relationship' => 3]],
+        ]));
+
+        $response->assertOk()->assertJsonPath('success', true);
+        $this->assertSame([['idade' => 0, 'grauParentesco' => 3]], $this->quotedHousehold());
+    }
+
+    public function test_ages_with_a_decimal_point_are_truncated_like_the_form_does(): void
+    {
+        // NumberInput lets the visitor type "31." / "31.5" and validateForm()
+        // reads it with parseInt(); the server must not answer «Limite de
+        // idade…» to an age the form accepted.
+        $this->postJson(route('simulate-health-public'), $this->payload(['policyHolderAge' => '31.']))->assertOk();
+        $this->postJson(route('simulate-health-public'), $this->payload(['policyHolderAge' => '66.9']))->assertOk();
+        $this->postJson(route('simulate-health-public'), $this->payload([
+            'policyHolderAge' => '',
+            'houseHolders' => [['age' => '16.5', 'relationship' => '2']],
+        ]))->assertOk();
+
+        Http::assertSent(fn (ClientRequest $request) => str_contains($request->url(), 'sims/health')
+            && $request['agregados'] === [['idade' => 31, 'grauParentesco' => 1]]);
+
+        // …and truncation keeps the bounds honest: 17.9 is 17, 15.9 is 15.
+        $this->postJson(route('simulate-health-public'), $this->payload(['policyHolderAge' => '17.9']))
+            ->assertStatus(422)->assertJsonPath('error', 'Limite de idade entre os 18 e os 66 anos');
+        $this->postJson(route('simulate-health-public'), $this->payload([
+            'houseHolders' => [['age' => '15.9', 'relationship' => '2']],
+        ]))->assertStatus(422)->assertJsonPath('error', 'Idade do cônjuge deve ser igual ou superior a 16 anos');
+    }
+
+    public function test_garbage_types_are_422_with_a_portuguese_message_never_a_500(): void
+    {
+        $cases = [
+            [['policyHolderAge' => '31abc'], 'Limite de idade entre os 18 e os 66 anos'],
+            [['policyHolderAge' => [31]], 'Limite de idade entre os 18 e os 66 anos'],
+            [['policyHolderAge' => -1], 'Limite de idade entre os 18 e os 66 anos'],
+            [['policyHolderAge' => 200], 'Limite de idade entre os 18 e os 66 anos'],
+            [['houseHolders' => [['age' => -5, 'relationship' => 3]]], 'Introduza a idade'],
+            [['houseHolders' => [['age' => [15], 'relationship' => 3]]], 'Introduza a idade'],
+            [['houseHolders' => [['relationship' => 3]]], 'Introduza a idade'],
+            [['houseHolders' => [['age' => 30]]], 'Selecione o grau de parentesco'],
+            [['houseHolders' => [['age' => 30, 'relationship' => [2]]]], 'Selecione o grau de parentesco'],
+            [['houseHolders' => [['age' => 30, 'relationship' => 0]]], 'Selecione o grau de parentesco'],
+            [['houseHolders' => [['age' => 30, 'relationship' => '2abc']]], 'Selecione o grau de parentesco'],
+            [['amount' => 'abc'], 'O valor pretendido tem de ser um número'],
+            [['amount' => [1]], 'O valor pretendido tem de ser um número'],
+        ];
+
+        foreach ($cases as [$overrides, $message]) {
+            $response = $this->postJson(route('simulate-health-public'), $this->payload($overrides));
+
+            $response->assertStatus(422);
+            $this->assertIsString($response->json('error'), json_encode($overrides));
+            $this->assertSame($message, $response->json('error'), json_encode($overrides));
+        }
+
+        $this->postJson(route('simulate-health-public'), [])
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'Indique a idade do tomador ou o agregado familiar');
+
+        $this->assertRealVidaWasNotQuoted();
     }
 
     // ------------------------------------------------------------ all 4 routes

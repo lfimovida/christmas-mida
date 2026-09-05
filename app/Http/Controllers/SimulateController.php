@@ -325,6 +325,18 @@ class SimulateController extends Controller
     {
         $data = $request->all();
 
+        // Shape first: a non-array `houseHolders` (string, number) used to slip
+        // past the rules below — they only ever saw the normalised copy — and
+        // blew up in getSimulationResultForHealth's foreach as a 500, after the
+        // Real Vida token had already been fetched (revisão #272).
+        if (array_key_exists('houseHolders', $data) && $data['houseHolders'] !== null && ! is_array($data['houseHolders'])) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Agregado familiar inválido',
+                'errors' => ['houseHolders' => ['Agregado familiar inválido']],
+            ], 422);
+        }
+
         // The form posts one blank household row while the household toggle
         // is off; only rows the visitor actually filled in are validated.
         $filled = fn ($value) => $value !== null && $value !== '';
@@ -332,6 +344,16 @@ class SimulateController extends Controller
         $data['houseHolders'] = array_values(array_filter($houseHolders, function ($row) use ($filled) {
             return is_array($row) && ($filled($row['age'] ?? null) || $filled($row['relationship'] ?? null));
         }));
+
+        // The form's NumberInput accepts a decimal point and validateForm()
+        // reads ages with parseInt(), so "31." or "31.5" is 31 in the browser;
+        // truncate numeric strings the same way (the API payload builder casts
+        // with (int) too) so the server never rejects an age the form accepted.
+        $truncate = fn ($value) => (is_string($value) && is_numeric($value)) ? (int) $value : $value;
+        $data['policyHolderAge'] = $truncate($data['policyHolderAge'] ?? null);
+        foreach ($data['houseHolders'] as $index => $row) {
+            $data['houseHolders'][$index]['age'] = $truncate($row['age'] ?? null);
+        }
 
         // Same options the household dropdown offers (HouseholdInput.jsx hides
         // Tomador and Nenhum); the codes are the API's grauParentesco.
@@ -670,12 +692,16 @@ class SimulateController extends Controller
             $amount = (int) $filteredFormData['amount'];
         }
 
-        foreach ($filteredFormData['houseHolders'] ?? [] as $holder) {
-            if (!empty($holder['age']) && !empty($holder['relationship'])) {
-            $houseHolders[] = [
-                'idade' => (int) $holder['age'],
-                'grauParentesco' => (int) $holder['relationship'],
-            ];
+        $rows = is_array($filteredFormData['houseHolders'] ?? null) ? $filteredFormData['houseHolders'] : [];
+        foreach ($rows as $holder) {
+            // is_numeric, not !empty: a newborn is age "0", which !empty()
+            // treated as "no age" and silently dropped from the quote
+            // (revisão #272). Relationship codes start at 1, so !empty is fine.
+            if (is_array($holder) && is_numeric($holder['age'] ?? null) && !empty($holder['relationship'])) {
+                $houseHolders[] = [
+                    'idade' => (int) $holder['age'],
+                    'grauParentesco' => (int) $holder['relationship'],
+                ];
             }
         }
 
