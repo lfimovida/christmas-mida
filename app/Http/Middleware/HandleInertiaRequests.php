@@ -45,6 +45,8 @@ class HandleInertiaRequests extends Middleware
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // Mida AI agent: only expose the widget when configured + logged in.
             'midaEnabled' => $user ? (bool) config('services.mida.enabled') : false,
+            // Azure Speech tier available (key configured) → widget uses the neural voice + lip-sync.
+            'midaSpeech' => $user ? (bool) (config('services.mida.enabled') && config('services.mida.speech.key')) : false,
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),

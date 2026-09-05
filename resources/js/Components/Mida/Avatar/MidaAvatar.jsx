@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useState } from "react";
+import { Component, Suspense, forwardRef, lazy, useEffect, useState } from "react";
 
 // three.js + the R3F scene are lazy-loaded so they land in their own build
 // chunk — nobody pays for that weight unless the Mida panel is actually
@@ -64,7 +64,12 @@ class AvatarErrorBoundary extends Component {
  *
  * @param {{ state?: 'idle'|'listening'|'thinking'|'speaking', className?: string, height?: number }} props
  */
-export default function MidaAvatar({ state = "idle", className = "", height = 220 }) {
+/**
+ * `ref` exposes the model's imperative handle once the 3D scene is mounted:
+ * { setViseme(idOrName, weight), setMorph(name, weight), applyViseme(id) }.
+ * It stays null on the 2D fallback path.
+ */
+const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220 }, ref) {
     const [webglOk] = useState(supportsWebGL);
     const reducedMotion = useReducedMotion();
 
@@ -85,7 +90,7 @@ export default function MidaAvatar({ state = "idle", className = "", height = 22
             {webglOk ? (
                 <AvatarErrorBoundary fallback={fallback}>
                     <Suspense fallback={fallback}>
-                        <MidaAvatarScene state={state} reducedMotion={reducedMotion} />
+                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} />
                     </Suspense>
                 </AvatarErrorBoundary>
             ) : (
@@ -93,4 +98,6 @@ export default function MidaAvatar({ state = "idle", className = "", height = 22
             )}
         </div>
     );
-}
+});
+
+export default MidaAvatar;

@@ -76,6 +76,18 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
+        // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
+        // Enabled implicitly when a key is present; the browser only ever gets a
+        // 10-minute token minted by MidaController::speechToken.
+        'speech' => [
+            // `?:` not the env default: Coolify passes an unset compose var as "",
+            // and env()'s default only applies to a MISSING key (see FINE_PDFTOTEXT_BIN).
+            'key' => env('MIDA_SPEECH_KEY') ?: null,
+            'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
+            'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),

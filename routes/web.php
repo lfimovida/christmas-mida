@@ -265,6 +265,7 @@ Route::middleware('auth')->group(function () {
         // Mida — internal AI agent. Each route is scoped to the current user's
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
+            Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->name('speech.token');
             Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');

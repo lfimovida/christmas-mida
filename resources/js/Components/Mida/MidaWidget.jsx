@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
+import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
+import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 
 /**
@@ -15,7 +16,20 @@ import MidaAvatar from "./Avatar/MidaAvatar";
  * with the avatar release: when Mida is enabled she is visible to everyone.
  * Talks to /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
-export default function MidaWidget({ enabled = false }) {
+/**
+ * `speech` (midaSpeech page prop): the backend has an Azure Speech key, so voice
+ * uses the neural pt-PT tier with real lip-sync instead of the browser APIs.
+ * Fixed for the lifetime of the page (it only changes on a full reload).
+ */
+export default function MidaWidget({ enabled = false, speech = false }) {
+    const avatarRef = useRef(null);
+    // Hands-free conversation: replies are spoken and the mic re-opens after
+    // Mida finishes talking. Off by default; the headset button toggles it.
+    const [conversation, setConversation] = useState(false);
+    const conversationRef = useRef(false);
+    // Remember whether the last message was dictated so the reply is spoken
+    // even when the read-aloud toggle is off (you talk → she talks).
+    const lastInputVoiceRef = useRef(false);
     const [open, setOpen] = useState(false);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -71,8 +85,24 @@ export default function MidaWidget({ enabled = false }) {
 
     // Voice (Tier 1, browser-native). Dictation feeds straight into send();
     // controls below are only rendered where the browser supports each API.
-    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } =
-        useMidaVoice({ onTranscript: (text) => send(text) });
+    // Both tiers are instantiated (hooks must be unconditional); only the
+    // selected one is wired to the UI. The browser tier is inert when unused.
+    const onTranscript = (text) => {
+        lastInputVoiceRef.current = true;
+        send(text);
+    };
+    const browserVoice = useMidaVoice({ onTranscript });
+    const azureVoice = useMidaAzureVoice({
+        onTranscript,
+        onViseme: (id) => avatarRef.current?.applyViseme?.(id),
+        onSpeechEnd: () => {
+            if (conversationRef.current && open) startListeningRef.current?.();
+        },
+    });
+    const voice = speech ? azureVoice : browserVoice;
+    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voice;
+    const startListeningRef = useRef(null);
+    startListeningRef.current = voice.startListening;
 
     // Drives the 3D avatar's pose/expression. Precedence: a reply being
     // generated beats dictation, which beats a reply being read aloud.
@@ -82,11 +112,24 @@ export default function MidaWidget({ enabled = false }) {
     // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
     useEffect(() => {
         speakRepliesRef.current = speakReplies;
-        if (!speakReplies) cancelSpeech();
+        if (!speakReplies && !conversationRef.current) cancelSpeech();
     }, [speakReplies, cancelSpeech]);
 
     useEffect(() => {
-        if (!speakRepliesRef.current) return;
+        conversationRef.current = conversation;
+        if (conversation) {
+            // Entering hands-free mode: start by listening.
+            voice.startListening?.();
+        } else {
+            stopListening();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [conversation]);
+
+    useEffect(() => {
+        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+        lastInputVoiceRef.current = false;
+        if (!wantSpoken) return;
         const last = messages[messages.length - 1];
         if (last?.role === "assistant" && !String(last.content).startsWith("⚠️")) {
             speak(last.content);
@@ -98,6 +141,7 @@ export default function MidaWidget({ enabled = false }) {
         if (!open) {
             stopListening();
             cancelSpeech();
+            setConversation(false);
         }
     }, [open, stopListening, cancelSpeech]);
 
@@ -147,6 +191,23 @@ export default function MidaWidget({ enabled = false }) {
                         >
                             <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
                                 <span className="text-base font-semibold drop-shadow-sm">Mida</span>
+                                <span className="flex items-center gap-1">
+                                {sttSupported && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setConversation((v) => !v)}
+                                        aria-pressed={conversation}
+                                        aria-label={conversation ? "Sair do modo conversa" : "Modo conversa (mãos livres)"}
+                                        title={conversation ? "Modo conversa ativo — a Mida ouve e responde por voz" : "Modo conversa: fala, ela responde"}
+                                        className={`flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
+                                            conversation
+                                                ? "bg-neutral-900 text-accent"
+                                                : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                        }`}
+                                    >
+                                        <FaHeadset className="h-4 w-4" />
+                                    </button>
+                                )}
                                 {ttsSupported && (
                                     // mr-7 keeps this clear of the Sheet's own close (X)
                                     // button, which is absolutely positioned at right-4
@@ -171,13 +232,19 @@ export default function MidaWidget({ enabled = false }) {
                                         )}
                                     </button>
                                 )}
+                                </span>
                             </SheetTitle>
                             <SheetDescription className="sr-only">
                                 Assistente interna da LF Seguros. Escreva ou dite a sua
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar state={avatarState} height={220} className="w-full" />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={220} className="w-full" />
+                            {voice.error && (
+                                <p className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                    {voice.error}
+                                </p>
+                            )}
 
                             <button
                                 type="button"

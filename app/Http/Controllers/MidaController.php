@@ -7,6 +7,8 @@ use App\Services\Mida\MidaChatService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -22,6 +24,40 @@ class MidaController extends Controller
         if (! config('services.mida.enabled')) {
             abort(404);
         }
+    }
+
+    /**
+     * Mint a short-lived Azure Speech authorization token for the browser.
+     * The subscription key stays server-side; the token is valid for 10 minutes
+     * and is cached for 9 so a chatty user does not hammer the STS endpoint.
+     */
+    public function speechToken(): JsonResponse
+    {
+        $key = config('services.mida.speech.key');
+        $region = config('services.mida.speech.region');
+        if (! $key || ! $region) {
+            return response()->json(['message' => 'Voz Azure não configurada neste ambiente.'], 404);
+        }
+
+        $token = Cache::remember('mida.speech.token', now()->addMinutes(9), function () use ($key, $region) {
+            $response = Http::withHeaders([
+                'Ocp-Apim-Subscription-Key' => $key,
+                'Content-Length' => '0',
+            ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
+
+            if (! $response->successful()) {
+                Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+                throw new RuntimeException('Azure Speech token request failed');
+            }
+
+            return $response->body();
+        });
+
+        return response()->json([
+            'token' => $token,
+            'region' => $region,
+            'voice' => config('services.mida.speech.voice'),
+        ]);
     }
 
     public function index(): JsonResponse

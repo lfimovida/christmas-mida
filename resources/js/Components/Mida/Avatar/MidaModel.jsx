@@ -65,10 +65,51 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
 
     // Exposed for the later lip-sync wave: setViseme/setMorph let a caller
     // drive specific morph targets directly (e.g. from real TTS phoneme data).
+    // Azure Speech viseme ids (0..21) → the MPFB/Microsoft viseme morph names,
+    // whose numeric suffix IS the id. Resolved lazily against what the GLB has.
+    const visemeNameById = useRef(null);
+    const resolveVisemeNames = () => {
+        if (visemeNameById.current) return visemeNameById.current;
+        const map = {};
+        morphMeshes.current.forEach((mesh) => {
+            Object.keys(mesh.morphTargetDictionary).forEach((name) => {
+                const m = /_(\d{2})$/.exec(name);
+                if (m) map[parseInt(m[1], 10)] = name;
+            });
+        });
+        visemeNameById.current = map;
+        return map;
+    };
+    // Lip-sync state: the current target viseme (name) and its weight target;
+    // useFrame eases the morphs towards it so consecutive visemes blend.
+    const lipRef = useRef({ active: null, weight: 0, lastAt: 0 });
+
     useImperativeHandle(ref, () => ({
-        setViseme: (name, weight) => setMorph(name, weight),
+        setViseme: (nameOrId, weight) => {
+            const name = typeof nameOrId === "number" ? resolveVisemeNames()[nameOrId] : nameOrId;
+            if (name) setMorph(name, weight);
+        },
         setMorph: (name, weight) => setMorph(name, weight),
+        // Called by the voice layer on every Azure viseme event. id 0 = silence.
+        applyViseme: (id) => {
+            const name = id === 0 ? null : resolveVisemeNames()[id] || null;
+            lipRef.current = { active: name, weight: id === 0 ? 0 : 0.85, lastAt: performance.now() };
+        },
     }));
+
+    // Head bone (skinned GLB): tiny life-like motion layered on top of the
+    // group-level state pose. Found once by name (MPFB game-engine rig: "head").
+    const headBone = useRef(null);
+    const headBase = useRef(null);
+    useEffect(() => {
+        let bone = null;
+        scene.traverse((o) => {
+            if (!bone && o.isBone && /^head$/i.test(o.name)) bone = o;
+        });
+        if (!bone) scene.traverse((o) => { if (!bone && o.isBone && /head/i.test(o.name)) bone = o; });
+        headBone.current = bone;
+        headBase.current = bone ? bone.rotation.clone() : null;
+    }, [scene]);
 
     // Crossfade to the clip matching `state`, falling back to `idle` when the
     // specific clip is missing. No-op (procedural idle takes over in
@@ -149,8 +190,34 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
 
         // Wave-1 speaking mouth movement: no viseme data yet, so drive
         // viseme_aa with a pseudo-random envelope while TTS plays.
+        // Real lip-sync (Azure visemes): ease every viseme morph towards its
+        // target — the active one up, the rest down — then skip the fake envelope.
+        const lip = lipRef.current;
+        const visemes = resolveVisemeNames();
+        const haveVisemes = Object.keys(visemes).length > 0;
+        const lipLive = haveVisemes && (lip.active !== null || performance.now() - lip.lastAt < 400);
+        if (lipLive) {
+            Object.values(visemes).forEach((name) => {
+                const cur = getMorph(name) ?? 0;
+                const target = name === lip.active ? lip.weight : 0;
+                setMorph(name, THREE.MathUtils.lerp(cur, target, name === lip.active ? 0.45 : 0.3));
+            });
+        }
+
+        // Head bone: breathing-scale nods and a slow drift; more when speaking.
+        if (headBone.current && headBase.current) {
+            const b = headBone.current, base = headBase.current;
+            const amp = state === "speaking" ? 1.0 : state === "listening" ? 0.5 : 0.35;
+            const nod = Math.sin(t * 1.7) * 0.02 * amp + Math.sin(t * 0.37) * 0.015;
+            const turn = Math.sin(t * 0.23) * 0.03 + (state === "speaking" ? Math.sin(t * 2.9) * 0.012 : 0);
+            const tilt = state === "thinking" ? 0.06 : Math.sin(t * 0.31) * 0.01;
+            b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, base.x + nod, 0.08);
+            b.rotation.y = THREE.MathUtils.lerp(b.rotation.y, base.y + turn, 0.08);
+            b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, base.z + tilt, 0.08);
+        }
+
         const mouthOpen = MOUTH_OPEN_CANDIDATES.find(hasMorph);
-        if (mouthOpen) {
+        if (mouthOpen && !lipLive) {
             const target =
                 state === "speaking"
                     ? Math.max(0, Math.min(0.6, 0.3 + 0.3 * Math.sin(t * 8 * 2 * Math.PI) * (0.7 + Math.random() * 0.3)))

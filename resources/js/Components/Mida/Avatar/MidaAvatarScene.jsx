@@ -1,3 +1,4 @@
+import { forwardRef } from "react";
 import { Canvas } from "@react-three/fiber";
 import MidaModel from "./MidaModel";
 
@@ -8,7 +9,7 @@ import MidaModel from "./MidaModel";
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-export default function MidaAvatarScene({ state = "idle", reducedMotion = false }) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false }, ref) {
     return (
         <Canvas
             gl={{ alpha: true, antialias: true }}
@@ -24,7 +25,9 @@ export default function MidaAvatarScene({ state = "idle", reducedMotion = false 
             <directionalLight position={[0.6, 0.8, 1]} intensity={0.9} color="#fff1d6" />
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.5} color="#bcd8ff" />
-            <MidaModel state={state} reducedMotion={reducedMotion} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} />
         </Canvas>
     );
-}
+});
+
+export default MidaAvatarScene;
