@@ -11,11 +11,13 @@ import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampai
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
 import EmailSettingsCard from "../ResponsibilityCards/EmailSettings";
+import MarketingConsentsCard from "../ResponsibilityCards/MarketingConsents";
 import HomepageContentCard from "../ResponsibilityCards/HomepageContent";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
 import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
@@ -32,10 +34,12 @@ export default function MarketingDirectorResponsibilities({ user }) {
             {<ProductivityCampaignsCard invertColors onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Campanhas de Produtividade")}`} />}
             {<OrganizationalChartCard invertColors />}
             <EmailSettingsCard invertColors />
+            <MarketingConsentsCard invertColors />
             <HomepageContentCard invertColors />
             <HousesCard invertColors />
             <RealEstateSettingsCard invertColors />
             <RealEstateAnalyticsCard invertColors />
+            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

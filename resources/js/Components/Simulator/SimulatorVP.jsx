@@ -17,6 +17,7 @@ import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -44,6 +45,8 @@ export default function SimulatorVP({
         risk52Value: null,
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
     const [loading, setLoading] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
@@ -300,10 +303,12 @@ export default function SimulatorVP({
                 return;
             }
 
-            // Store result data with simulation_id
+            // Store result data with simulation_id + public token (LF-100143: the
+            // contact-preference call authenticates with the token, not the id).
             const resultDataWithId = {
                 ...result.data,
-                simulation_id: result.simulation_id || null
+                simulation_id: result.simulation_id || null,
+                simulation_token: result.simulation_token || null
             };
             setResultData(resultDataWithId);
             setIsResult(true);
@@ -670,6 +675,10 @@ export default function SimulatorVP({
                                         />
                                     </div>
                                 </div>
+                                <MarketingConsentCheckbox
+                                    checked={formData.marketing_consent}
+                                    onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                                />
                             </section>
                         )}
                         {!isPublic && (
@@ -994,8 +1003,8 @@ export default function SimulatorVP({
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );

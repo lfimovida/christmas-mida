@@ -89,20 +89,8 @@
         </td>
     </tr>
 
-    {{-- ============ LISTA DE DADOS ============ --}}
-    <tr>
-        <td style="padding: 26px 32px 0;">
-            <p style="margin: 0 0 12px; color: #000000; font-size: 14px; font-weight: bold; text-align: center;">Lista de dados que vais consentir que tratemos*</p>
-            @foreach (['Nome', 'NIF', 'Email', 'Contacto Telefónico'] as $field)
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 8px;">
-                    <tr>
-                        <td align="center" style="background-color: #E6E6E6; border-radius: 30px; padding: 11px 16px; color: #000000; font-size: 13px;">{{ $field }}</td>
-                    </tr>
-                </table>
-            @endforeach
-            <p style="margin: 10px 0 0; color: #888888; font-size: 11px; text-align: center;">*Este consentimento poderá ser revogado a qualquer momento</p>
-        </td>
-    </tr>
+    {{-- ============ ÂMBITO DO CONSENTIMENTO (dados + documentos) ============ --}}
+    @include('emails.partials.consent-scope')
 
     {{-- ============ AVISO AUTOMÁTICO ============ --}}
     <tr>

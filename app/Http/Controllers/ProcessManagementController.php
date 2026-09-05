@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -368,8 +369,17 @@ class ProcessManagementController extends Controller
      * - No consent → create + send.
      * - Pending (sent, unsigned, not rejected) without confirm flag → 422.
      * - Pending with confirm flag → bump sent_at and resend email.
-     * - Signed → 422 (no need to resend).
+     * - Signed BY EVERY TITULAR → 422 (no need to resend).
      * - Rejected → 422 (terminal; new proposal required).
+     *
+     * LF-100147: the request goes to EVERY titular, not just the 1st. Creating
+     * a single consent here while Proposal::pendingRgpdHolderNames() requires
+     * one per titular would leave every two-titular process moved by hand
+     * permanently stuck at «RGPD enviado», so the two changes are one fix.
+     * The per-holder work is delegated to ProposalRgpdConsent::dispatchForHolder(),
+     * the same routine the creation flow and the "adicionar 2.º titular" flow
+     * use — it reuses a live consent, replaces a superseded one, leaves a
+     * decided one alone, and nulls sent_at when the email does not leave.
      */
     private function handleRgpdResendOnStageChange(Proposal $proposal, Request $request): void
     {
@@ -377,10 +387,19 @@ class ProcessManagementController extends Controller
             ->latest('id')
             ->first();
 
-        if ($latestConsent && $latestConsent->signed_at) {
+        // "Already accepted" is a property of the PROCESS, not of the newest
+        // row. Keyed on the newest row, a process whose 1.º titular had signed
+        // rejected this send — which is precisely the send that would have
+        // created the missing 2.º titular's consent (LF-100147).
+        if ($latestConsent && $proposal->pendingRgpdHolderNames() === []) {
+            $signedAt = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->whereNotNull('signed_at')
+                ->latest('signed_at')
+                ->value('signed_at');
+
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'O cliente já aceitou o RGPD em '
-                    . $latestConsent->signed_at->format('d/m/Y H:i')
+                    . ($signedAt ? $signedAt->format('d/m/Y H:i') : 'data desconhecida')
                     . '. Não é necessário reenviar.',
             ]);
         }
@@ -403,8 +422,8 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->loadProposalDetails();
-        $firstHolder = $proposal->proposalDetails?->accountHolders?->firstWhere('first_holder', true)
-            ?? $proposal->proposalDetails?->accountHolders?->first();
+        $holders = $proposal->proposalDetails?->accountHolders ?? collect();
+        $firstHolder = $holders->firstWhere('first_holder', true) ?? $holders->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -412,39 +431,50 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        if ($latestConsent) {
-            $latestConsent->update(['sent_at' => now()]);
-            $consent = $latestConsent->fresh();
-        } else {
-            $consent = \App\Models\ProposalRgpdConsent::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $firstHolder->id,
-                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
-                'client_email'      => $firstHolder->email,
-                'client_name'       => $firstHolder->name,
-                'sent_at'           => now(),
-            ]);
+        // Um pedido por titular. Um titular com email inválido (ou cujo envio
+        // falha) fica com sent_at a null e aparece na ficha do processo como
+        // "Enviar novo pedido" — mesma convenção do resto do fluxo; não trava
+        // o envio aos restantes.
+        $anyEmailSent = false;
+
+        foreach ($holders as $holder) {
+            try {
+                $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
+                    $proposal,
+                    $holder,
+                    Auth::id() ?? $proposal->creator_id
+                );
+
+                // Um consentimento já assinado/recusado é devolvido intacto e
+                // sem email — o sent_at antigo não conta como envio desta vez.
+                if ($consent->sent_at !== null
+                    && $consent->signed_at === null
+                    && $consent->rejected_at === null) {
+                    $anyEmailSent = true;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Manual RGPD resend failed for holder', [
+                    'proposal_id' => $proposal->id,
+                    'holder_id'   => $holder->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
-        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-        $ok = \App\Services\EmailNotificationService::send(
-            'rgpd_consent_request',
-            [
-                'client_name'        => $consent->client_name,
-                'consultant_name'    => $proposal->creator?->name,
-                'financing_type'     => $proposal->proposalDetails?->financing_type,
-                'signing_url'        => $signingUrl,
-                'rgpd_withdraw_url'  => $signingUrl,
-                'proposal_id'        => $proposal->id,
-            ],
-            $proposal,
-            $consent->client_email
-        );
+        // The moment a consent exists the process is inside the online flow,
+        // so the pre-flow exemption must not survive: leaving it set would
+        // short-circuit documentsBlockedByPendingRgpd() forever — the public
+        // docs page would never enforce this (or any later) consent, signed,
+        // pending or withdrawn. The per-holder loop above creates the rows,
+        // so this fires even when every email failed (sent_at stays null).
+        if ($proposal->rgpd_consent_flow_exempt
+            && $proposal->proposalRgpdConsents()->exists()) {
+            $proposal->forceFill(['rgpd_consent_flow_exempt' => false])->save();
+        }
 
-        if (!$ok) {
+        if (!$anyEmailSent) {
             Log::warning('Manual RGPD resend failed', [
                 'proposal_id' => $proposal->id,
-                'consent_id'  => $consent->id,
             ]);
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não foi possível enviar o pedido de RGPD ao cliente. Verifique a configuração de email ou tente novamente.',
@@ -1459,7 +1489,31 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        return (bool) $user->is_interno;
+        // Interno, MAS só nos processos que este utilizador já vê.
+        //
+        // Isto era `return (bool) $user->is_interno;` — um sim/não de utilizador,
+        // sem qualquer relação com O PROCESSO pedido. Como
+        // downloadSelectedDocs() carrega a proposta sem scope
+        // (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)),
+        // bastava a um TeamDirector/Coordinator/NationalCoordinator marcado como
+        // interno — cargos que todo o resto deste ficheiro confina à sua equipa —
+        // trocar o id no URL de GET processos/{id}/docs/download-selected para
+        // levar o dossiê completo (CC, recibos de vencimento, extratos) de
+        // QUALQUER processo.
+        //
+        // O scope usado é o mesmo de getFilteredProposalsQuery(), a definição de
+        // "processos que este utilizador vê" partilhada com a listagem e com
+        // canEditProposal(): OperationsDirector/FinancialDirector continuam a ver
+        // tudo, AdministrativeCoordinator os seus, os cargos de rede comercial os
+        // da sua equipa. Assim os documentos nunca são mais visíveis do que o
+        // próprio processo.
+        //
+        // NOTA PARA REVISÃO (André): se a intenção do `is_interno` era mesmo dar
+        // a qualquer interno o dossiê de qualquer processo, isto é um aperto e
+        // reverte-se numa linha. Apertar é a direção segura para cartões de
+        // cidadão e recibos de vencimento, por isso fica assim até confirmação.
+        return (bool) $user->is_interno
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
     }
 
     /**
@@ -3172,9 +3226,11 @@ class ProcessManagementController extends Controller
                 'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
                 'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
                     && $latestRgpdConsent->rejected_ip !== null,
-                'status' => $latestRgpdConsent->signed_at
-                    ? 'signed'
-                    : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
+                // Same ordering as the per-holder status above: a withdrawal
+                // keeps signed_at, so it has to be asked about last.
+                'status' => $latestRgpdConsent->rejected_at
+                    ? 'rejected'
+                    : ($latestRgpdConsent->signed_at ? 'signed' : 'pending'),
             ] : null,
             // Discriminates between the three ways a proposal can end in
             // 'Recusado RGPD'. Looks at every consent on the proposal — not
@@ -3219,7 +3275,43 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+                // Consultor responsável name for the proof header (XD section 1).
+                // Resolved in a single query to respect preventLazyLoading.
+                $consultantIds = $allConsents->flatten()
+                    ->pluck('consultant_id')->filter()->unique()->all();
+                $consultantNames = !empty($consultantIds)
+                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
+                    : collect();
+
+                // GC process number the XD stamps in the title ("Processo N° GC …").
+                // The NUMBER, not the primary key: `number` is what the page
+                // header, the bank subject token and the client's own
+                // confirmation email all show. Printing the id here made the
+                // legal proof say "GC 284" for a process everyone else — the
+                // client included — calls 5048. Falls back to the id only for a
+                // legacy row that never got numbered.
+                $processGc = $proposal->number ?? $proposal->id;
+
+                // The OPERATIONAL marketing state, for the consents on this
+                // process (LF-100128). The column on the consent row is the Art. 7
+                // evidence of what was answered at signing and is never rewritten;
+                // this is what the person can act on afterwards — the register
+                // that holds the unsubscribe token. Showing both side by side is
+                // what stops the two stores from silently disagreeing.
+                //
+                // Keyed by the morph FK, not by email: a withdrawal anonymises
+                // client_email, and an email lookup would go blind exactly when
+                // the withdrawal is the thing worth showing. One query.
+                $marketingRegistry = \App\Models\MarketingConsent::query()
+                    ->where('consentable_type', (new \App\Models\ProposalRgpdConsent)->getMorphClass())
+                    ->whereIn('consentable_id', $allConsents->flatten()->pluck('id'))
+                    ->get()
+                    ->keyBy('consentable_id');
+                // Reuse the already-fetched $details rather than re-resolving the
+                // proposalDetails relation.
+                $financingType = $details->financing_type;
+
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $consultantNames, $processGc, $financingType, $marketingRegistry) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -3238,10 +3330,17 @@ class ProcessManagementController extends Controller
                         ];
                     }
 
-                    if ($consent->signed_at) {
-                        $status = 'signed';
-                    } elseif ($consent->rejected_at) {
+                    // rejected_at BEFORE signed_at: a post-acceptance
+                    // withdrawal deliberately keeps signed_at as the legal
+                    // proof that the acceptance happened, so a withdrawn
+                    // consent carries both stamps. Asking about signed_at
+                    // first made the rejected branch unreachable and the
+                    // holder card read "RGPD aceite" on a process the banner
+                    // above it reported as refused.
+                    if ($consent->rejected_at) {
                         $status = 'rejected';
+                    } elseif ($consent->signed_at) {
+                        $status = 'signed';
                     } elseif ($consent->superseded_at) {
                         $status = 'superseded';
                     } elseif ($consent->sent_at === null) {
@@ -3259,7 +3358,36 @@ class ProcessManagementController extends Controller
                         'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        // Header fields for the branded proof document (LF-225 XD).
+                        'process_gc'      => $processGc,
+                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                        // Granular marketing consent — the REAL recorded value:
+                        // true → "Autorizado", false → "Não Autorizado",
+                        // null → "Não recolhido" (consent predates the feature).
+                        // Not a fabricated static row; reads what the client
+                        // actually answered at signing time.
+                        'marketing_consent' => $consent->marketing_consent,
+                        // O estado operacional do mesmo consentimento, do registo
+                        // de marketing (LF-100128). A coluna acima diz o que foi
+                        // respondido na assinatura e não se reescreve; isto diz o
+                        // que vale hoje. Vence sempre o mais recente no tempo —
+                        // uma retirada posterior não pode perder para um
+                        // consentimento anterior — e é por isto que a prova nunca
+                        // afirma o contrário do que o registo diz.
+                        'marketing_registry' => (function () use ($consent, $marketingRegistry) {
+                            $row = $marketingRegistry->get($consent->id);
+                            if (!$row) {
+                                return null;
+                            }
+
+                            return [
+                                'consented_at_formatted' => $row->consented_at?->format('d-m-Y H:i'),
+                                'confirmed_at_formatted' => $row->confirmed_at?->format('d-m-Y H:i'),
+                                'withdrawn_at_formatted' => $row->withdrawn_at?->format('d-m-Y H:i'),
+                            ];
+                        })(),
                         // Documentos abrangidos por este consentimento: os documentos
                         // exigidos do tipo de financiamento (âmbito conhecido à partida,
                         // mesmo antes da submissão) + os partilhados. Vista ao vivo —
@@ -3493,6 +3621,12 @@ class ProcessManagementController extends Controller
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
                     'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
+                    // LF-1146 — qual simulação de seguro seguiu no relatório ao
+                    // cliente: 'uploaded' (PDF da Real Vida carregado pela GC),
+                    // 'generated' (o nosso, a partir do mapa) ou 'none'. Só as
+                    // linhas escritas a partir daqui o trazem.
+                    'insurance_attachment'      => $log->context['insurance_attachment'] ?? null,
+                    'insurance_attachment_name' => $log->context['insurance_attachment_name'] ?? null,
                     // Um envio que NÃO saiu (LF-1118) tem de se distinguir no
                     // registo geral — sem isto a linha lia-se como mais um
                     // email enviado.
@@ -3623,6 +3757,13 @@ class ProcessManagementController extends Controller
         $showOtherDocuments = $stageIndex !== false
             && !in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true);
 
+        // "The process is inside the bank-negotiation phase": the documentation
+        // is approved and the process is still open. Shared by the simulation
+        // map card and by the "Enviar para os bancos" button (LF-1151), so the
+        // two windows cannot drift apart again.
+        $stageIsInBankPhase = !$stageIsTerminal
+            && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+
         // Simulation map + Bancos Mutuantes: asking banks for simulations only
         // starts once the documentation is approved, so the card has no place
         // before that. On a closed process the stage no longer tells how far it
@@ -3636,8 +3777,7 @@ class ProcessManagementController extends Controller
                         $q->orWhereNotNull($col);
                     }
                 })->exists()
-            : $stageIndex !== false
-                && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+            : $stageIsInBankPhase;
 
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
@@ -3667,8 +3807,15 @@ class ProcessManagementController extends Controller
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
-            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
+            //
+            // Narrowed for a product sold through a single lender (LF-267,
+            // produto corrigido pelo LF-1142): a Crédito Pessoal process offers
+            // only Novo Banco. Filtered HERE
+            // rather than inside SendToBanksModal so the rule lives in one place
+            // and the components stay unaware of it — the server refuses a
+            // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
+            // this is what stops the GC being offered the choice at all.
+            'bankContacts' => $this->bankContactsFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -3777,21 +3924,30 @@ class ProcessManagementController extends Controller
             // porque a matriz por processo deixou de ter editor; a matriz voltou
             // (BanksProcessCard) e cada célula sobreposta é marcada como
             // "definido neste processo", com um botão para repor o global.
+            // Os dados do gestor são DESTE processo, por banco. Passa pelo mesmo
+            // bankContactsFor() que a lista de envio: num produto vendido através
+            // de um único banco não faz sentido editar o gestor dos outros seis,
+            // que este processo nunca pode alcançar (LF-267). Ler outra vez de
+            // BankContact aqui era o que fazia esta matriz mostrar todos os
+            // bancos enquanto a caixa de envio já só mostrava um.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
-                return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
                     'bank_name' => $f->bank_name,
+                    // LF-100181: uma FINE por banco POR CENÁRIO; a lista tem de
+                    // dizer qual, senão duas FINEs do mesmo banco são iguais.
+                    'scenario_type' => $f->scenario_type,
+                    'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
                     'original_name' => $f->original_name,
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
@@ -3799,9 +3955,18 @@ class ProcessManagementController extends Controller
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
+                // LF-1146 — a simulação de seguro que a GC carregou (se
+                // carregou). Só metadados: os bytes só saem pela rota
+                // autenticada, nunca por um URL público.
+                $insurance = self::storedClientReportInsurance($r);
+                $insurancePdf = $insurance ? [
+                    'name'        => $insurance->insurance_pdf_name,
+                    'size'        => $insurance->insurance_pdf_size,
+                    'uploaded_at' => $insurance->insurance_pdf_uploaded_at?->format('d-m-Y H:i'),
+                ] : null;
                 return $r
-                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at]
-                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null];
+                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at, 'insurance_pdf' => $insurancePdf]
+                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null, 'insurance_pdf' => null];
             })(),
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
@@ -3832,6 +3997,18 @@ class ProcessManagementController extends Controller
                     ->all()
                 : [],
             'showSimulationMap' => $showSimulationMap,
+            // O banco único deste produto, já como a coluna do Mapa de
+            // Simulações se escreve (NOVOBANCO, a par de CGD/BPI/…), ou null
+            // quando o produto pode ir a qualquer banco.
+            //
+            // Vem do servidor de propósito: a regra vive em App\Support\
+            // BankEligibility, e repeti-la em JavaScript criava uma segunda
+            // fonte de verdade que divergiria da primeira.
+            'exclusiveBankColumn' => (function () use ($proposal) {
+                $exclusive = BankEligibility::exclusiveBankFor($proposal->proposalDetails?->financing_type);
+
+                return $exclusive ? BankNameMatcher::canonical($exclusive) : null;
+            })(),
             // The "Comunicação com os Bancos" box only exists once the GC has
             // reached out to the banks on this process (sent, scheduled, or
             // closed the channel). Until then the entry point is the "Enviar
@@ -3862,14 +4039,20 @@ class ProcessManagementController extends Controller
             // "Enviar para os bancos", in the documents panel, is not a one-shot
             // any more (L&F, 19/08 — LF-353): documentation arrives in dribs and
             // drabs, so the GC sends four papers to the BPI today and two to the
-            // CGD tomorrow, choosing documents and banks each time. The button
-            // stays until the simulations are in — which is the moment the
-            // process leaves the two stages below.
-            'canSendDocumentsToBanks' => in_array(
-                $proposal->stage,
-                ['Documentos Aprovados', 'Simulação banco'],
-                true
-            ),
+            // CGD tomorrow, choosing documents and banks each time.
+            //
+            // It used to end at "Simulação banco", which put the button one
+            // stage short of the normal flow: saveClientReport() — sending the
+            // report to the client — moves the process to "Simulação de Bancos
+            // Enviada", so the window closed by itself and the GC could no
+            // longer forward documents that arrived late (L&F, 04/09, processo
+            // 5009 — LF-1151). The window is now the same one the simulation
+            // map uses: from "Documentos Aprovados" until the process closes.
+            // The chosen bank keeps asking for papers right up to the deed, and
+            // the server never gated this by stage anyway — sendDocumentsToBanks
+            // only advances the stage from "Documentos Aprovados", so a late
+            // re-send delivers the email and leaves the stage where it is.
+            'canSendDocumentsToBanks' => $stageIsInBankPhase,
             'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
@@ -3888,6 +4071,11 @@ class ProcessManagementController extends Controller
             // Mapa de Simulações is inert unless the flag is on. The backend
             // route is independently gated (404 when disabled).
             'fineExtractionEnabled' => (bool) config('services.fine.enabled'),
+            // LF-1145 — what the map's life-insurance quote covers (badge
+            // tooltip + note on the PDF sent to the client).
+            'lifeQuoteCoverages' => \App\Services\Insurance\RealVidaHabitacaoSimulator::coveragesLabel(
+                \App\Models\GeneralSetting::lifeQuoteOptions()
+            ),
         ]);
     }
 
@@ -5133,6 +5321,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
+
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
         try {
@@ -5888,6 +6078,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
             \App\Models\BankContact::updateOrCreate(
@@ -6277,6 +6469,61 @@ class ProcessManagementController extends Controller
      * same per-process assignment check used for her other edits
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
+    /**
+     * The bank registry as this process may see it (LF-267).
+     *
+     * Every product but the exclusive ones gets the whole registry, unchanged.
+     * A product sold through a single lender gets only that lender — matched
+     * canonically, because the registry spells it "NOVOBANCO" while the rule is
+     * written "Novo Banco".
+     */
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
+    {
+        $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
+
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return $contacts;
+        }
+
+        return $contacts
+            ->filter(fn ($c) => BankEligibility::allows($financingType, $c->bank_name))
+            ->values();
+    }
+
+    /**
+     * Refuse a send whose recipients the product does not allow (LF-267).
+     *
+     * Some financing types are sold through a single lender — see
+     * App\Support\BankEligibility. This has to be enforced HERE and not only by
+     * filtering the list the modal renders: the endpoint trusts the posted
+     * recipients, and dispatchBankDocuments() then updateOrCreates a
+     * bank_contacts row for whatever bank_name it receives. A screen-only
+     * restriction would be bypassed by any direct POST, and would quietly
+     * register a phantom bank on the way.
+     *
+     * @param  array<int, array{bank_name?: string}>  $recipients
+     */
+    private function assertRecipientsAllowedForFinancingType(Proposal $proposal, array $recipients): void
+    {
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return;
+        }
+
+        foreach ($recipients as $recipient) {
+            if (!BankEligibility::allows($financingType, $recipient['bank_name'] ?? null)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'recipients' => BankEligibility::refusalMessage($financingType),
+                ]);
+            }
+        }
+    }
+
     private function assertBankManagerProcessScope(Proposal $proposal): void
     {
         $user = Auth::user();
@@ -6319,10 +6566,14 @@ class ProcessManagementController extends Controller
             // Coluna do Mapa de Simulações ("CGD", "BPI"…) quando a FINE é
             // submetida a partir do mapa e não da lista de bancos.
             'bank_name' => ['nullable', 'string', 'max:255'],
+            // Um dos cinco cenários de taxa (LF-343). Cada PDF de FINE traz um
+            // só cenário (LF-100181); NULL = cenário não identificado.
+            'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
             'file.max' => 'A FINE não pode exceder 20MB.',
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -6348,6 +6599,10 @@ class ProcessManagementController extends Controller
             'proposal_id' => $proposal->id,
             'bank_contact_id' => $bank?->id,
             'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
+            // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
+            // guardar o cenário é o que torna as duas FINEs do mesmo banco
+            // distinguíveis no mapa e na página do cliente (LF-100181).
+            'scenario_type' => $data['scenario_type'] ?? null,
             'path' => $path,
             'original_name' => $file->getClientOriginalName(),
             'size' => $file->getSize(),
@@ -6358,9 +6613,10 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Associar (ou corrigir) o banco de uma FINE já submetida — LF-1092. Uma
-     * FINE sem banco não aparece na página de escolha do cliente; em vez de
-     * obrigar a remover e voltar a carregar, a GC associa-a aqui.
+     * Associar (ou corrigir) o banco — e o cenário — de uma FINE já submetida.
+     * LF-1092 (banco) + LF-100181 (cenário). Uma FINE sem banco não aparece na
+     * página de escolha do cliente, e uma com o cenário errado aparece na coluna
+     * errada; em vez de obrigar a remover e voltar a carregar, a GC corrige aqui.
      */
     public function assignFineBank(Request $request, $id, $fineId)
     {
@@ -6368,6 +6624,9 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+        ], [
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -6384,12 +6643,34 @@ class ProcessManagementController extends Controller
         // coluna do mapa sem BankContact); apagá-lo por causa de um PATCH sem
         // bank_contact_id devolvia a FINE ao balde "não aparece ao cliente".
         // Limpar a associação é uma intenção diferente e precisa de rota própria.
+        // Mesma regra do banco (MED-5 do #190), aplicada ao cenário: só se
+        // escreve quando o campo VEM no pedido. Um PATCH que só corrige o banco
+        // não pode apagar o cenário, e vice-versa — são intenções diferentes.
+        // Aqui, ao contrário do banco, um `scenario_type` presente e vazio É uma
+        // intenção legítima ("não identificado"), por isso basta `has()`.
+        $scenarioChanged = false;
+        if ($request->has('scenario_type')) {
+            $fine->scenario_type = $data['scenario_type'] ?? null;
+            $scenarioChanged = true;
+        }
+
         if ($bank) {
             $fine->bank_contact_id = $bank->id;
             $fine->bank_name = $bank->bank_name;
-            $fine->save();
+        }
 
-            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name}.");
+        if ($bank || $scenarioChanged) {
+            $fine->save();
+        }
+
+        $scenarioLabel = \App\Support\SimulationScenarioType::label($fine->scenario_type) ?? 'sem cenário';
+
+        if ($bank) {
+            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name} ({$scenarioLabel}).");
+        }
+
+        if ($scenarioChanged) {
+            return redirect()->back()->with('success', "Cenário da FINE atualizado: {$scenarioLabel}.");
         }
 
         return redirect()->back()->with(
@@ -6530,6 +6811,235 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1146 — disco da simulação de seguro carregada pela GC.
+     *
+     * PRIVADO pela mesma razão que as FINEs (LF-100074): a simulação da Real
+     * Vida traz o nome do cliente, o capital e o prazo. Nunca há um URL
+     * /storage/…; a única leitura é a rota autenticada viewClientReportInsurance.
+     */
+    public const CLIENT_REPORT_INSURANCE_DISK = 'private';
+
+    private static function clientReportInsuranceDirectory(Proposal|int $proposal): string
+    {
+        return 'client-report-insurance/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Nome com que um PDF de simulação de seguro viaja no email.
+     *
+     * O nome vem do browser (o gerado pelo frontend no LF-1099, ou o do
+     * ficheiro que a GC escolheu no LF-1146), por isso é saneado aqui: ASCII,
+     * sem separadores de caminho, com um fallback quando não sobra nada legível.
+     */
+    private static function insuranceAttachmentName(?string $originalName): string
+    {
+        $base = pathinfo($originalName ?: '', PATHINFO_FILENAME);
+        $base = trim(
+            preg_replace('/[^A-Za-z0-9._-]+/', '_', \Illuminate\Support\Str::ascii($base)),
+            '._-'
+        );
+
+        return preg_match('/[A-Za-z0-9]/', $base)
+            ? $base . '.pdf'
+            : 'Simulacao Seguro de Vida.pdf';
+    }
+
+    /**
+     * A simulação de seguro que a GC carregou para ESTE processo, ou null.
+     * Devolve null (em vez de um ponteiro morto) quando a linha aponta para um
+     * ficheiro que já não existe no disco.
+     */
+    private static function storedClientReportInsurance(?\App\Models\ProposalClientReport $report): ?\App\Models\ProposalClientReport
+    {
+        if (! $report || ! $report->insurance_pdf_path) {
+            return null;
+        }
+
+        return Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->exists($report->insurance_pdf_path)
+            ? $report
+            : null;
+    }
+
+    /**
+     * LF-1146 — carregar a simulação de seguro emitida pela Real Vida.
+     *
+     * Fica guardada NO PROCESSO (disco privado) e não no formulário: a GC pode
+     * fechar e reabrir a caixa do relatório, ou carregá-la hoje e enviar
+     * amanhã, sem voltar a escolher o ficheiro. Uma por processo — carregar
+     * outra substitui a anterior, apagando o ficheiro antigo do disco.
+     *
+     * Mesmo portão de papéis e de âmbito do envio do relatório: só quem já pode
+     * enviar o relatório deste processo pode carregar o que vai nele.
+     */
+    public function uploadClientReportInsurance(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $request->validate([
+            // `mimes` valida a extensão adivinhada a partir do CONTEÚDO e
+            // `mimetypes` o tipo lido do conteúdo — as duas juntas recusam um
+            // .exe renomeado para .pdf, que só a extensão deixaria passar.
+            'file' => ['required', 'file', 'mimes:pdf', 'mimetypes:application/pdf', 'max:20480'],
+        ], [
+            'file.required'  => 'Escolhe o PDF da simulação de seguro.',
+            'file.mimes'     => 'A simulação de seguro tem de ser um ficheiro PDF.',
+            'file.mimetypes' => 'A simulação de seguro tem de ser um ficheiro PDF.',
+            'file.max'       => 'A simulação de seguro não pode exceder 20MB.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $file = $request->file('file');
+        $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
+        if (! $path) {
+            return redirect()->back()->withErrors(['file' => 'Não foi possível guardar a simulação de seguro. Tenta novamente.']);
+        }
+
+        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+        $previous = $report->insurance_pdf_path;
+
+        $report->fill([
+            // basename(): o nome é escolhido pelo browser e é usado como nome do
+            // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
+            // caracteres para caber na coluna (o anexo recebe sempre .pdf em
+            // insuranceAttachmentName, por isso o corte não perde a extensão útil).
+            'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
+                basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
+                200,
+                ''
+            ),
+            'insurance_pdf_path'        => $path,
+            'insurance_pdf_size'        => $file->getSize(),
+            'insurance_pdf_uploaded_by' => Auth::id(),
+            'insurance_pdf_uploaded_at' => now(),
+        ]);
+        if (! $report->exists) {
+            $report->status = 'draft';
+            $report->updated_by = Auth::id();
+        }
+        $report->save();
+
+        // Uma por processo: o ficheiro anterior deixa de ter dono, e é papelada
+        // do cliente — não fica a acumular no disco.
+        if ($previous && $previous !== $path) {
+            self::deleteClientReportInsuranceFile($previous);
+        }
+
+        return redirect()->back()->with('success', 'Simulação de seguro carregada. Segue no relatório em vez da simulação gerada pelo sistema.');
+    }
+
+    /**
+     * LF-1146 — remover a simulação carregada. O relatório volta a seguir com a
+     * simulação gerada a partir do mapa (o comportamento do LF-1099).
+     */
+    public function deleteClientReportInsurance($id)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $report = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
+        if ($report && $report->insurance_pdf_path) {
+            self::deleteClientReportInsuranceFile($report->insurance_pdf_path);
+            $report->forceFill([
+                'insurance_pdf_path'        => null,
+                'insurance_pdf_name'        => null,
+                'insurance_pdf_size'        => null,
+                'insurance_pdf_uploaded_by' => null,
+                'insurance_pdf_uploaded_at' => null,
+            ])->save();
+        }
+
+        return redirect()->back()->with('success', 'Simulação de seguro removida. Volta a seguir a simulação gerada pelo sistema.');
+    }
+
+    /**
+     * LF-1146 — ler a simulação carregada. Rota AUTENTICADA (o ficheiro está no
+     * disco privado, tal como as FINEs desde LF-100074).
+     */
+    public function viewClientReportInsurance($id)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $report = self::storedClientReportInsurance(
+            \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first()
+        );
+        if (! $report) {
+            abort(404);
+        }
+
+        $contents = Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->get($report->insurance_pdf_path);
+
+        // Mesmo tratamento do nome que streamFine: makeDisposition rebenta com
+        // '/' ou '%' no nome, e uma simulação chamada "LTV 80%.pdf" dava 500.
+        $name = $report->insurance_pdf_name ?: 'Simulacao Seguro de Vida.pdf';
+        $name = str_replace(['/', '\\'], '_', $name);
+        $fallback = str_replace('%', '_', preg_replace('/[^\x20-\x7e]/', '_', $name));
+        $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+            \Symfony\Component\HttpFoundation\HeaderUtils::DISPOSITION_INLINE,
+            $name,
+            $fallback
+        );
+
+        return response()->stream(function () use ($contents) {
+            echo $contents;
+        }, 200, [
+            'Content-Type'           => 'application/pdf',
+            'Content-Length'         => strlen($contents),
+            'Content-Disposition'    => $disposition,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    private static function deleteClientReportInsuranceFile(string $path): void
+    {
+        try {
+            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->delete($path);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao apagar a simulação de seguro do relatório ao cliente', [
+                'path'  => $path,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Tudo o que este processo guardou como simulação de seguro do relatório.
+     * Usado pelo expurgo RGPD, que percorre a tabela `documents` e deixaria
+     * este ficheiro para trás — é papelada do cliente na mesma.
+     */
+    public static function purgeClientReportInsurance(Proposal|int $proposal): void
+    {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+
+        try {
+            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)
+                ->deleteDirectory(self::clientReportInsuranceDirectory($proposal));
+            // O ponteiro vai com os bytes: o nome do ficheiro é escolhido pela
+            // GC e costuma trazer o nome do cliente.
+            \App\Models\ProposalClientReport::where('proposal_id', $proposalId)
+                ->update([
+                    'insurance_pdf_path'        => null,
+                    'insurance_pdf_name'        => null,
+                    'insurance_pdf_size'        => null,
+                    'insurance_pdf_uploaded_by' => null,
+                    'insurance_pdf_uploaded_at' => null,
+                ]);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
+                'proposal_id' => $proposalId,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Save (draft) or send the client report for this process. When action is
      * "send" the report is emailed to the process's first account holder.
      */
@@ -6566,6 +7076,20 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
+        // Definições de Email que todo o resto — nunca um envio invisível ao
+        // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
+        // governa o envio INTEIRO: se estiver desligado no Admin → Definições de
+        // Email, não sai nada (nem ao cliente, nem as cópias internas) e o
+        // processo NÃO avança de estado. Antes, só as cópias internas eram
+        // filtradas por este interruptor e o cliente recebia sempre — contornando
+        // o painel. Verificado ANTES de qualquer mutação (token, estado, "sent").
+        if (!\App\Services\EmailNotificationService::isEnabled('client_report_sent')) {
+            return redirect()->back()->withErrors([
+                'body' => 'O envio do relatório ao cliente está desligado nas Definições de Email. Ativa "Relatório enviado ao cliente" em Admin → Definições de Email para poder enviar.',
+            ]);
+        }
+
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
             // LF-1099 — o PDF da simulação do Seguro de Vida (gerado no browser,
@@ -6583,12 +7107,20 @@ class ProcessManagementController extends Controller
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
         if (! empty($scenarios)) {
             $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
-            // scenarioHasAnyValue, não scenarioIsFilled: aqui bloqueia-se o
-            // envio, e um mapa antigo preenchido só na coluna legada continua a
-            // ser uma comparação a sério.
-            if (! \App\Services\SimulationMapService::scenarioHasAnyValue($chosen)) {
+            // scenarioIsPublishable — o MESMO portão que a página do cliente
+            // aplica (SimulationMapService::clientScenarios). Se aqui deixasse
+            // sair um cenário que lá não é publicável, o email apontava para
+            // uma página a dizer que ainda não há simulações.
+            //
+            // Além de "tem algum valor", exige que pelo menos uma coluna de
+            // banco seja COMPARÁVEL — prestação + seguro de vida + multirriscos
+            // preenchidos. Um separador com só a prestação escrita chegava ao
+            // cliente com todos os totais em destaque a 0,00€.
+            if (! \App\Services\SimulationMapService::scenarioIsPublishable($chosen)) {
                 return redirect()->back()->withErrors([
-                    'body' => 'O cenário selecionado do mapa de simulações está vazio — preenche-o (ou muda para outro cenário) antes de enviar o relatório ao cliente.',
+                    'body' => 'O cenário selecionado do mapa de simulações ainda não permite comparar bancos: é preciso '
+                        . 'pelo menos uma coluna com prestação, seguro de vida e multirriscos preenchidos (escreve 0 numa '
+                        . 'parcela que não se aplique). Completa-o — ou muda para outro cenário — antes de enviar o relatório ao cliente.',
                 ]);
             }
         }
@@ -6605,6 +7137,13 @@ class ProcessManagementController extends Controller
         }
         $proposal->bank_choice_sent_at = now();
         $proposal->bank_choice_scenario_index = $scenarioIndex;
+        // M2: o índice é uma POSIÇÃO num array e o mapa é apagado-e-recriado a
+        // cada gravação automática, por isso apagar um separador renumera todos
+        // os de baixo. Guarda-se também QUE cenário foi enviado, para a página
+        // do cliente poder recusar-se a mostrar outro no mesmo índice.
+        $proposal->bank_choice_scenario_fingerprint = isset($chosen)
+            ? \App\Services\SimulationMapService::scenarioFingerprint($chosen)
+            : null;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
@@ -6630,28 +7169,45 @@ class ProcessManagementController extends Controller
                 'mime' => 'application/pdf',
             ];
         }
-        // PDF da simulação do Seguro de Vida (LF-1099). O nome vem do frontend
-        // (cliente + cenário + capital, como os que as GCs anexavam à mão —
-        // "…_TxMista3Anos_100000.pdf"), saneado aqui porque é um nome de
-        // ficheiro fornecido pelo browser.
+        // PDF da simulação do Seguro de Vida. Duas proveniências, uma só vaga:
+        //
+        //  - LF-1146 — a simulação REAL emitida pela Real Vida, carregada pela
+        //    GC e guardada no processo (disco privado). Quando existe, é ESTA
+        //    que segue; o PDF gerado no browser é ignorado. É a razão de ser do
+        //    cartão: enquanto as coberturas do nosso simulador (PR #274) não
+        //    estiverem confirmadas, este upload é a via fiável para o cliente
+        //    receber o valor certo.
+        //  - LF-1099 — na falta dela, o PDF gerado a partir do mapa (mesmo
+        //    pipeline @react-pdf do mapa), exatamente como até aqui. O nome vem
+        //    do frontend (cliente + cenário + capital, como os que as GCs
+        //    anexavam à mão — "…_TxMista3Anos_100000.pdf") e é saneado porque é
+        //    um nome de ficheiro fornecido pelo browser.
         $tempInsurancePath = null;
         $withInsurancePdf = false;
-        if ($request->hasFile('insurance_pdf')) {
+        // 'uploaded' | 'generated' | 'none' — fica no histórico de emails e na
+        // confirmação, para se saber sempre qual das duas foi.
+        $insuranceSource = 'none';
+        $insuranceName = null;
+        $uploadedInsurance = self::storedClientReportInsurance($report);
+        if ($uploadedInsurance) {
+            $insuranceName = self::insuranceAttachmentName($uploadedInsurance->insurance_pdf_name);
+            $attachments[] = [
+                'path' => Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->path($uploadedInsurance->insurance_pdf_path),
+                'name' => $insuranceName,
+                'mime' => 'application/pdf',
+            ];
+            $withInsurancePdf = true;
+            $insuranceSource = 'uploaded';
+        } elseif ($request->hasFile('insurance_pdf')) {
             $tempInsurancePath = $request->file('insurance_pdf')->store('temp');
-            $insuranceBase = pathinfo($request->file('insurance_pdf')->getClientOriginalName() ?: '', PATHINFO_FILENAME);
-            $insuranceBase = trim(
-                preg_replace('/[^A-Za-z0-9._-]+/', '_', \Illuminate\Support\Str::ascii($insuranceBase)),
-                '._-'
-            );
-            $insuranceName = preg_match('/[A-Za-z0-9]/', $insuranceBase)
-                ? $insuranceBase . '.pdf'
-                : 'Simulacao Seguro de Vida.pdf';
+            $insuranceName = self::insuranceAttachmentName($request->file('insurance_pdf')->getClientOriginalName());
             $attachments[] = [
                 'path' => Storage::disk('local')->path($tempInsurancePath),
                 'name' => $insuranceName,
                 'mime' => 'application/pdf',
             ];
             $withInsurancePdf = true;
+            $insuranceSource = 'generated';
         }
         foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
             // Private disk since LF-100074; 'public' stays as a fallback for rows
@@ -6796,7 +7352,15 @@ class ProcessManagementController extends Controller
                 'recipient_email' => $firstHolder->email,
                 'recipient_name'  => $firstHolder->name,
                 'subject'         => "Relatório do seu processo de crédito {$processNumber}",
-                'context'         => json_encode(['internal_copies' => array_values($internalCopies)]),
+                // LF-1146: o histórico tem de dizer QUAL simulação de seguro
+                // seguiu — a carregada pela GC ou a gerada por nós. Sem isto,
+                // dois envios do mesmo processo liam-se exatamente da mesma
+                // maneira e ninguém sabia que valor chegou ao cliente.
+                'context'         => json_encode([
+                    'internal_copies'           => array_values($internalCopies),
+                    'insurance_attachment'      => $insuranceSource,
+                    'insurance_attachment_name' => $insuranceName,
+                ]),
                 'sent_at'         => now(),
                 'created_at'      => now(),
                 'updated_at'      => now(),
@@ -6828,7 +7392,11 @@ class ProcessManagementController extends Controller
             }
         }
 
-        return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
+        return redirect()->back()->with('success', match ($insuranceSource) {
+            'uploaded'  => 'Relatório enviado ao cliente — com a simulação de seguro carregada por ti.',
+            'generated' => 'Relatório enviado ao cliente — com a simulação de seguro gerada pelo sistema.',
+            default     => 'Relatório enviado ao cliente.',
+        });
     }
 
     /**
@@ -7124,8 +7692,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
+            // Keep in step with the public form's enum (FinanciamentoController)
+            // and with FINANCING_TYPES in Detail.jsx. The public form can create
+            // a proposal of any type it offers, and this endpoint re-sends the
+            // stored type on EVERY save of the funding-details card — so a type
+            // missing here does not just hide an option, it makes the whole card
+            // (notes, values, everything) unsaveable for those proposals.
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
-                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo',
             ])],
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
@@ -7303,6 +7877,10 @@ class ProcessManagementController extends Controller
                 // free "multiopções" scenario (LF-303) or a map filled before.
                 'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
                 'scenarios.*.loan_amount' => 'nullable|string',
+                // LF-1150: IMT + Imposto do Selo são um valor DO CENÁRIO — não
+                // dependem do banco. Vem ao nível do cenário e é aplicado a
+                // todas as colunas que não tenham valor próprio.
+                'scenarios.*.impostos_escritura_comum' => 'nullable|string',
                 'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
                 'scenarios.*.banks.*.expenses' => 'required|array',
@@ -7347,9 +7925,28 @@ class ProcessManagementController extends Controller
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
             foreach ($scenarios as $scenarioIndex => $scenario) {
+                // LF-1150 — o valor COMUM dos impostos da escritura deste
+                // cenário. `null` (chave ausente) = payload legado, anterior a
+                // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
+                // exatamente como antes.
+                $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
+                $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
+
                 foreach (($scenario['banks'] ?? []) as $bankData) {
                     $expenses = $bankData['expenses'] ?? [];
                     $rates = $bankData['rates'] ?? [];
+                    // Esta coluna segue o valor comum ou tem valor próprio?
+                    $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                    $ownTax = $expenses['impostosEscritura'] ?? null;
+                    // O valor EFETIVO da coluna, materializado por linha para que
+                    // o PDF, a página do cliente e o FineReportWriter continuem a
+                    // ler `impostos_escritura` sem saberem desta regra. Um valor
+                    // comum em branco nunca apaga o que a coluna traz — é assim
+                    // que um mapa gravado antes do LF-1150 sobrevive à primeira
+                    // gravação seguinte (nenhuma reescrita de dados).
+                    $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
+                        ? $ownTax
+                        : $sharedTax;
                     FundingSimulationMap::create([
                         'proposal_id' => $proposal->id,
                         'scenario_index' => $scenarioIndex,
@@ -7371,8 +7968,12 @@ class ProcessManagementController extends Controller
                         'multirriscos' => $expenses['multirriscos'] ?? null,
                         'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
                         'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                        // IMT + Imposto do Selo — linha própria, nunca somados ao DPA.
-                        'impostos_escritura' => $expenses['impostosEscritura'] ?? null,
+                        // IMT + Imposto do Selo — linha própria, nunca somados ao
+                        // DPA, e (LF-1150) iguais em todas as colunas do cenário
+                        // salvo quando a coluna declara valor próprio.
+                        'impostos_escritura' => $effectiveTax,
+                        'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
+                        'impostos_escritura_proprio' => $taxIsOwn,
                         'despesas_totais' => $expenses['despesasTotais'] ?? null,
                         'spread' => $rates['spread'] ?? null,
                         'euribor' => $rates['euribor'] ?? null,
@@ -7497,6 +8098,10 @@ class ProcessManagementController extends Controller
                 'extraction_id' => $extraction->id,
                 'mapped' => $result['mapped'],
                 'scenarios' => $result['scenarios'] ?? [],
+                // O cenário que a extração identificou: valor pré-selecionado do
+                // seletor de cenário do diálogo (LF-100181). NULL = não
+                // identificado, e aí a GC escolhe.
+                'detected_scenario_type' => self::detectedScenarioType($extraction->fresh()),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
@@ -7674,7 +8279,11 @@ class ProcessManagementController extends Controller
                 'term_years' => (int) ($termYears ?? 0),
                 'spread' => $spread,
                 'euribor' => $euribor,
-            ]);
+                // LF-1145: as coberturas (ITP 60%, Doenças Graves) e a
+                // actualização do capital vêm das Configurações Gerais — sem
+                // elas o SOAP cotava só Morte + IAD com o capital fixo, metade
+                // do que as GCs simulavam à mão para o mesmo cliente.
+            ] + \App\Models\GeneralSetting::lifeQuoteOptions());
         } catch (\RuntimeException $e) {
             // MED-2 (#190 review): as nossas mensagens de validação — dados em
             // falta, prazo fora do intervalo, ou a recusa de negócio que o
@@ -7707,6 +8316,12 @@ class ProcessManagementController extends Controller
             'success' => true,
             'value' => \App\Services\Fine\FineFieldMapper::formatMoneyPt($quote['monthly']),
             'monthly' => $quote['monthly'],
+            // Prémio ANUAL do 1.º ano e o que está coberto — o valor é uma
+            // estimativa (a Real Vida recalcula todos os anos com a idade e o
+            // capital em dívida) e o mapa/PDF dizem-no.
+            'annual' => $quote['annual'],
+            'coverages' => $quote['coverages_label'] ?? null,
+            'estimated' => true,
             'source' => \App\Services\Insurance\RealVidaHabitacaoSimulator::SOURCE,
             'holders' => $birth($second) ? 2 : 1,
         ]);
@@ -7718,8 +8333,13 @@ class ProcessManagementController extends Controller
      *
      * Reached only when the GC confirms the review dialog, so publishing to the
      * client is always an explicit act. Idempotent and de-duplicated so a
-     * double-click, or re-analysing then submitting again for the same bank, never
-     * produces two client download links / two email attachments (HIGH-2).
+     * double-click, or re-analysing then submitting again for the same bank AND
+     * scenario, never produces two client download links / two email attachments
+     * (HIGH-2).
+     *
+     * The de-dup key includes the SCENARIO (LF-100181). A bank offering three
+     * rate scenarios sends three FINEs, one per scenario; keyed on the bank alone
+     * the second submission deleted the first one's row and its file.
      */
     public function submitAnalysedFine(Request $request, $id)
     {
@@ -7738,6 +8358,11 @@ class ProcessManagementController extends Controller
             'extraction_id'   => ['required', 'integer'],
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
             'bank_name'       => ['nullable', 'string', 'max:255'],
+            // Um dos cinco cenários de taxa (LF-343), ou ausente/NULL quando a
+            // extração não identificou nenhum. A GC confirma-o no diálogo.
+            'scenario_type'   => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+        ], [
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -7763,6 +8388,13 @@ class ProcessManagementController extends Controller
             : null;
         $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
 
+        // The scenario the GC confirmed in the dialog; when the request carries
+        // none, fall back to what the extraction detected, so submitting without
+        // touching the selector still files the FINE under the right scenario.
+        $scenarioType = array_key_exists('scenario_type', $validated)
+            ? $validated['scenario_type']
+            : self::detectedScenarioType($extraction);
+
         // Idempotent: this exact analysed file is already a submitted FINE (e.g. a
         // double-click). Return it rather than deleting-then-recreating, which would
         // delete the file out from under the new row.
@@ -7773,15 +8405,13 @@ class ProcessManagementController extends Controller
             return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
         }
 
-        // De-dup by bank column (HIGH-2): one submitted FINE per bank. Replacing a
-        // previous FINE for the same bank drops its file (private + any legacy
-        // public copy) so no orphan and no stale client link survive.
+        // De-dup by bank AND scenario (HIGH-2, narrowed by LF-100181): one
+        // submitted FINE per bank per scenario. Re-submitting the same offer still
+        // replaces it — and dropping its file (private + any legacy public copy)
+        // leaves no orphan and no stale client link — but the SAME bank's other
+        // scenarios are a different offer and are left alone.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
-            ->when(
-                $bank,
-                fn ($q) => $q->where('bank_contact_id', $bank->id),
-                fn ($q) => $q->whereNull('bank_contact_id')->where('bank_name', $bankName)
-            )
+            ->forBankAndScenario($bank, $bankName, $scenarioType)
             ->get()
             ->each(function ($old) {
                 foreach ([self::FINE_DISK, 'public'] as $disk) {
@@ -7801,6 +8431,7 @@ class ProcessManagementController extends Controller
             'proposal_id'     => $proposal->id,
             'bank_contact_id' => $bank?->id,
             'bank_name'       => $bankName,
+            'scenario_type'   => $scenarioType,
             'path'            => $storedPath,
             'original_name'   => $extraction->original_filename,
             'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
@@ -7810,6 +8441,28 @@ class ProcessManagementController extends Controller
         return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
     }
 
+    /**
+     * The scenario an extraction actually identified — the pre-selected value of
+     * the dialog's scenario selector and the fallback when a submission carries
+     * none. A real FINE describes ONE scenario (LF-100181), so the first typed
+     * block is the answer; NULL means the extraction typed none.
+     */
+    public static function detectedScenarioType(FineExtraction $extraction): ?string
+    {
+        foreach ($extraction->scenarios ?? [] as $scenario) {
+            $type = is_array($scenario) ? ($scenario['type'] ?? null) : null;
+            if (\App\Support\SimulationScenarioType::isValid($type)) {
+                return $type;
+            }
+        }
+
+        // Pre-LF-343 extractions have no `scenarios`; the flat mapped block is
+        // where the type lived.
+        $flat = $extraction->mapped['tipo_cenario'] ?? null;
+
+        return \App\Support\SimulationScenarioType::isValid($flat) ? $flat : null;
+    }
+
     /** The submitted-FINE shape the frontend adds to "FINEs submetidas". */
     private function finePayload(Proposal $proposal, \App\Models\BankFine $fine): array
     {
@@ -7817,6 +8470,8 @@ class ProcessManagementController extends Controller
             'id'              => $fine->id,
             'bank_contact_id' => $fine->bank_contact_id,
             'bank_name'       => $fine->bank_name,
+            'scenario_type'   => $fine->scenario_type,
+            'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
             'original_name'   => $fine->original_name,
             'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
         ];
@@ -8160,10 +8815,14 @@ class ProcessManagementController extends Controller
 
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
+            // Não bloqueia a criação, mas também não passa em silêncio: um
+            // dispatch que não envia nada é registado pelo próprio
+            // dispatchForProposal, com o motivo — o processo fica bloqueado nos
+            // portões RGPD até o gestor(a) o mover para «RGPD enviado».
             try {
-                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal);
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal, 'staff create');
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
+                \Illuminate\Support\Facades\Log::error('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }

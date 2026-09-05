@@ -108,7 +108,7 @@ const formatarData = () => {
 
 // Documento: cabeçalho (cliente/processo/cenário/data) + tabela por banco
 // (capital, prazo, prémio mensal) + notas fixas (Real Vida; valores indicativos).
-const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel, rows = [], logoUrl = null }) => (
+const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel, rows = [], logoUrl = null, coveragesLabel = '' }) => (
   <Document>
     <Page size="A4" style={styles.page}>
       <View style={styles.header}>
@@ -136,7 +136,7 @@ const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel,
             <Text style={[styles.tableHeaderText, styles.colBank]}>Banco</Text>
             <Text style={[styles.tableHeaderText, styles.colCapital]}>Valor do empréstimo</Text>
             <Text style={[styles.tableHeaderText, styles.colDuracao]}>Duração</Text>
-            <Text style={[styles.tableHeaderText, styles.colPremio]}>Seguro de Vida (mensal)</Text>
+            <Text style={[styles.tableHeaderText, styles.colPremio]}>Seguro de Vida (mensal, 1.º ano)</Text>
           </View>
           {rows.map((row, i) => (
             <View key={i} style={styles.tableRow}>
@@ -152,6 +152,12 @@ const InsuranceSimulationDocument = ({ processNumber, clientName, scenarioLabel,
           Seguro de Vida Habitação simulado pela Real Vida Seguros com os dados dos titulares do
           processo, para o montante e prazo de cada banco. O seguro será efetuado connosco — o valor
           de seguro constante nas FINE dos bancos não é utilizado.
+        </Text>
+        <Text style={styles.note}>
+          {`Valor ESTIMADO: prémio mensal do 1.º ano da apólice${coveragesLabel ? ` — coberturas: ${coveragesLabel}` : ''}. `}
+          A Real Vida recalcula o prémio todos os anos com a idade das pessoas seguras e o capital em
+          dívida. Ao 1.º recibo acresce o custo de apólice (5,13 €); um prémio fracionado inferior a 10 €
+          é cobrado com periodicidade mais larga (trimestral, semestral ou anual).
         </Text>
         <Text style={styles.note}>
           Valores meramente indicativos, sujeitos a aceitação pela seguradora e à validação dos dados
@@ -185,7 +191,7 @@ export const insurancePdfFilename = ({ clientName, scenarioLabel, capital }) => 
 
 // Gera o Blob do PDF (para anexar ao relatório do cliente). null quando não há
 // linhas — sem simulação nossa não há anexo, e o email não o promete.
-export const buildInsurancePdfBlob = async ({ processNumber, clientName, scenarioLabel, rows = [] }) => {
+export const buildInsurancePdfBlob = async ({ processNumber, clientName, scenarioLabel, rows = [], coveragesLabel = '' }) => {
   if (!rows.length) return null;
   try {
     return await pdf(
@@ -194,6 +200,7 @@ export const buildInsurancePdfBlob = async ({ processNumber, clientName, scenari
         clientName={clientName}
         scenarioLabel={scenarioLabel}
         rows={rows}
+        coveragesLabel={coveragesLabel}
         logoUrl="/img/logo.png"
       />
     ).toBlob();
