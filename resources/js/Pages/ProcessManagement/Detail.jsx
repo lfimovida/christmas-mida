@@ -18,6 +18,7 @@ import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
+import { holdersIntegrityBanner } from "@/lib/processHolderIntegrity";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -5745,6 +5746,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // inside the message are rendered as clickable links that smooth-scroll to
     // the matching card. Returns null when the proposal is in a terminal state.
     const proposalStatusBanner = (() => {
+        // LF-100125: um processo de crédito sem ficha de financiamento (sem
+        // linha em funding_proposals) ou sem titulares abre em vez de dar 500 —
+        // mas tem de o dizer em voz alta, antes de qualquer estado de RGPD/
+        // documentos (que, sem titulares, seria mudo) e mesmo numa etapa
+        // terminal: é um problema de dados, não de fluxo.
+        const integrity = holdersIntegrityBanner({ fundingProposal: proposal?.fundingProposal });
+        if (integrity) return integrity;
+
         const terminalStages = ['Recusado RGPD', 'Escriturado', 'Cancelado', 'Descontinuado'];
         if (terminalStages.includes(proposal?.stage)) return null;
 
