@@ -19,7 +19,7 @@ return new class extends Migration
     {
         Schema::table('academy_consultant_contracts', function (Blueprint $table) {
             $table->timestamp('id_document_purged_at')->nullable()->after('id_document_mime');
-            // validated | rejected | expired | trainee_deleted | user_deleted
+            // validated | rejected | converted | expired | user_deleted (constantes PURGE_* do modelo)
             $table->string('id_document_purge_reason', 30)->nullable()->after('id_document_purged_at');
         });
     }
