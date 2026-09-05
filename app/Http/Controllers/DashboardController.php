@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\DashboardAccess;
 use App\Models\CommissionSetting;
 use App\Models\Lead;
 use App\Models\Policy;
@@ -1589,13 +1590,15 @@ class DashboardController extends Controller
      * Equipa tab exists on TeamDirectorDashboard, JuniorDistrictDirectorDashboard,
      * CEODashboard and AdministrativeCoordinator; the C's / DE's / DDJ's tabs on
      * CoordinatorDashboard, NationalCoordinatorDashboard and CEODashboard.
+     *
+     * LF-100124 — as listas mudaram de casa: vivem agora no mapa por rota do
+     * middleware DashboardAccess, que gateia TODO o grupo /painel/*. Ler de lá
+     * mantém uma verdade só; este método fica como defesa em profundidade.
      */
-    private const TEAM_TAB_ROLES = [
-        'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator'],
-        'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'des'  => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator'],
-    ];
+    private static function teamTabRoles(string $reference): array
+    {
+        return DashboardAccess::ROUTE_ROLES['dashboard.' . $reference] ?? [];
+    }
 
     /**
      * Send back anyone whose dashboard has no such tab.
@@ -1610,7 +1613,7 @@ class DashboardController extends Controller
     {
         $role = Auth::user()?->getRoleNames()->first();
 
-        if (in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true)) {
+        if (in_array($role, self::teamTabRoles($reference), true)) {
             return null;
         }
 
