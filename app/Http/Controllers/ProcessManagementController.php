@@ -6555,6 +6555,45 @@ class ProcessManagementController extends Controller
     public const FINE_DISK = 'private';
 
     /**
+     * The one directory every FINE of a process lives in — the submitted ones
+     * (`bank_fines.path`) and the ones a GC only analysed
+     * (`fine_extractions.stored_path`), because analysing stores the PDF where
+     * submitting would promote it to, with no second copy.
+     */
+    public static function finesDirectory(Proposal|int $proposal): string
+    {
+        return 'fines/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Every FINE PDF this process ever stored. Used by the RGPD purge, which
+     * walks the `documents` table and would otherwise leave these behind — a
+     * FINE carries the client's name, NIF, loan amount, term and rates
+     * (LF-100183).
+     *
+     * The whole directory goes, on BOTH disks: the private one where FINEs
+     * live since LF-100074, and the public one, where installations that have
+     * not run `fines:move-to-private` may still hold a copy — the same pair
+     * `deleteFine` deletes from. Deleting the directory (rather than walking
+     * the rows) also catches an analysed FINE whose extraction row was already
+     * gone, and a file whose row was hard-deleted.
+     */
+    public static function purgeFines(Proposal|int $proposal): void
+    {
+        foreach ([self::FINE_DISK, 'public'] as $disk) {
+            try {
+                Storage::disk($disk)->deleteDirectory(self::finesDirectory($proposal));
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao expurgar as FINEs do processo', [
+                    'proposal_id' => $proposal instanceof Proposal ? $proposal->id : $proposal,
+                    'disk'        => $disk,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
      * Upload a FINE PDF submitted to a specific bank for this process.
      */
     public function uploadFine(Request $request, $id)
@@ -6593,7 +6632,7 @@ class ProcessManagementController extends Controller
         // and rates. On the public disk it was reachable by anyone who knew (or
         // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
         // Reads go through the authenticated stream routes instead.
-        $path = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
         \App\Models\BankFine::create([
             'proposal_id' => $proposal->id,
@@ -8066,7 +8105,7 @@ class ProcessManagementController extends Controller
         // — the exact place a submitted FINE lives — so that submitAnalysedFine can
         // promote it into a BankFine with no second copy. Until that promotion the
         // file is unreferenced by any BankFine, so no route can stream it.
-        $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        $storedPath = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
         $extraction = FineExtraction::create([
             'proposal_id' => $proposal->id,

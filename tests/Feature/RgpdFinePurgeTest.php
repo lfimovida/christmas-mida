@@ -1,0 +1,419 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BankFine;
+use App\Models\BankSendDraft;
+use App\Models\BusinessSector;
+use App\Models\FineExtraction;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\ScheduledBankSend;
+use App\Models\User;
+use App\Services\RgpdConsentWithdrawalService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\Concerns\SeedsAForeignTenant;
+use Tests\TestCase;
+
+/**
+ * The RGPD withdrawal has to reach the FINEs (LF-100183) and the Gestora de
+ * Crédito's draft note to the banks (LF-100186).
+ *
+ * A FINE carries the client's name, NIF, loan amount, term and rates. It lives
+ * in `bank_fines`, outside `documents`, with the PDF on the private disk, and
+ * `fine_extractions` holds the model's reading of the very same numbers. The
+ * purge walked `documents` and the bank-attachment directory, so both survived
+ * a withdrawal — file and row — on a process the platform reported as erased.
+ *
+ * `bank_send_drafts.note` is free text the GC writes about the client; a draft
+ * abandoned on a withdrawn process kept it.
+ */
+class RgpdFinePurgeTest extends TestCase
+{
+    use RefreshDatabase;
+    use SeedsAForeignTenant;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        Storage::fake('private');
+        Storage::fake('public');
+    }
+
+    public function test_withdrawal_deletes_every_fine_file_and_purges_the_rows(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+        $extraction = $this->plantAnalysedFine($proposal);
+
+        // Uma cópia legada no disco público: as linhas anteriores ao LF-100074
+        // ainda podem apontar para lá em instalações onde o
+        // fines:move-to-private não correu.
+        Storage::disk('public')->put($fine->path, '%PDF-1.4 FINE Joana Martins NIF 245678913');
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        // Os bytes desaparecem dos dois discos — a FINE submetida e a que a GC
+        // só analisou, ambas na mesma pasta do processo.
+        Storage::disk('private')->assertMissing($fine->path);
+        Storage::disk('public')->assertMissing($fine->path);
+        Storage::disk('private')->assertMissing($extraction->stored_path);
+        $this->assertFalse(
+            Storage::disk('private')->exists('fines/' . $proposal->id),
+            'a pasta das FINEs do processo não pode sobreviver ao expurgo',
+        );
+
+        // A linha fica, como um documento: marcada, sem o nome do ficheiro e
+        // sem ponteiro para bytes que já não existem.
+        $fine->refresh();
+        $this->assertNotNull($fine->purged_at, 'a FINE tem de ficar marcada como expurgada');
+        $this->assertNull($fine->path);
+        $this->assertNull($fine->size);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $fine->original_name);
+        $this->assertStringNotContainsString('Joana', (string) $fine->original_name);
+
+        // O que sobrevive é o processo, não a pessoa: que banco, que cenário,
+        // quando — a mesma linha que anonymiseEmailLogs() traça.
+        $this->assertSame('BPI', $fine->bank_name);
+        $this->assertSame('variavel_6m', $fine->scenario_type);
+        $this->assertNotNull($fine->created_at);
+
+        // A extração é o mesmo dado uma segunda vez: nome, NIF, montante e
+        // taxas lidos do PDF. Nada disso pode ficar.
+        $extraction->refresh();
+        $this->assertNotNull($extraction->purged_at);
+        $this->assertNull($extraction->stored_path);
+        $this->assertNull($extraction->extracted);
+        $this->assertNull($extraction->mapped);
+        $this->assertNull($extraction->scenarios);
+        $this->assertNull($extraction->raw_response);
+        $this->assertNull($extraction->confidence);
+        $this->assertNull($extraction->error_message);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $extraction->original_filename);
+
+        // Uma leitura crua da linha, para o caso de alguma coluna nova voltar a
+        // trazer o cliente sem ninguém dar por isso.
+        $raw = json_encode((array) \Illuminate\Support\Facades\DB::table('fine_extractions')->find($extraction->id));
+        $this->assertStringNotContainsString('Joana', $raw);
+        $this->assertStringNotContainsString('245678913', $raw);
+        $this->assertStringNotContainsString('187500', $raw);
+
+        // E o banco continua lá: a extração diz de que banco era a FINE.
+        $this->assertSame('BPI', $extraction->bank_name);
+    }
+
+    public function test_withdrawal_deletes_the_gcs_draft_note_to_the_banks(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        BankSendDraft::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Boa tarde, a Joana Martins (NIF 245678913) está em processo de divórcio '
+                . 'e o vencimento mudou; seguem os recibos atualizados.',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [1, 2],
+            'updated_by'   => $proposal->creator_id,
+        ]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        // Um rascunho é algo que nunca aconteceu: não tem valor de auditoria,
+        // e o registo do que FOI enviado vive noutras tabelas (essas ficam).
+        $this->assertSame(
+            0,
+            BankSendDraft::where('proposal_id', $proposal->id)->count(),
+            'o rascunho da nota aos bancos não pode sobreviver à retirada de consentimento',
+        );
+    }
+
+    /**
+     * `scheduled_bank_sends.attachments` guarda [{path, name, mime}] dos
+     * ficheiros anexados — o `name` é o nome do ficheiro do cliente e o `path`
+     * aponta para bytes que o purgeBankEmailAttachments() já apagou. A linha
+     * pendente já era limpa; a que foi enviada mantinha a lista.
+     */
+    public function test_withdrawal_drops_the_attachment_list_of_a_send_that_already_went_out(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $sent = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Seguem os documentos da Joana Martins.',
+            'subject'      => '[LF-9001] Joana Martins (NIF 245678913) — Documentação',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [1],
+            'attachments'  => [[
+                'path' => "bank-attachments/{$proposal->id}/cc-joana-martins.pdf",
+                'name' => 'CC Joana Martins.pdf',
+                'mime' => 'application/pdf',
+            ]],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'sent',
+            'sent_at'      => now()->subHour(),
+            'created_by'   => $proposal->creator_id,
+        ]);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $sent->refresh();
+        $this->assertNull($sent->attachments, 'os nomes dos ficheiros do cliente não podem sobreviver');
+        // O esqueleto de auditoria fica: que foi enviado, quando.
+        $this->assertSame('sent', $sent->status);
+        $this->assertNotNull($sent->sent_at);
+    }
+
+    /**
+     * O expurgo é por processo. A FINE (e o rascunho) de outra equipa, noutro
+     * processo, saem intactos — sem o `where`, este teste apanha-o.
+     */
+    public function test_the_purge_does_not_reach_another_processs_fine_or_draft(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+
+        $foreign = $this->foreignCreditProposal();
+        $foreignFine = BankFine::create([
+            'proposal_id'   => $foreign->id,
+            'bank_name'     => 'Santander',
+            'scenario_type' => 'fixa',
+            'path'          => "fines/{$foreign->id}/fine-outra-equipa.pdf",
+            'original_name' => self::FOREIGN_DOC_NAME,
+            'size'          => 2048,
+        ]);
+        Storage::disk('private')->put($foreignFine->path, '%PDF-1.4 outra equipa');
+        $foreignDraft = BankSendDraft::create([
+            'proposal_id' => $foreign->id,
+            'note'        => 'Nota da outra equipa',
+            'recipients'  => [],
+        ]);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $foreignFine->refresh();
+        $this->assertNull($foreignFine->purged_at);
+        $this->assertSame(self::FOREIGN_DOC_NAME, $foreignFine->original_name);
+        Storage::disk('private')->assertExists($foreignFine->path);
+        $this->assertSame('Nota da outra equipa', $foreignDraft->fresh()->note);
+    }
+
+    /**
+     * Idempotência. O segundo titular retira o consentimento depois do
+     * primeiro: o expurgo corre uma segunda vez sobre um processo já expurgado
+     * — sem rebentar, e sem voltar a carimbar um `purged_at` que já existe (o
+     * carimbo tem de continuar a datar o expurgo real, como em purgeDocuments).
+     */
+    public function test_a_second_withdrawal_on_the_same_process_is_a_no_op(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+        $extraction = $this->plantAnalysedFine($proposal);
+
+        $coHolder = new ProposalRgpdConsent();
+        $coHolder->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_name'  => 'Rui Martins',
+            'client_email' => 'rui@teste.pt',
+            'client_nif'   => '245678914',
+            'token'        => bin2hex(random_bytes(16)),
+            'sent_at'      => now()->subDay(),
+            'signed_at'    => now()->subHours(3),
+        ])->save();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $firstStamp = $fine->fresh()->purged_at;
+        $firstExtractionStamp = $extraction->fresh()->purged_at;
+        $this->assertNotNull($firstStamp);
+
+        $this->travel(1)->hours();
+        // anonymiseAllConsents() apagou o NIF de TODOS os consentimentos do
+        // processo, incluindo o deste titular — sem o repor, a segunda
+        // retirada parava no confronto de NIF e nunca chegava ao expurgo, que
+        // é justamente o que este teste quer correr uma segunda vez.
+        ProposalRgpdConsent::where('id', $coHolder->id)->update(['client_nif' => '245678914']);
+        $second = RgpdConsentWithdrawalService::withdraw($coHolder->fresh(), '245678914', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $second);
+
+        $this->assertEquals(
+            $firstStamp,
+            $fine->fresh()->purged_at,
+            'o carimbo tem de datar o expurgo real, não a última passagem',
+        );
+        $this->assertEquals($firstExtractionStamp, $extraction->fresh()->purged_at);
+        $this->assertNull($fine->fresh()->path);
+        $this->assertSame(0, BankSendDraft::where('proposal_id', $proposal->id)->count());
+
+        // E a mesma retirada, repetida no MESMO consentimento, para antes de
+        // tocar em seja no que for.
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN,
+            RgpdConsentWithdrawalService::withdraw($consent->fresh(), '245678913', Request::create('/', 'POST')),
+        );
+    }
+
+    /**
+     * O expurgo corre dentro da transação: se um passo posterior falhar, a
+     * linha da FINE e o rascunho voltam ao estado anterior em vez de ficarem
+     * meio expurgados. (Os bytes já apagados não voltam — apagar ficheiros não
+     * é transacional, e isso já é verdade para purgeDocuments().)
+     */
+    public function test_a_failure_later_in_the_transaction_rolls_the_purge_back(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+        BankSendDraft::create([
+            'proposal_id' => $proposal->id,
+            'note'        => 'Rascunho com o nome da Joana Martins',
+            'recipients'  => [],
+        ]);
+
+        // Sem o estado "Recusado RGPD" o último passo da transação escreve um
+        // histórico com proposal_status_id NULL e rebenta.
+        ProposalStatus::where('slug', 'funding-rgpd-rejected')->delete();
+
+        $threw = false;
+        try {
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        } catch (\Throwable $e) {
+            $threw = true;
+        }
+        $this->assertTrue($threw, 'a falha do último passo tem de propagar, não ser engolida');
+
+        $fine->refresh();
+        $this->assertNull($fine->purged_at, 'a transação abortada não pode deixar a linha meio expurgada');
+        $this->assertNotNull($fine->path);
+        $this->assertSame(1, BankSendDraft::where('proposal_id', $proposal->id)->count());
+        $this->assertNull($consent->fresh()->rejected_at);
+    }
+
+    /** Um processo sem FINEs nem rascunho não pode partir a retirada. */
+    public function test_withdrawal_still_succeeds_with_no_fines_and_no_draft(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')),
+        );
+    }
+
+    private function plantSubmittedFine(Proposal $proposal): BankFine
+    {
+        $path = "fines/{$proposal->id}/" . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 FINE Joana Martins NIF 245678913 187500 EUR');
+
+        return BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'scenario_type' => 'variavel_6m',
+            'path'          => $path,
+            'original_name' => 'FINE BPI - Joana Martins.pdf',
+            'size'          => 51200,
+        ]);
+    }
+
+    /**
+     * Uma FINE que a GC só analisou (nunca submetida): o PDF fica na mesma
+     * pasta e a extração guarda o que o modelo leu — nome, NIF, montante,
+     * prazo e taxas.
+     */
+    private function plantAnalysedFine(Proposal $proposal): FineExtraction
+    {
+        $path = "fines/{$proposal->id}/" . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 FINE analisada');
+
+        return FineExtraction::create([
+            'proposal_id'       => $proposal->id,
+            'scenario_index'    => 0,
+            'bank_name'         => 'BPI',
+            'original_filename' => 'FINE Joana Martins.pdf',
+            'stored_path'       => $path,
+            'status'            => 'completed',
+            'extracted'         => [
+                'client_name'   => 'Joana Martins',
+                'client_nif'    => '245678913',
+                'loan_amount'   => 187500,
+                'term_months'   => 420,
+                'spread'        => 0.9,
+            ],
+            'confidence'        => ['client_name' => 0.98, 'loan_amount' => 0.93],
+            'mapped'            => ['mensalidade' => '712,45 €', 'duracao' => '35 anos'],
+            'scenarios'         => [['type' => 'variavel_6m', 'client_name' => 'Joana Martins']],
+            'raw_response'      => '{"nome":"Joana Martins","nif":"245678913","capital":187500}',
+            'error_message'     => 'pdftotext falhou em FINE Joana Martins.pdf',
+        ]);
+    }
+
+    /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
+    private function makeConsentedProcess(): array
+    {
+        foreach ([
+            ['funding-pending-validation', 'Pendente de Validação'],
+            ['funding-rgpd-rejected', 'Recusado RGPD'],
+        ] as [$slug, $name]) {
+            if (!ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus())->forceFill([
+                    'slug'               => $slug,
+                    'name'               => $name,
+                    'business_sector_id' => 2,
+                ])->save();
+            }
+        }
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+
+        $creator = User::factory()->create();
+        $creator->assignRole('CreditManager');
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $creator->id,
+            'stage'              => 'Simulação banco',
+            'priority'           => 'media',
+            'number'             => '9001',
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Habitação',
+            'requested_capital' => 187500,
+        ]);
+
+        $holder = (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'Joana Martins',
+            'email'               => 'joana@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+        ]);
+        $holder->save();
+
+        $consent = new ProposalRgpdConsent();
+        $consent->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_name'       => 'Joana Martins',
+            'client_email'      => 'joana@teste.pt',
+            'client_nif'        => '245678913',
+            'token'             => bin2hex(random_bytes(16)),
+            'sent_at'           => now()->subDay(),
+            'signed_at'         => now()->subHours(2),
+        ])->save();
+
+        return [$proposal->fresh(), $consent->fresh()];
+    }
+}
