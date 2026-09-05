@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
-export const MODEL_VERSION = "2026-09-05-v17";
+export const MODEL_VERSION = "2026-09-05-v20";
 const MODEL_URL = `/mida/avatar/mida.glb?v=${MODEL_VERSION}`;
 
 // The mouth-open morph used for the wave-1 pseudo lip-sync. The MakeHuman/MPFB
@@ -130,12 +130,25 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
                 action.fadeOut(0.4);
             }
         });
+        if (targetName === "greet") {
+            nextAction.setLoop(THREE.LoopOnce, 1);
+            nextAction.clampWhenFinished = false;
+        } else {
+            nextAction.setLoop(THREE.LoopRepeat, Infinity);
+        }
         nextAction.reset().fadeIn(0.4).play();
 
         return () => {
             nextAction.fadeOut(0.4);
         };
     }, [state, actions, names]);
+
+    // Clip time scale: idle/thinking run at authored speed, speaking a little faster.
+    useEffect(() => {
+        Object.entries(actions).forEach(([name, action]) => {
+            if (action) action.timeScale = name === "speaking" ? 1.1 : 1.0;
+        });
+    }, [actions]);
 
     const blinkRef = useRef({ start: null, next: rand(2.5, 6) });
     const visemeRef = useRef(0);
@@ -205,7 +218,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         }
 
         // Head bone: breathing-scale nods and a slow drift; more when speaking.
-        if (headBone.current && headBase.current) {
+        if (!names.length && headBone.current && headBase.current) {
             const b = headBone.current, base = headBase.current;
             const amp = state === "speaking" ? 1.0 : state === "listening" ? 0.5 : 0.35;
             const nod = Math.sin(t * 1.7) * 0.02 * amp + Math.sin(t * 0.37) * 0.015;

@@ -106,7 +106,16 @@ export default function MidaWidget({ enabled = false, speech = false }) {
 
     // Drives the 3D avatar's pose/expression. Precedence: a reply being
     // generated beats dictation, which beats a reply being read aloud.
-    const avatarState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
+    // Greeting nod for ~1.6 s whenever the panel opens (the GLB ships a one-shot "greet" clip;
+    // without clips the state simply falls back to idle motion).
+    const [greeting, setGreeting] = useState(false);
+    useEffect(() => {
+        if (!open) return undefined;
+        setGreeting(true);
+        const id = setTimeout(() => setGreeting(false), 1700);
+        return () => clearTimeout(id);
+    }, [open]);
+    const avatarState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : greeting ? "greet" : "idle";
 
     // Speak each new assistant reply aloud while the toggle is on (skip our own
     // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
