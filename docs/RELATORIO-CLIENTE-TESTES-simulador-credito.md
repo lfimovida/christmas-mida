@@ -128,8 +128,10 @@ nunca contactos de clientes reais):
    **«Prestação mensal (período inicial)»**, **«Seguro de vida (mensal, indicativo)»** e **«Impostos de escritura
    (IMT + Selo)»** — a nota de que os impostos são estimativas e o botão **«Falar com a L&F»**. Os números são os
    mesmos da página que acabaste de ver.
-10. **Dedupe:** em **«Leads do Simulador»** continua a haver **uma só lead** — o mesmo par email + telefone dentro
-    de **30 minutos** reaproveita a lead em vez de criar outra, e fica com a simulação mais recente. No detalhe,
+10. **Dedupe:** em **«Leads do Simulador»** continua a haver **uma só lead** — dentro de **30 minutos**, o mesmo
+    email **ou** o mesmo telefone (escrito de qualquer maneira: «900 000 000» e «+351900000000» são o mesmo número)
+    reaproveita a lead em vez de criar outra, e fica com a simulação mais recente e com os contactos todos que a
+    pessoa já deu (quem primeiro só deixou o telefone e agora deu também o email fica com os dois). No detalhe,
     **«Pediu»** passou a **«Contacto de um gestor de crédito · Receber a simulação por email»**. **Não** chegou um
     segundo aviso «Nova Lead do Simulador de Crédito» — só as leads novas avisam.
 11. Com um **email diferente**, marca também o consentimento de **marketing** e confirma: nasce uma lead nova, e em
