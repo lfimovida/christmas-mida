@@ -1,6 +1,31 @@
-import { forwardRef } from "react";
-import { Canvas } from "@react-three/fiber";
+import { forwardRef, useEffect } from "react";
+import { Canvas, useThree } from "@react-three/fiber";
+import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import MidaModel from "./MidaModel";
+
+/**
+ * Image-based lighting without any network fetch: three's procedural
+ * RoomEnvironment is rendered once through a PMREM generator and set as the
+ * scene environment. This is what removes the flat "CG" look from skin and
+ * hair — direct lights alone cannot give soft fill and specular occlusion.
+ */
+function StudioEnvironment({ intensity = 0.55 }) {
+    const { gl, scene } = useThree();
+    useEffect(() => {
+        const pmrem = new THREE.PMREMGenerator(gl);
+        const envScene = new RoomEnvironment();
+        const target = pmrem.fromScene(envScene, 0.04);
+        scene.environment = target.texture;
+        if ("environmentIntensity" in scene) scene.environmentIntensity = intensity;
+        pmrem.dispose();
+        return () => {
+            scene.environment = null;
+            target.dispose();
+        };
+    }, [gl, scene, intensity]);
+    return null;
+}
 
 /**
  * The R3F canvas for the Mida avatar. Transparent background so it sits on
@@ -12,7 +37,13 @@ import MidaModel from "./MidaModel";
 const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false }, ref) {
     return (
         <Canvas
-            gl={{ alpha: true, antialias: true }}
+            gl={{
+                alpha: true,
+                antialias: true,
+                toneMapping: THREE.ACESFilmicToneMapping,
+                toneMappingExposure: 1.05,
+                outputColorSpace: THREE.SRGBColorSpace,
+            }}
             dpr={[1, 2]}
             frameloop={reducedMotion ? "demand" : "always"}
             // Bust framing for a ~220px hero: the head centre is the model
@@ -20,11 +51,14 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             camera={{ position: [0, -0.02, 0.62], fov: 30 }}
             onCreated={({ camera }) => camera.lookAt(0, -0.02, 0)}
         >
-            <ambientLight intensity={0.6} />
+            <StudioEnvironment />
+            <ambientLight intensity={0.25} />
             {/* Warm key light, front-top-right. */}
-            <directionalLight position={[0.6, 0.8, 1]} intensity={0.9} color="#fff1d6" />
+            <directionalLight position={[0.6, 0.8, 1]} intensity={1.6} color="#fff1d6" />
+            {/* Soft fill from the front-left, cooler. */}
+            <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.5} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
-            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.5} color="#bcd8ff" />
+            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.8} color="#bcd8ff" />
             <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} />
         </Canvas>
     );
