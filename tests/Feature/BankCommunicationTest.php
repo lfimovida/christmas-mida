@@ -1768,8 +1768,23 @@ class BankCommunicationTest extends TestCase
         // branco), o espaço horizontal continua a colapsar, e o limite passou
         // de 160 para 1000 — é o que se lê no histórico.
         $this->assertStringStartsWith("Linha um\n\nLinha dois\nLinha três", $preview);
-        $this->assertLessThanOrEqual(1003, mb_strlen($preview)); // 1000 + o "..." (caracteres, não bytes: "três")
+        // Exatamente 1000 + o "..." (caracteres, não bytes: "três"). Um
+        // `<=` deixava o limite voltar a 160 sem nenhum teste dar por isso.
+        $this->assertSame(1003, mb_strlen($preview));
         $this->assertStringEndsWith('...', $preview);
+    }
+
+    public function test_the_body_preview_keeps_an_angle_bracket_from_a_plain_text_note(): void
+    {
+        // A nota é texto simples e segue escapada para o banco; "<" é
+        // vocabulário normal numa nota financeira. strip_tags() lia-o como
+        // uma tag por fechar e deitava fora tudo o que vinha a seguir —
+        // «Spread » era o que ficava no histórico.
+        $preview = \App\Http\Controllers\ProcessManagementController::emailBodyPreview(
+            "Spread <1,2% e TAN < 3%.\n\nContacto: <joao@banco.pt>"
+        );
+
+        $this->assertSame("Spread <1,2% e TAN < 3%.\n\nContacto: <joao@banco.pt>", $preview);
     }
 
     public function test_the_body_preview_keeps_a_short_email_whole(): void

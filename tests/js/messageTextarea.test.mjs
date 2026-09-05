@@ -11,6 +11,9 @@
 import assert from 'node:assert';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadModule, plain } from './renderPage.mjs';
 
 let passed = 0;
@@ -75,6 +78,32 @@ test('sem texto não se desenha nada — os registos antigos não têm resumo', 
     assert.strictEqual(render(React.createElement(MessagePreview, { text: null })), '');
     assert.strictEqual(render(React.createElement(MessagePreview, { text: '' })), '');
     assert.strictEqual(previewNeedsToggle(undefined), false);
+});
+
+test('todo o body_preview que se desenha passa pelo MessagePreview — nenhum <p> cru com line-clamp', () => {
+    // Guarda de fonte: o histórico de emails do processo (EmailLogCard em
+    // Detail.jsx) mostrava o mesmo resumo de 1000 caracteres num <p
+    // line-clamp-2> com o texto inteiro só no tooltip do rato.
+    const jsRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'resources', 'js');
+    const files = [];
+    const walk = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (/\.jsx?$/.test(entry.name)) files.push(full);
+        }
+    };
+    walk(jsRoot);
+    const offenders = [];
+    let renders = 0;
+    for (const file of files) {
+        const src = readFileSync(file, 'utf8');
+        if (!src.includes('body_preview')) continue;
+        renders += (src.match(/<MessagePreview\b[^>]*\bbody_preview\b/g) || []).length;
+        if (/<p\b[^>]*>\{[a-zA-Z_.]*body_preview\}<\/p>/.test(src)) offenders.push(file.slice(jsRoot.length + 1));
+    }
+    assert.deepStrictEqual(offenders, []);
+    assert.ok(renders >= 2, `esperava o MessagePreview nas duas listas (bancos e histórico de emails), há ${renders}`);
 });
 
 console.log(`\n${passed} testes passaram.`);

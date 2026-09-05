@@ -16,7 +16,7 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
-import MessageTextarea from "@/Components/ProcessManagement/MessageTextarea";
+import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
@@ -4444,9 +4444,11 @@ function EmailLogCard({ logs = [] }) {
                                     {log.subject && (
                                         <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
                                     )}
-                                    {log.body_preview && (
-                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
-                                    )}
+                                    {/* O mesmo leitor da Comunicação com os Bancos
+                                        (LF-100174): o resumo tem agora até 1000
+                                        caracteres com parágrafos, e um line-clamp-2
+                                        só os mostrava no tooltip do rato. */}
+                                    <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>

@@ -5966,19 +5966,25 @@ class ProcessManagementController extends Controller
      * of paragraphs. The limit is now 1000 and the paragraph breaks survive —
      * horizontal whitespace still collapses, and a run of blank lines becomes
      * one. Rows written before this keep their 160 characters.
+     *
+     * The body is PLAIN TEXT — what the GC typed in the box, sent to the bank
+     * escaped inside a pre-wrap cell — so it is not passed through
+     * strip_tags(): that treated "spread <1,2%" or "<joao@banco.pt>" as an
+     * unterminated tag and dropped everything after the "<". The limit is
+     * a display width (Str::limit → mb_strimwidth): a wide glyph counts 2.
      */
     public static function emailBodyPreview(?string $body, int $limit = 1000): ?string
     {
-        $stripped = str_replace(["\r\n", "\r"], "\n", strip_tags((string) $body));
+        $normalised = str_replace(["\r\n", "\r"], "\n", (string) $body);
         // preg_replace returns null on malformed UTF-8 (the /u modifier makes
         // the subject fail to compile as a string of code points). Falling
         // through with null lost the preview AND raised a deprecation inside
         // trim() — on the one email most likely to be worth reading back.
         $patterns = ['/[^\S\n]+/', '/ *\n */', '/\n{3,}/'];
         $replacements = [' ', "\n", "\n\n"];
-        $collapsed = preg_replace(array_map(fn ($p) => $p . 'u', $patterns), $replacements, $stripped)
-            ?? preg_replace($patterns, $replacements, $stripped)
-            ?? $stripped;
+        $collapsed = preg_replace(array_map(fn ($p) => $p . 'u', $patterns), $replacements, $normalised)
+            ?? preg_replace($patterns, $replacements, $normalised)
+            ?? $normalised;
         $text = trim($collapsed);
 
         if ($text === '') {
