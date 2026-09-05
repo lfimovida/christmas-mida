@@ -387,6 +387,7 @@ class CreditSimulationLeadAdminTest extends TestCase
             'Consentimento de Dados',
             'Política de Privacidade',
             'Marketing',
+            'Pedido',
         ], $header);
 
         $row = str_getcsv($lines[1], ';');
@@ -396,6 +397,32 @@ class CreditSimulationLeadAdminTest extends TestCase
         $this->assertSame('180000,00', $row[5]);
         $this->assertSame('30', $row[7]);
         $this->assertSame('Não', $row[12]);
+        // Lead anterior ao #267 (sem pedido): coluna vazia, não "—" nem null.
+        $this->assertSame('', $row[13]);
+    }
+
+    /**
+     * LF-100171 (revisão #267) — o que a pessoa pediu tem de sair no CSV: é
+     * daí que a GC trabalha a lista de quem está à espera de uma chamada.
+     */
+    public function test_the_export_says_what_each_lead_asked_for(): void
+    {
+        $this->makeLead(['email' => 'a@example.com', 'phone' => '911111111', 'request_call' => true, 'request_email' => false]);
+        $this->makeLead(['email' => 'b@example.com', 'phone' => '922222222', 'request_call' => false, 'request_email' => true]);
+        $this->makeLead(['email' => 'c@example.com', 'phone' => '933333333', 'request_call' => true, 'request_email' => true]);
+
+        $csv = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('admin.credit-leads.export'))
+            ->streamedContent();
+
+        $rows = collect(explode("\n", trim(substr($csv, 3))))
+            ->skip(1)
+            ->map(fn ($line) => str_getcsv($line, ';'))
+            ->keyBy(fn ($row) => $row[3]);
+
+        $this->assertSame('Chamada', $rows['a@example.com'][13]);
+        $this->assertSame('Email', $rows['b@example.com'][13]);
+        $this->assertSame('Email + Chamada', $rows['c@example.com'][13]);
     }
 
     /**
