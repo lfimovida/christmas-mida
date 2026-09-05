@@ -119,9 +119,23 @@ class SimulateController extends Controller
      * @param bool $isOptional Whether the NIF is optional (empty allowed)
      * @return string|null Error message or null if valid
      */
-    private function validateNIF(?string $nif, bool $isForeign = false, bool $isOptional = true): ?string
+    private function validateNIF(mixed $nif, bool $isForeign = false, bool $isOptional = true): ?string
     {
-        if (empty($nif)) {
+        // LF-1136 (revisão 05/09) — o pedido vem de um formulário público: o
+        // valor pode ser null, só espaços, um array (`policyHolderNIF[]=…`) ou
+        // "0". Só espaços conta como «não preenchido»; um array nunca é um
+        // NIF (antes rebentava com TypeError → 500 fora do try); e "0" já não
+        // passa por vazio (era o que `empty("0")` fazia — ficava guardado
+        // um NIF "0").
+        if ($nif !== null && !is_scalar($nif)) {
+            return $isForeign
+                ? 'O NIF estrangeiro deve conter apenas letras e números.'
+                : 'O NIF deve ter exatamente 9 dígitos.';
+        }
+
+        $nif = trim((string) $nif);
+
+        if ($nif === '') {
             return $isOptional ? null : 'O NIF é obrigatório.';
         }
 
@@ -1570,6 +1584,22 @@ class SimulateController extends Controller
     public function simulatePersonalAccidentsPublic(Request $request)
     {
         Log::info("Personal Accidents Public Simulation Request", $this->simulationLogContext($request->all()));
+
+        // LF-1136 (revisão 05/09) — era o único dos cinco simuladores públicos
+        // sem validação do NIF no servidor: um NIF malformado enviado
+        // directamente ao endpoint ficava guardado na simulação. Mesmo
+        // contrato dos outros quatro: opcional, formato exigido se preenchido.
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
 
         try {
             $token = $this->getRVToken('personal-accidents');
