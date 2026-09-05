@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountHolder;
 use App\Models\BusinessSector;
+use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
@@ -108,5 +110,64 @@ class ProcessDetailWithoutProposalDetailsTest extends TestCase
         );
 
         $response->assertNotFound();
+    }
+
+    /**
+     * Caso vizinho: a linha de funding_proposals EXISTE mas não tem nenhum
+     * titular. O payload tem de trazer o id do detalhe e titulares vazios —
+     * é o que distingue, no frontend, «sem ficha» de «sem titulares».
+     */
+    public function test_a_credit_process_whose_detail_row_has_no_holders_opens_with_an_empty_list(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $proposal = $this->makeBareCreditProcess($ceo);
+        $details = FundingProposal::create(['proposal_id' => $proposal->id, 'requested_capital' => 150000]);
+
+        $response = $this->actingAs($ceo)->get(route('process.detail', ['processId' => $proposal->number]));
+        $response->assertOk();
+
+        $props = json_decode(json_encode($response->viewData('page')['props']), true);
+        $this->assertSame($details->id, $props['proposal']['fundingProposal']['id']);
+        $this->assertSame([], $props['proposal']['fundingProposal']['accountHolders']);
+        $this->assertSame([], $props['proposal']['rgpdConsentsByHolder']);
+    }
+
+    /**
+     * O 404 do updateAccountHolder não pode virar porta lateral: um titular
+     * que existe mas pertence ao detalhe de OUTRO processo também é 404 (e
+     * fica intacto), quer o processo alvo tenha detalhe quer não.
+     */
+    public function test_updating_a_holder_of_another_process_is_a_404_and_leaves_it_untouched(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+
+        $other = $this->makeBareCreditProcess($ceo);
+        $otherDetails = FundingProposal::create(['proposal_id' => $other->id, 'requested_capital' => 90000]);
+        $foreignHolder = new AccountHolder();
+        $foreignHolder->forceFill([
+            'funding_proposal_id' => $otherDetails->id,
+            'name'                => 'Titular Alheio',
+            'email'               => 'alheio@example.com',
+            'phone_number'        => '910000001',
+            'birth_date'          => '1980-01-01',
+            'first_holder'        => true,
+        ])->save();
+
+        $payload = ['name' => 'Sequestrado', 'email' => 'sequestrado@example.com', 'phone' => '910000002'];
+
+        // Alvo sem detalhe.
+        $bare = $this->makeBareCreditProcess($ceo);
+        $this->actingAs($ceo)
+            ->patch(route('process.update-holder', ['proposalId' => $bare->id, 'holderId' => $foreignHolder->id]), $payload)
+            ->assertNotFound();
+
+        // Alvo com detalhe mas sem esse titular.
+        $target = $this->makeBareCreditProcess($ceo);
+        FundingProposal::create(['proposal_id' => $target->id, 'requested_capital' => 120000]);
+        $this->actingAs($ceo)
+            ->patch(route('process.update-holder', ['proposalId' => $target->id, 'holderId' => $foreignHolder->id]), $payload)
+            ->assertNotFound();
+
+        $this->assertSame('Titular Alheio', $foreignHolder->fresh()->name);
     }
 }
