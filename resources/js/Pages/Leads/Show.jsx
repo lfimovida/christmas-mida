@@ -7,6 +7,7 @@ import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
+import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { PriorityFlag, StarRating } from "./Index";
 
 const STATUS_COLORS = {
@@ -39,9 +40,85 @@ function formatDateTime(iso) {
     }
 }
 
+function formatDate(iso) {
+    if (!iso) return "—";
+    try {
+        return new Date(iso).toLocaleDateString("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric" });
+    } catch {
+        return iso;
+    }
+}
+
+function formatMoney(value) {
+    if (value === null || value === undefined) return "—";
+    return `${Number(value).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
+// LF-1137 — a simulação que trouxe uma lead do Simulador de Crédito público,
+// com os consentimentos dados nesse passo. A evidência é honesta: o formulário
+// público não recolhe assinatura nem dados de dispositivo, por isso a única
+// prova é o momento da submissão.
+function CreditSimulationCard({ lead }) {
+    const sim = lead.credit_simulation;
+    if (!sim) return null;
+
+    const requested = [
+        sim.request_call ? "Contacto de um gestor de crédito" : null,
+        sim.request_email ? "Receber a simulação por email" : null,
+    ].filter(Boolean);
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Simulação de crédito</span>
+                <span className="text-xs text-gray-500">
+                    {sim.submission_count > 1 ? `${sim.submission_count} simulações · última ` : ""}
+                    {formatDateTime(sim.last_submitted_at || sim.created_at)}
+                </span>
+            </div>
+            <dl className="mt-3 text-sm flex flex-col gap-2">
+                <Row label="Pediu" value={requested.join(" · ") || "—"} />
+                <Row label="Montante do crédito" value={formatMoney(sim.loan_amount)} />
+                <Row label="Valor de aquisição" value={formatMoney(sim.acquisition_value)} />
+                <Row label="Prazo" value={sim.term_years ? `${sim.term_years} anos` : "—"} />
+                <Row label="Nascimento 1.º titular" value={formatDate(sim.birth_date_1)} />
+                <Row label="Nascimento 2.º titular" value={formatDate(sim.birth_date_2)} />
+            </dl>
+            <div className="mt-4 border-t border-gray-100 pt-3">
+                <span className="text-xs font-semibold text-gray-500 uppercase">Consentimentos</span>
+                <dl className="mt-2 text-sm flex flex-col gap-2">
+                    <Row label="Tratamento de dados" value={sim.data_consent ? "Aceite" : "Não"} />
+                    <Row label="Política de privacidade" value={sim.privacy_consent ? "Aceite" : "Não"} />
+                    <Row label="Comunicações comerciais" value={lead.marketing_state_label || (sim.marketing_consent ? "Pendente de confirmação" : "Não")} />
+                </dl>
+                <p className="mt-3 text-[11px] text-gray-400">
+                    Evidência: o tratamento de dados e a política de privacidade foram aceites na submissão do
+                    formulário público, em {formatDateTime(sim.created_at)}. As comunicações comerciais seguem o
+                    registo de marketing (confirmação por email e eventual retirada).
+                </p>
+            </div>
+        </div>
+    );
+}
+
 export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {} }) {
     const { flash = {} } = usePage().props;
     const [editing, setEditing] = useState(false);
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const displayName = lead.display_name || lead.name || lead.email || lead.phone || lead.reference;
+
+    // LF-1137 — apagamento RGPD: leva a simulação, os consentimentos de
+    // marketing e as notificações internas; fica só a linha de auditoria.
+    const confirmDelete = () => {
+        setDeleting(true);
+        router.delete(route("leads.destroy", lead.id), {
+            onFinish: () => {
+                setDeleting(false);
+                setConfirmingDelete(false);
+            },
+        });
+    };
 
     const userOptions = [
         { id: "", name: "— Sem atribuição —" },
@@ -114,7 +191,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 
     return (
         <AuthenticatedLayout user={auth.user} news={false}>
-            <Head title={`Lead — ${lead.name}`} />
+            <Head title={`Lead — ${displayName}`} />
             <div className="pt-4 sm:pt-6 lg:pt-10 px-4 sm:px-6 lg:px-12 xl:px-20 pb-10">
                 <Link href={route("leads.index")} className="text-sm text-primary hover:underline">
                     ← Voltar às leads
@@ -129,7 +206,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                 <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="text-2xl sm:text-3xl font-black text-primary uppercase">{lead.name}</h1>
+                            <h1 className="text-2xl sm:text-3xl font-black text-primary uppercase">{displayName}</h1>
                             {lead.priority_flag && <PriorityFlag />}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -173,6 +250,11 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                 Converter em proposta
                             </PrimaryButton>
                         )}
+                        {can.delete && (
+                            <SecondaryButton onClick={() => setConfirmingDelete(true)} type="button" className="!text-red-600 !border-red-200">
+                                Apagar lead
+                            </SecondaryButton>
+                        )}
                     </div>
                 </div>
 
@@ -195,6 +277,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 
                             {!editing ? (
                                 <dl className="text-sm flex flex-col gap-2">
+                                    {!lead.name && <Row label="Nome" value="— (não indicado)" />}
                                     <Row label="Telefone" value={lead.phone || "—"} />
                                     <Row label="Email" value={lead.email || "—"} />
                                     <Row label="Origem" value={lead.source_label} />
@@ -226,6 +309,8 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                 </form>
                             )}
                         </div>
+
+                        <CreditSimulationCard lead={lead} />
 
                         {/* Assign */}
                         <div className="bg-white rounded-2xl border border-gray-100 p-5">
@@ -356,6 +441,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         {entry.event === "assigned" && entry.meta && (
                                             <p className="text-xs text-gray-600">
                                                 Atribuída a {entry.meta.to || "ninguém"}
+                                                {entry.meta.from ? ` (antes: ${entry.meta.from})` : ""}
                                             </p>
                                         )}
                                         {entry.event === "attempt" && entry.meta && (
@@ -385,6 +471,18 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                     </div>
                 </div>
             </div>
+
+            <DeleteConfirmationDialog
+                isOpen={confirmingDelete}
+                onClose={() => setConfirmingDelete(false)}
+                onConfirm={confirmDelete}
+                loading={deleting}
+                title="Apagar lead"
+                itemName={displayName}
+                itemType="lead"
+                confirmText="Apagar Definitivamente"
+                description={`Vai apagar definitivamente a lead de "${displayName}"${lead.email ? ` (${lead.email})` : ""}, incluindo a cronologia, os dados da simulação e os consentimentos de marketing. Fica registado quem apagou e quando, sem guardar os dados pessoais. Esta ação não pode ser desfeita.`}
+            />
         </AuthenticatedLayout>
     );
 }

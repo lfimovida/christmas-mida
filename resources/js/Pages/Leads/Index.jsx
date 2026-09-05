@@ -128,6 +128,16 @@ export default function Index({
                         >
                             Relatório
                         </Link>
+                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                            LF-1131 para as leads do simulador, agora aqui). */}
+                        {can?.export && (
+                            <a
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Exportar CSV
+                            </a>
+                        )}
                         <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
                     </div>
                 </div>
@@ -255,7 +265,7 @@ export default function Index({
                                                         <div className="flex items-center gap-1.5">
                                                             <StatusDot status={lead.status} />
                                                             <span className="font-semibold text-sm text-gray-900 truncate">
-                                                                {lead.name}
+                                                                {lead.display_name || lead.name}
                                                             </span>
                                                         </div>
                                                         <div className="text-xs text-gray-500 truncate">
@@ -340,7 +350,7 @@ export default function Index({
                                     <tr key={lead.id} className="hover:bg-gray-50">
                                         <td className="px-4 py-3">
                                             <Link href={route("leads.show", lead.id)} className="font-semibold text-primary hover:underline">
-                                                {lead.name}
+                                                {lead.display_name || lead.name}
                                             </Link>
                                         </td>
                                         <td className="px-4 py-3 text-gray-600">{lead.phone || lead.email || "—"}</td>

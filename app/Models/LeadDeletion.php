@@ -5,13 +5,23 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * LF-1131 — linha de auditoria de um apagamento de lead do simulador.
+ * LF-1131 / LF-1137 — linha de auditoria de um apagamento de lead (RGPD).
  *
- * Só escrita (pelo CreditSimulationLeadController); nunca guarda os dados
- * pessoais da lead apagada — ver a migração para o porquê.
+ * Só escrita (pelo LeadController::destroy); nunca guarda os dados pessoais
+ * da lead apagada — só o id, o email MASCARADO, quem apagou e quando — ver a
+ * migração de origem para o porquê.
+ *
+ * Nasceu como `credit_simulation_lead_deletions` (LF-1131), quando só as
+ * leads do simulador se apagavam. Com a LF-1137 o apagamento passou a ser do
+ * Centro de Leads e a tabela foi renomeada. Nas linhas anteriores à LF-1137
+ * o `lead_id` é o id que a lead tinha em `credit_simulation_leads` (guardado
+ * em `lead_credit_simulations.legacy_id` nas leads migradas); nas linhas
+ * novas é `leads.id`.
  */
-class CreditSimulationLeadDeletion extends Model
+class LeadDeletion extends Model
 {
+    protected $table = 'lead_deletions';
+
     public $timestamps = false;
 
     protected $fillable = [

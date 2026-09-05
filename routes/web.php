@@ -92,8 +92,8 @@ Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middle
 // LF-264 / LF-100171 — simulador de crédito público: resultados SEM dados do
 // cliente (o POST guarda só os inputs em sessão; a página de resultados
 // calcula os cenários). A lead nasce num passo OPCIONAL, depois dos
-// resultados — /simular-credito/contacto — que é o único que escreve em
-// credit_simulation_leads.
+// resultados — /simular-credito/contacto — que é o único que escreve leads:
+// no Centro de Leads (origem «Simulador de Crédito»), LF-1137.
 Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
 Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
     ->middleware('throttle:credit-simulator-store')
@@ -324,6 +324,10 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'leads', 'middleware' => ['verified']], function () {
         Route::get('/', [\App\Http\Controllers\LeadController::class, 'index'])->name('leads.index');
         Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
+        // LF-1137 — exportação CSV (a do LF-1131, agora por origem) e apagamento
+        // RGPD; ambos reservados a quem gere a base de contactos (ver o
+        // controlador). Antes de /{id}: "exportar" nunca pode ser lido como id.
+        Route::get('/exportar', [\App\Http\Controllers\LeadController::class, 'export'])->name('leads.export');
         Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
         Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
         Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
@@ -336,6 +340,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
+        Route::delete('/{id}', [\App\Http\Controllers\LeadController::class, 'destroy'])->whereNumber('id')->name('leads.destroy');
     });
 
     // Commission generation is a company-wide financial close — restricted to
@@ -861,20 +866,20 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
     });
 
-    // LF-1131 — leads do simulador de crédito público. Sem estas rotas a tabela
-    // credit_simulation_leads é write-only e um pedido de acesso/apagamento
-    // (RGPD) não é servível. Papéis autorizados: CreditLeadsManagementAccess.
-    Route::group(['prefix' => 'admin/leads-simulador', 'middleware' => [\App\Http\Middleware\CreditLeadsManagementAccess::class]], function () {
-        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'index'])->name('admin.credit-leads.index');
-        // Antes de /{lead} — "exportar" nunca pode ser lido como um id.
-        Route::get('/exportar', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'export'])->name('admin.credit-leads.export');
-        Route::get('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'show'])->whereNumber('lead')->name('admin.credit-leads.show');
-        // Atribuição (decisão do Francisco, 29/08): a Super Gestor(a) de Crédito
-        // distribui as leads. O acesso total é reconfirmado no controlador —
-        // este grupo também deixa passar quem só tem leads atribuídas.
-        Route::patch('/{lead}/atribuir', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'assign'])->whereNumber('lead')->name('admin.credit-leads.assign');
-        Route::delete('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'destroy'])->whereNumber('lead')->name('admin.credit-leads.destroy');
-    });
+    // LF-1137 — a listagem própria das leads do simulador (/admin/leads-simulador,
+    // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
+    // antigos ficam como redirecionamentos porque há emails internos já
+    // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
+    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // antigo (lead_credit_simulations.legacy_id).
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
+        $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
+
+        return $leadId
+            ? redirect()->route('leads.show', $leadId)
+            : redirect()->route('leads.index', ['origin' => 'simulador']);
+    })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
     Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');

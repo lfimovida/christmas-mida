@@ -75,8 +75,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 // LF-1131 — aviso de que entrou uma lead pelo simulador de
-                // crédito público. Destinatários por defeito: CEO (que vê a
-                // listagem) + CreditManager, que já recebe o
+                // crédito público (no Centro de Leads, LF-1137). Destinatários
+                // por defeito: CEO + CreditManager, que já recebe o
                 // new_funding_proposal das leads de crédito vindas do site.
                 'key' => 'new_credit_simulation_lead',
                 'name' => 'Nova Lead do Simulador de Crédito',
@@ -109,12 +109,13 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
-                // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
-                // alguém. O destinatário muda a cada atribuição, por isso é
-                // user_related sobre assigned_user_id e não uma lista de papéis.
+                // LF-1131 / LF-1137 — uma lead do simulador de crédito foi
+                // atribuída a alguém no Centro de Leads. O destinatário muda a
+                // cada atribuição, por isso é user_related sobre
+                // assigned_consultant_id (a coluna da Lead) e não uma lista de papéis.
                 'key' => 'credit_simulation_lead_assigned',
                 'name' => 'Lead do Simulador Atribuída',
-                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador, avisa quem a recebeu.',
+                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador no Centro de Leads, avisa quem a recebeu.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -122,7 +123,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => [],
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    'user_related_field' => 'assigned_consultant_id',
                 ],
             ],
             [

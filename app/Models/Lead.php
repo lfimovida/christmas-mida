@@ -20,9 +20,15 @@ class Lead extends Model
      * not a source, so it is derived, not stored here.
      *   - pessoal    → Pessoais (a consultant's own / referral / manual lead)
      *   - centro_lf  → Centro de Leads da L&F (the central distribution pool)
-     *   - microsite  → Leads da Microsite (public site / simulador capture)
+     *   - microsite  → Leads da Microsite (per-agent lead-gen microsite)
+     *   - simulador_credito → Simulador de Crédito público (/simular-credito),
+     *     LF-1137: a pessoa que simulou e pediu contacto. A simulação em si
+     *     vive em lead_credit_simulations (1:1, ver creditSimulation()).
      */
-    public const SOURCES = ['pessoal', 'centro_lf', 'microsite'];
+    public const SOURCES = ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'];
+
+    /** Origem das leads do simulador de crédito público (LF-1137). */
+    public const SOURCE_CREDIT_SIMULATOR = 'simulador_credito';
 
     /**
      * Legacy → new source map so historic rows and any caller still passing the
@@ -193,6 +199,94 @@ class Lead extends Model
         return $this->belongsTo(RealEstateLead::class, 'real_estate_lead_id');
     }
 
+    /**
+     * LF-1137 — a simulação que trouxe esta lead do simulador de crédito
+     * público (só nas leads de origem `simulador_credito`). Apagar a lead
+     * apaga-a em cascata.
+     */
+    public function creditSimulation()
+    {
+        return $this->hasOne(LeadCreditSimulation::class);
+    }
+
+    public function isFromCreditSimulator(): bool
+    {
+        return $this->source === self::SOURCE_CREDIT_SIMULATOR;
+    }
+
+    /**
+     * O nome a mostrar: uma lead do simulador pode não ter nome (#267 — nasce
+     * só com email ou só com telefone). Nunca inventamos um; o ecrã mostra o
+     * contacto que existe, e em último caso a referência.
+     */
+    public function displayName(): string
+    {
+        $name = trim((string) $this->name);
+        if ($name !== '') {
+            return $name;
+        }
+
+        return $this->email ?: ($this->phone ?: $this->reference());
+    }
+
+    /**
+     * O estado de marketing desta pessoa, lido do registo canónico (#209).
+     *
+     * Quatro respostas, e a diferença entre elas tem peso legal:
+     *   'confirmed' — deu, confirmou pelo email e não retirou. É a ÚNICA que
+     *                 autoriza um envio (ver MarketingConsent::isActive);
+     *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
+     *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
+     *   'declined'  — respondeu que não;
+     *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
+     *                 simulador e sem linha no registo).
+     *
+     * Lê-se a linha mais recente do email — o critério do latestFor() do
+     * #195/#209 — em vez da caixa gravada na simulação, porque a caixa
+     * congela a submissão e não acompanha nem a confirmação nem a retirada.
+     * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
+     * simulação é a única prova: um «sim» sem confirmação vale «por
+     * confirmar», nunca «Sim».
+     */
+    public function marketingState(): string
+    {
+        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
+        $flag = $simulation?->marketing_consent;
+        $fromFlag = $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+
+        $email = mb_strtolower(trim((string) $this->email));
+        if ($email === '') {
+            return $fromFlag;
+        }
+
+        $consent = MarketingConsent::latestFor($email);
+        if (! $consent) {
+            return $fromFlag;
+        }
+
+        if (! $consent->consented) {
+            return 'declined';
+        }
+
+        if ($consent->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
+    /** Como se escreve cada marketingState() em português (ecrã e CSV). */
+    public static function marketingStateLabel(string $state): string
+    {
+        return match ($state) {
+            'confirmed' => 'Sim (confirmado)',
+            'pending' => 'Pendente de confirmação',
+            'withdrawn' => 'Retirado',
+            'declined' => 'Não',
+            default => 'Sem registo',
+        };
+    }
+
     // Helpers -------------------------------------------------------------
 
     /** Log a timeline entry for this lead. */
@@ -235,6 +329,7 @@ class Lead extends Model
             'pessoal' => 'Pessoais',
             'centro_lf' => 'Centro de Leads da L&F',
             'microsite' => 'Microsite',
+            'simulador_credito' => 'Simulador de Crédito',
             default => Str::ucfirst($source),
         };
     }
@@ -275,6 +370,7 @@ class Lead extends Model
         return match (self::normaliseSource($this->source)) {
             'centro_lf' => 'centro_lf',
             'microsite' => 'microsite',
+            'simulador_credito' => 'simulador',
             default => 'pessoais',
         };
     }
@@ -284,6 +380,7 @@ class Lead extends Model
     {
         $prefix = match ($this->origin()) {
             'microsite' => 'MKT',
+            'simulador' => 'SIM',
             'centro_lf', 'resgatadas' => 'GC',
             default => 'PS',
         };
@@ -324,6 +421,30 @@ class Lead extends Model
     public function scopeUnowned($query)
     {
         return $query->whereNull('owner_id')->whereNull('assigned_consultant_id');
+    }
+
+    /**
+     * GANCHO DE RETENÇÃO (LF-100135) — NÃO apaga nada.
+     *
+     * As leads do simulador de crédito que JÁ passaram do prazo de retenção
+     * configurado em config('credit_simulator.lead_retention_months').
+     * Enquanto esse prazo for null — a política do §6 ainda não foi decidida —
+     * devolve deliberadamente um conjunto VAZIO: nenhuma rotina construída
+     * sobre ele pode apagar leads por engano. Quando a LF-100135 fixar o
+     * prazo: configurar os meses e escrever o comando que apaga estas leads
+     * pela mesma via do LeadController::destroy (com a linha de auditoria).
+     */
+    public function scopeCreditSimulatorRetentionDue($query, ?int $months = null)
+    {
+        $months = $months ?? config('credit_simulator.lead_retention_months');
+
+        if (! $months || $months < 1) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query
+            ->where('source', self::SOURCE_CREDIT_SIMULATOR)
+            ->where('created_at', '<', now()->subMonths($months));
     }
 
     /** How many active (not won/lost) pool leads a consultant currently holds. */

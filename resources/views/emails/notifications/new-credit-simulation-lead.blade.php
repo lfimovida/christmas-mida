@@ -26,9 +26,15 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Uma pessoa fez uma simulação de crédito no site e pediu para ser contactada
-                            e/ou para receber a simulação por email.
-                            Os dados completos estão na listagem de leads, no sistema.
+                            @if(!empty($data['returning']))
+                                Uma pessoa que já tinha uma lead no Centro de Leads voltou a fazer uma simulação
+                                de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.
+                                A lead existente foi atualizada com a nova simulação.
+                            @else
+                                Uma pessoa fez uma simulação de crédito no site e pediu para ser contactada
+                                e/ou para receber a simulação por email.
+                            @endif
+                            Os dados completos estão no Centro de Leads (origem «Simulador de Crédito»).
                         </p>
                     </td>
                 </tr>
@@ -82,7 +88,7 @@
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
                 A pessoa aceitou o tratamento dos dados e a política de privacidade ao submeter a simulação.
-                Se pedir o apagamento, a lead pode ser apagada na listagem de leads do simulador.
+                Se pedir o apagamento, a lead pode ser apagada no detalhe da lead, no Centro de Leads.
             </p>
         </td>
     </tr>
