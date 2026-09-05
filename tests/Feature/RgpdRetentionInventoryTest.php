@@ -44,6 +44,15 @@ class RgpdRetentionInventoryTest extends TestCase
      * Colunas que denunciam um identificador ou um ficheiro do cliente. Não é
      * uma heurística de "texto livre" (essa apanharia `months.name`): são
      * colunas que só existem para guardar a pessoa ou os papéis dela.
+     *
+     * O PREÇO dessa escolha, medido na revisão adversarial de 06/09 com uma
+     * tabela-sonda com a forma do `mida_messages` (`conversation_id` +
+     * `content`): uma tabela que guarda dados do cliente em TEXTO LIVRE, sem
+     * `proposal_id` e sem nenhuma destas colunas, entra no sistema sem fazer
+     * este teste falhar. É o caso real do `mida_messages`/`mida_conversations`
+     * (a resposta da Mida repete as notas do processo) e do `lead_activities`.
+     * Está no LF-1158 para a L&F decidir; até lá, esta rede apanha tabelas
+     * ligadas ao processo e ficheiros — não conversas.
      */
     private const CLIENT_COLUMNS = [
         'nif', 'client_nif', 'taxpayer_number', 'iban', 'client_email', 'client_name',
@@ -80,6 +89,31 @@ class RgpdRetentionInventoryTest extends TestCase
         'anexos de email aos bancos'     => 'purgeBankEmailAttachments',
         'simulação de seguro do relatório' => 'purgeClientReportInsurance',
         'FINEs (submetidas e analisadas)' => 'ProcessManagementController::purgeFines',
+    ];
+
+    /**
+     * Os passos que a transação do `withdraw()` tem de chamar.
+     *
+     * O marcador de cada tabela (::PURGED) é uma procura de texto no ficheiro
+     * INTEIRO — continua a encontrar `BankFine::where` dentro de um
+     * `purgeFines()` que já ninguém invoca. Mutação verificada na revisão
+     * adversarial de 06/09: apagar a linha `self::purgeFines($proposal);` da
+     * transação deixava este inventário VERDE (só o RgpdFinePurgeTest a
+     * apanhava). Esta lista fecha essa porta: o passo tem de existir E de ser
+     * chamado de dentro da transação.
+     */
+    private const WITHDRAWAL_STEPS = [
+        'deleteMarketingConsents',
+        'anonymiseAllConsents',
+        'anonymiseEmailLogs',
+        'anonymiseAccountHolders',
+        'purgeDocuments',
+        'purgeFines',
+        'deleteBankSendDrafts',
+        'anonymiseProcessNotes',
+        'anonymiseStatusHistories',
+        'deleteSimulationMaps',
+        'deleteStaffNotifications',
     ];
 
     /** Tabela => porquê não há nada a expurgar (uma linha). */
@@ -186,6 +220,32 @@ class RgpdRetentionInventoryTest extends TestCase
                 $marker,
                 $source,
                 "O expurgo dos ficheiros no disco ({$what}) deixou de ser chamado pela retirada de consentimento.",
+            );
+        }
+    }
+
+    /**
+     * E tocada de DENTRO da transação da retirada. O teste acima é um `strpos`
+     * no ficheiro todo: um método de expurgo que ninguém chama continua a
+     * conter o seu marcador. Aqui olha-se só para o corpo da transação.
+     */
+    public function test_every_purge_step_is_called_inside_the_withdrawal_transaction(): void
+    {
+        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+
+        $start = strpos($source, 'DB::transaction(');
+        $this->assertNotFalse($start, 'o withdraw() já não corre dentro de uma transação.');
+
+        $end = strpos($source, "\n        });", $start);
+        $this->assertNotFalse($end, 'não foi possível delimitar o corpo da transação do withdraw().');
+
+        $body = substr($source, $start, $end - $start);
+
+        foreach (self::WITHDRAWAL_STEPS as $step) {
+            $this->assertStringContainsString(
+                "self::{$step}(",
+                $body,
+                "O passo `{$step}()` deixou de ser chamado dentro da transação da retirada de consentimento.",
             );
         }
     }
