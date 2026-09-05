@@ -733,14 +733,15 @@ class CreditSimulatorTest extends TestCase
         $this->assertTrue($lead->request_call);
     }
 
+    /** Pessoas sem NENHUM contacto em comum são leads diferentes. */
     public function test_a_different_contact_is_a_different_lead(): void
     {
         $this->mockInsurerQuote();
         $this->simulate();
 
         $this->requestContact();
-        $this->requestContact(['client_email' => 'joao@example.com']);
-        $this->requestContact(['client_phone' => '939999999']);
+        $this->requestContact(['client_email' => 'joao@example.com', 'client_phone' => '939999999']);
+        $this->requestContact(['client_email' => 'ana@example.com', 'client_phone' => '921111111']);
 
         $this->assertSame(3, CreditSimulationLead::count());
     }
@@ -757,6 +758,92 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
 
         $this->assertSame(2, CreditSimulationLead::count());
+    }
+
+    /**
+     * Correção pós-Chrome (05/09) — a regra é email OU telefone, não o par
+     * exato. Quem pede a chamada só com o telefone e volta a pedir o email com
+     * telefone + email é UMA pessoa: a lead fica com os dois contactos e os
+     * dois pedidos, sem segunda linha.
+     */
+    public function test_a_phone_only_lead_is_enriched_when_the_email_arrives_later(): void
+    {
+        $this->mockInsurerQuote();
+        $this->simulate();
+
+        $this->requestContact(['client_email' => '', 'client_phone' => '900000000', 'request_call' => true, 'request_email' => false])
+            ->assertSessionHasNoErrors();
+        $this->requestContact(['client_email' => 'chrome@invalid.example', 'client_phone' => '900000000', 'request_call' => false, 'request_email' => true])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1, CreditSimulationLead::count());
+        $lead = CreditSimulationLead::first();
+        $this->assertSame('chrome@invalid.example', $lead->email);
+        $this->assertSame('900000000', $lead->phone);
+        $this->assertTrue($lead->request_call);
+        $this->assertTrue($lead->request_email);
+    }
+
+    /** O inverso também: o email que veio primeiro não se perde quando só vem o telefone. */
+    public function test_a_missing_contact_never_erases_the_one_already_stored(): void
+    {
+        $this->mockInsurerQuote();
+        $this->simulate();
+
+        $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '912345678']);
+        $this->requestContact(['client_email' => '', 'client_phone' => '912345678']);
+        $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
+
+        $this->assertSame(1, CreditSimulationLead::count());
+        $lead = CreditSimulationLead::first();
+        $this->assertSame('maria@example.com', $lead->email);
+        $this->assertSame('912345678', $lead->phone);
+    }
+
+    /** Sem nada em comum (email só, depois telefone com outro email ou sem email) são duas pessoas. */
+    public function test_leads_with_nothing_in_common_stay_apart(): void
+    {
+        $this->mockInsurerQuote();
+        $this->simulate();
+
+        $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
+        $this->requestContact(['client_email' => 'joao@example.com', 'client_phone' => '939999999']);
+        $this->requestContact(['client_email' => '', 'client_phone' => '921111111']);
+
+        $this->assertSame(3, CreditSimulationLead::count());
+        $this->assertSame(
+            [null, 'joao@example.com', 'maria@example.com'],
+            CreditSimulationLead::query()->orderByRaw('email IS NULL DESC, email')->pluck('email')->all()
+        );
+    }
+
+    /** O mesmo número escrito de maneiras diferentes é o mesmo telefone. */
+    public function test_the_phone_is_normalised_before_deduping(): void
+    {
+        $this->mockInsurerQuote();
+        $this->simulate();
+
+        $this->requestContact(['client_email' => '', 'client_phone' => '900 000 000']);
+        $this->requestContact(['client_email' => '', 'client_phone' => '+351900000000']);
+        $this->requestContact(['client_email' => '', 'client_phone' => '00351 900-000-000']);
+
+        $this->assertSame(1, CreditSimulationLead::count());
+    }
+
+    /** A segunda submissão da mesma pessoa (agora com email) NÃO manda segundo aviso interno. */
+    public function test_enriching_a_lead_sends_no_second_internal_notice(): void
+    {
+        $this->mockInsurerQuote();
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $this->simulate();
+        $this->requestContact(['client_email' => '', 'client_phone' => '900000000', 'request_call' => true, 'request_email' => false]);
+        $this->requestContact(['client_email' => 'chrome@invalid.example', 'client_phone' => '+351 900 000 000', 'request_call' => false, 'request_email' => true]);
+
+        $this->assertSame(1, CreditSimulationLead::count());
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
     }
 
     /**

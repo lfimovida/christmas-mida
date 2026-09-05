@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CreditSimulationLead;
 use App\Models\GeneralSetting;
+use App\Models\Lead;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
@@ -289,12 +290,29 @@ class CreditSimulatorController extends Controller
 
         // M-7 — dedupe. Quem pede primeiro o email e depois a chamada, ou volta
         // atrás para corrigir o prazo, é a MESMA pessoa: dentro da janela
-        // reaproveitamos a lead (mesmo par email/telefone) e atualizamo-la com
-        // a simulação mais recente, em vez de encher a tabela de linhas iguais.
+        // reaproveitamos a lead (mesmo email OU mesmo telefone — ver
+        // recentLeadFor) e atualizamo-la com a simulação mais recente, em vez
+        // de encher a tabela de linhas iguais.
         $lead = $this->recentLeadFor($email, $phone);
+
+        if ($lead) {
+            // Enriquecer, não substituir por vazio: quem pediu a chamada só
+            // com o telefone e volta para pedir o email com telefone + email é
+            // uma pessoa — a lead fica com os dois contactos. Um contacto dado
+            // agora ganha ao antigo (é a correção mais recente); um contacto em
+            // falta agora não apaga o que já lá estava.
+            $attributes['email'] = $email ?? $lead->email;
+            $attributes['phone'] = $phone ?? $lead->phone;
+        }
+
         // O estado de consentimento ANTES desta submissão — tem de ser lido
-        // antes do fill(), que já o substitui. `null` = não havia lead.
-        $previousConsent = $lead ? (bool) $lead->marketing_consent : null;
+        // antes do fill(), que já o substitui. `null` = não havia lead, ou a
+        // lead ainda não tinha ESTE email: o registo canónico é por endereço,
+        // por isso um email que entra agora começa do zero.
+        $previousConsent = ($lead && $lead->email !== null && $lead->email === $attributes['email'])
+            ? (bool) $lead->marketing_consent
+            : null;
+        $effectiveEmail = $attributes['email'];
 
         if ($lead) {
             // Os pedidos acumulam-se (pedir a chamada depois do email não
@@ -319,9 +337,9 @@ class CreditSimulatorController extends Controller
         // recordMarketingConsent). E só com email: o registo canónico é por
         // endereço — sem email não há duplo opt-in nem link de cancelamento, e
         // a flag da lead é a única prova (marketingState() já lê assim).
-        if ($email !== null && ($previousConsent === null || $previousConsent !== $consented)) {
+        if ($effectiveEmail !== null && ($previousConsent === null || $previousConsent !== $consented)) {
             $this->recordMarketingConsent($lead, $consented);
-        } elseif ($email === null && $consented) {
+        } elseif ($effectiveEmail === null && $consented) {
             Log::info('Simulador de crédito: consentimento de marketing sem email — fica só na lead, sem registo canónico.', [
                 'lead_id' => $lead->id,
             ]);
@@ -656,24 +674,57 @@ class CreditSimulatorController extends Controller
     }
 
     /**
-     * O lead recente com o mesmo par (email, telefone), dentro da janela de
-     * dedupe. LF-100171: qualquer um dos dois pode faltar — um contacto em
-     * falta conta como parte do par (NULL = NULL), para a mesma pessoa a
-     * carregar duas vezes com só o email não gerar duas leads.
+     * A lead recente da MESMA pessoa, dentro da janela de dedupe.
+     *
+     * LF-100171 (correção pós-Chrome, 05/09): a regra é email OU telefone,
+     * não o par exato. Uma lead casa se o email dela (não nulo) for igual ao
+     * submetido OU se o telefone dela (não nulo) for o mesmo número que o
+     * submetido — comparado depois de normalizar (Lead::normalisePhone: só
+     * dígitos, sem `00`/`+351`), para «900 000 000» e «+351900000000» serem o
+     * mesmo telefone. Com o par exato, quem pedia a chamada só com o telefone
+     * e depois o email com telefone + email dava duas leads e dois avisos
+     * internos para o mesmo número. Nulos nunca casam com nada: duas pessoas
+     * sem nenhum contacto em comum continuam a ser duas leads.
+     *
+     * A comparação do telefone é feita em PHP porque a coluna guarda o que a
+     * pessoa escreveu; a janela é de minutos, o conjunto é pequeno.
      */
     private function recentLeadFor(?string $email, ?string $phone): ?CreditSimulationLead
     {
         $minutes = (int) config('credit_simulator.lead_dedupe_minutes', 30);
-        if ($minutes <= 0 || ($email === null && $phone === null)) {
+        $phoneKey = self::phoneDedupeKey($phone);
+        if ($minutes <= 0 || ($email === null && $phoneKey === null)) {
             return null;
         }
 
         return CreditSimulationLead::query()
-            ->when($email !== null, fn ($q) => $q->where('email', $email), fn ($q) => $q->whereNull('email'))
-            ->when($phone !== null, fn ($q) => $q->where('phone', $phone), fn ($q) => $q->whereNull('phone'))
             ->where('created_at', '>=', now()->subMinutes($minutes))
+            ->where(function ($q) use ($email, $phoneKey) {
+                if ($email !== null) {
+                    $q->orWhere('email', $email);
+                }
+                if ($phoneKey !== null) {
+                    $q->orWhereNotNull('phone');
+                }
+            })
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (CreditSimulationLead $lead) => ($email !== null && $lead->email === $email)
+                || ($phoneKey !== null && self::phoneDedupeKey($lead->phone) === $phoneKey));
+    }
+
+    /**
+     * A chave de comparação de um telefone: a normalização do Centro de Leads
+     * (Lead::normalisePhone) e, para um valor sem dígitos, o texto tal como
+     * veio — assim nada deixa de ser comparável.
+     */
+    private static function phoneDedupeKey(?string $phone): ?string
+    {
+        if ($phone === null || trim($phone) === '') {
+            return null;
+        }
+
+        return Lead::normalisePhone($phone) ?? trim($phone);
     }
 
     /**
