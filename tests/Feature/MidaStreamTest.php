@@ -294,11 +294,13 @@ class MidaStreamTest extends TestCase
         $intruder = User::factory()->create();
         $intruder->assignRole('Consultant');
 
+        // The guest call goes FIRST: actingAs() sticks for the rest of the test, so once the
+        // intruder is signed in there is no way back to an anonymous request here.
+        $this->post("/web-api/mida/conversations/{$this->conversation->id}/messages/stream", ['message' => 'olá'])
+            ->assertRedirect();
+
         $this->actingAs($intruder)
             ->post("/web-api/mida/conversations/{$this->conversation->id}/messages/stream", ['message' => 'olá'])
             ->assertForbidden();
-
-        $this->post("/web-api/mida/conversations/{$this->conversation->id}/messages/stream", ['message' => 'olá'])
-            ->assertRedirect();
     }
 }
