@@ -13,6 +13,7 @@ use App\Models\LeadActivity;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
+use Database\Seeders\BusinessSectorSeeder;
 use Database\Seeders\CommissionStatusSeeder;
 use Database\Seeders\ProposalStatusSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,6 +53,9 @@ class MidaToolScopingTest extends TestCase
         // container entrypoint, and RefreshDatabase wipes them. Without the proposal statuses
         // every process-creating path fails with ModelNotFoundException, which is a test
         // artefact rather than a real defect.
+        // Order matters: ProposalStatusSeeder resolves the sector BY NAME, so with no sectors it
+        // silently seeds nothing and every process path then dies on a missing status.
+        $this->seed(BusinessSectorSeeder::class);
         $this->seed(ProposalStatusSeeder::class);
 
         $this->ceo = User::factory()->create(['name' => 'Chefia']);
