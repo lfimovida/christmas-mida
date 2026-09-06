@@ -34,7 +34,7 @@ function StudioEnvironment({ intensity = 0.32 }) {
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false }, ref) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false }, ref) {
     return (
         <Canvas
             gl={{
@@ -59,7 +59,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} />
         </Canvas>
     );
 });

@@ -27,7 +27,7 @@ const rand = (min, max) => min + Math.random() * (max - min);
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false }, ref) {
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false }, ref) {
     const group = useRef(null);
     const { scene, animations } = useGLTF(MODEL_URL);
     const { actions, names } = useAnimations(animations, group);
@@ -208,7 +208,10 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         const lip = lipRef.current;
         const visemes = resolveVisemeNames();
         const haveVisemes = Object.keys(visemes).length > 0;
-        const lipLive = haveVisemes && (lip.active !== null || performance.now() - lip.lastAt < 400);
+        // With a real viseme stream (Azure), the stream is the single source of truth: it sends
+        // viseme 0 for silence and stops while audio is paused. Falling back to the wave-1 fake
+        // envelope after a short gap made the mouth keep moving through her pauses.
+        const lipLive = haveVisemes && (lipSync || lip.active !== null || performance.now() - lip.lastAt < 400);
         if (lipLive) {
             Object.values(visemes).forEach((name) => {
                 const cur = getMorph(name) ?? 0;
@@ -230,7 +233,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         }
 
         const mouthOpen = MOUTH_OPEN_CANDIDATES.find(hasMorph);
-        if (mouthOpen && !lipLive) {
+        if (mouthOpen && !lipLive && !lipSync) {
             const target =
                 state === "speaking"
                     ? Math.max(0, Math.min(0.6, 0.3 + 0.3 * Math.sin(t * 8 * 2 * Math.PI) * (0.7 + Math.random() * 0.3)))
