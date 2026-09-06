@@ -28,6 +28,15 @@ return new class extends Migration
         );
 
         GeneralSetting::firstOrCreate(
+            ['key' => 'mida_speech_rate'],
+            [
+                'value' => '',
+                'type' => 'string',
+                'description' => 'Velocidade da fala da Mida. Vazio usa o ritmo próprio da voz escolhida.',
+            ]
+        );
+
+        GeneralSetting::firstOrCreate(
             ['key' => 'mida_speech_style'],
             [
                 'value' => '',
@@ -39,6 +48,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        GeneralSetting::whereIn('key', ['mida_speech_voice', 'mida_speech_style'])->delete();
+        GeneralSetting::whereIn('key', ['mida_speech_voice', 'mida_speech_style', 'mida_speech_rate'])->delete();
     }
 };

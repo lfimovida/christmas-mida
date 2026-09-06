@@ -34,7 +34,7 @@ function StudioEnvironment({ intensity = 0.32 }) {
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false }, ref) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust" }, ref) {
     return (
         <Canvas
             gl={{
@@ -48,8 +48,12 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             frameloop={reducedMotion ? "demand" : "always"}
             // Bust framing for a ~220px hero: the head centre is the model
             // origin, so a 30° camera 0.62 m out shows hairline to collar.
-            camera={{ position: [0, -0.02, 0.62], fov: 30 }}
-            onCreated={({ camera }) => camera.lookAt(0, -0.02, 0)}
+            camera={
+                variant === "full"
+                    ? { position: [0, 0.95, 3.3], fov: 32 }     // whole figure, roughly eye level
+                    : { position: [0, -0.02, 0.62], fov: 30 }
+            }
+            onCreated={({ camera }) => camera.lookAt(0, variant === "full" ? 0.95 : -0.02, 0)}
         >
             <StudioEnvironment />
             <ambientLight intensity={0.18} />
@@ -59,7 +63,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} />
         </Canvas>
     );
 });

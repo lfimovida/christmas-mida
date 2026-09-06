@@ -69,7 +69,7 @@ class AvatarErrorBoundary extends Component {
  * { setViseme(idOrName, weight), setMorph(name, weight), applyViseme(id) }.
  * It stays null on the 2D fallback path.
  */
-const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false }, ref) {
+const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust" }, ref) {
     const [webglOk] = useState(supportsWebGL);
     const reducedMotion = useReducedMotion();
 
@@ -90,7 +90,7 @@ const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = 
             {webglOk ? (
                 <AvatarErrorBoundary fallback={fallback}>
                     <Suspense fallback={fallback}>
-                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} />
+                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} />
                     </Suspense>
                 </AvatarErrorBoundary>
             ) : (

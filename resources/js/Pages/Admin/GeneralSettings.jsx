@@ -26,6 +26,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
+        mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -316,7 +317,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
                                         opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
                                         aguda, o que lhe tira algum ar mecânico.
                                     </p>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                         <div>
                                             <label htmlFor="mida_speech_voice" className="block text-sm font-medium text-primary mb-1">
                                                 Voz
@@ -344,6 +345,29 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
                                             {errors?.mida_speech_voice && (
                                                 <p className="text-xs text-red-600 mt-1">{errors.mida_speech_voice}</p>
                                             )}
+                                        </div>
+                                        <div>
+                                            <label htmlFor="mida_speech_rate" className="block text-sm font-medium text-primary mb-1">
+                                                Velocidade
+                                            </label>
+                                            <select
+                                                id="mida_speech_rate"
+                                                name="mida_speech_rate"
+                                                value={data.mida_speech_rate}
+                                                onChange={(e) => setData("mida_speech_rate", e.target.value)}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                            >
+                                                <option value="">Predefinição da voz</option>
+                                                <option value="-10%">Muito lenta</option>
+                                                <option value="-5%">Lenta</option>
+                                                <option value="0%">Normal</option>
+                                                <option value="+10%">Rápida</option>
+                                                <option value="+20%">Mais rápida</option>
+                                                <option value="+30%">Muito rápida</option>
+                                            </select>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Aplica-se a todas as respostas faladas.
+                                            </p>
                                         </div>
                                         <div>
                                             <label htmlFor="mida_speech_style" className="block text-sm font-medium text-primary mb-1">

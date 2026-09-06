@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset } from "react-icons/fa";
+import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
@@ -23,9 +23,33 @@ import MidaAvatar from "./Avatar/MidaAvatar";
  */
 export default function MidaWidget({ enabled = false, speech = false }) {
     const avatarRef = useRef(null);
+    // Phones get a shorter hero so the conversation still owns most of the screen, and the
+    // panel is sized in dynamic viewport units so the mobile browser chrome cannot hide the input.
+    const [compact, setCompact] = useState(
+        () => typeof window !== "undefined" && window.matchMedia?.("(max-width: 639px)").matches
+    );
+    useEffect(() => {
+        const mq = window.matchMedia?.("(max-width: 639px)");
+        if (!mq) return undefined;
+        const onChange = (e) => setCompact(e.matches);
+        mq.addEventListener?.("change", onChange);
+        return () => mq.removeEventListener?.("change", onChange);
+    }, []);
     // Hands-free conversation: replies are spoken and the mic re-opens after
     // Mida finishes talking. Off by default; the headset button toggles it.
     const [conversation, setConversation] = useState(false);
+    // What she is doing right now while a reply streams ("A consultar as tuas comissões…").
+    const [toolStatus, setToolStatus] = useState(null);
+    // Full-screen mode: the whole standing Mida, which is where the body model earns its keep.
+    // She walks in the first time it opens, then stands and gestures while she talks.
+    const [stage, setStage] = useState(false);
+    const [entering, setEntering] = useState(false);
+    useEffect(() => {
+        if (!stage) return undefined;
+        setEntering(true);
+        const id = setTimeout(() => setEntering(false), 2600);   // length of the walk-in clip
+        return () => clearTimeout(id);
+    }, [stage]);
     const conversationRef = useRef(false);
     // Remember whether the last message was dictated so the reply is spoken
     // even when the read-aloud toggle is off (you talk → she talks).
@@ -55,6 +79,14 @@ export default function MidaWidget({ enabled = false, speech = false }) {
 
     // `dictated` lets voice input bypass the `input` state (which would be stale
     // in this closure); typed sends call send() with no argument.
+    // Split a growing reply into speakable chunks: everything up to the last sentence end.
+    // Speaking sentence by sentence as the answer streams in is what removes the long silence.
+    const splitSpeakable = (buffer) => {
+        const m = buffer.match(/^[\s\S]*[.!?…:\n]/);
+        if (!m) return [null, buffer];
+        return [m[0], buffer.slice(m[0].length)];
+    };
+
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
@@ -65,11 +97,15 @@ export default function MidaWidget({ enabled = false, speech = false }) {
 
         try {
             const id = await ensureConversation();
-            const res = await window.axios.post(
-                apiUrl(`/web-api/mida/conversations/${id}/messages`),
-                { message: text }
-            );
-            setMessages((m) => [...m, res.data.message]);
+            const streamed = await sendStreaming(id, text);
+            if (!streamed) {
+                // No streaming endpoint on this deployment: fall back to the original request.
+                const res = await window.axios.post(
+                    apiUrl(`/web-api/mida/conversations/${id}/messages`),
+                    { message: text }
+                );
+                setMessages((m) => [...m, res.data.message]);
+            }
         } catch (e) {
             const msg =
                 e.response?.data?.message ||
@@ -83,6 +119,100 @@ export default function MidaWidget({ enabled = false, speech = false }) {
         }
     }, [input, loading, ensureConversation]);
 
+    /**
+     * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
+     * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
+     * the contract the backend implements.
+     */
+    const sendStreaming = useCallback(async (conversationId, text) => {
+        if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
+        let response;
+        try {
+            response = await fetch(apiUrl(`/web-api/mida/conversations/${conversationId}/messages/stream`), {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    Accept: "text/event-stream",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "X-XSRF-TOKEN": decodeURIComponent(
+                        (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || ""
+                    ),
+                },
+                body: JSON.stringify({ message: text }),
+            });
+        } catch {
+            return false;
+        }
+        if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
+            return false;
+        }
+
+        const liveId = `s-${Date.now()}`;
+        setMessages((m) => [...m, { id: liveId, role: "assistant", content: "" }]);
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let raw = "";
+        let full = "";
+        let pending = "";          // not yet spoken
+        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+
+        const handle = (evt, dataText) => {
+            let data = {};
+            try { data = JSON.parse(dataText); } catch { /* keep going */ }
+            if (evt === "tool") {
+                setToolStatus(data.label || null);
+            } else if (evt === "delta") {
+                full += data.text ?? "";
+                setMessages((m) => m.map((x) => (x.id === liveId ? { ...x, content: full } : x)));
+                if (wantSpoken && speech) {
+                    pending += data.text ?? "";
+                    const [speakable, rest] = splitSpeakable(pending);
+                    if (speakable && speakable.trim().length > 1) {
+                        pending = rest;
+                        voiceRef.current?.speakNext?.(speakable);
+                    }
+                }
+            } else if (evt === "done") {
+                if (data.content) full = data.content;
+                setMessages((m) =>
+                    m.map((x) => (x.id === liveId ? { id: data.message_id ?? liveId, role: "assistant", content: full } : x))
+                );
+                setToolStatus(null);
+                if (wantSpoken && speech && pending.trim()) voiceRef.current?.speakNext?.(pending);
+                // Browser tier cannot queue, so it speaks the finished answer in one go.
+                if (wantSpoken && !speech) voiceRef.current?.speak?.(full);
+            } else if (evt === "error") {
+                setToolStatus(null);
+                setMessages((m) =>
+                    m.map((x) => (x.id === liveId ? { ...x, content: `⚠️ ${data.message || "Erro."}` } : x))
+                );
+            }
+        };
+
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            raw += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = raw.indexOf("\n\n")) !== -1) {
+                const block = raw.slice(0, idx);
+                raw = raw.slice(idx + 2);
+                const evt = (block.match(/^event:\s*(.+)$/m) || [])[1]?.trim() || "message";
+                const dataText = block
+                    .split("\n")
+                    .filter((l) => l.startsWith("data:"))
+                    .map((l) => l.slice(5).trim())
+                    .join("\n");
+                handle(evt, dataText);
+            }
+        }
+        lastInputVoiceRef.current = false;
+        return true;
+    }, [speech]);
+
     // Voice (Tier 1, browser-native). Dictation feeds straight into send();
     // controls below are only rendered where the browser supports each API.
     // Both tiers are instantiated (hooks must be unconditional); only the
@@ -95,11 +225,18 @@ export default function MidaWidget({ enabled = false, speech = false }) {
     const azureVoice = useMidaAzureVoice({
         onTranscript,
         onViseme: (id) => avatarRef.current?.applyViseme?.(id),
+        // Hands-free keeps the microphone open the whole time, so she can be interrupted
+        // mid-sentence instead of the mic only reopening once she has finished.
+        continuous: conversation,
         onSpeechEnd: () => {
-            if (conversationRef.current && open) startListeningRef.current?.();
+            if (conversationRef.current && open && !voiceRef.current?.listening) {
+                startListeningRef.current?.();
+            }
         },
     });
     const voice = speech ? azureVoice : browserVoice;
+    const voiceRef = useRef(null);
+    voiceRef.current = voice;
     const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voice;
     const startListeningRef = useRef(null);
     startListeningRef.current = voice.startListening;
@@ -115,7 +252,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
         const id = setTimeout(() => setGreeting(false), 1700);
         return () => clearTimeout(id);
     }, [open]);
-    const avatarState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : greeting ? "greet" : "idle";
+    const avatarState = entering ? "entrance" : loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : greeting ? "greet" : "idle";
 
     // Speak each new assistant reply aloud while the toggle is on (skip our own
     // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
@@ -177,7 +314,11 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                     type="button"
                     onClick={() => setOpen(true)}
                     aria-label="Abrir assistente Mida"
-                    className="fixed bottom-5 right-5 z-40 flex items-center justify-center h-14 w-14 rounded-full bg-white shadow-lg ring-2 ring-accent hover:ring-[3px] overflow-hidden transition-all focus:outline-none focus:ring-4 focus:ring-accent"
+                    className="fixed z-40 flex items-center justify-center h-14 w-14 rounded-full bg-white shadow-lg ring-2 ring-accent hover:ring-[3px] overflow-hidden transition-all focus:outline-none focus:ring-4 focus:ring-accent"
+                    style={{
+                        bottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
+                        right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
+                    }}
                 >
                     <img
                         src="/mida/avatar/mida-fab.png"
@@ -188,10 +329,48 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 </button>
             )}
 
+            {stage && open && (
+                <div className="fixed inset-0 z-50 flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+                    <div className="flex items-center justify-between px-5 py-3">
+                        <span className="text-neutral-900 font-semibold">Mida</span>
+                        <button
+                            type="button"
+                            onClick={() => setStage(false)}
+                            aria-label="Sair do ecrã inteiro"
+                            className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                        >
+                            <FaCompress className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <div className="flex-1 min-h-0 flex items-end justify-center">
+                        <MidaAvatar
+                            state={avatarState}
+                            variant="full"
+                            height={Math.max(320, (typeof window !== "undefined" ? window.innerHeight : 800) - 260)}
+                            className="w-full"
+                            lipSync={speech}
+                        />
+                    </div>
+
+                    <div className="bg-white/85 backdrop-blur border-t border-white/60 p-4 max-h-[38vh] overflow-y-auto">
+                        {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                        {messages.slice(-4).map((m) => (
+                            <MidaMessage key={m.id} role={m.role} content={m.content} />
+                        ))}
+                        {messages.length === 0 && (
+                            <p className="text-sm text-neutral-600">
+                                Fala comigo — carrega no micro ou escreve na conversa.
+                            </p>
+                        )}
+                    </div>
+                </div>
+            )}
+
             <Sheet open={open} onOpenChange={setOpen}>
                 <SheetContent
                     side="right"
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0"
+                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh]"
                 >
                     <SheetHeader className="p-0 gap-0 border-b text-left">
                         <div
@@ -201,6 +380,16 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
                                 <span className="text-base font-semibold drop-shadow-sm">Mida</span>
                                 <span className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setStage((v) => !v)}
+                                    aria-pressed={stage}
+                                    aria-label={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                    title={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                    className="hidden sm:flex items-center justify-center h-8 w-8 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40 transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50"
+                                >
+                                    {stage ? <FaCompress className="h-4 w-4" /> : <FaExpand className="h-4 w-4" />}
+                                </button>
                                 {sttSupported && (
                                     <button
                                         type="button"
@@ -248,7 +437,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={220} className="w-full" lipSync={speech} />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} />
                             {voice.error && (
                                 <p className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
                                     {voice.error}
@@ -281,7 +470,11 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             <MidaMessage key={m.id} role={m.role} content={m.content} />
                         ))}
 
-                        {loading && (
+                        {toolStatus && (
+                            <p className="text-xs text-neutral-500 italic px-1">{toolStatus}</p>
+                        )}
+
+                        {loading && !toolStatus && (
                             <div className="flex justify-start">
                                 <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-sm px-3 py-2 shadow-sm">
                                     <span className="flex gap-1">
@@ -300,6 +493,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             send();
                         }}
                         className="border-t p-3 flex items-end gap-2 bg-white"
+                        style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
                     >
                         {sttSupported && (
                             <button
