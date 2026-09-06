@@ -5,8 +5,17 @@ import * as THREE from "three";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
-export const MODEL_VERSION = "2026-09-05-v37";
+export const MODEL_VERSION = "2026-09-06-v38";
 const MODEL_URL = `/mida/avatar/mida.glb?v=${MODEL_VERSION}`;
+// The standing, full-body Mida — used by the full-screen mode, where there is room for her.
+const MODEL_URL_FULL = `/mida/avatar/mida-full.glb?v=${MODEL_VERSION}`;
+
+// The bust carries head clips named after the states; the full body also carries mocap clips, so a
+// standing presenter maps onto those instead (she talks with her hands, waves hello, walks in).
+const CLIP_FOR_STATE = {
+    bust: { idle: "idle", listening: "listening", thinking: "thinking", speaking: "speaking", greet: "greet" },
+    full: { idle: "stand", listening: "stand", thinking: "stand", speaking: "talk", greet: "wave", entrance: "walk_in" },
+};
 
 // The mouth-open morph used for the wave-1 pseudo lip-sync. The MakeHuman/MPFB
 // export names visemes after the Microsoft viseme table (aa_02 = viseme id 2,
@@ -27,9 +36,9 @@ const rand = (min, max) => min + Math.random() * (max - min);
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false }, ref) {
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust" }, ref) {
     const group = useRef(null);
-    const { scene, animations } = useGLTF(MODEL_URL);
+    const { scene, animations } = useGLTF(variant === "full" ? MODEL_URL_FULL : MODEL_URL);
     const { actions, names } = useAnimations(animations, group);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme
@@ -117,11 +126,14 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     useEffect(() => {
         if (!names.length) return undefined;
 
-        const targetName = names.includes(state)
-            ? state
-            : names.includes("idle")
-                ? "idle"
-                : names[0];
+        const mapped = CLIP_FOR_STATE[variant]?.[state] ?? state;
+        const targetName = names.includes(mapped)
+            ? mapped
+            : names.includes(state)
+                ? state
+                : names.includes(CLIP_FOR_STATE[variant]?.idle ?? "idle")
+                    ? CLIP_FOR_STATE[variant]?.idle ?? "idle"
+                    : names[0];
         const nextAction = actions[targetName];
         if (!nextAction) return undefined;
 
@@ -130,7 +142,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
                 action.fadeOut(0.4);
             }
         });
-        if (targetName === "greet") {
+        if (targetName === "greet" || targetName === "wave" || targetName === "walk_in") {
             nextAction.setLoop(THREE.LoopOnce, 1);
             nextAction.clampWhenFinished = false;
         } else {
@@ -141,7 +153,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         return () => {
             nextAction.fadeOut(0.4);
         };
-    }, [state, actions, names]);
+    }, [state, actions, names, variant]);
 
     // Clip time scale: idle/thinking run at authored speed, speaking a little faster.
     useEffect(() => {
@@ -250,6 +262,6 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     );
 });
 
-useGLTF.preload(MODEL_URL);
+useGLTF.preload(MODEL_URL);   // only the bust; the full body loads when full-screen mode opens
 
 export default MidaModel;

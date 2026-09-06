@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset } from "react-icons/fa";
+import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
@@ -40,6 +40,16 @@ export default function MidaWidget({ enabled = false, speech = false }) {
     const [conversation, setConversation] = useState(false);
     // What she is doing right now while a reply streams ("A consultar as tuas comissões…").
     const [toolStatus, setToolStatus] = useState(null);
+    // Full-screen mode: the whole standing Mida, which is where the body model earns its keep.
+    // She walks in the first time it opens, then stands and gestures while she talks.
+    const [stage, setStage] = useState(false);
+    const [entering, setEntering] = useState(false);
+    useEffect(() => {
+        if (!stage) return undefined;
+        setEntering(true);
+        const id = setTimeout(() => setEntering(false), 2600);   // length of the walk-in clip
+        return () => clearTimeout(id);
+    }, [stage]);
     const conversationRef = useRef(false);
     // Remember whether the last message was dictated so the reply is spoken
     // even when the read-aloud toggle is off (you talk → she talks).
@@ -242,7 +252,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
         const id = setTimeout(() => setGreeting(false), 1700);
         return () => clearTimeout(id);
     }, [open]);
-    const avatarState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : greeting ? "greet" : "idle";
+    const avatarState = entering ? "entrance" : loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : greeting ? "greet" : "idle";
 
     // Speak each new assistant reply aloud while the toggle is on (skip our own
     // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
@@ -319,6 +329,44 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 </button>
             )}
 
+            {stage && open && (
+                <div className="fixed inset-0 z-50 flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+                    <div className="flex items-center justify-between px-5 py-3">
+                        <span className="text-neutral-900 font-semibold">Mida</span>
+                        <button
+                            type="button"
+                            onClick={() => setStage(false)}
+                            aria-label="Sair do ecrã inteiro"
+                            className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                        >
+                            <FaCompress className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <div className="flex-1 min-h-0 flex items-end justify-center">
+                        <MidaAvatar
+                            state={avatarState}
+                            variant="full"
+                            height={Math.max(320, (typeof window !== "undefined" ? window.innerHeight : 800) - 260)}
+                            className="w-full"
+                            lipSync={speech}
+                        />
+                    </div>
+
+                    <div className="bg-white/85 backdrop-blur border-t border-white/60 p-4 max-h-[38vh] overflow-y-auto">
+                        {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                        {messages.slice(-4).map((m) => (
+                            <MidaMessage key={m.id} role={m.role} content={m.content} />
+                        ))}
+                        {messages.length === 0 && (
+                            <p className="text-sm text-neutral-600">
+                                Fala comigo — carrega no micro ou escreve na conversa.
+                            </p>
+                        )}
+                    </div>
+                </div>
+            )}
+
             <Sheet open={open} onOpenChange={setOpen}>
                 <SheetContent
                     side="right"
@@ -332,6 +380,16 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
                                 <span className="text-base font-semibold drop-shadow-sm">Mida</span>
                                 <span className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setStage((v) => !v)}
+                                    aria-pressed={stage}
+                                    aria-label={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                    title={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                    className="hidden sm:flex items-center justify-center h-8 w-8 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40 transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50"
+                                >
+                                    {stage ? <FaCompress className="h-4 w-4" /> : <FaExpand className="h-4 w-4" />}
+                                </button>
                                 {sttSupported && (
                                     <button
                                         type="button"
