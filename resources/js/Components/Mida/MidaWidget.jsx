@@ -334,6 +334,57 @@ export default function MidaWidget({ enabled = false, speech = false }) {
 
     if (!enabled) return null;
 
+    // The composer lives in BOTH the side sheet and the full-screen stage. It existed only inside
+    // the sheet, which is why full screen had no way to type and no microphone button.
+    const composer = (opaque = true) => (
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    send();
+                }}
+                className={`border-t p-3 flex items-end gap-2 ${opaque ? "bg-white" : "bg-white/85 backdrop-blur border-white/60"}`}
+                style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
+            >
+                {sttSupported && (
+                    <button
+                        type="button"
+                        onClick={toggleListening}
+                        disabled={loading}
+                        aria-pressed={listening}
+                        aria-label={listening ? "Parar de ditar" : "Ditar mensagem"}
+                        title={listening ? "A ouvir… clique para parar" : "Ditar mensagem"}
+                        className={`flex items-center justify-center h-10 w-10 rounded-lg transition-colors disabled:opacity-40 ${
+                            listening
+                                ? "bg-red-600 text-white animate-pulse"
+                                : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+                        }`}
+                    >
+                        {listening ? (
+                            <FaMicrophoneSlash className="h-4 w-4" />
+                        ) : (
+                            <FaMicrophone className="h-4 w-4" />
+                        )}
+                    </button>
+                )}
+                <textarea
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={onKeyDown}
+                    rows={1}
+                    placeholder="Escreva a sua mensagem…"
+                    className="flex-1 resize-none max-h-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                />
+                <button
+                    type="submit"
+                    disabled={loading || !input.trim()}
+                    aria-label="Enviar"
+                    className="flex items-center justify-center h-10 w-10 rounded-lg bg-neutral-900 text-white hover:bg-primary disabled:opacity-40 transition-colors"
+                >
+                    <IoSend className="h-4 w-4" />
+                </button>
+            </form>
+    );
+
     return (
         <>
             {!open && (
@@ -367,14 +418,44 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
-                        <button
-                            type="button"
-                            onClick={() => setStage(false)}
-                            aria-label="Sair do ecrã inteiro"
-                            className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
-                        >
-                            <FaCompress className="h-4 w-4" />
-                        </button>
+                        <span className="flex items-center gap-1">
+                            {sttSupported && (
+                                <button
+                                    type="button"
+                                    onClick={() => setConversation((v) => !v)}
+                                    aria-pressed={conversation}
+                                    aria-label={conversation ? "Sair do modo conversa" : "Modo conversa (mãos livres)"}
+                                    title={conversation ? "Modo conversa ativo — a Mida ouve e responde por voz" : "Modo conversa: fala, ela responde"}
+                                    className={`flex items-center justify-center h-9 w-9 rounded-full transition-colors ${
+                                        conversation
+                                            ? "bg-neutral-900 text-white"
+                                            : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                    }`}
+                                >
+                                    <FaHeadset className="h-4 w-4" />
+                                </button>
+                            )}
+                            {ttsSupported && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSpeech((v) => !v)}
+                                    aria-pressed={speech}
+                                    aria-label={speech ? "Desligar a voz" : "Ligar a voz"}
+                                    title={speech ? "Voz ligada" : "Voz desligada"}
+                                    className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                >
+                                    {speech ? <FaVolumeUp className="h-4 w-4" /> : <FaVolumeMute className="h-4 w-4" />}
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setStage(false)}
+                                aria-label="Sair do ecrã inteiro"
+                                className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                            >
+                                <FaCompress className="h-4 w-4" />
+                            </button>
+                        </span>
                     </div>
 
                     {/* Landscape puts the conversation BESIDE her: stacked, a 16:9 screen gives the
@@ -391,16 +472,19 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             />
                         </div>
 
-                        <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 p-4 overflow-y-auto max-h-[38vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
-                            {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
-                            {messages.slice(-4).map((m) => (
-                                <MidaMessage key={m.id} role={m.role} content={m.content} />
-                            ))}
-                            {messages.length === 0 && (
-                                <p className="text-sm text-neutral-600">
-                                    Fala comigo — carrega no micro ou escreve na conversa.
-                                </p>
-                            )}
+                        <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 flex flex-col max-h-[45vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
+                            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                                {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                                {messages.slice(-6).map((m) => (
+                                    <MidaMessage key={m.id} role={m.role} content={m.content} />
+                                ))}
+                                {messages.length === 0 && (
+                                    <p className="text-sm text-neutral-600">
+                                        Fala comigo — carrega no micro ou escreve na conversa.
+                                    </p>
+                                )}
+                            </div>
+                            {composer(false)}
                         </div>
                     </div>
                 </div>,
@@ -527,52 +611,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                         )}
                     </div>
 
-                    <form
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            send();
-                        }}
-                        className="border-t p-3 flex items-end gap-2 bg-white"
-                        style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
-                    >
-                        {sttSupported && (
-                            <button
-                                type="button"
-                                onClick={toggleListening}
-                                disabled={loading}
-                                aria-pressed={listening}
-                                aria-label={listening ? "Parar de ditar" : "Ditar mensagem"}
-                                title={listening ? "A ouvir… clique para parar" : "Ditar mensagem"}
-                                className={`flex items-center justify-center h-10 w-10 rounded-lg transition-colors disabled:opacity-40 ${
-                                    listening
-                                        ? "bg-red-600 text-white animate-pulse"
-                                        : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
-                                }`}
-                            >
-                                {listening ? (
-                                    <FaMicrophoneSlash className="h-4 w-4" />
-                                ) : (
-                                    <FaMicrophone className="h-4 w-4" />
-                                )}
-                            </button>
-                        )}
-                        <textarea
-                            value={input}
-                            onChange={(e) => setInput(e.target.value)}
-                            onKeyDown={onKeyDown}
-                            rows={1}
-                            placeholder="Escreva a sua mensagem…"
-                            className="flex-1 resize-none max-h-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
-                        />
-                        <button
-                            type="submit"
-                            disabled={loading || !input.trim()}
-                            aria-label="Enviar"
-                            className="flex items-center justify-center h-10 w-10 rounded-lg bg-neutral-900 text-white hover:bg-primary disabled:opacity-40 transition-colors"
-                        >
-                            <IoSend className="h-4 w-4" />
-                        </button>
-                    </form>
+{composer()}
                 </SheetContent>
             </Sheet>
         </>
