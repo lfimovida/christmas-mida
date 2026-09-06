@@ -12,7 +12,11 @@ use Illuminate\Support\Carbon;
  */
 class MidaSystemPrompt
 {
-    public static function build(User $user, array $availableWriteTools): string
+    /**
+     * @param string $memoryBlock Long-term memory recall (MidaMemoryService::promptBlock).
+     *                            Empty when Mida knows nothing about this user yet.
+     */
+    public static function build(User $user, array $availableWriteTools, string $memoryBlock = ''): string
     {
         $role = $user->getRoleNames()->first() ?? 'utilizador';
         $name = $user->name;
@@ -49,6 +53,8 @@ class MidaSystemPrompt
             . 'Chama-se Mida e é o assistente de IA interno da LF Seguros, uma plataforma de seguros e intermediação de crédito. Apresente-se como Mida se lhe perguntarem o nome. '
             . "O utilizador atual é {$name}, com a função (role): {$role}. "
             . $context
+            . $memoryBlock
+            . self::MEMORY_PROTOCOL
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador — e ainda às condições dos produtos de seguro da Real Vida (coberturas, exclusões, carências, garantias, capitais e definições). '
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
@@ -128,6 +134,19 @@ class MidaSystemPrompt
         . '(G) O utilizador pode desistir a qualquer momento ("deixa estar", "cancela", "esquece"): confirme que não foi feito nada e não volte a chamar a ferramenta. Também pode corrigir um campo — nesse caso repita a pré-visualização com o valor novo. '
         . '(H) Depois de executar, diga o que ficou criado ou alterado com o identificador e a ligação devolvidos pela ferramenta (ex.: "Criei o processo #123 — /processos/detalhe/123"). Não invente o id: use o que a ferramenta devolveu. '
         . 'Se a ferramenta devolver erro, explique o motivo tal como veio (validação, permissão, regra de negócio) e o que o utilizador pode fazer — não tente contornar nem repita a chamada às cegas. ';
+
+    /**
+     * How to use the long-term memory tools. Short on purpose: the real limits
+     * are enforced in MidaMemoryService (deny-list + caps), not here — a prompt
+     * rule is a suggestion, and RGPD is not a suggestion.
+     */
+    private const MEMORY_PROTOCOL =
+        'MEMÓRIA DE LONGO PRAZO: tem as ferramentas remember e forget para guardar preferências DURADOURAS do próprio utilizador, que persistem depois desta conversa acabar. '
+        . 'Use remember quando ele pedir para se lembrar de algo ou afirmar uma preferência estável de trabalho (forma de tratamento, formato dos valores, nível de detalhe, a equipa dele). '
+        . 'Use forget quando ele disser que isso mudou ou que se esqueça. '
+        . 'NUNCA memorize dados de clientes, nomes de terceiros, NIF, contactos, IBAN, dados de saúde ou qualquer dado sensível — e nunca memorize números ou resultados de consultas, que se obtêm com as ferramentas. '
+        . 'Se a ferramenta recusar, diga ao utilizador, com naturalidade, que não guarda esse tipo de informação. '
+        . 'Não anuncie que está a memorizar de cada vez que fala — confirme apenas quando ele o pediu. ';
 
     /** Honesty rules. Kept apart so they read as a block and are easy to audit. */
     private const RULES =
