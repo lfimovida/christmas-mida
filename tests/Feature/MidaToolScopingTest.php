@@ -781,7 +781,7 @@ class MidaToolScopingTest extends TestCase
      */
     public function test_start_insurance_proposal_asks_for_what_it_still_needs(): void
     {
-        \App\Models\InsuranceType::firstOrCreate(['name' => 'Vida']);
+        $this->insuranceType();
 
         [$ok, $data] = $this->runTool('start_insurance_proposal', ['dry_run' => true], $this->consultant);
 
@@ -795,7 +795,7 @@ class MidaToolScopingTest extends TestCase
 
     public function test_start_insurance_proposal_previews_before_touching_the_session(): void
     {
-        \App\Models\InsuranceType::firstOrCreate(['name' => 'Vida']);
+        $this->insuranceType();
 
         [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true]), $this->consultant);
 
@@ -807,7 +807,7 @@ class MidaToolScopingTest extends TestCase
 
     public function test_start_insurance_proposal_seeds_the_wizard_at_the_simulation_step(): void
     {
-        $type = \App\Models\InsuranceType::firstOrCreate(['name' => 'Vida']);
+        $type = $this->insuranceType();
 
         [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => false]), $this->consultant);
 
@@ -826,7 +826,7 @@ class MidaToolScopingTest extends TestCase
 
     public function test_start_insurance_proposal_rejects_an_unknown_insurance_type(): void
     {
-        \App\Models\InsuranceType::firstOrCreate(['name' => 'Vida']);
+        $this->insuranceType();
 
         [$ok, $data] = $this->runTool(
             'start_insurance_proposal',
@@ -837,6 +837,13 @@ class MidaToolScopingTest extends TestCase
         $this->assertTrue($ok);
         $this->assertSame('invalid_fields', $data['status'] ?? 'invalid_fields');
         $this->assertNull(session('proposal'));
+    }
+
+    /** InsuranceType is not mass-assignable, so build it explicitly rather than loosen the model. */
+    private function insuranceType(string $name = 'Vida'): \App\Models\InsuranceType
+    {
+        return \App\Models\InsuranceType::firstWhere('name', $name)
+            ?? tap(new \App\Models\InsuranceType())->forceFill(['name' => $name])->tap(fn ($t) => $t->save());
     }
 
     /** @param array<string, mixed> $extra */
