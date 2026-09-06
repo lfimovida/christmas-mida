@@ -1,5 +1,6 @@
 import { forwardRef, useEffect } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
+import { ContactShadows } from "@react-three/drei";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import MidaModel from "./MidaModel";
@@ -48,12 +49,17 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             frameloop={reducedMotion ? "demand" : "always"}
             // Bust framing for a ~220px hero: the head centre is the model
             // origin, so a 30° camera 0.62 m out shows hairline to collar.
+            //
+            // Full body: she is 1.72 m with the origin at her feet. The old 32° at 3.3 m spanned
+            // exactly 1.89 m, so her shoes sat ON the bottom edge of the canvas and were clipped.
+            // 34° at 3.9 m spans 2.39 m — aimed at 0.86 that is floor at -0.34 and headroom to 2.05,
+            // so she stands inside the frame with air above and ground below her.
             camera={
                 variant === "full"
-                    ? { position: [0, 0.95, 3.3], fov: 32 }     // whole figure, roughly eye level
+                    ? { position: [0, 0.86, 3.9], fov: 34 }
                     : { position: [0, -0.02, 0.62], fov: 30 }
             }
-            onCreated={({ camera }) => camera.lookAt(0, variant === "full" ? 0.95 : -0.02, 0)}
+            onCreated={({ camera }) => camera.lookAt(0, variant === "full" ? 0.86 : -0.02, 0)}
         >
             <StudioEnvironment />
             <ambientLight intensity={0.18} />
@@ -64,6 +70,19 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
             <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} />
+            {/* Full body only: without a contact shadow she reads as pasted onto the gradient
+                rather than standing on anything. The bust has no feet, so it needs none. */}
+            {variant === "full" && (
+                <ContactShadows
+                    position={[0, 0.01, 0]}
+                    opacity={0.42}
+                    scale={4}
+                    blur={2.4}
+                    far={1.6}
+                    resolution={512}
+                    color="#3b2a06"
+                />
+            )}
         </Canvas>
     );
 });

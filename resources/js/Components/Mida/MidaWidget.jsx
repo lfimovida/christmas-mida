@@ -57,6 +57,26 @@ export default function MidaWidget({ enabled = false, speech = false }) {
             document.body.style.overflow = previous;
         };
     }, [stage]);
+    // The canvas height has to FOLLOW the viewport. Reading window.innerHeight once during render
+    // left her the wrong size after a rotate or a resize, and stale on a device that reports a
+    // different height once the browser chrome collapses.
+    const [viewportH, setViewportH] = useState(() =>
+        typeof window === "undefined" ? 800 : window.innerHeight
+    );
+    useEffect(() => {
+        if (!stage || typeof window === "undefined") return undefined;
+        const onResize = () => setViewportH(window.innerHeight);
+        onResize();
+        window.addEventListener("resize", onResize);
+        window.addEventListener("orientationchange", onResize);
+        return () => {
+            window.removeEventListener("resize", onResize);
+            window.removeEventListener("orientationchange", onResize);
+        };
+    }, [stage]);
+    // Stacked (portrait) leaves room for the transcript underneath; side-by-side gives her the
+    // whole column minus the header.
+    const stageAvatarHeight = Math.max(320, viewportH - 260);
     const conversationRef = useRef(false);
     // Remember whether the last message was dictated so the reply is spoken
     // even when the read-aloud toggle is off (you talk → she talks).
@@ -345,7 +365,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
                 // own stacking context, so "full screen" was not full screen.
                 <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
-                    <div className="flex items-center justify-between px-5 py-3">
+                    <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <button
                             type="button"
@@ -357,26 +377,31 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                         </button>
                     </div>
 
-                    <div className="flex-1 min-h-0 flex items-end justify-center">
-                        <MidaAvatar
-                            state={avatarState}
-                            variant="full"
-                            height={Math.max(320, (typeof window !== "undefined" ? window.innerHeight : 800) - 260)}
-                            className="w-full"
-                            lipSync={speech}
-                        />
-                    </div>
+                    {/* Landscape puts the conversation BESIDE her: stacked, a 16:9 screen gives the
+                        canvas a 2.3:1 letterbox in which a 1.72 m figure is a lone sliver with empty
+                        gradient either side. Portrait and short screens keep the stacked layout. */}
+                    <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+                        <div className="flex-1 min-h-0 min-w-0 flex items-end justify-center lg:justify-end lg:pr-4">
+                            <MidaAvatar
+                                state={avatarState}
+                                variant="full"
+                                height={stageAvatarHeight}
+                                className="w-full h-full"
+                                lipSync={speech}
+                            />
+                        </div>
 
-                    <div className="bg-white/85 backdrop-blur border-t border-white/60 p-4 max-h-[38vh] overflow-y-auto">
-                        {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
-                        {messages.slice(-4).map((m) => (
-                            <MidaMessage key={m.id} role={m.role} content={m.content} />
-                        ))}
-                        {messages.length === 0 && (
-                            <p className="text-sm text-neutral-600">
-                                Fala comigo — carrega no micro ou escreve na conversa.
-                            </p>
-                        )}
+                        <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 p-4 overflow-y-auto max-h-[38vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
+                            {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
+                            {messages.slice(-4).map((m) => (
+                                <MidaMessage key={m.id} role={m.role} content={m.content} />
+                            ))}
+                            {messages.length === 0 && (
+                                <p className="text-sm text-neutral-600">
+                                    Fala comigo — carrega no micro ou escreve na conversa.
+                                </p>
+                            )}
+                        </div>
                     </div>
                 </div>,
                 document.body
