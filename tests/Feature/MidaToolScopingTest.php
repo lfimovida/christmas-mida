@@ -800,7 +800,9 @@ class MidaToolScopingTest extends TestCase
         [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true]), $this->agent);
 
         $this->assertTrue($ok);
-        $this->assertSame('preview', $data['status']);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame('start_insurance_proposal', $data['tool']);
+        $this->assertSame('Vida', $data['preview']['tipo_de_seguro']);
         // A dry run must not seed the wizard.
         $this->assertNull(session('proposal'));
     }
@@ -835,7 +837,7 @@ class MidaToolScopingTest extends TestCase
         );
 
         $this->assertTrue($ok);
-        $this->assertSame('invalid_fields', $data['status'] ?? 'invalid_fields');
+        $this->assertSame('invalid_fields', $data['status']);
         $this->assertNull(session('proposal'));
     }
 
