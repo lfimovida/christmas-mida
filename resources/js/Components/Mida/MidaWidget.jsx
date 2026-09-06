@@ -248,7 +248,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={220} className="w-full" />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={220} className="w-full" lipSync={speech} />
                             {voice.error && (
                                 <p className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
                                     {voice.error}

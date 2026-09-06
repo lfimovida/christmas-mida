@@ -45,9 +45,13 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
     const recognizerRef = useRef(null);
     const synthRef = useRef(null);
     const playerRef = useRef(null);
-    // Viseme events arrive ahead of playback with an audio offset; we schedule
-    // them against the player's clock so the mouth matches the sound.
-    const visemeTimersRef = useRef([]);
+    // Azure delivers every viseme up-front with an audio offset, long before the
+    // corresponding audio plays. Firing them on setTimeout drifts against the real
+    // playback clock and, worse, keeps firing while playback stalls — the mouth kept
+    // moving during pauses. Instead we keep the list and sample it each frame against
+    // the <audio> element's own currentTime, which stops when the audio stops.
+    const visemeListRef = useRef([]);
+    const visemeRafRef = useRef(null);
 
     const getToken = useCallback(async () => {
         const t = tokenRef.current;
@@ -67,13 +71,14 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         return { sdk, cfg, voice: t.voice };
     }, [getToken]);
 
-    const clearVisemeTimers = () => {
-        visemeTimersRef.current.forEach((id) => clearTimeout(id));
-        visemeTimersRef.current = [];
+    const stopVisemeClock = () => {
+        if (visemeRafRef.current !== null) cancelAnimationFrame(visemeRafRef.current);
+        visemeRafRef.current = null;
+        visemeListRef.current = [];
     };
 
     const cancelSpeech = useCallback(() => {
-        clearVisemeTimers();
+        stopVisemeClock();
         try {
             playerRef.current?.pause();
             playerRef.current?.close?.();
@@ -163,33 +168,53 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
                 synthRef.current = synth;
 
                 const startedAt = { t: null };
+                let lastId = -1;
+
+                // Sample the viseme list against real playback time, every frame.
+                const tick = () => {
+                    const el = player.internalAudio;           // HTMLAudioElement owned by the SDK
+                    const playing = el ? !el.paused && !el.ended : true;
+                    const ms = el
+                        ? el.currentTime * 1000
+                        : startedAt.t === null
+                            ? 0
+                            : performance.now() - startedAt.t;
+
+                    // Paused or stalled → close the mouth instead of carrying on.
+                    let id = 0;
+                    if (playing) {
+                        const list = visemeListRef.current;
+                        for (let i = list.length - 1; i >= 0; i -= 1) {
+                            if (list[i].offsetMs <= ms) {
+                                id = list[i].id;
+                                break;
+                            }
+                        }
+                    }
+                    if (id !== lastId) {
+                        lastId = id;
+                        onVisemeRef.current?.(id, ms);
+                    }
+                    visemeRafRef.current = requestAnimationFrame(tick);
+                };
+
                 player.onAudioStart = () => {
                     startedAt.t = performance.now();
                     setSpeaking(true);
-                    // Flush visemes that were queued before playback started.
-                    pending.forEach(schedule);
-                    pending.length = 0;
+                    if (visemeRafRef.current === null) visemeRafRef.current = requestAnimationFrame(tick);
                 };
                 player.onAudioEnd = () => {
-                    clearVisemeTimers();
+                    stopVisemeClock();
                     setSpeaking(false);
                     onVisemeRef.current?.(0, 0);
                     playerRef.current = null;
                     onSpeechEndRef.current?.();
                 };
 
-                const pending = [];
-                const schedule = ({ id, offsetMs }) => {
-                    const delay = Math.max(0, offsetMs - (performance.now() - startedAt.t));
-                    visemeTimersRef.current.push(
-                        setTimeout(() => onVisemeRef.current?.(id, offsetMs), delay)
-                    );
-                };
-                // audioOffset is in 100-nanosecond ticks.
+                // audioOffset is in 100-nanosecond ticks. Keep the list sorted by offset.
                 synth.visemeReceived = (_s, e) => {
-                    const ev = { id: e.visemeId, offsetMs: e.audioOffset / 10000 };
-                    if (startedAt.t === null) pending.push(ev);
-                    else schedule(ev);
+                    visemeListRef.current.push({ id: e.visemeId, offsetMs: e.audioOffset / 10000 });
+                    visemeListRef.current.sort((a, b) => a.offsetMs - b.offsetMs);
                 };
 
                 const ssml =
