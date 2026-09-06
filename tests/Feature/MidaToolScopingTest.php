@@ -382,8 +382,25 @@ class MidaToolScopingTest extends TestCase
 
     private function seedCreditProcessLookups(): void
     {
-        $this->seed(\Database\Seeders\BusinessSectorSeeder::class);
+        // The sector ids are pinned, not left to the auto-increment: ProcessManagementController::store()
+        // hardcodes business_sector_id = 2 for funding, and RefreshDatabase rolls the rows back without
+        // resetting MySQL's counter, so a plain seeder hands out 3, 4, 5... as the suite runs and the
+        // controller then writes a sector the fixture does not have.
+        \App\Models\BusinessSector::updateOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        \App\Models\BusinessSector::updateOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
+
+        // Order matters: ProposalStatusSeeder resolves the sector by NAME.
         $this->seed(\Database\Seeders\ProposalStatusSeeder::class);
+    }
+
+    /**
+     * The id of the "Financiamentos" sector. Never hardcode it: RefreshDatabase rolls the
+     * rows back but MySQL keeps the auto-increment counter, so the id drifts up as the
+     * suite runs and any fixed number stops matching after the first test.
+     */
+    private function fundingSectorId(): int
+    {
+        return (int) \App\Models\BusinessSector::where('slug', 'fundings')->firstOrFail()->id;
     }
 
     public function test_create_credit_process_asks_for_the_missing_fields_and_writes_nothing(): void
@@ -493,7 +510,7 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
 
         $proposal = Proposal::findOrFail($data['process_id']);
-        $this->assertSame(2, (int) $proposal->business_sector_id);
+        $this->assertSame($this->fundingSectorId(), (int) $proposal->business_sector_id);
         $this->assertSame($this->creditManager->id, (int) $proposal->creator_id);
         $this->assertSame('alta', $proposal->priority);
 
@@ -580,11 +597,11 @@ class MidaToolScopingTest extends TestCase
 
     private function fundingProposalFor(User $creator): Proposal
     {
-        $status = \App\Models\ProposalStatus::where('business_sector_id', 2)
+        $status = \App\Models\ProposalStatus::where('business_sector_id', $this->fundingSectorId())
             ->where('slug', 'funding-pending-validation')->firstOrFail();
 
         $proposal = Proposal::create([
-            'business_sector_id' => 2,
+            'business_sector_id' => $this->fundingSectorId(),
             'creator_id' => $creator->id,
             'assigned_id' => $creator->id,
             'proposal_status_id' => $status->id,

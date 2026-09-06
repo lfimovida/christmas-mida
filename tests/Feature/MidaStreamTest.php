@@ -43,6 +43,13 @@ class MidaStreamTest extends TestCase
         $this->user = User::factory()->create();
         $this->user->assignRole('Consultant');
 
+        // The controller is behind the visibility gate, which ships CEO+SuperAdmin only.
+        // Without this row every request here 404s before the stream is ever opened.
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], [
+            'value' => json_encode(['Consultant']),
+            'type' => 'json',
+        ]);
+
         $this->conversation = MidaConversation::create([
             'user_id' => $this->user->id,
             'title' => 'Nova conversa',
