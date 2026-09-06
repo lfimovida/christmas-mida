@@ -2,12 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountHolder;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
+use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\LeadActivity;
+use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
 use Database\Seeders\CommissionStatusSeeder;
@@ -33,13 +36,14 @@ class MidaToolScopingTest extends TestCase
     private User $agent;
     private User $otherAgent;
     private User $director;
+    private User $creditManager;
     private CommissionStatus $pendingPayment;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        foreach (['CEO', 'FinancialDirector', 'Consultant', 'TeamDirector'] as $role) {
+        foreach (['CEO', 'FinancialDirector', 'Consultant', 'TeamDirector', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -55,6 +59,10 @@ class MidaToolScopingTest extends TestCase
         $this->otherAgent = User::factory()->create(['name' => 'Agente Alheio']);
         $this->otherAgent->assignRole('Consultant');
 
+        // Wave 8: the roles that may CREATE and edit a credit process.
+        $this->creditManager = User::factory()->create(['name' => 'Gestora de Crédito']);
+        $this->creditManager->assignRole('CreditManager');
+
         $this->seed(CommissionStatusSeeder::class);
         $this->pendingPayment = CommissionStatus::where('slug', 'pending-payment')->firstOrFail();
     }
@@ -64,8 +72,14 @@ class MidaToolScopingTest extends TestCase
         return app(MidaToolRegistry::class);
     }
 
-    /** Run a tool and decode its JSON payload. */
-    private function call(string $tool, array $args, User $user): array
+    /**
+     * Run a tool and decode its JSON payload.
+     *
+     * NOT named call(): Illuminate\Foundation\Testing\TestCase declares a public
+     * call(), and a private override of it is a fatal error at class-load time —
+     * which silently made this whole file unloadable.
+     */
+    private function runTool(string $tool, array $args, User $user): array
     {
         $result = $this->registry()->execute($tool, $args, $user);
 
@@ -121,7 +135,7 @@ class MidaToolScopingTest extends TestCase
         $this->commissionFor($this->agent, 2026, 5, 100.00);
         GeneralSetting::publishCommissionMonth(2026, 5);
 
-        [$ok, $data] = $this->call('get_commission_summary', ['year' => 2026, 'month' => 5], $this->agent);
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 5], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame('Agente Próprio', $data['user']);
@@ -132,12 +146,12 @@ class MidaToolScopingTest extends TestCase
     {
         $this->commissionFor($this->agent, 2026, 6, 250.00);
 
-        [$ok, $data] = $this->call('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
         $this->assertFalse($ok);
         $this->assertStringContainsString('publicada', $data['error']);
 
         // The CEO reads the same month regardless of publication.
-        [$ok, $data] = $this->call('get_commission_summary', ['year' => 2026, 'month' => 6, 'user_id' => $this->agent->id], $this->ceo);
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6, 'user_id' => $this->agent->id], $this->ceo);
         $this->assertTrue($ok);
         $this->assertSame(250.0, (float) $data['net_amount']);
     }
@@ -147,7 +161,7 @@ class MidaToolScopingTest extends TestCase
         $this->commissionFor($this->otherAgent, 2026, 5, 777.77);
         GeneralSetting::publishCommissionMonth(2026, 5);
 
-        [$ok, $data] = $this->call(
+        [$ok, $data] = $this->runTool(
             'get_commission_summary',
             ['year' => 2026, 'month' => 5, 'user_id' => $this->otherAgent->id],
             $this->agent
@@ -165,7 +179,7 @@ class MidaToolScopingTest extends TestCase
         $this->commissionFor($this->agent, 2026, 5, 321.00);
         GeneralSetting::publishCommissionMonth(2026, 5);
 
-        [$ok] = $this->call(
+        [$ok] = $this->runTool(
             'get_commission_summary',
             ['year' => 2026, 'month' => 5, 'user_id' => $this->agent->id],
             $this->director
@@ -181,7 +195,7 @@ class MidaToolScopingTest extends TestCase
         $this->commissionFor($this->otherAgent, 2026, 4, 999.00);
         GeneralSetting::publishCommissionMonth(2026, 4);
 
-        [$ok, $data] = $this->call('list_commission_months', [], $this->agent);
+        [$ok, $data] = $this->runTool('list_commission_months', [], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame(1, $data['returned']);
@@ -197,7 +211,7 @@ class MidaToolScopingTest extends TestCase
         $this->policyLine($theirs, $this->otherAgent, 'AP-9999', 900.00);
         GeneralSetting::publishCommissionMonth(2026, 5);
 
-        [$ok, $data] = $this->call('list_commission_policies', ['year' => 2026, 'month' => 5], $this->agent);
+        [$ok, $data] = $this->runTool('list_commission_policies', ['year' => 2026, 'month' => 5], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame(1, $data['returned']);
@@ -207,11 +221,11 @@ class MidaToolScopingTest extends TestCase
 
     public function test_debt_and_retention_is_self_scoped(): void
     {
-        [$ok, $data] = $this->call('get_debt_and_retention', ['user_id' => $this->otherAgent->id], $this->agent);
+        [$ok, $data] = $this->runTool('get_debt_and_retention', ['user_id' => $this->otherAgent->id], $this->agent);
 
         $this->assertFalse($ok);
 
-        [$ok, $data] = $this->call('get_debt_and_retention', [], $this->agent);
+        [$ok, $data] = $this->runTool('get_debt_and_retention', [], $this->agent);
         $this->assertTrue($ok);
         $this->assertSame('Agente Próprio', $data['user']);
     }
@@ -235,7 +249,7 @@ class MidaToolScopingTest extends TestCase
         $this->leadFor($this->agent, 'Cliente Meu');
         $this->leadFor($this->otherAgent, 'Cliente Alheio');
 
-        [$ok, $data] = $this->call('list_leads', [], $this->agent);
+        [$ok, $data] = $this->runTool('list_leads', [], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame(1, $data['total_matching']);
@@ -246,7 +260,7 @@ class MidaToolScopingTest extends TestCase
     {
         $this->leadFor(null, 'Lead do Centro', ['source' => 'centro_lf', 'pool_state' => 'pool']);
 
-        [$ok, $data] = $this->call('list_leads', [], $this->agent);
+        [$ok, $data] = $this->runTool('list_leads', [], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame('Lead do Centro', $data['leads'][0]['name']);
@@ -258,7 +272,7 @@ class MidaToolScopingTest extends TestCase
         $this->leadFor($this->agent, 'Meu 2', ['status' => 'ganho']);
         $this->leadFor($this->otherAgent, 'Alheio', ['status' => 'ganho']);
 
-        [$ok, $data] = $this->call('get_leads_pipeline_counts', [], $this->agent);
+        [$ok, $data] = $this->runTool('get_leads_pipeline_counts', [], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame(2, $data['total']);
@@ -270,7 +284,7 @@ class MidaToolScopingTest extends TestCase
 
     public function test_a_team_director_sees_his_downline_and_nobody_else(): void
     {
-        [$ok, $data] = $this->call('list_team_members', [], $this->director);
+        [$ok, $data] = $this->runTool('list_team_members', [], $this->director);
 
         $this->assertTrue($ok);
         $this->assertSame(1, $data['total_matching']);
@@ -279,7 +293,7 @@ class MidaToolScopingTest extends TestCase
 
     public function test_a_consultant_cannot_ask_for_team_production(): void
     {
-        [$ok, $data] = $this->call('get_production_summary', ['scope' => 'team'], $this->agent);
+        [$ok, $data] = $this->runTool('get_production_summary', ['scope' => 'team'], $this->agent);
 
         $this->assertFalse($ok);
         $this->assertStringContainsString('equipa', $data['error']);
@@ -291,7 +305,7 @@ class MidaToolScopingTest extends TestCase
     {
         $lead = $this->leadFor($this->agent, 'Cliente Meu');
 
-        [$ok, $data] = $this->call(
+        [$ok, $data] = $this->runTool(
             'add_lead_note',
             ['lead_id' => $lead->id, 'note' => 'Ligar amanhã', 'dry_run' => true],
             $this->agent
@@ -306,7 +320,7 @@ class MidaToolScopingTest extends TestCase
     {
         $lead = $this->leadFor($this->agent, 'Cliente Meu');
 
-        [$ok, $data] = $this->call('add_lead_note', ['lead_id' => $lead->id, 'note' => 'Nota'], $this->agent);
+        [$ok, $data] = $this->runTool('add_lead_note', ['lead_id' => $lead->id, 'note' => 'Nota'], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertTrue($data['dry_run']);
@@ -317,7 +331,7 @@ class MidaToolScopingTest extends TestCase
     {
         $lead = $this->leadFor($this->otherAgent, 'Cliente Alheio');
 
-        [$ok] = $this->call(
+        [$ok] = $this->runTool(
             'add_lead_note',
             ['lead_id' => $lead->id, 'note' => 'Nota', 'dry_run' => true],
             $this->agent
@@ -331,7 +345,7 @@ class MidaToolScopingTest extends TestCase
         $this->actingAs($this->agent);
         $lead = $this->leadFor($this->agent, 'Cliente Meu');
 
-        [$ok] = $this->call(
+        [$ok] = $this->runTool(
             'add_lead_note',
             ['lead_id' => $lead->id, 'note' => 'Ligou, ficou de pensar', 'dry_run' => false],
             $this->agent
@@ -339,5 +353,410 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok);
         $this->assertSame(1, LeadActivity::where('lead_id', $lead->id)->where('event', 'note')->count());
+    }
+
+    // ------------------------------------------ wave 8: criar processo de crédito --
+
+    /** The full set of fields the create form requires. */
+    private function creditProcessArgs(array $overrides = []): array
+    {
+        return array_merge([
+            'client_name' => 'Maria Silva',
+            'client_birth_date' => '1985-04-12',
+            'client_email' => 'maria.silva@example.test',
+            'client_phone' => '912345678',
+            'requested_capital' => 150000,
+        ], $overrides);
+    }
+
+    private function seedCreditProcessLookups(): void
+    {
+        $this->seed(\Database\Seeders\BusinessSectorSeeder::class);
+        $this->seed(\Database\Seeders\ProposalStatusSeeder::class);
+    }
+
+    public function test_create_credit_process_asks_for_the_missing_fields_and_writes_nothing(): void
+    {
+        $before = Proposal::count();
+
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            ['client_name' => 'Maria Silva', 'dry_run' => true],
+            $this->creditManager
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('missing_fields', $data['status']);
+
+        $asked = array_column($data['missing_fields'], 'field');
+        $this->assertContains('client_birth_date', $asked);
+        $this->assertContains('client_email', $asked);
+        $this->assertContains('client_phone', $asked);
+        $this->assertContains('requested_capital', $asked);
+        $this->assertNotContains('client_name', $asked);
+
+        // Every asked-for field carries a human label for Mida to read out.
+        foreach ($data['missing_fields'] as $field) {
+            $this->assertNotEmpty($field['label']);
+        }
+
+        $this->assertSame($before, Proposal::count());
+    }
+
+    public function test_create_credit_process_asks_for_the_second_holder_only_when_requested(): void
+    {
+        [, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['has_second_holder' => true, 'dry_run' => true]),
+            $this->creditManager
+        );
+
+        $this->assertSame('missing_fields', $data['status']);
+        $this->assertContains('second_holder_name', array_column($data['missing_fields'], 'field'));
+    }
+
+    public function test_create_credit_process_refuses_a_financing_type_outside_the_enum(): void
+    {
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['financing_type' => 'Crédito Mágico', 'dry_run' => true]),
+            $this->creditManager
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('invalid_fields', $data['status']);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_create_credit_process_previews_without_creating_anything(): void
+    {
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['dry_run' => true]),
+            $this->creditManager
+        );
+
+        $this->assertTrue($ok);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame('Maria Silva', $data['preview']['cliente']);
+        // The preview must say out loud that an e-mail leaves for the client.
+        $this->assertStringContainsString('RGPD', $data['preview']['efeitos']);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_create_credit_process_without_dry_run_argument_still_only_previews(): void
+    {
+        [$ok, $data] = $this->runTool('create_credit_process', $this->creditProcessArgs(), $this->creditManager);
+
+        $this->assertTrue($ok);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_a_consultant_cannot_create_a_credit_process(): void
+    {
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['dry_run' => false]),
+            $this->agent
+        );
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('permissão', $data['error']);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_create_credit_process_creates_exactly_the_expected_rows(): void
+    {
+        $this->seedCreditProcessLookups();
+        $this->actingAs($this->creditManager);
+
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['dry_run' => false, 'priority' => 'alta', 'down_payment' => 20000]),
+            $this->creditManager
+        );
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertArrayHasKey('process_id', $data);
+        $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
+
+        $proposal = Proposal::findOrFail($data['process_id']);
+        $this->assertSame(2, (int) $proposal->business_sector_id);
+        $this->assertSame($this->creditManager->id, (int) $proposal->creator_id);
+        $this->assertSame('alta', $proposal->priority);
+
+        $funding = FundingProposal::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertEquals(150000, (float) $funding->requested_capital);
+        // loan_capital = requested - down payment, as the controller computes it.
+        $this->assertEquals(130000, (float) $funding->loan_capital);
+
+        $holders = AccountHolder::where('funding_proposal_id', $funding->id)->get();
+        $this->assertCount(1, $holders);
+        $this->assertSame('Maria Silva', $holders->first()->name);
+        $this->assertTrue((bool) $holders->first()->first_holder);
+    }
+
+    public function test_create_credit_process_reports_a_validation_failure_as_a_structured_error(): void
+    {
+        $this->seedCreditProcessLookups();
+        $this->actingAs($this->creditManager);
+
+        // A birth date in the future passes our field spec (it is filled in) and
+        // is caught by the controller's own rules — which must surface as a tool
+        // error, not as an uncaught ValidationException.
+        [$ok, $data] = $this->runTool(
+            'create_credit_process',
+            $this->creditProcessArgs(['client_birth_date' => '2999-01-01', 'dry_run' => false]),
+            $this->creditManager
+        );
+
+        $this->assertFalse($ok);
+        $this->assertArrayHasKey('error', $data);
+        $this->assertStringContainsString('Valida', $data['error']);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    // -------------------------------------------- wave 8: outras acções em processos --
+
+    public function test_a_consultant_cannot_touch_another_agents_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->otherAgent);
+
+        foreach ([
+            ['update_process_funding_details', ['financing_type' => 'Transferência']],
+            ['update_process_pending_side', ['pending_side' => 'Banco']],
+            ['add_process_account_holder', []],
+        ] as [$tool, $extra]) {
+            // The Consultant is not even offered these tools; execute() must say so.
+            [$ok] = $this->runTool($tool, $extra + ['process_id' => $proposal->id, 'dry_run' => true], $this->agent);
+            $this->assertFalse($ok, $tool);
+        }
+    }
+
+    public function test_a_team_director_cannot_preview_a_funding_change_on_an_outside_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $outside = $this->fundingProposalFor($this->otherAgent);
+
+        [$ok, $data] = $this->runTool(
+            'update_process_funding_details',
+            ['process_id' => $outside->id, 'financing_type' => 'Transferência', 'dry_run' => true],
+            $this->director
+        );
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('não encontrado', $data['error']);
+    }
+
+    public function test_update_process_stage_demands_a_reason_before_closing_a_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->creditManager);
+
+        [$ok, $data] = $this->runTool(
+            'update_process_stage',
+            ['process_id' => $proposal->id, 'stage' => 'Cancelado', 'dry_run' => true],
+            $this->creditManager
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('missing_fields', $data['status']);
+        $this->assertSame('cancel_reason', $data['missing_fields'][0]['field']);
+        $this->assertSame('Novo', $proposal->fresh()->stage);
+    }
+
+    private function fundingProposalFor(User $creator): Proposal
+    {
+        $status = \App\Models\ProposalStatus::where('business_sector_id', 2)
+            ->where('slug', 'funding-pending-validation')->firstOrFail();
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'creator_id' => $creator->id,
+            'assigned_id' => $creator->id,
+            'proposal_status_id' => $status->id,
+            'stage' => 'Novo',
+            'priority' => 'media',
+            'pending_side' => 'Cliente',
+        ]);
+
+        FundingProposal::create([
+            'proposal_id' => $proposal->id,
+            'requested_capital' => 100000,
+            'loan_capital' => 100000,
+        ]);
+
+        return $proposal;
+    }
+
+    // ------------------------------------------------------- wave 8: leads --
+
+    public function test_create_lead_asks_for_what_is_missing_and_writes_nothing(): void
+    {
+        [$ok, $data] = $this->runTool('create_lead', ['name' => 'João Pinto', 'dry_run' => true], $this->agent);
+
+        $this->assertTrue($ok);
+        $this->assertSame('missing_fields', $data['status']);
+        $this->assertContains('interest', array_column($data['missing_fields'], 'field'));
+        $this->assertContains('source', array_column($data['missing_fields'], 'field'));
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_create_lead_refuses_a_lead_with_no_contact_at_all(): void
+    {
+        [$ok, $data] = $this->runTool(
+            'create_lead',
+            ['name' => 'João Pinto', 'interest' => 'financiamento', 'source' => 'pessoal', 'dry_run' => true],
+            $this->agent
+        );
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('contacto', $data['error']);
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_create_lead_previews_then_persists_once_confirmed(): void
+    {
+        $this->actingAs($this->agent);
+
+        $args = [
+            'name' => 'João Pinto',
+            'interest' => 'financiamento',
+            'source' => 'pessoal',
+            'phone' => '912345678',
+        ];
+
+        [$ok, $data] = $this->runTool('create_lead', $args + ['dry_run' => true], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame(0, Lead::count());
+
+        [$ok, $data] = $this->runTool('create_lead', $args + ['dry_run' => false], $this->agent);
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertArrayHasKey('lead_id', $data);
+
+        $lead = Lead::findOrFail($data['lead_id']);
+        $this->assertSame('João Pinto', $lead->name);
+        $this->assertSame($this->agent->id, (int) $lead->owner_id);
+    }
+
+    public function test_update_lead_status_refuses_a_lead_outside_the_callers_structure(): void
+    {
+        $lead = $this->leadFor($this->otherAgent, 'Cliente Alheio');
+
+        [$ok] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'perdido', 'dry_run' => true],
+            $this->agent
+        );
+
+        $this->assertFalse($ok);
+        $this->assertSame('novo', $lead->fresh()->status);
+    }
+
+    public function test_update_lead_status_previews_then_moves_the_lead(): void
+    {
+        $this->actingAs($this->agent);
+        $lead = $this->leadFor($this->agent, 'Cliente Meu');
+
+        [$ok, $data] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'perdido', 'dry_run' => true],
+            $this->agent
+        );
+        $this->assertTrue($data['dry_run']);
+        $this->assertArrayHasKey('atenção', $data['preview']);
+        $this->assertSame('novo', $lead->fresh()->status);
+
+        [$ok] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'perdido', 'dry_run' => false],
+            $this->agent
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('perdido', $lead->fresh()->status);
+    }
+
+    public function test_update_lead_status_reports_an_unknown_status_as_a_structured_error(): void
+    {
+        $lead = $this->leadFor($this->agent, 'Cliente Meu');
+
+        [$ok, $data] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'arrumado', 'dry_run' => true],
+            $this->agent
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('invalid_fields', $data['status']);
+        $this->assertSame('novo', $lead->fresh()->status);
+    }
+
+    public function test_record_lead_contact_attempt_previews_then_logs_the_attempt(): void
+    {
+        $this->actingAs($this->agent);
+        $lead = $this->leadFor($this->agent, 'Cliente Meu');
+
+        [, $data] = $this->runTool(
+            'record_lead_contact_attempt',
+            ['lead_id' => $lead->id, 'outcome' => 'nao_atendeu', 'dry_run' => true],
+            $this->agent
+        );
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame(0, LeadActivity::where('lead_id', $lead->id)->count());
+
+        [$ok] = $this->runTool(
+            'record_lead_contact_attempt',
+            ['lead_id' => $lead->id, 'outcome' => 'nao_atendeu', 'note' => 'Sem resposta', 'dry_run' => false],
+            $this->agent
+        );
+
+        $this->assertTrue($ok);
+        $this->assertGreaterThan(0, LeadActivity::where('lead_id', $lead->id)->count());
+    }
+
+    public function test_convert_lead_refuses_a_lead_outside_the_callers_structure(): void
+    {
+        $lead = $this->leadFor($this->otherAgent, 'Cliente Alheio', ['interest' => 'financiamento']);
+
+        [$ok] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_convert_lead_refuses_a_closed_lead(): void
+    {
+        $lead = $this->leadFor($this->agent, 'Cliente Meu', ['interest' => 'financiamento', 'status' => 'perdido']);
+
+        [$ok, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('ativa', $data['error']);
+    }
+
+    public function test_convert_lead_previews_then_creates_the_credit_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $this->actingAs($this->agent);
+
+        $lead = $this->leadFor($this->agent, 'Cliente Meu', [
+            'interest' => 'financiamento',
+            'phone' => '912345678',
+        ]);
+
+        [, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame(0, Proposal::count());
+
+        [$ok, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => false], $this->agent);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertArrayHasKey('process_id', $data);
+        $this->assertSame(1, Proposal::count());
+        $this->assertSame((int) $data['process_id'], (int) $lead->fresh()->proposal_id);
     }
 }
