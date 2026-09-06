@@ -19,6 +19,26 @@ export const AZURE_LANG = "pt-PT";
 const escapeXml = (s) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/**
+ * SSML for one utterance.
+ * - `<lang>` is added only for a voice whose own locale is not pt-PT: the high-definition
+ *   multilingual voices speak European Portuguese as a secondary locale and need to be told,
+ *   while the native pt-PT voices reject the tag.
+ * - `<mstts:express-as>` carries an emotion style when the chosen voice supports one (the
+ *   MAI-Voice-2 family does; the plain pt-PT voices do not), which is what stops her sounding flat.
+ */
+export function buildSsml(text, voice, style = null) {
+    const body = `<prosody rate="+2%">${escapeXml(text)}</prosody>`;
+    const isNative = String(voice).startsWith("pt-PT");
+    const localised = isNative ? body : `<lang xml:lang="${AZURE_LANG}">${body}</lang>`;
+    const expressive = style ? `<mstts:express-as style="${style}">${localised}</mstts:express-as>` : localised;
+    return (
+        `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ` +
+        `xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${AZURE_LANG}">` +
+        `<voice name="${voice}">${expressive}</voice></speak>`
+    );
+}
+
 let sdkPromise = null;
 const loadSdk = () => {
     if (!sdkPromise) sdkPromise = import("microsoft-cognitiveservices-speech-sdk");
@@ -68,7 +88,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         cfg.speechRecognitionLanguage = AZURE_LANG;
         cfg.speechSynthesisLanguage = AZURE_LANG;
         cfg.speechSynthesisVoiceName = t.voice;
-        return { sdk, cfg, voice: t.voice };
+        return { sdk, cfg, voice: t.voice, style: t.style || null };
     }, [getToken]);
 
     const stopVisemeClock = () => {
@@ -161,7 +181,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
             cancelSpeech();
             setError(null);
             try {
-                const { sdk, cfg, voice } = await makeConfig();
+                const { sdk, cfg, voice, style } = await makeConfig();
                 const player = new sdk.SpeakerAudioDestination();
                 playerRef.current = player;
                 const synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
@@ -217,9 +237,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
                     visemeListRef.current.sort((a, b) => a.offsetMs - b.offsetMs);
                 };
 
-                const ssml =
-                    `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${AZURE_LANG}">` +
-                    `<voice name="${voice}"><prosody rate="+4%">${escapeXml(clean)}</prosody></voice></speak>`;
+                const ssml = buildSsml(clean, voice, style);
                 synth.speakSsmlAsync(
                     ssml,
                     (result) => {

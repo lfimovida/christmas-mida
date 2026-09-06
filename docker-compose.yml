@@ -99,6 +99,7 @@ services:
       MIDA_SPEECH_KEY: ${MIDA_SPEECH_KEY}
       MIDA_SPEECH_REGION: ${MIDA_SPEECH_REGION}
       MIDA_SPEECH_VOICE: ${MIDA_SPEECH_VOICE}
+      MIDA_SPEECH_STYLE: ${MIDA_SPEECH_STYLE}
       # FINE auto-analysis — reuses the Mida Azure OpenAI config above. Inert
       # unless FINE_EXTRACTION_ENABLED is on AND the Azure endpoint/key are set.
       FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}

@@ -37,6 +37,8 @@ class GeneralSettingsController extends Controller
 
         return Inertia::render('Admin/GeneralSettings', [
             'settings' => $settings,
+            // Catalogue for the Mida voice picker: value => label + the emotions it accepts.
+            'midaVoices' => config('services.mida.speech.voices', []),
         ]);
     }
 
@@ -61,7 +63,21 @@ class GeneralSettingsController extends Controller
             'credit_intermediation_civil_liability_policy_valid_until' => 'nullable|string|max:255',
             'credit_intermediation_insurance_contracts_number' => 'nullable|string|max:255',
             'credit_intermediation_insurance_contracts_validity_period' => 'nullable|string|max:255',
+            'mida_speech_voice' => 'nullable|string|max:120',
+            'mida_speech_style' => 'nullable|string|max:60',
         ]);
+
+        // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
+        if (array_key_exists('mida_speech_voice', $validated)) {
+            $voices = (array) config('services.mida.speech.voices', []);
+            $voice = (string) ($validated['mida_speech_voice'] ?? '');
+            if ($voice !== '' && isset($voices[$voice])) {
+                GeneralSetting::setValue('mida_speech_voice', $voice);
+                $style = (string) ($validated['mida_speech_style'] ?? '');
+                $allowed = $voices[$voice]['styles'] ?? [];
+                GeneralSetting::setValue('mida_speech_style', in_array($style, $allowed, true) ? $style : '');
+            }
+        }
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);

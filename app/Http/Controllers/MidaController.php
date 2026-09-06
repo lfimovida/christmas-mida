@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
 use Illuminate\Http\JsonResponse;
@@ -53,10 +54,24 @@ class MidaController extends Controller
             return $response->body();
         });
 
+        // The voice is a business setting (Definições Gerais), not a deploy-time constant: the
+        // env value is only the fallback for an environment that has never set one.
+        $voices = (array) config('services.mida.speech.voices', []);
+        $voice = (string) GeneralSetting::getValue('mida_speech_voice', config('services.mida.speech.voice'));
+        if (! isset($voices[$voice]) && $voices !== []) {
+            $voice = (string) config('services.mida.speech.voice');
+        }
+        $style = GeneralSetting::getValue('mida_speech_style', config('services.mida.speech.style'));
+        $allowed = $voices[$voice]['styles'] ?? [];
+        if ($style !== null && $style !== '' && ! in_array($style, $allowed, true)) {
+            $style = null;   // a style the chosen voice does not know would just be ignored
+        }
+
         return response()->json([
             'token' => $token,
             'region' => $region,
-            'voice' => config('services.mida.speech.voice'),
+            'voice' => $voice,
+            'style' => $style ?: null,
         ]);
     }
 
