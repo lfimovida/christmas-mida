@@ -13,7 +13,6 @@ use App\Models\LeadActivity;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
-use Database\Seeders\BusinessSectorSeeder;
 use Database\Seeders\CommissionStatusSeeder;
 use Database\Seeders\ProposalStatusSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,7 +54,15 @@ class MidaToolScopingTest extends TestCase
         // artefact rather than a real defect.
         // Order matters: ProposalStatusSeeder resolves the sector BY NAME, so with no sectors it
         // silently seeds nothing and every process path then dies on a missing status.
-        $this->seed(BusinessSectorSeeder::class);
+        //
+        // The sector ids are PINNED rather than seeded: ProcessManagementController::store()
+        // hardcodes business_sector_id = 2 for funding, and RefreshDatabase rolls rows back without
+        // resetting MySQL's auto-increment, so a plain seeder hands out 3, 4, 5... as the suite runs
+        // and the controller then writes a sector this fixture does not have.
+        \App\Models\BusinessSector::insert([
+            ['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances'],
+            ['id' => 2, 'name' => 'Financiamentos', 'slug' => 'fundings'],
+        ]);
         $this->seed(ProposalStatusSeeder::class);
 
         $this->ceo = User::factory()->create(['name' => 'Chefia']);
@@ -382,14 +389,8 @@ class MidaToolScopingTest extends TestCase
 
     private function seedCreditProcessLookups(): void
     {
-        // The sector ids are pinned, not left to the auto-increment: ProcessManagementController::store()
-        // hardcodes business_sector_id = 2 for funding, and RefreshDatabase rolls the rows back without
-        // resetting MySQL's counter, so a plain seeder hands out 3, 4, 5... as the suite runs and the
-        // controller then writes a sector the fixture does not have.
-        \App\Models\BusinessSector::updateOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
-        \App\Models\BusinessSector::updateOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
-
-        // Order matters: ProposalStatusSeeder resolves the sector by NAME.
+        // setUp() already pinned the sectors and seeded the statuses; this is a no-op kept so the
+        // tests that need the lookups say so at the point of use.
         $this->seed(\Database\Seeders\ProposalStatusSeeder::class);
     }
 
