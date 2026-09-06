@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
+use App\Models\Role;
+use App\Support\MidaAccess;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class GeneralSettingsController extends Controller
@@ -39,6 +42,12 @@ class GeneralSettingsController extends Controller
             'settings' => $settings,
             // Catalogue for the Mida voice picker: value => label + the emotions it accepts.
             'midaVoices' => config('services.mida.speech.voices', []),
+            // Cargos da plataforma para o seletor «Quem vê a Mida». Lidos da BD
+            // (e não de uma lista fixa) para que um papel novo apareça aqui sem
+            // mais um deploy.
+            'roles' => Role::orderBy('display_name')->get(['name', 'display_name'])
+                ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
+                ->values(),
         ]);
     }
 
@@ -65,6 +74,9 @@ class GeneralSettingsController extends Controller
             'credit_intermediation_insurance_contracts_validity_period' => 'nullable|string|max:255',
             'mida_speech_voice' => 'nullable|string|max:120',
             'mida_speech_style' => 'nullable|string|max:60',
+            'mida_visibility' => ['nullable', 'string', Rule::in(MidaAccess::MODES)],
+            'mida_visible_roles' => 'nullable|array',
+            'mida_visible_roles.*' => 'string|max:120',
         ]);
 
         // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
@@ -77,6 +89,19 @@ class GeneralSettingsController extends Controller
                 $allowed = $voices[$voice]['styles'] ?? [];
                 GeneralSetting::setValue('mida_speech_style', in_array($style, $allowed, true) ? $style : '');
             }
+        }
+
+        // Quem vê a Mida. Os cargos só são gravados depois de validados contra a
+        // tabela de roles: um nome inventado no pedido não pode criar um cargo
+        // fantasma que depois ninguém percebe porque está na lista.
+        if (array_key_exists('mida_visibility', $validated) && $validated['mida_visibility'] !== null) {
+            GeneralSetting::setValue('mida_visibility', $validated['mida_visibility']);
+        }
+
+        if (array_key_exists('mida_visible_roles', $validated)) {
+            $known = Role::pluck('name')->all();
+            $roles = array_values(array_intersect((array) ($validated['mida_visible_roles'] ?? []), $known));
+            GeneralSetting::setValue('mida_visible_roles', $roles);
         }
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);

@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [] }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -26,11 +26,26 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
+        // Quem vê a Mida. O default do lado do servidor é 'roles' com CEO +
+        // SuperAdmin, para que uma instalação nova não a mostre a toda a gente.
+        mida_visibility: settings?.mida_visibility?.value ?? 'roles',
+        mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
+            ? settings.mida_visible_roles.value
+            : ['CEO', 'SuperAdmin'],
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
     // chosen voice actually supports them (and the stored style is cleared when it cannot).
     const voiceStyles = midaVoices?.[data.mida_speech_voice]?.styles ?? [];
+
+    const toggleMidaRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            mida_visible_roles: prev.mida_visible_roles.includes(name)
+                ? prev.mida_visible_roles.filter((r) => r !== name)
+                : [...prev.mida_visible_roles, name],
+        }));
+    };
 
     useEffect(() => {
         if (flash?.success) {
@@ -305,6 +320,63 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
                                             </p>
                                         </div>
                                     </div>
+                                </div>
+
+                                {/* Quem vê a Mida */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Quem vê a Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        Controla quem tem a assistente disponível na plataforma — o botão flutuante e
+                                        também a API que lhe responde. Quem não a vê não a consegue usar por outro
+                                        caminho. Independentemente desta definição, abrir qualquer página com
+                                        <code className="mx-1 px-1 bg-gray-100 rounded">?mode=god</code>
+                                        continua a dar acesso à Mida, para testes.
+                                    </p>
+
+                                    <div className="space-y-2 mb-4">
+                                        {[
+                                            { value: 'all', label: 'Todos os utilizadores com sessão iniciada' },
+                                            { value: 'roles', label: 'Apenas os cargos escolhidos' },
+                                            { value: 'none', label: 'Ninguém (desligada)' },
+                                        ].map((option) => (
+                                            <label key={option.value} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                <input
+                                                    type="radio"
+                                                    name="mida_visibility"
+                                                    value={option.value}
+                                                    checked={data.mida_visibility === option.value}
+                                                    onChange={() => setData('mida_visibility', option.value)}
+                                                />
+                                                {option.label}
+                                            </label>
+                                        ))}
+                                    </div>
+
+                                    {data.mida_visibility === 'roles' && (
+                                        <div>
+                                            <p className="block text-sm font-medium text-primary mb-2">Cargos</p>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                                {roles.map((role) => (
+                                                    <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={data.mida_visible_roles.includes(role.name)}
+                                                            onChange={() => toggleMidaRole(role.name)}
+                                                        />
+                                                        {role.label}
+                                                    </label>
+                                                ))}
+                                            </div>
+                                            {data.mida_visible_roles.length === 0 && (
+                                                <p className="text-xs text-amber-600 mt-2">
+                                                    Sem cargos escolhidos ninguém vê a Mida — é o mesmo que a desligar.
+                                                </p>
+                                            )}
+                                            {errors?.mida_visible_roles && (
+                                                <p className="text-xs text-red-600 mt-1">{errors.mida_visible_roles}</p>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* Voz da Mida */}

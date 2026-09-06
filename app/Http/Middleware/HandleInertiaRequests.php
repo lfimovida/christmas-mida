@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\MidaAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -30,7 +31,13 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
-        
+
+        // Mida: configured (MIDA_ENABLED) AND allowed for this user by the
+        // «Quem vê a Mida» setting in Definições Gerais — or ?mode=god, the
+        // escape hatch kept for testing on production. Exactly the answer the
+        // web-api/mida/* routes give, so the UI and the API can never diverge.
+        $midaEnabled = MidaAccess::forUser($user, $request);
+
         return [
             ...parent::share($request),
             'auth' => [
@@ -43,10 +50,10 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
-            // Mida AI agent: only expose the widget when configured + logged in.
-            'midaEnabled' => $user ? (bool) config('services.mida.enabled') : false,
+            // Mida AI agent — see $midaEnabled above.
+            'midaEnabled' => $midaEnabled,
             // Azure Speech tier available (key configured) → widget uses the neural voice + lip-sync.
-            'midaSpeech' => $user ? (bool) (config('services.mida.enabled') && config('services.mida.speech.key')) : false,
+            'midaSpeech' => $midaEnabled && (bool) config('services.mida.speech.key'),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),

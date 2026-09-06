@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
+use App\Support\MidaAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -21,8 +22,11 @@ class MidaController extends Controller
 {
     public function __construct()
     {
-        // The widget is only mounted when enabled, but guard the API too.
-        if (! config('services.mida.enabled')) {
+        // The widget is only mounted for whoever may see her, but the API is
+        // the real gate: MIDA_ENABLED alone is not enough since visibility
+        // became a business setting (Definições Gerais → «Quem vê a Mida»).
+        // Same answer as the shared midaEnabled prop, god mode included.
+        if (! MidaAccess::forUser(request()->user(), request())) {
             abort(404);
         }
     }
