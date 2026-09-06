@@ -52,7 +52,7 @@ class MidaMemoryTest extends TestCase
         return app(MidaToolRegistry::class);
     }
 
-    private function call(string $tool, array $args, User $user): array
+    private function runTool(string $tool, array $args, User $user): array
     {
         $result = $this->registry()->execute($tool, $args, $user);
 
@@ -63,12 +63,12 @@ class MidaMemoryTest extends TestCase
 
     public function test_memory_never_crosses_users(): void
     {
-        [$ok] = $this->call('remember', ['key' => 'tratamento', 'value' => 'Prefere ser tratado por tu.'], $this->ana);
+        [$ok] = $this->runTool('remember', ['key' => 'tratamento', 'value' => 'Prefere ser tratado por tu.'], $this->ana);
         $this->assertTrue($ok);
 
         // Bruno's own memory, same key, different content: the unique index is
         // (user_id, key), so this must create a SECOND row, not overwrite Ana's.
-        [$ok] = $this->call('remember', ['key' => 'tratamento', 'value' => 'Prefere ser tratado por você.'], $this->bruno);
+        [$ok] = $this->runTool('remember', ['key' => 'tratamento', 'value' => 'Prefere ser tratado por você.'], $this->bruno);
         $this->assertTrue($ok);
 
         $memory = app(MidaMemoryService::class);
@@ -82,7 +82,7 @@ class MidaMemoryTest extends TestCase
         $this->assertStringNotContainsString('por você', $anaPrompt);
 
         // forget() is scoped too: Ana cannot delete Bruno's row by key.
-        [$ok] = $this->call('forget', ['key' => 'tratamento'], $this->ana);
+        [$ok] = $this->runTool('forget', ['key' => 'tratamento'], $this->ana);
         $this->assertTrue($ok);
         $this->assertCount(0, $memory->all($this->ana));
         $this->assertCount(1, $memory->all($this->bruno));
@@ -159,7 +159,7 @@ class MidaMemoryTest extends TestCase
         ];
 
         foreach ($refused as [$key, $value]) {
-            [$ok, $payload] = $this->call('remember', ['key' => $key, 'value' => $value], $this->ana);
+            [$ok, $payload] = $this->runTool('remember', ['key' => $key, 'value' => $value], $this->ana);
 
             $this->assertFalse($ok, "«{$value}» tinha de ser recusado.");
             $this->assertStringContainsString('Não posso memorizar', $payload['error']);
@@ -170,7 +170,7 @@ class MidaMemoryTest extends TestCase
 
     public function test_an_over_long_value_is_refused_rather_than_silently_truncated(): void
     {
-        [$ok, $payload] = $this->call('remember', [
+        [$ok, $payload] = $this->runTool('remember', [
             'key' => 'contexto',
             'value' => str_repeat('preferência muito comprida ', 30),
         ], $this->ana);
@@ -184,7 +184,7 @@ class MidaMemoryTest extends TestCase
     {
         app(MidaMemoryService::class)->remember($this->ana, 'tratamento', 'Prefere ser tratado por tu.');
 
-        [$ok, $payload] = $this->call('forget', ['key' => 'inexistente'], $this->ana);
+        [$ok, $payload] = $this->runTool('forget', ['key' => 'inexistente'], $this->ana);
 
         $this->assertTrue($ok, 'Não é um erro do utilizador — a Mida deve poder perguntar qual.');
         $this->assertFalse($payload['forgotten']);
