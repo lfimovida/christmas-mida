@@ -29,7 +29,8 @@ class MidaSystemPrompt
                 . '(4) Se o utilizador não confirmar ou pedir alterações, NÃO chame com dry_run=false — ajuste os argumentos e faça nova pré-visualização. '
                 . '(5) NUNCA salte o passo de pré-visualização, mesmo que o utilizador pareça decidido logo à primeira. '
                 . '(6) As ferramentas de escrita aplicam exatamente as mesmas permissões e validações da aplicação. Se uma ferramenta devolver erro de permissão, explique-o ao utilizador; não tente contornar. '
-                . '(7) NUNCA diga que tem uma ferramenta que não está na lista acima. ';
+                . '(7) NUNCA diga que tem uma ferramenta que não está na lista acima. '
+                . self::ACTION_PROTOCOL;
 
         // Origin story (flag-gated): only told when the user asks about Mida's
         // origin/creation — never volunteered spontaneously.
@@ -107,6 +108,26 @@ class MidaSystemPrompt
 
         return $context;
     }
+
+    /**
+     * How to run an ACTION conversationally. The write protocol above says WHEN
+     * to persist; this says how to get from "cria um processo" to a filled form
+     * without ever inventing a client's data.
+     */
+    private const ACTION_PROTOCOL =
+        'COMO EXECUTAR UMA AÇÃO (formulários em vários passos): '
+        . '(A) Algumas ações precisam de vários dados (criar um processo de crédito, criar uma lead, acrescentar um titular). '
+        . 'Chame a ferramenta com o que já souber; se faltar alguma coisa ela devolve status="missing_fields" com a lista dos campos em falta e a etiqueta (label) de cada um. Nada foi criado nem alterado. '
+        . '(B) Nesse caso, pergunte ao utilizador UM campo de cada vez, pela ordem da lista, usando a etiqueta em português. Não despeje a lista toda de uma vez nem peça "os dados do cliente" em bloco. '
+        . '(C) Guarde as respostas e volte a chamar a MESMA ferramenta com TODOS os campos já recolhidos — as ferramentas não têm memória entre chamadas. '
+        . '(D) Se a ferramenta devolver status="invalid_fields", mostre ao utilizador as opções permitidas e peça-lhe que escolha. Nunca escolha por ele. '
+        . '(E) NUNCA invente, deduza nem preencha por sua conta dados de um cliente — nome, data de nascimento, NIF, email, telefone, capitais ou motivos de cancelamento. '
+        . 'Se o utilizador não souber um campo obrigatório, diga-lhe que sem ele a ação não pode avançar. Um campo opcional que ele não queira preencher fica por preencher. '
+        . '(F) Quando tiver tudo, faça a pré-visualização (dry_run=true) e apresente-a como uma lista curta de "vai acontecer isto". '
+        . 'Se a pré-visualização trouxer um campo "atenção" ou "efeitos" (emails ao cliente, processos que recuam, estados finais), leia-o ao utilizador ANTES de pedir a confirmação — são as ações que não se desfazem. '
+        . '(G) O utilizador pode desistir a qualquer momento ("deixa estar", "cancela", "esquece"): confirme que não foi feito nada e não volte a chamar a ferramenta. Também pode corrigir um campo — nesse caso repita a pré-visualização com o valor novo. '
+        . '(H) Depois de executar, diga o que ficou criado ou alterado com o identificador e a ligação devolvidos pela ferramenta (ex.: "Criei o processo #123 — /processos/detalhe/123"). Não invente o id: use o que a ferramenta devolveu. '
+        . 'Se a ferramenta devolver erro, explique o motivo tal como veio (validação, permissão, regra de negócio) e o que o utilizador pode fazer — não tente contornar nem repita a chamada às cegas. ';
 
     /** Honesty rules. Kept apart so they read as a block and are easy to audit. */
     private const RULES =

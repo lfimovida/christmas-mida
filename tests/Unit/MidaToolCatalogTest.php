@@ -208,6 +208,129 @@ class MidaToolCatalogTest extends TestCase
         $this->assertFalse($isDryRun->invoke($registry, ['dry_run' => false]));
     }
 
+    // ------------------------------------------------------- wave 8: acções --
+
+    public function test_only_the_process_creating_roles_get_create_credit_process(): void
+    {
+        foreach (['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator',
+            'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager'] as $role) {
+            $this->assertContains('create_credit_process', $this->toolNames($role), $role);
+        }
+
+        // A Consultant creates processes through the session-driven emission
+        // wizard, which no tool can drive; a Trainee is always in mock mode.
+        foreach (['Consultant', 'AdministrativeCoordinator', 'Trainee', 'Trainer', 'RealEstateAgent'] as $role) {
+            $this->assertNotContains('create_credit_process', $this->toolNames($role), $role);
+        }
+    }
+
+    public function test_the_gc_assignment_tool_mirrors_its_route_middleware(): void
+    {
+        // Route: role:CreditManager,CEO,JuniorDistrictDirector. A tool bypasses
+        // route middleware, so the catalog is the only thing enforcing it.
+        foreach (['CreditManager', 'CEO', 'JuniorDistrictDirector'] as $role) {
+            $this->assertContains('update_process_credit_manager', $this->toolNames($role), $role);
+        }
+
+        foreach (['TeamDirector', 'Coordinator', 'NationalCoordinator', 'OperationsDirector',
+            'Consultant', 'AdministrativeCoordinator'] as $role) {
+            $this->assertNotContains('update_process_credit_manager', $this->toolNames($role), $role);
+        }
+    }
+
+    public function test_a_consultant_gets_the_lead_action_tools_but_not_the_process_ones(): void
+    {
+        $write = $this->registry()->availableWriteTools($this->fakeUser('Consultant'));
+
+        foreach (['create_lead', 'update_lead_status', 'record_lead_contact_attempt', 'claim_lead', 'convert_lead'] as $tool) {
+            $this->assertContains($tool, $write, $tool);
+        }
+
+        foreach (['create_credit_process', 'update_process_funding_details',
+            'update_process_pending_side', 'add_process_account_holder'] as $tool) {
+            $this->assertNotContains($tool, $write, $tool);
+        }
+    }
+
+    public function test_the_closing_stages_are_offered_with_the_reason_field(): void
+    {
+        $definitions = collect($this->registry()->definitionsForUser($this->fakeUser('CreditManager')))
+            ->keyBy(fn (array $d) => $d['function']['name']);
+
+        $properties = $definitions['update_process_stage']['function']['parameters']['properties'];
+
+        // The stage list must be an enum, so the model cannot invent a stage, and
+        // cancel_reason must exist — closing a process without one is refused by
+        // the controller and the reason travels in the e-mail to the client.
+        $this->assertContains('Cancelado', $properties['stage']['enum']);
+        $this->assertContains('Escriturado', $properties['stage']['enum']);
+        $this->assertArrayHasKey('cancel_reason', $properties);
+    }
+
+    /**
+     * The multi-step form protocol. It runs before any write, so its two answers
+     * — "ask the user for this" and "that value is not allowed" — must never be
+     * confused with a completed action.
+     */
+    public function test_collect_fields_asks_for_missing_required_fields_without_writing(): void
+    {
+        $collect = new ReflectionMethod(MidaToolRegistry::class, 'collectFields');
+        $collect->setAccessible(true);
+
+        $spec = [
+            'client_name' => ['label' => 'Nome do cliente', 'required' => true],
+            'priority' => ['label' => 'Prioridade', 'allowed' => ['alta', 'media', 'baixa']],
+        ];
+
+        $result = $collect->invoke($this->registry(), 'a_tool', $spec, ['priority' => 'media']);
+        $payload = json_decode($result['content'], true);
+
+        $this->assertTrue($result['ok']);
+        $this->assertSame('missing_fields', $payload['status']);
+        $this->assertSame('client_name', $payload['missing_fields'][0]['field']);
+        $this->assertSame('Nome do cliente', $payload['missing_fields'][0]['label']);
+        $this->assertSame(['priority' => 'media'], $payload['already_collected']);
+
+        // Nothing left to ask → the tool proceeds to its own dry run.
+        $this->assertNull($collect->invoke($this->registry(), 'a_tool', $spec, ['client_name' => 'Maria']));
+    }
+
+    public function test_collect_fields_rejects_a_value_outside_the_allowed_set(): void
+    {
+        $collect = new ReflectionMethod(MidaToolRegistry::class, 'collectFields');
+        $collect->setAccessible(true);
+
+        $result = $collect->invoke($this->registry(), 'a_tool', [
+            'priority' => ['label' => 'Prioridade', 'allowed' => ['alta', 'media', 'baixa']],
+        ], ['priority' => 'urgentíssima']);
+
+        $payload = json_decode($result['content'], true);
+
+        $this->assertSame('invalid_fields', $payload['status']);
+        $this->assertSame(['alta', 'media', 'baixa'], $payload['invalid_fields'][0]['allowed']);
+    }
+
+    /** A conditionally required field (2nd holder) only becomes required on demand. */
+    public function test_collect_fields_supports_conditionally_required_fields(): void
+    {
+        $collect = new ReflectionMethod(MidaToolRegistry::class, 'collectFields');
+        $collect->setAccessible(true);
+
+        $spec = [
+            'has_second_holder' => ['label' => 'Tem 2.º titular?'],
+            'second_holder_name' => [
+                'label' => 'Nome do 2.º titular',
+                'required' => fn (array $a) => ($a['has_second_holder'] ?? false) === true,
+            ],
+        ];
+
+        $this->assertNull($collect->invoke($this->registry(), 'a_tool', $spec, []));
+
+        $result = $collect->invoke($this->registry(), 'a_tool', $spec, ['has_second_holder' => true]);
+        $payload = json_decode($result['content'], true);
+        $this->assertSame('second_holder_name', $payload['missing_fields'][0]['field']);
+    }
+
     public function test_execute_refuses_a_tool_the_role_may_not_use(): void
     {
         $result = $this->registry()->execute('get_fine_summary', ['process_id' => 1], $this->fakeUser('Consultant'));
