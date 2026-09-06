@@ -65,6 +65,7 @@ class GeneralSettingsController extends Controller
             'credit_intermediation_insurance_contracts_validity_period' => 'nullable|string|max:255',
             'mida_speech_voice' => 'nullable|string|max:120',
             'mida_speech_style' => 'nullable|string|max:60',
+            'mida_speech_rate' => 'nullable|string|max:8',
         ]);
 
         // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
@@ -76,6 +77,14 @@ class GeneralSettingsController extends Controller
                 $style = (string) ($validated['mida_speech_style'] ?? '');
                 $allowed = $voices[$voice]['styles'] ?? [];
                 GeneralSetting::setValue('mida_speech_style', in_array($style, $allowed, true) ? $style : '');
+            }
+        }
+
+        if (array_key_exists('mida_speech_rate', $validated)) {
+            $rate = (string) ($validated['mida_speech_rate'] ?? '');
+            // '' means "use the voice's own pace"; anything else must be a percentage Azure accepts.
+            if ($rate === '' || preg_match('/^[+-]?\d{1,2}%$/', $rate)) {
+                GeneralSetting::setValue('mida_speech_rate', $rate);
             }
         }
 

@@ -73,12 +73,19 @@ class MidaController extends Controller
             $style = null;   // a style the chosen voice does not know would just be ignored
         }
 
+        // Speaking speed is its own setting so it can be tuned by ear without touching the voice:
+        // each catalogue option carries a base rate, and this overrides it when set.
+        $rate = (string) GeneralSetting::getValue('mida_speech_rate', '');
+        if (! preg_match('/^[+-]?\d{1,2}%$/', $rate)) {
+            $rate = $meta['rate'] ?? '0%';
+        }
+
         return response()->json([
             'token' => $token,
             'region' => $region,
             'voice' => $voice,
             'style' => $style ?: null,
-            'rate' => $meta['rate'] ?? '0%',
+            'rate' => $rate,
             'pitch' => $meta['pitch'] ?? '0%',
         ]);
     }
