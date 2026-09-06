@@ -57,6 +57,7 @@ class MidaController extends Controller
             'token' => $token,
             'region' => $region,
             'voice' => config('services.mida.speech.voice'),
+            'style' => config('services.mida.speech.style'),
         ]);
     }
 

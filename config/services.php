@@ -86,6 +86,10 @@ return [
             'key' => env('MIDA_SPEECH_KEY') ?: null,
             'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
             'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+            // Optional emotion style (mstts:express-as). Only some voices support one — the
+            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // a voice does not know makes Azure fall back to neutral rather than fail.
+            'style' => env('MIDA_SPEECH_STYLE') ?: null,
         ],
 
         'azure' => [

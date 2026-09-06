@@ -52,12 +52,26 @@ export function stripMarkdownForSpeech(md) {
         .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
         .replace(/^\s{0,3}\d+\.\s+/gm, "")
         .replace(/[*_~]/g, "")
+        // Written-only noises. A neural voice spells these out letter by letter and it sounds
+        // awful ("ahah" came out as a robot stutter). Warmth has to come from the wording, not
+        // from onomatopoeia — so drop them, then tidy the punctuation they leave behind.
+        .replace(/\b(?:ah|ha|he|hi|hu|eh|uh|hm|hum)(?:ah|ha|he|hi|hu|eh|uh|hm|hum)+h?\b/gi, " ")
+        .replace(/\b(?:kk+|rsrs+|lol|lmao|hmm+|hum+|uhm+|ehh+|ahh+|ohh+|uff+|xD+)\b/gi, " ")
+        .replace(/(^|\s)[:;=]-?[)(DPpoO3/|]+(?=\s|$)/g, " ")
         // emoji and other pictographs: neural voices read them out by name
         // ("cara sorridente"), which nobody wants. Also drop the joiners and
         // variation selectors that travel with them, keycap markers and flags.
         .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu, " ")
         // URLs are unreadable aloud
         .replace(/https?:\/\/\S+/g, " a ligação no ecrã ")
+        // Tidy what the removals leave behind: " ," / doubled separators / a clause that now
+        // starts with punctuation, so the voice does not read odd pauses.
+        .replace(/\s+([,.;:!?…])/g, "$1")
+        .replace(/([,;:])\s*(?=[,;:])/g, "")
+        .replace(/(^|[.!?…])\s*[,;:—–-]\s*/g, "$1 ")
+        .replace(/([—–-])\s*\1+/g, "$1")
+        .replace(/([,;:])\s*([—–-])\s*/g, "$1 ")
+        .replace(/([.!?…])(?=[A-Za-zÀ-ÿ])/g, "$1 ")
         .replace(/\s+/g, " ")
         .trim();
 }
