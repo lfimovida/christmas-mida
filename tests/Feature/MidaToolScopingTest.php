@@ -831,7 +831,7 @@ class MidaToolScopingTest extends TestCase
         [$ok, $data] = $this->runTool(
             'start_insurance_proposal',
             $this->insuranceArgs(['dry_run' => false, 'insurance_type' => 'Nave Espacial']),
-            $this->consultant
+            $this->agent
         );
 
         $this->assertTrue($ok);
