@@ -111,7 +111,93 @@ histórico) não divergem da UI. Os controladores lêem o utilizador de
 **Não invente fluxos.** Só se cria uma ferramenta de escrita quando já existe um
 endpoint limpo que faz exactamente aquilo.
 
-## 5. Testes
+### Ferramentas que devolvem um *redirect*
+
+Os controladores que servem formulários Inertia respondem com `redirect()`, não
+com JSON: o sucesso é um destino e o erro é `back()->withErrors()`. Para esses,
+`invokeController()` aceita um terceiro argumento, `$onRedirect`, que recebe a
+resposta e devolve o resultado da ferramenta — é lá que se lê o id do que acabou
+de ser criado:
+
+```php
+return $this->invokeController(
+    fn () => app(ProcessManagementController::class)->store($this->makeRequest($payload, $user)),
+    $user,
+    fn ($response) => $this->createdProcessFromRedirect($response)  // lê /processos/detalhe/{id}
+);
+```
+
+`invokeController()` compara o saco de erros da sessão **antes e depois** da
+chamada: só um saco que mudou é atribuído a esta chamada (o erro que o browser
+do utilizador tenha acabado de piscar continua na sessão durante este pedido).
+
+**Devolva sempre o id e o URL do que criou.** É com isso que a Mida responde
+«Criei o processo #123 — /processos/detalhe/123»; sem isso ela é obrigada a
+inventar, e a regra é não inventar.
+
+## 5. Formulários em vários passos (`missing_fields`)
+
+Criar um processo de crédito precisa de sete campos obrigatórios. Pedi-los todos
+de uma vez ("dá-me os dados do cliente") é como a Mida acaba a inventar metade.
+O padrão é o oposto: **a ferramenta diz o que falta, a conversa preenche**.
+
+Declare um *field spec* e chame `collectFields()` **antes de tudo o resto** —
+antes da pré-visualização, e obviamente antes de escrever:
+
+```php
+private function createCreditProcess(array $args, User $user): array
+{
+    if ($form = $this->collectFields('create_credit_process', $this->creditProcessFields($args), $args)) {
+        return $form;   // missing_fields ou invalid_fields — nada foi escrito
+    }
+    // … normalizar, isDryRun(), invokeController()
+}
+```
+
+O spec é `campo => ['label' => …, 'required' => …, 'type' => …, 'allowed' => …, 'example' => …, 'hint' => …]`:
+
+- **`label`** é obrigatório e é o que a Mida diz em voz alta — escreva-o como a
+  etiqueta do formulário («Data de nascimento do cliente»), não como o nome da
+  coluna.
+- **`required`** é `true`/`false` **ou um callable** que recebe os `$args`, para
+  os campos condicionais (`second_holder_name` só é obrigatório quando
+  `has_second_holder`).
+- **`allowed`** faz duas coisas: entra na pergunta como lista de opções e valida
+  o que veio. Um valor fora da lista devolve `invalid_fields` — o modelo mostra
+  as opções e **não escolhe pelo utilizador**.
+- **`hint`** é para regras que não cabem no label («mínimo 5 caracteres; segue no
+  email ao cliente»).
+
+`collectFields()` devolve `null` quando está tudo lá, e caso contrário um
+resultado `ok` (não um erro — é um estado da conversa) com:
+
+```json
+{
+  "status": "missing_fields",
+  "tool": "create_credit_process",
+  "missing_fields": [{"field": "client_email", "label": "Email do cliente", "type": "string", "hint": "…"}],
+  "optional_fields": [...],
+  "already_collected": {"client_name": "Maria Silva"},
+  "note": "…peça UM de cada vez, nunca invente dados de cliente…"
+}
+```
+
+Três regras que não se negoceiam:
+
+1. **A ferramenta não tem memória.** Cada chamada é independente: o modelo tem de
+   reenviar tudo o que já recolheu. É por isso que a resposta inclui
+   `already_collected` — para o modelo se ver a si próprio.
+2. **`missing_fields` nunca escreve.** É a primeira coisa que o método faz, antes
+   até de resolver o recurso quando isso não for preciso para saber o que falta.
+3. **Os campos de cliente nunca têm valor por omissão.** Prioridade pode ter
+   («media»); um email, uma data de nascimento ou um motivo de cancelamento, não.
+   O `ACTION_PROTOCOL` do system prompt diz isto ao modelo; o spec é o que o
+   torna verdade.
+
+O fluxo completo de uma acção é portanto: `missing_fields` (n vezes) →
+`dry_run=true` → confirmação do utilizador → `dry_run=false` → id + URL.
+
+## 6. Testes
 
 Dois ficheiros, com propósitos distintos:
 
@@ -134,12 +220,22 @@ vendor/bin/phpunit tests/Unit/MidaToolCatalogTest.php
 vendor/bin/phpunit tests/Feature/MidaToolScopingTest.php
 ```
 
+Para uma ferramenta com `collectFields()` acrescente ainda ao teste unitário (que
+não precisa de BD, via `ReflectionMethod`): falta um campo obrigatório → `missing_fields`
+com o `label` certo; um valor fora do `allowed` → `invalid_fields`; um campo
+condicional só é exigido quando a condição se verifica.
+
+Cuidado com um nome de método já usado pelo `TestCase` do Laravel — um
+`private function call()` num teste de Feature é um erro fatal em tempo de
+carregamento da classe e faz o ficheiro inteiro deixar de correr sem que
+nenhum teste falhe. Os *helpers* deste ficheiro chamam-se `runTool()` por isso.
+
 Use `vendor/bin/phpunit` e **não** `php artisan test` (problema conhecido de 419
 em algumas máquinas). O `MidaToolScopingTest` precisa de MySQL: o conjunto de
 migrações contém SQL específico do MySQL (`information_schema`, `ENGINE=`), pelo
 que a suite não corre em SQLite em memória.
 
-## 6. Prompt
+## 7. Prompt
 
 Se a ferramenta abrir uma área nova da plataforma, actualize também:
 

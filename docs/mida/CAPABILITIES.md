@@ -3,7 +3,11 @@
 O que a Mida consegue **ler**, **fazer** e **não sabe** em cada domínio da
 plataforma, e o que um utilizador de cada função lhe perguntaria de facto.
 
-Estado: wave 6 (Setembro 2026). Código: `app/Services/Mida/MidaToolRegistry.php`.
+Estado: wave 8 (Setembro 2026). Código: `app/Services/Mida/MidaToolRegistry.php`.
+
+A auditoria completa das **acções** (o que um utilizador faz, quem pode, que
+controlador implementa, e o que a Mida deliberadamente não faz) vive em
+[`docs/mida/ACTIONS.md`](ACTIONS.md).
 
 ---
 
@@ -17,6 +21,8 @@ para o ecrã (o "mapa da plataforma" está no system prompt).
 |---|---|---|---|
 | Perfil do utilizador | ✅ | — | `get_current_user` |
 | Processos de crédito (lista/detalhe) | ✅ | ✅ | `list_processes`, `get_process`, `add_process_note`, `update_process_priority`, `update_process_stage`, `assign_process` |
+| Processos de crédito — **criar** | — | ✅ | `create_credit_process` (formulário em vários passos) |
+| Processos de crédito — dados de financiamento, pendente, titular, gestora | ✅ | ✅ | `update_process_funding_details`, `update_process_pending_side`, `add_process_account_holder`, `update_process_credit_manager` |
 | Pipeline de crédito (contagens) | ✅ | — | `get_process_pipeline_counts` |
 | Documentos de um processo | ✅ | — | `get_process_documents_status` |
 | FINE (Ficha de Informação Normalizada) | ✅ | — | `get_fine_summary` |
@@ -25,7 +31,7 @@ para o ecrã (o "mapa da plataforma" está no system prompt).
 | Comissões | ✅ | — | `get_commission_summary`, `list_commission_months`, `list_commission_policies` |
 | Carteira / desbloqueio (wallet) | ✅ | — | `get_wallet_status` |
 | Dívida de cancelados / fundo de retenção | ✅ | — | `get_debt_and_retention` |
-| Leads (CRM) | ✅ | ✅ | `list_leads`, `get_leads_pipeline_counts`, `add_lead_note` |
+| Leads (CRM) | ✅ | ✅ | `list_leads`, `get_leads_pipeline_counts`, `add_lead_note`, `create_lead`, `update_lead_status`, `record_lead_contact_attempt`, `claim_lead`, `convert_lead` |
 | Equipa / estrutura | ✅ | — | `list_team_members` |
 | Produção (seguros + financiamento) | ✅ | — | `get_production_summary` |
 | Academia — progresso | ✅ | — | `get_academy_progress` |
@@ -36,7 +42,7 @@ para o ecrã (o "mapa da plataforma" está no system prompt).
 | Simuladores (VP / VH / Saúde / AP) | — | — | dependem de APIs externas da Real Vida com estado de sessão; encaminhar para `/simular` |
 | Ranking | — | — | a ordenação depende de rollups de estrutura por data (`RankingController::orgMaps`); replicar arriscaria números divergentes |
 | Clientes / titulares (PII) | parcial | — | só via `search_policy_holder` (nome, NIF, apólice do snapshot RVS). Não há pesquisa de titulares/pessoas — os dados de saúde, CC e morada nunca saem por ferramenta |
-| Propostas de seguro / emissão | — | — | fluxo de wizard com estado de sessão; encaminhar para `/propostas` |
+| Propostas de seguro / emissão | — | — | fluxo de wizard com estado de sessão **e dados de saúde**; encaminhar para `/propostas` (ver ACTIONS.md §5) |
 | Imobiliário | — | — | sem ferramenta |
 | Pagamentos / salários / vouchers | — | — | sem ferramenta |
 | Definições, staff, organograma (escrita) | — | — | deliberadamente fora: são acções administrativas |
@@ -74,6 +80,11 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
 - "Regista que liguei ao João e ficou de pensar" → `add_lead_note` (dry-run → confirmação)
 - "Quanto produzi este mês?" → `get_production_summary`
 - "Quanto devo de cancelados?" → `get_debt_and_retention`
+- "Regista uma lead nova: João Pinto, 912345678, quer financiamento" → `create_lead`
+- "Liguei-lhe e não atendeu" → `record_lead_contact_attempt`
+- "Marca essa lead como perdida" → `update_lead_status`
+- "Apanha-me essa lead do centro" → `claim_lead`
+- "Converte a lead do João em processo" → `convert_lead`
 
 **Diretor de Equipa / DDJ**
 - "Quem tenho na minha equipa e quem já desbloqueou a carteira?" → `list_team_members`
@@ -87,6 +98,10 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
 - "Resume-me as FINE do processo 1234" → `get_fine_summary`
 - "Marca o processo 1234 como Documentos em validação" → `update_process_stage` (dry-run)
 - "Passa o processo 1234 para a Ana" → `assign_process`
+- "Cria-me um processo para a Maria Silva, 150 mil" → `create_credit_process` (pede os campos em falta um a um → dry-run → confirmação)
+- "Põe o 1234 pendente do banco" → `update_process_pending_side`
+- "Muda o tipo para Transferência no processo 1234" → `update_process_funding_details`
+- "Acrescenta a mulher dele como 2.º titular" → `add_process_account_holder` (avisa do email RGPD)
 
 **CEO / Diretor Financeiro**
 - "Como está a comissão do agente X em Abril?" → `get_commission_summary` (`user_id`)
@@ -112,7 +127,13 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
 - **Dizer quando não vê.** Quando uma ferramenta recusa por âmbito de função, ou
   devolve vazio por causa da publicação de comissões, a Mida explica o motivo em
   vez de responder "não há nada".
-- **Escrita sempre com dry-run.** Ver `docs/mida/ADDING_TOOLS.md`.
+- **Escrita sempre com dry-run.** Ver `docs/mida/ADDING_TOOLS.md` §4.
+- **Formulários pedidos a conta-gotas.** Uma acção com muitos campos devolve
+  `missing_fields` com etiquetas em PT-PT; a Mida pergunta um campo de cada vez e
+  **nunca inventa dados de cliente**. Ver `ADDING_TOOLS.md` §5.
+- **A pré-visualização diz o que não se desfaz.** Emails ao cliente, pedidos de
+  RGPD, processos que recuam de etapa e estados finais aparecem num campo
+  `atenção`/`efeitos` que o system prompt manda ler antes de pedir confirmação.
 - **Saídas pequenas.** Cada ferramenta tem `limit` com tecto e devolve
   `returned` + `total_matching`, para o modelo poder dizer honestamente quantos
   registos existem sem receber a tabela inteira.
@@ -131,3 +152,13 @@ era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
    ferramenta não abre essa porta.
 5. **`Policy::current_payment_status`** — guarda o *pior* estado histórico; as
    contagens de risco usam o snapshot RVS, como o `AtRiskPolicyService`.
+
+6. **Acções que ficaram por fazer por falta de leitura** — aprovar/devolver
+   documentos e inscrever formandos numa turma exigem IDs (de documento, de
+   turma, de formando) que nenhuma ferramenta de leitura devolve hoje. Primeiro
+   as leituras, depois as escritas; ver `ACTIONS.md` §1 e §8.
+7. **Nada sai para um terceiro por iniciativa de uma conversa** — envio de
+   documentos aos bancos, emails em massa e relatórios ao cliente ficam no ecrã.
+   As duas excepções (`create_credit_process` e `add_process_account_holder`)
+   disparam o pedido de RGPD porque é isso que o próprio ecrã faz, e a
+   pré-visualização diz-lo por palavras.

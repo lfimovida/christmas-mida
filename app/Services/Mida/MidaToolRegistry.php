@@ -63,6 +63,38 @@ class MidaToolRegistry
         'Coordinator', 'NationalCoordinator', 'OperationsDirector',
     ];
 
+    /**
+     * Roles that may CREATE a credit process. Mirrors the $canCreateProcesso
+     * list inside ProcessManagementController::store() — deliberately narrower
+     * than PROCESS_VIEW_ROLES (a Consultant creates processes through the
+     * emission wizard, which is session-driven and not drivable from a tool).
+     */
+    private const PROCESS_CREATE_ROLES = [
+        'CreditManager', 'CEO', 'OperationsDirector', 'Coordinator',
+        'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager',
+    ];
+
+    /** Stages accepted by ProcessManagementController::updateStage(). */
+    private const PROCESS_STAGES = [
+        'Novo', 'RGPD enviado', 'RGPD Submetido', 'Documentos requisitados',
+        'Documentos em validação', 'Documentos Aprovados', 'Simulação banco',
+        'Simulação de Bancos Enviada', 'Banco Selecionado', 'Crédito Aprovado',
+        'Escrituras Agendada', 'Escriturado', 'Cancelado', 'Descontinuado',
+    ];
+
+    /** Stages that close a process and require a written reason. */
+    private const PROCESS_CLOSING_STAGES = ['Cancelado', 'Descontinuado'];
+
+    /**
+     * Financing types accepted by ProcessManagementController::updateFundingDetails().
+     * store() only validates `string`, but offering anything else here would
+     * create a process whose funding card cannot be saved afterwards.
+     */
+    private const FINANCING_TYPES = [
+        'Financiamento a 100%', 'Nova Aquisição', 'Transferência',
+        'Crédito Pessoal', 'Crédito ao Consumo',
+    ];
+
     /** Roles that see every policy; everyone else only sees their own. */
     private const POLICY_PRIVILEGED_ROLES = [
         'CEO', 'AdministrativeCoordinator', 'FinancialDirector', 'CreditManager', 'OperationsDirector',
@@ -108,6 +140,11 @@ class MidaToolRegistry
         'add_process_note', 'update_process_priority', 'update_process_stage',
         'assign_process', 'cancel_policy', 'reactivate_policy',
         'add_lead_note', 'mark_notification_read',
+        // wave 8
+        'create_credit_process', 'update_process_funding_details',
+        'update_process_pending_side', 'add_process_account_holder',
+        'update_process_credit_manager', 'create_lead', 'update_lead_status',
+        'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
     ];
 
     /**
@@ -196,6 +233,16 @@ class MidaToolRegistry
                 'assign_process' => $this->assignProcess($args, $user),
                 'cancel_policy' => $this->cancelPolicy($args, $user),
                 'reactivate_policy' => $this->reactivatePolicy($args, $user),
+                'create_credit_process' => $this->createCreditProcess($args, $user),
+                'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
+                'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
+                'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
+                'update_process_credit_manager' => $this->updateProcessCreditManager($args, $user),
+                'create_lead' => $this->createLead($args, $user),
+                'update_lead_status' => $this->updateLeadStatus($args, $user),
+                'record_lead_contact_attempt' => $this->recordLeadContactAttempt($args, $user),
+                'claim_lead' => $this->claimLead($args, $user),
+                'convert_lead' => $this->convertLead($args, $user),
                 default => $this->fail("Ferramenta não implementada: {$name}"),
             };
         } catch (Throwable $e) {
@@ -1121,6 +1168,242 @@ class MidaToolRegistry
         );
     }
 
+    private function createLead(array $args, User $user): array
+    {
+        if ($form = $this->collectFields('create_lead', [
+            'name' => ['label' => 'Nome da lead (pessoa ou empresa)', 'required' => true],
+            'interest' => ['label' => 'Interesse', 'required' => true, 'type' => 'enum', 'allowed' => Lead::INTERESTS],
+            'source' => ['label' => 'Origem da lead', 'required' => true, 'type' => 'enum', 'allowed' => Lead::SOURCES, 'hint' => 'pessoal = lead própria/referência; centro_lf = Centro de Leads da L&F; microsite = site público.'],
+            'phone' => ['label' => 'Telefone', 'hint' => 'Obrigatório se não indicar email.'],
+            'email' => ['label' => 'Email', 'hint' => 'Obrigatório se não indicar telefone.'],
+            'status' => ['label' => 'Estado inicial', 'type' => 'enum', 'allowed' => Lead::STATUSES, 'hint' => 'Por omissão «novo».'],
+            'notes' => ['label' => 'Notas', 'type' => 'string'],
+            'priority_flag' => ['label' => 'Sinalizar como prioritária', 'type' => 'boolean'],
+            'rating' => ['label' => 'Classificação (0 a 3 estrelas)', 'type' => 'integer'],
+            'assigned_consultant_id' => ['label' => 'Consultor responsável (ID)', 'type' => 'integer', 'hint' => 'Tem de pertencer à estrutura do utilizador; caso contrário é ignorado.'],
+        ], $args)) {
+            return $form;
+        }
+
+        $phone = trim((string) ($args['phone'] ?? ''));
+        $email = trim((string) ($args['email'] ?? ''));
+        if ($phone === '' && $email === '') {
+            return $this->fail('A lead precisa de pelo menos um contacto: telefone ou email. Peça um ao utilizador.');
+        }
+
+        $payload = [
+            'name' => trim((string) $args['name']),
+            'email' => $email !== '' ? $email : null,
+            'phone' => $phone !== '' ? $phone : null,
+            'source' => $args['source'],
+            'interest' => $args['interest'],
+            'status' => $args['status'] ?? 'novo',
+            'notes' => $args['notes'] ?? null,
+            'priority_flag' => $this->truthy($args['priority_flag'] ?? false),
+            'rating' => isset($args['rating']) ? (int) $args['rating'] : null,
+            'assigned_consultant_id' => ! empty($args['assigned_consultant_id']) ? (int) $args['assigned_consultant_id'] : null,
+        ];
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('create_lead', array_filter([
+                'ação' => 'CRIAR uma lead',
+                'nome' => $payload['name'],
+                'interesse' => $payload['interest'],
+                'origem' => $payload['source'],
+                'telefone' => $payload['phone'],
+                'email' => $payload['email'],
+                'estado' => $payload['status'],
+                'prioritária' => $payload['priority_flag'] ? 'sim' : null,
+                'consultor' => optional(User::find($payload['assigned_consultant_id']))->name,
+                'notas' => $payload['notes'],
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(LeadController::class)->store($this->makeRequest($payload, $user)),
+            $user,
+            fn ($response) => $this->createdLeadFromRedirect($response)
+        );
+    }
+
+    private function createdLeadFromRedirect($response): array
+    {
+        $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
+
+        if (! preg_match('#/leads/(\d+)#', $url, $matches)) {
+            return $this->fail('A lead não parece ter sido criada — a aplicação não devolveu a ficha da lead.');
+        }
+
+        $id = (int) $matches[1];
+
+        return $this->ok([
+            'success' => true,
+            'lead_id' => $id,
+            'lead' => optional(Lead::find($id))->name,
+            'url' => "/leads/{$id}",
+        ]);
+    }
+
+    private function updateLeadStatus(array $args, User $user): array
+    {
+        $lead = Lead::find((int) ($args['lead_id'] ?? 0));
+        if (! $lead || ! $this->ownsLead($lead, $user)) {
+            return $this->fail('Lead não encontrada ou fora da sua estrutura.');
+        }
+
+        if ($form = $this->collectFields('update_lead_status', [
+            'status' => ['label' => 'Novo estado da lead', 'required' => true, 'type' => 'enum', 'allowed' => Lead::STATUSES],
+        ], $args)) {
+            return $form;
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('update_lead_status', array_filter([
+                'lead' => $lead->name,
+                'de' => $lead->status,
+                'para' => $args['status'],
+                'atenção' => in_array($args['status'], ['ganho', 'perdido'], true)
+                    ? 'É um estado FINAL: uma lead perdida ou ganha deixa de poder ser convertida em proposta.'
+                    : null,
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(LeadController::class)
+                ->move($this->makeRequest(['status' => $args['status']], $user), $lead->id),
+            $user
+        );
+    }
+
+    private function recordLeadContactAttempt(array $args, User $user): array
+    {
+        // recordAttempt uses findScopedLead, so a pool lead the caller can see is
+        // enough — the same rule as the button on the Centro de Leads card.
+        $lead = $this->visibleLeadsQuery($user)->find((int) ($args['lead_id'] ?? 0));
+        if (! $lead) {
+            return $this->fail('Lead não encontrada ou sem acesso.');
+        }
+
+        if ($form = $this->collectFields('record_lead_contact_attempt', [
+            'outcome' => [
+                'label' => 'Resultado da tentativa de contacto',
+                'required' => true,
+                'type' => 'enum',
+                'allowed' => Lead::CONTACT_OUTCOMES,
+                'hint' => 'atendeu | nao_atendeu | sem_interesse | agendado.',
+            ],
+            'note' => ['label' => 'Nota sobre o contacto', 'type' => 'string'],
+        ], $args)) {
+            return $form;
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('record_lead_contact_attempt', array_filter([
+                'lead' => $lead->name,
+                'resultado' => $args['outcome'],
+                'nota' => $args['note'] ?? null,
+                'atenção' => $args['outcome'] === 'nao_atendeu'
+                    ? 'Ao fim de ' . Lead::MAX_ATTEMPTS . ' tentativas sem resposta, uma lead do Centro de Leads é resgatada automaticamente para o centro.'
+                    : null,
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(LeadController::class)->recordAttempt(
+                $this->makeRequest(['outcome' => $args['outcome'], 'note' => $args['note'] ?? null], $user),
+                $lead->id
+            ),
+            $user
+        );
+    }
+
+    private function claimLead(array $args, User $user): array
+    {
+        $lead = $this->visibleLeadsQuery($user)->find((int) ($args['lead_id'] ?? 0));
+        if (! $lead) {
+            return $this->fail('Lead não encontrada ou sem acesso.');
+        }
+        if (! $lead->isAvailableInPool()) {
+            return $this->fail('Esta lead já não está disponível no Centro de Leads.');
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('claim_lead', [
+                'ação' => 'APANHAR esta lead do Centro de Leads da L&F',
+                'lead' => $lead->name,
+                'efeito' => 'A lead passa a ser sua e tem de fazer a 1.ª tentativa de contacto. '
+                    . 'Só pode ter ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads do centro em mão ao mesmo tempo.',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(LeadController::class)->claim($this->makeRequest([], $user), $lead->id),
+            $user
+        );
+    }
+
+    private function convertLead(array $args, User $user): array
+    {
+        $lead = Lead::find((int) ($args['lead_id'] ?? 0));
+        if (! $lead || ! $this->ownsLead($lead, $user)) {
+            return $this->fail('Lead não encontrada ou fora da sua estrutura.');
+        }
+        if ($lead->proposal_id) {
+            return $this->fail('Esta lead já tem o processo #' . $lead->proposal_id . ' associado: /processos/detalhe/' . $lead->proposal_id);
+        }
+        if (in_array($lead->status, ['perdido', 'ganho'], true)) {
+            return $this->fail('Só pode converter uma lead ativa — esta está como «' . $lead->status . '».');
+        }
+        if (! $lead->phone && ! $lead->email) {
+            return $this->fail('A lead precisa de pelo menos um contacto (telefone ou email) para gerar uma proposta.');
+        }
+
+        $isInsurance = $lead->interest === 'seguro';
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('convert_lead', [
+                'ação' => 'CONVERTER a lead em proposta',
+                'lead' => $lead->name,
+                'interesse' => $lead->interest,
+                'resultado' => $isInsurance
+                    ? 'A lead passa a «proposta» e fica encaminhada para o simulador — a proposta de seguro só '
+                        . 'nasce quando o utilizador completar a simulação no ecrã /simular. A Mida não consegue '
+                        . 'concluir essa parte.'
+                    : 'É criado de imediato um processo de crédito na etapa «Novo», com o capital a 0 — os valores '
+                        . 'e os dados do titular são preenchidos depois no detalhe do processo.',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(LeadController::class)->convertToProposal($this->makeRequest([], $user), $lead->id),
+            $user,
+            function ($response) use ($lead, $isInsurance) {
+                $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
+
+                if (preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+                    return $this->ok([
+                        'success' => true,
+                        'process_id' => (int) $matches[1],
+                        'url' => '/processos/detalhe/' . (int) $matches[1],
+                        'nota' => 'Processo criado a partir da lead, com capital 0 — falta preencher os dados de financiamento.',
+                    ]);
+                }
+
+                if ($isInsurance) {
+                    return $this->ok([
+                        'success' => true,
+                        'lead_id' => $lead->id,
+                        'url' => '/simular',
+                        'nota' => 'A lead ficou marcada como «proposta» e encaminhada para o simulador. '
+                            . 'Diga ao utilizador para abrir /simular e completar a simulação.',
+                    ]);
+                }
+
+                return $this->fail('A conversão não devolveu um processo — verifique a lead no ecrã /leads.');
+            }
+        );
+    }
+
     private function markNotificationRead(array $args, User $user): array
     {
         $all = (bool) ($args['all'] ?? false);
@@ -1213,22 +1496,46 @@ class MidaToolRegistry
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
-        $stage = (string) ($args['stage'] ?? '');
-        if ($stage === '') {
-            return $this->fail('A etapa (stage) é obrigatória.');
+        if ($form = $this->collectFields('update_process_stage', [
+            'stage' => ['label' => 'Etapa de destino', 'required' => true, 'type' => 'enum', 'allowed' => self::PROCESS_STAGES],
+            // The modal makes the reason mandatory when closing a process, and the
+            // reason travels in the e-mail to the client — so it is asked for here
+            // too, instead of letting the controller throw a validation error.
+            'cancel_reason' => [
+                'label' => 'Motivo do cancelamento/descontinuação',
+                'required' => fn (array $a) => in_array($a['stage'] ?? '', self::PROCESS_CLOSING_STAGES, true)
+                    && ($a['stage'] ?? '') !== $proposal->stage,
+                'hint' => 'Mínimo 5 caracteres. Segue no email ao cliente ("Esta ação deveu-se a ...").',
+            ],
+        ], $args)) {
+            return $form;
         }
 
+        $stage = (string) $args['stage'];
+        $reason = trim((string) ($args['cancel_reason'] ?? ''));
+        $closing = in_array($stage, self::PROCESS_CLOSING_STAGES, true) && $stage !== $proposal->stage;
+
         if ($this->isDryRun($args)) {
-            return $this->preview('update_process_stage', [
+            return $this->preview('update_process_stage', array_filter([
                 'process' => $proposal->number ?? $proposal->id,
                 'from' => $proposal->stage,
                 'to' => $stage,
-            ]);
+                'motivo' => $closing ? $reason : null,
+                'atenção' => $closing
+                    ? 'FECHA o processo e envia um email ao cliente com este motivo. É uma ação que a aplicação '
+                        . 'só permite ao CEO, à Super Gestora e à Gestora de Crédito, e que não se desfaz sozinha.'
+                    : null,
+            ], fn ($v) => $v !== null));
         }
 
         return $this->invokeController(
-            fn () => app(ProcessManagementController::class)
-                ->updateStage($this->makeRequest(['stage' => $stage], $user), $proposal->id),
+            fn () => app(ProcessManagementController::class)->updateStage(
+                $this->makeRequest(array_filter([
+                    'stage' => $stage,
+                    'cancel_reason' => $reason !== '' ? $reason : null,
+                ], fn ($v) => $v !== null), $user),
+                $proposal->id
+            ),
             $user
         );
     }
@@ -1254,6 +1561,319 @@ class MidaToolRegistry
         return $this->invokeController(
             fn () => app(ProcessManagementController::class)
                 ->updateAssignment($this->makeRequest(['assigned_id' => $assignedId], $user), $proposal->id),
+            $user
+        );
+    }
+
+    /**
+     * The flagship action: create a credit process end to end.
+     *
+     * Drives ProcessManagementController::store() — the SAME endpoint the
+     * "Criar processo" screen posts to — so the hierarchy check on creator_id,
+     * the FundingProposal/AccountHolder rows, the status history, the e-mail
+     * notifications and the RGPD consent dispatch all happen exactly once and
+     * exactly as in the UI. The emission wizard (/proposta/financiamentos/*) is
+     * NOT used: it lives entirely in session state and cannot be driven from a
+     * tool without hijacking the user's own in-progress draft.
+     */
+    private function createCreditProcess(array $args, User $user): array
+    {
+        if ($form = $this->collectFields('create_credit_process', $this->creditProcessFields($args), $args)) {
+            return $form;
+        }
+
+        $secondHolder = $this->truthy($args['has_second_holder'] ?? false);
+
+        $payload = [
+            'requested_capital' => $args['requested_capital'],
+            'client_name' => trim((string) $args['client_name']),
+            'client_birth_date' => (string) $args['client_birth_date'],
+            'client_email' => (string) $args['client_email'],
+            'client_phone' => (string) $args['client_phone'],
+            'priority' => $args['priority'] ?? 'media',
+            'financing_type' => $args['financing_type'] ?? null,
+            'down_payment' => $args['down_payment'] ?? null,
+            'acquisition_value' => $args['acquisition_value'] ?? null,
+            'notes' => $args['notes'] ?? null,
+            'has_second_holder' => $secondHolder,
+        ];
+
+        if ($secondHolder) {
+            $payload += [
+                'second_holder_name' => trim((string) $args['second_holder_name']),
+                'second_holder_birth_date' => (string) $args['second_holder_birth_date'],
+                'second_holder_email' => (string) $args['second_holder_email'],
+                'second_holder_phone' => (string) $args['second_holder_phone'],
+            ];
+        }
+
+        // "Associar agente": the process is created on behalf of another agent.
+        // The controller re-checks the hierarchy and silently falls back to the
+        // caller when the target is not hers, so the preview must be honest
+        // about who we ASKED for, not about who will end up owning it.
+        $agent = null;
+        if (! empty($args['creator_id'])) {
+            $agent = User::find((int) $args['creator_id']);
+            if (! $agent) {
+                return $this->fail('O agente indicado (creator_id) não existe.');
+            }
+            $payload['creator_id'] = $agent->id;
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('create_credit_process', array_filter([
+                'ação' => 'CRIAR um novo processo de crédito',
+                'cliente' => $payload['client_name'],
+                'data_nascimento' => $payload['client_birth_date'],
+                'email' => $payload['client_email'],
+                'telefone' => $payload['client_phone'],
+                'capital_requisitado' => round((float) $payload['requested_capital'], 2),
+                'valor_entrada' => $payload['down_payment'] !== null ? round((float) $payload['down_payment'], 2) : null,
+                'valor_aquisicao' => $payload['acquisition_value'] !== null ? round((float) $payload['acquisition_value'], 2) : null,
+                'tipo_financiamento' => $payload['financing_type'],
+                'prioridade' => $payload['priority'],
+                'notas' => $payload['notes'],
+                'segundo_titular' => $secondHolder ? $payload['second_holder_name'] : 'não',
+                'agente_associado' => $agent?->name,
+                'efeitos' => 'Ao confirmar: o processo é criado na etapa «Novo», é enviado o pedido de '
+                    . 'consentimento RGPD por email a CADA titular (o que normalmente move o processo para '
+                    . '«RGPD enviado») e a gestão de crédito é notificada. O email ao cliente NÃO pode ser '
+                    . 'desfeito — confirme os dados do cliente com o utilizador antes de avançar.',
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => app(ProcessManagementController::class)->store($this->makeRequest($payload, $user)),
+            $user,
+            fn ($response) => $this->createdProcessFromRedirect($response)
+        );
+    }
+
+    /**
+     * Field spec for create_credit_process. The labels are what Mida shows the
+     * user when a field is missing, so they read like the form's own labels.
+     */
+    private function creditProcessFields(array $args): array
+    {
+        $secondHolder = fn (array $a) => $this->truthy($a['has_second_holder'] ?? false);
+
+        return [
+            'client_name' => ['label' => 'Nome completo do 1.º titular (cliente)', 'required' => true, 'example' => 'Maria Silva'],
+            'client_birth_date' => ['label' => 'Data de nascimento do cliente', 'required' => true, 'type' => 'date', 'hint' => 'Formato AAAA-MM-DD; tem de ser hoje ou no passado.'],
+            'client_email' => ['label' => 'Email do cliente', 'required' => true, 'hint' => 'É para aqui que segue o pedido de consentimento RGPD.'],
+            'client_phone' => ['label' => 'Telefone do cliente', 'required' => true, 'hint' => '7 a 20 caracteres: dígitos, espaços, hífens ou +.'],
+            'requested_capital' => ['label' => 'Capital requisitado (€)', 'required' => true, 'type' => 'number', 'example' => '150000'],
+            'has_second_holder' => ['label' => 'Tem 2.º titular?', 'type' => 'boolean'],
+            'second_holder_name' => ['label' => 'Nome completo do 2.º titular', 'required' => $secondHolder],
+            'second_holder_birth_date' => ['label' => 'Data de nascimento do 2.º titular', 'required' => $secondHolder, 'type' => 'date'],
+            'second_holder_email' => ['label' => 'Email do 2.º titular', 'required' => $secondHolder, 'hint' => 'Tem de ser diferente do email do 1.º titular.'],
+            'second_holder_phone' => ['label' => 'Telefone do 2.º titular', 'required' => $secondHolder],
+            'financing_type' => ['label' => 'Tipo de financiamento', 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
+            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «media».'],
+            'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
+            'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
+            'notes' => ['label' => 'Observações', 'type' => 'string'],
+            'creator_id' => ['label' => 'Agente associado (ID do utilizador)', 'type' => 'integer', 'hint' => 'Só para criar em nome de outro agente da sua estrutura.'],
+        ];
+    }
+
+    /**
+     * store() answers with a redirect to the detail page — that URL is the only
+     * place the new id appears, so it is where we read it from.
+     */
+    private function createdProcessFromRedirect($response): array
+    {
+        $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
+
+        if (! preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+            return $this->fail('O processo não parece ter sido criado — a aplicação não devolveu a página de detalhe.');
+        }
+
+        $id = (int) $matches[1];
+        $proposal = Proposal::find($id);
+
+        return $this->ok([
+            'success' => true,
+            'process_id' => $id,
+            'process_number' => $proposal?->number,
+            'stage' => $proposal?->stage,
+            'priority' => $proposal?->priority,
+            'url' => "/processos/detalhe/{$id}",
+        ]);
+    }
+
+    private function updateProcessFundingDetails(array $args, User $user): array
+    {
+        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
+        // loadProposalDetails() returns void — it only sets the relation.
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+
+        // financing_type is required by the endpoint on EVERY save: when the user
+        // is only changing the notes we resend the stored one rather than make
+        // him retype it. Only when there is nothing stored do we have to ask.
+        $args['financing_type'] = $args['financing_type'] ?? ($details->financing_type ?? null);
+
+        if ($form = $this->collectFields('update_process_funding_details', [
+            'financing_type' => ['label' => 'Tipo de financiamento', 'required' => true, 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
+            'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
+            'loan_capital' => ['label' => 'Capital de empréstimo (€)', 'type' => 'number'],
+            'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
+            'notes' => ['label' => 'Observações do financiamento', 'type' => 'string'],
+        ], $args)) {
+            return $form;
+        }
+
+        $payload = [
+            'financing_type' => $args['financing_type'],
+            'notes' => array_key_exists('notes', $args) ? $args['notes'] : ($details->notes ?? null),
+            'down_payment' => array_key_exists('down_payment', $args) ? $args['down_payment'] : ($details->down_payment ?? null),
+            'loan_capital' => array_key_exists('loan_capital', $args) ? $args['loan_capital'] : ($details->loan_capital ?? null),
+            'acquisition_value' => array_key_exists('acquisition_value', $args) ? $args['acquisition_value'] : ($details->acquisition_value ?? null),
+            'log_type_change' => ($details->financing_type ?? null) !== $args['financing_type'],
+        ];
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('update_process_funding_details', [
+                'process' => $proposal->number ?? $proposal->id,
+                'de' => [
+                    'tipo_financiamento' => $details->financing_type ?? null,
+                    'valor_entrada' => $details->down_payment ?? null,
+                    'capital_emprestimo' => $details->loan_capital ?? null,
+                    'valor_aquisicao' => $details->acquisition_value ?? null,
+                    'notas' => $details->notes ?? null,
+                ],
+                'para' => [
+                    'tipo_financiamento' => $payload['financing_type'],
+                    'valor_entrada' => $payload['down_payment'],
+                    'capital_emprestimo' => $payload['loan_capital'],
+                    'valor_aquisicao' => $payload['acquisition_value'],
+                    'notas' => $payload['notes'],
+                ],
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(ProcessManagementController::class)
+                ->updateFundingDetails($this->makeRequest($payload, $user), $proposal->id),
+            $user
+        );
+    }
+
+    private function updateProcessPendingSide(array $args, User $user): array
+    {
+        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
+        if ($form = $this->collectFields('update_process_pending_side', [
+            'pending_side' => [
+                'label' => 'Quem está pendente',
+                'required' => true,
+                'type' => 'enum',
+                'allowed' => ['Cliente', 'GC', 'Banco', 'C', 'Auto'],
+                'hint' => 'GC = gestão de crédito, C = consultor, Auto = volta a seguir automaticamente a etapa.',
+            ],
+        ], $args)) {
+            return $form;
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('update_process_pending_side', [
+                'process' => $proposal->number ?? $proposal->id,
+                'de' => $proposal->pending_side,
+                'para' => $args['pending_side'],
+                'nota' => $args['pending_side'] === 'Auto'
+                    ? 'Volta a acompanhar automaticamente a etapa do processo.'
+                    : 'Fica fixo manualmente e deixa de acompanhar a etapa.',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(ProcessManagementController::class)
+                ->updatePendingSide($this->makeRequest(['pending_side' => $args['pending_side']], $user), $proposal->id),
+            $user
+        );
+    }
+
+    private function addProcessAccountHolder(array $args, User $user): array
+    {
+        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
+        if ($form = $this->collectFields('add_process_account_holder', [
+            'name' => ['label' => 'Nome completo do 2.º titular', 'required' => true],
+            'email' => ['label' => 'Email do 2.º titular', 'required' => true, 'hint' => 'É para aqui que segue o pedido de RGPD.'],
+            'phone' => ['label' => 'Telefone do 2.º titular', 'required' => true],
+            'birth_date' => ['label' => 'Data de nascimento do 2.º titular', 'required' => true, 'type' => 'date'],
+            'nif' => ['label' => 'NIF do 2.º titular', 'type' => 'string', 'hint' => '9 dígitos, opcional.'],
+        ], $args)) {
+            return $form;
+        }
+
+        $payload = [
+            'name' => trim((string) $args['name']),
+            'email' => (string) $args['email'],
+            'phone' => (string) $args['phone'],
+            'birth_date' => (string) $args['birth_date'],
+            'nif' => $args['nif'] ?? null,
+        ];
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('add_process_account_holder', [
+                'ação' => 'ACRESCENTAR um 2.º titular a um processo já a decorrer',
+                'process' => $proposal->number ?? $proposal->id,
+                'etapa_atual' => $proposal->stage,
+                'titular' => $payload['name'],
+                'email' => $payload['email'],
+                'atenção' => 'Ao confirmar é enviado de imediato um pedido de consentimento RGPD por email a '
+                    . $payload['name'] . ', e o processo PODE RECUAR para «RGPD enviado» à espera dessa assinatura '
+                    . '(a documentação já validada do 1.º titular mantém-se). O email não pode ser desfeito.',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(ProcessManagementController::class)
+                ->addAccountHolder($this->makeRequest($payload, $user), $proposal->id),
+            $user
+        );
+    }
+
+    private function updateProcessCreditManager(array $args, User $user): array
+    {
+        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
+        $target = null;
+        if (! empty($args['credit_manager_id'])) {
+            $target = User::find((int) $args['credit_manager_id']);
+            if (! $target) {
+                return $this->fail('O utilizador indicado (credit_manager_id) não existe.');
+            }
+        }
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('update_process_credit_manager', [
+                'process' => $proposal->number ?? $proposal->id,
+                'de' => optional(User::find($proposal->credit_manager_id))->name ?? 'sem gestor(a) atribuído(a)',
+                'para' => $target?->name ?? 'devolver à Super Gestora de Crédito (sem gestor(a) próprio)',
+            ]);
+        }
+
+        return $this->invokeController(
+            fn () => app(ProcessManagementController::class)->updateCreditManager(
+                $this->makeRequest(['credit_manager_id' => $target?->id], $user),
+                $proposal->id
+            ),
             $user
         );
     }
@@ -1512,9 +2132,20 @@ class MidaToolRegistry
     /**
      * Run a controller call and normalise its JSON/redirect/exception result
      * into a tool result.
+     *
+     * Many of the credit-process endpoints answer an Inertia form, so they report
+     * failure as `back()->withErrors()` and success as a redirect, not as JSON.
+     * `$onRedirect` lets a tool read the outcome out of the redirect target (the
+     * new process id, for instance); without it a redirect still means success,
+     * which is the behaviour the JSON-returning tools have always had.
      */
-    private function invokeController(callable $call, User $user): array
+    private function invokeController(callable $call, User $user, ?callable $onRedirect = null): array
     {
+        // Snapshot the flashed error bag: an error flashed by the user's PREVIOUS
+        // browser request is still in the session during this one, so only a bag
+        // that CHANGED can be attributed to the call we are about to make.
+        $errorsBefore = $this->flashedErrors();
+
         try {
             $response = $call();
 
@@ -1527,6 +2158,15 @@ class MidaToolRegistry
                     : $this->fail($decoded['message'] ?? 'A operação não foi concluída.');
             }
 
+            $errorsAfter = $this->flashedErrors();
+            if ($errorsAfter !== [] && $errorsAfter !== $errorsBefore) {
+                return $this->fail('A operação foi recusada: ' . implode(' ', $errorsAfter));
+            }
+
+            if ($onRedirect !== null) {
+                return $onRedirect($response);
+            }
+
             // Redirect / non-JSON success path.
             return $this->ok(['success' => true]);
         } catch (ValidationException $e) {
@@ -1534,6 +2174,112 @@ class MidaToolRegistry
         } catch (HttpExceptionInterface $e) {
             return $this->fail($e->getMessage() ?: ('Pedido rejeitado (HTTP ' . $e->getStatusCode() . ').'));
         }
+    }
+
+    /** Messages currently sitting in the flashed error bag, if any. */
+    private function flashedErrors(): array
+    {
+        try {
+            $bag = session()->get('errors');
+        } catch (Throwable) {
+            return [];
+        }
+
+        return ($bag && method_exists($bag, 'all')) ? $bag->all() : [];
+    }
+
+    /**
+     * Conversational form protocol (see docs/mida/ADDING_TOOLS.md §5).
+     *
+     * A tool that needs many fields must NOT guess them. It declares a field
+     * spec, and this helper answers with either:
+     *   - `invalid_fields` — a value the caller supplied is outside the allowed
+     *     set, listed with the allowed values so the model can re-ask;
+     *   - `missing_fields` — the required fields still absent, each with a
+     *     PT-PT label so the model can ask for them one at a time;
+     *   - null — everything is present and the tool may proceed to its dry run.
+     *
+     * Both answers are `ok` results, not errors: they are a conversation state,
+     * and nothing has been written when they are returned.
+     *
+     * @param  array<string, array{label: string, required?: bool|callable, type?: string, allowed?: array, example?: string, hint?: string}>  $spec
+     */
+    private function collectFields(string $tool, array $spec, array $args): ?array
+    {
+        $missing = [];
+        $optional = [];
+        $invalid = [];
+        $collected = [];
+
+        foreach ($spec as $field => $meta) {
+            $value = $args[$field] ?? null;
+            $required = $meta['required'] ?? false;
+            if (is_callable($required)) {
+                $required = (bool) $required($args);
+            }
+
+            $filled = ! ($value === null || $value === '' || $value === []);
+
+            if ($filled) {
+                if (isset($meta['allowed']) && ! in_array($value, $meta['allowed'], true)) {
+                    $invalid[] = [
+                        'field' => $field,
+                        'label' => $meta['label'],
+                        'received' => is_scalar($value) ? $value : '(não escalar)',
+                        'allowed' => $meta['allowed'],
+                    ];
+
+                    continue;
+                }
+                $collected[$field] = is_scalar($value) ? $value : '(objecto)';
+
+                continue;
+            }
+
+            $entry = array_filter([
+                'field' => $field,
+                'label' => $meta['label'],
+                'type' => $meta['type'] ?? 'string',
+                'allowed' => $meta['allowed'] ?? null,
+                'example' => $meta['example'] ?? null,
+                'hint' => $meta['hint'] ?? null,
+            ], fn ($v) => $v !== null);
+
+            $required ? $missing[] = $entry : $optional[] = $entry;
+        }
+
+        if ($invalid !== []) {
+            return $this->ok([
+                'status' => 'invalid_fields',
+                'tool' => $tool,
+                'invalid_fields' => $invalid,
+                'note' => 'NADA foi criado nem alterado. Um ou mais valores estão fora do conjunto permitido — '
+                    . 'mostre as opções ao utilizador e peça-lhe que escolha. Não escolha por ele.',
+            ]);
+        }
+
+        if ($missing === []) {
+            return null;
+        }
+
+        return $this->ok([
+            'status' => 'missing_fields',
+            'tool' => $tool,
+            'missing_fields' => $missing,
+            'optional_fields' => $optional,
+            'already_collected' => $collected,
+            'note' => 'NADA foi criado nem alterado — faltam dados obrigatórios. Peça-os ao utilizador UM DE CADA VEZ, '
+                . 'pela ordem da lista e usando a etiqueta (label) do campo. NUNCA invente, deduza ou complete dados de '
+                . 'um cliente (nome, data de nascimento, email, telefone, valores): se o utilizador não os souber, o '
+                . 'processo não pode ser criado. Quando os tiver todos, volte a chamar esta ferramenta com TODOS os '
+                . 'campos já recolhidos (incluindo os desta lista já respondidos) mais dry_run=true.',
+        ]);
+    }
+
+    /** Models emit booleans as true, "true", 1 or "1" — accept them all. */
+    private function truthy(mixed $value): bool
+    {
+        return in_array($value, [true, 1, '1', 'true', 'sim'], true);
     }
 
     private function isDryRun(array $args): bool
@@ -1969,7 +2715,8 @@ class MidaToolRegistry
                         'required' => ['process_id', 'stage', 'dry_run'],
                         'properties' => [
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
-                            'stage' => ['type' => 'string', 'description' => 'Etapa de destino (ex.: "Documentos em validação", "Cancelado").'],
+                            'stage' => ['type' => 'string', 'enum' => self::PROCESS_STAGES, 'description' => 'Etapa de destino.'],
+                            'cancel_reason' => ['type' => 'string', 'description' => 'Motivo (mín. 5 caracteres). OBRIGATÓRIO ao mover para "Cancelado" ou "Descontinuado" — segue no email ao cliente. Nunca o invente: peça-o ao utilizador.'],
                             'dry_run' => ['type' => 'boolean'],
                         ],
                     ],
@@ -2016,6 +2763,220 @@ class MidaToolRegistry
                         'required' => ['policy_id', 'dry_run'],
                         'properties' => [
                             'policy_id' => ['type' => 'integer', 'description' => 'ID da apólice.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+
+            // ------------------------------------------------- wave 8: acções --
+
+            'create_credit_process' => [
+                'roles' => self::PROCESS_CREATE_ROLES,
+                'def' => [
+                    'name' => 'create_credit_process',
+                    'description' => 'Cria um PROCESSO DE CRÉDITO (financiamento) novo, tal como o ecrã /processos/criar. '
+                        . 'Use quando o utilizador disser "cria um processo", "abre um processo de crédito para o cliente X" ou "regista um pedido de financiamento". '
+                        . 'FORMULÁRIO EM VÁRIOS PASSOS: se faltarem dados obrigatórios a ferramenta devolve status="missing_fields" com a lista e as etiquetas — '
+                        . 'pergunte ao utilizador UM campo de cada vez e volte a chamar com tudo o que já recolheu. NUNCA invente dados do cliente. '
+                        . 'ESCRITA: depois de ter os campos todos, chame com dry_run=true, mostre a pré-visualização, e só após confirmação chame com dry_run=false. '
+                        . 'Ao criar, é enviado um pedido de RGPD por email a cada titular — isso não se desfaz.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'client_name' => ['type' => 'string', 'description' => 'Nome completo do 1.º titular.'],
+                            'client_birth_date' => ['type' => 'string', 'description' => 'Data de nascimento do cliente, AAAA-MM-DD.'],
+                            'client_email' => ['type' => 'string', 'description' => 'Email do cliente (recebe o pedido de RGPD).'],
+                            'client_phone' => ['type' => 'string', 'description' => 'Telefone do cliente (7-20 caracteres).'],
+                            'requested_capital' => ['type' => 'number', 'description' => 'Capital requisitado em euros.'],
+                            'financing_type' => ['type' => 'string', 'enum' => self::FINANCING_TYPES],
+                            'priority' => ['type' => 'string', 'enum' => ['alta', 'media', 'baixa']],
+                            'down_payment' => ['type' => 'number', 'description' => 'Valor de entrada em euros.'],
+                            'acquisition_value' => ['type' => 'number', 'description' => 'Valor de aquisição em euros.'],
+                            'notes' => ['type' => 'string', 'description' => 'Observações.'],
+                            'has_second_holder' => ['type' => 'boolean', 'description' => 'true se o processo tem 2.º titular.'],
+                            'second_holder_name' => ['type' => 'string'],
+                            'second_holder_birth_date' => ['type' => 'string', 'description' => 'AAAA-MM-DD.'],
+                            'second_holder_email' => ['type' => 'string', 'description' => 'Tem de ser diferente do email do 1.º titular.'],
+                            'second_holder_phone' => ['type' => 'string'],
+                            'creator_id' => ['type' => 'integer', 'description' => 'ID do agente associado, para criar em nome de outra pessoa da estrutura. Obtenha-o com list_team_members.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = criar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_process_funding_details' => [
+                'roles' => self::PROCESS_EDIT_ROLES,
+                'def' => [
+                    'name' => 'update_process_funding_details',
+                    'description' => 'Altera os dados de financiamento de um processo de crédito: tipo de financiamento, valor de entrada, capital de empréstimo, valor de aquisição e observações. '
+                        . 'Os campos que não indicar mantêm o valor actual. O capital requisitado NÃO é editável aqui. '
+                        . 'ESCRITA: dry_run=true primeiro (mostra o antes/depois), dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process_id', 'dry_run'],
+                        'properties' => [
+                            'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
+                            'financing_type' => ['type' => 'string', 'enum' => self::FINANCING_TYPES],
+                            'down_payment' => ['type' => 'number'],
+                            'loan_capital' => ['type' => 'number'],
+                            'acquisition_value' => ['type' => 'number'],
+                            'notes' => ['type' => 'string'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_process_pending_side' => [
+                'roles' => self::PROCESS_EDIT_ROLES,
+                'def' => [
+                    'name' => 'update_process_pending_side',
+                    'description' => 'Define quem está pendente num processo de crédito (Cliente, GC = gestão de crédito, Banco, C = consultor), ou "Auto" para voltar a seguir automaticamente a etapa. '
+                        . 'Use para perguntas como "põe o processo 1234 pendente do banco". ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process_id', 'dry_run'],
+                        'properties' => [
+                            'process_id' => ['type' => 'integer'],
+                            'pending_side' => ['type' => 'string', 'enum' => ['Cliente', 'GC', 'Banco', 'C', 'Auto']],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'add_process_account_holder' => [
+                'roles' => self::PROCESS_EDIT_ROLES,
+                'def' => [
+                    'name' => 'add_process_account_holder',
+                    'description' => 'Acrescenta um 2.º titular a um processo de crédito já a decorrer. AÇÃO COM EFEITOS FORTES: envia de imediato um pedido de consentimento RGPD por email ao novo titular e o processo pode RECUAR para «RGPD enviado». '
+                        . 'Só a gestão de crédito o pode fazer. Se faltarem dados devolve missing_fields — pergunte-os ao utilizador, nunca os invente. '
+                        . 'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação explícita.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process_id', 'dry_run'],
+                        'properties' => [
+                            'process_id' => ['type' => 'integer'],
+                            'name' => ['type' => 'string'],
+                            'email' => ['type' => 'string'],
+                            'phone' => ['type' => 'string'],
+                            'birth_date' => ['type' => 'string', 'description' => 'AAAA-MM-DD.'],
+                            'nif' => ['type' => 'string', 'description' => '9 dígitos, opcional.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_process_credit_manager' => [
+                // Mirrors the route middleware role:CreditManager,CEO,JuniorDistrictDirector.
+                // A tool bypasses route middleware, so the list is repeated here.
+                'roles' => ['CreditManager', 'CEO', 'JuniorDistrictDirector'],
+                'def' => [
+                    'name' => 'update_process_credit_manager',
+                    'description' => 'Atribui (ou retira) a Gestora de Crédito responsável por um processo. Sem credit_manager_id o processo volta para a Super Gestora de Crédito. '
+                        . 'Não confundir com assign_process, que muda o responsável comercial. ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process_id', 'dry_run'],
+                        'properties' => [
+                            'process_id' => ['type' => 'integer'],
+                            'credit_manager_id' => ['type' => 'integer', 'description' => 'ID da gestora de crédito; omita para devolver à Super Gestora.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+
+            'create_lead' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'create_lead',
+                    'description' => 'Cria uma lead nova no CRM. Use para "regista uma lead", "apontei um contacto novo", "cria uma lead para o João que quer um crédito habitação". '
+                        . 'É obrigatório pelo menos um contacto (telefone OU email). Se faltarem dados devolve status="missing_fields" — pergunte-os UM de cada vez e nunca os invente. '
+                        . 'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'name' => ['type' => 'string', 'description' => 'Nome da lead.'],
+                            'interest' => ['type' => 'string', 'enum' => Lead::INTERESTS],
+                            'source' => ['type' => 'string', 'enum' => Lead::SOURCES, 'description' => 'pessoal (lead própria), centro_lf (Centro de Leads da L&F) ou microsite.'],
+                            'phone' => ['type' => 'string'],
+                            'email' => ['type' => 'string'],
+                            'status' => ['type' => 'string', 'enum' => Lead::STATUSES],
+                            'notes' => ['type' => 'string'],
+                            'priority_flag' => ['type' => 'boolean'],
+                            'rating' => ['type' => 'integer', 'description' => '0 a 3 estrelas.'],
+                            'assigned_consultant_id' => ['type' => 'integer', 'description' => 'Consultor responsável, da estrutura do utilizador.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'update_lead_status' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'update_lead_status',
+                    'description' => 'Move uma lead no funil (novo, contactado, qualificado, proposta, ganho, perdido). Use para "marca a lead X como perdida" ou "passa a lead Y a qualificada". '
+                        . 'Só funciona em leads do utilizador ou da sua estrutura. ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['lead_id', 'dry_run'],
+                        'properties' => [
+                            'lead_id' => ['type' => 'integer'],
+                            'status' => ['type' => 'string', 'enum' => Lead::STATUSES],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'record_lead_contact_attempt' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'record_lead_contact_attempt',
+                    'description' => 'Regista uma TENTATIVA DE CONTACTO a uma lead com o respectivo resultado (atendeu, nao_atendeu, sem_interesse, agendado) e uma nota opcional. '
+                        . 'É diferente de add_lead_note: esta conta para o histórico de tentativas do Centro de Leads e pode fazer a lead ser resgatada. '
+                        . 'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['lead_id', 'dry_run'],
+                        'properties' => [
+                            'lead_id' => ['type' => 'integer'],
+                            'outcome' => ['type' => 'string', 'enum' => Lead::CONTACT_OUTCOMES],
+                            'note' => ['type' => 'string', 'description' => 'O que aconteceu no contacto (máx. 5000 caracteres).'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'claim_lead' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'claim_lead',
+                    'description' => 'Apanha para si uma lead que esteja disponível no Centro de Leads da L&F ("apanha-me essa lead", "fico eu com essa"). '
+                        . 'Há um limite de leads do centro em mão ao mesmo tempo. ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['lead_id', 'dry_run'],
+                        'properties' => [
+                            'lead_id' => ['type' => 'integer'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'convert_lead' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'convert_lead',
+                    'description' => 'Converte uma lead em proposta. Se o interesse for financiamento ou imobiliário, cria de imediato um processo de crédito (com capital 0, a preencher depois). '
+                        . 'Se for seguro, marca a lead como «proposta» e encaminha o utilizador para o simulador — a Mida não consegue concluir essa parte. '
+                        . 'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['lead_id', 'dry_run'],
+                        'properties' => [
+                            'lead_id' => ['type' => 'integer'],
                             'dry_run' => ['type' => 'boolean'],
                         ],
                     ],
