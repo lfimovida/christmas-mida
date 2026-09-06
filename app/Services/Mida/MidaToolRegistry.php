@@ -106,6 +106,8 @@ class MidaToolRegistry
         'cancel_policy' => 'A anular a apólice…',
         'reactivate_policy' => 'A reativar a apólice…',
         'create_credit_process' => 'A criar o processo de crédito…',
+        'start_insurance_proposal' => 'A preparar a proposta de seguro…',
+        'list_insurance_types' => 'A ver os tipos de seguro…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
         'add_process_account_holder' => 'A acrescentar o titular…',
@@ -220,6 +222,7 @@ class MidaToolRegistry
         'update_process_pending_side', 'add_process_account_holder',
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
+        'start_insurance_proposal',
     ];
 
     /**
@@ -311,6 +314,8 @@ class MidaToolRegistry
                 'cancel_policy' => $this->cancelPolicy($args, $user),
                 'reactivate_policy' => $this->reactivatePolicy($args, $user),
                 'create_credit_process' => $this->createCreditProcess($args, $user),
+                'start_insurance_proposal' => $this->startInsuranceProposal($args, $user),
+                'list_insurance_types' => $this->listInsuranceTypes(),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
                 'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
@@ -1705,6 +1710,128 @@ class MidaToolRegistry
      * NOT used: it lives entirely in session state and cannot be driven from a
      * tool without hijacking the user's own in-progress draft.
      */
+    private function listInsuranceTypes(): array
+    {
+        return $this->ok([
+            'tipos' => \App\Models\InsuranceType::orderBy('id')->get(['id', 'name'])
+                ->map(fn ($t) => ['id' => $t->id, 'nome' => $t->name])->all(),
+        ]);
+    }
+
+    /**
+     * Start an insurance proposal from the conversation.
+     *
+     * Credit is a single flat form, so create_credit_process can post it and be done. Insurance is
+     * not: it is a stateful wizard whose last steps depend on a LIVE simulation against Real Vida —
+     * the plan and coverage ids simply do not exist until that call returns. So this tool does the
+     * half that a conversation is good at, which is collecting the client's details, and seeds the
+     * wizard session exactly as ProposalEmissionController::startFunding() does for funding. The
+     * user lands on the simulation step with everything already filled in.
+     *
+     * It deliberately does NOT claim to emit a policy. Saying so in the tool description matters:
+     * without it the model offers to "create the insurance proposal" and then cannot finish.
+     */
+    private function startInsuranceProposal(array $args, User $user): array
+    {
+        $types = \App\Models\InsuranceType::orderBy('id')->get();
+        if ($types->isEmpty()) {
+            return $this->fail('Não há tipos de seguro configurados nesta instalação.');
+        }
+
+        // Canonicalise the name before the allowed-list check, which is strict: the model tends to
+        // send "vida" for "Vida" and would otherwise be told its own valid answer is invalid.
+        if (! empty($args['insurance_type'])) {
+            $match = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+            if ($match) {
+                $args['insurance_type'] = $match->name;
+            }
+        }
+
+        if ($form = $this->collectFields('start_insurance_proposal', [
+            'insurance_type' => [
+                'label' => 'Tipo de seguro', 'required' => true, 'type' => 'enum',
+                'allowed' => $types->pluck('name')->all(),
+            ],
+            'policyholder_is_insured' => [
+                'label' => 'O tomador é a própria pessoa segura?', 'required' => true, 'type' => 'boolean',
+                'hint' => 'Na maioria dos casos sim. Responda "não" se quem paga é outra pessoa ou uma empresa.',
+            ],
+            'name' => ['label' => 'Nome completo da pessoa segura', 'required' => true, 'type' => 'string'],
+            'birth_date' => ['label' => 'Data de nascimento (AAAA-MM-DD)', 'required' => true, 'type' => 'string'],
+            'email' => ['label' => 'Email', 'required' => true, 'type' => 'string'],
+            'phone_number' => ['label' => 'Telefone', 'required' => true, 'type' => 'string'],
+            'taxpayer_number' => ['label' => 'NIF', 'required' => true, 'type' => 'string'],
+            'address' => ['label' => 'Morada', 'type' => 'string'],
+            'zip_code' => ['label' => 'Código postal', 'type' => 'string'],
+            'profession' => ['label' => 'Profissão', 'type' => 'string'],
+        ], $args)) {
+            return $form;
+        }
+
+        $type = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+        if (! $type) {
+            return $this->fail('Tipo de seguro não reconhecido. Os disponíveis são: ' . $types->pluck('name')->implode(', ') . '.');
+        }
+
+        $isInsured = $this->truthy($args['policyholder_is_insured']);
+
+        $person = array_filter([
+            'name' => trim((string) $args['name']),
+            'birth_date' => (string) $args['birth_date'],
+            'email' => mb_strtolower(trim((string) $args['email'])),
+            'phone_number' => (string) $args['phone_number'],
+            'taxpayer_number' => (string) $args['taxpayer_number'],
+            'address' => $args['address'] ?? null,
+            'zip_code' => $args['zip_code'] ?? null,
+            'profession' => $args['profession'] ?? null,
+            'resides_in_portugal' => true,
+            'identity_document_type' => 'cc',
+            'entity_type' => 'singular',
+        ], fn ($v) => $v !== null && $v !== '');
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('start_insurance_proposal', array_filter([
+                'tipo_de_seguro' => $type->name,
+                'tomador_e_a_pessoa_segura' => $isInsured ? 'sim' : 'não',
+                'pessoa_segura' => $person['name'],
+                'data_de_nascimento' => $person['birth_date'],
+                'email' => $person['email'],
+                'telefone' => $person['phone_number'],
+                'nif' => $person['taxpayer_number'],
+                'morada' => $person['address'] ?? null,
+                'profissao' => $person['profession'] ?? null,
+                'efeitos' => 'Ao confirmar, preparo a proposta e devolvo o link para o passo da simulação. '
+                    . 'Nada é submetido à Real Vida nem é emitida qualquer apólice: os planos, as coberturas, '
+                    . 'o IBAN e a data de início são escolhidos por si nesse ecrã.',
+            ], fn ($v) => $v !== null));
+        }
+
+        // Seed the wizard session, mirroring ProposalEmissionController::startFunding().
+        // Sector 1 is Seguros; the steps are keyed by route name, which is what the wizard reads back.
+        session()->put('proposal', [
+            'steps' => [
+                'proposal.business-sector' => ['business_sector' => 1],
+                'proposal.insurance-type' => ['insurance' => $type->id],
+                'proposal.policyholder-question' => ['is_first_insured' => $isInsured],
+                'proposal.first-insured-person' => $person,
+            ],
+            'current_route' => 'proposal.first-insured-person',
+            'previous_route' => 'proposal.policyholder-question',
+            'creator_id' => $user->id,
+            'skipped_sector' => true,
+        ]);
+
+        $next = $isInsured ? route('proposal.first-insured-person') : route('proposal.policyholder');
+
+        return $this->ok([
+            'success' => true,
+            'insurance_type' => $type->name,
+            'url' => $next,
+            'nota' => 'Proposta preparada com os dados recolhidos. Abra o link para correr a simulação e '
+                . 'escolher o plano e as coberturas — é esse passo que gera a proposta na Real Vida.',
+        ]);
+    }
+
     private function createCreditProcess(array $args, User $user): array
     {
         if ($form = $this->collectFields('create_credit_process', $this->creditProcessFields($args), $args)) {
@@ -2900,6 +3027,46 @@ class MidaToolRegistry
 
             // ------------------------------------------------- wave 8: acções --
 
+            'start_insurance_proposal' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'start_insurance_proposal',
+                    'description' => 'Começa uma PROPOSTA DE SEGURO pela conversa: recolhe o tipo de seguro e os dados do tomador/pessoa segura '
+                        . 'e deixa o assistente de emissão (/propostas/emitir) já preenchido no passo da simulação. '
+                        . 'Use quando o utilizador disser "cria uma proposta de seguro", "faz uma proposta de vida para o cliente X" ou "regista um seguro". '
+                        . 'FORMULÁRIO EM VÁRIOS PASSOS: se faltarem campos obrigatórios devolve status="missing_fields" — pergunte UM campo de cada vez '
+                        . 'e volte a chamar com tudo o que já recolheu. NUNCA invente dados do cliente. '
+                        . 'ESCRITA: dry_run=true primeiro, e só depois da confirmação dry_run=false. '
+                        . 'LIMITE IMPORTANTE, diga-o ao utilizador: os planos e as coberturas vêm de uma simulação em direto na Real Vida, '
+                        . 'por isso essa parte final (escolher o plano, as coberturas, o IBAN e a data de início) é feita no ecrã, no link que devolvo. '
+                        . 'Não prometa emitir a apólice — isto prepara a proposta até à simulação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'insurance_type' => ['type' => 'string', 'description' => 'Nome do tipo de seguro (ex.: Vida, Saúde). Use list_insurance_types se não souber os nomes exactos.'],
+                            'policyholder_is_insured' => ['type' => 'boolean', 'description' => 'true se o tomador do seguro é a própria pessoa segura (o caso normal).'],
+                            'name' => ['type' => 'string', 'description' => 'Nome completo da pessoa segura.'],
+                            'birth_date' => ['type' => 'string', 'description' => 'Data de nascimento, AAAA-MM-DD.'],
+                            'email' => ['type' => 'string'],
+                            'phone_number' => ['type' => 'string', 'description' => '7-20 caracteres.'],
+                            'taxpayer_number' => ['type' => 'string', 'description' => 'NIF (9 dígitos come\u00e7ados por 1, 2 ou 3).'],
+                            'address' => ['type' => 'string'],
+                            'zip_code' => ['type' => 'string'],
+                            'profession' => ['type' => 'string'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = preparar a proposta.'],
+                        ],
+                    ],
+                ],
+            ],
+            'list_insurance_types' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_insurance_types',
+                    'description' => 'Lista os tipos de seguro que a plataforma emite, com o nome exacto a usar em start_insurance_proposal.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
             'create_credit_process' => [
                 'roles' => self::PROCESS_CREATE_ROLES,
                 'def' => [

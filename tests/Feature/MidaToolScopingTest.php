@@ -788,4 +788,114 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(1, Proposal::count());
         $this->assertSame((int) $data['process_id'], (int) $lead->fresh()->proposal_id);
     }
+
+    // -------------------------------------------------- SEGUROS (start_insurance_proposal) --
+
+    /**
+     * The insurance wizard is stateful and its last steps depend on a live Real Vida simulation,
+     * so this tool cannot post a finished proposal the way create_credit_process does. What it CAN
+     * do — and what these tests pin — is collect the client in chat and seed the wizard session so
+     * the user lands on the simulation step with the data already in.
+     */
+    public function test_start_insurance_proposal_asks_for_what_it_still_needs(): void
+    {
+        $this->insuranceType();
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', ['dry_run' => true], $this->agent);
+
+        $this->assertTrue($ok);
+        $this->assertSame('missing_fields', $data['status']);
+        $fields = array_column($data['missing_fields'], 'field');
+        $this->assertContains('insurance_type', $fields);
+        $this->assertContains('name', $fields);
+        $this->assertContains('taxpayer_number', $fields);
+    }
+
+    public function test_start_insurance_proposal_previews_before_touching_the_session(): void
+    {
+        $this->insuranceType();
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true]), $this->agent);
+
+        $this->assertTrue($ok);
+        $this->assertTrue($data['dry_run']);
+        $this->assertSame('start_insurance_proposal', $data['tool']);
+        $this->assertSame('Vida', $data['preview']['tipo_de_seguro']);
+        // A dry run must not seed the wizard.
+        $this->assertNull(session('proposal'));
+    }
+
+    public function test_start_insurance_proposal_seeds_the_wizard_at_the_simulation_step(): void
+    {
+        $type = $this->insuranceType();
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => false]), $this->agent);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertTrue($data['success']);
+
+        $steps = session('proposal')['steps'];
+        $this->assertSame(1, $steps['proposal.business-sector']['business_sector']);
+        $this->assertSame($type->id, $steps['proposal.insurance-type']['insurance']);
+        $this->assertTrue($steps['proposal.policyholder-question']['is_first_insured']);
+        $this->assertSame('Joana Pinto', $steps['proposal.first-insured-person']['name']);
+        $this->assertSame('123456789', $steps['proposal.first-insured-person']['taxpayer_number']);
+        // The email is normalised on the way in, like the rest of the platform does.
+        $this->assertSame('joana@exemplo.pt', $steps['proposal.first-insured-person']['email']);
+    }
+
+    public function test_start_insurance_proposal_rejects_an_unknown_insurance_type(): void
+    {
+        $this->insuranceType();
+
+        [$ok, $data] = $this->runTool(
+            'start_insurance_proposal',
+            $this->insuranceArgs(['dry_run' => false, 'insurance_type' => 'Nave Espacial']),
+            $this->agent
+        );
+
+        $this->assertTrue($ok);
+        $this->assertSame('invalid_fields', $data['status']);
+        $this->assertNull(session('proposal'));
+    }
+
+    /** InsuranceType is not mass-assignable, so build it explicitly rather than loosen the model. */
+    private function insuranceType(string $name = 'Vida'): \App\Models\InsuranceType
+    {
+        $existing = \App\Models\InsuranceType::firstWhere('name', $name);
+        if ($existing) {
+            return $existing;
+        }
+
+        // insurance_types has NOT NULL business_sector_id / slug / rv_code, all unique.
+        // setUp() already seeded the sectors, so reuse the one that is there rather than insert a
+        // second "Seguros" over its unique name.
+        $sectorId = \App\Models\BusinessSector::where('slug', 'insurances')->value('id')
+            ?? \App\Models\BusinessSector::where('name', 'Seguros')->value('id');
+
+        $type = new \App\Models\InsuranceType();
+        $type->forceFill([
+            'business_sector_id' => $sectorId,
+            'name' => $name,
+            'slug' => \Illuminate\Support\Str::slug($name),
+            'rv_code' => 'T' . mb_substr(md5($name), 0, 6),
+        ]);
+        $type->save();
+
+        return $type;
+    }
+
+    /** @param array<string, mixed> $extra */
+    private function insuranceArgs(array $extra = []): array
+    {
+        return array_merge([
+            'insurance_type' => 'Vida',
+            'policyholder_is_insured' => true,
+            'name' => 'Joana Pinto',
+            'birth_date' => '1990-04-12',
+            'email' => 'Joana@Exemplo.pt',
+            'phone_number' => '+351912345678',
+            'taxpayer_number' => '123456789',
+        ], $extra);
+    }
 }
