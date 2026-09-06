@@ -270,6 +270,9 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->name('conversations.messages');
+            // Streaming twin of the line above (SSE: tool / delta / done / error).
+            // Same session auth, same persistence — only the latency differs.
+            Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->name('conversations.destroy');
         });
