@@ -847,8 +847,16 @@ class MidaToolScopingTest extends TestCase
             return $existing;
         }
 
+        // insurance_types has NOT NULL business_sector_id / slug / rv_code, all unique.
+        \App\Models\BusinessSector::updateOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+
         $type = new \App\Models\InsuranceType();
-        $type->forceFill(['name' => $name]);
+        $type->forceFill([
+            'business_sector_id' => 1,
+            'name' => $name,
+            'slug' => \Illuminate\Support\Str::slug($name),
+            'rv_code' => 'T' . mb_substr(md5($name), 0, 6),
+        ]);
         $type->save();
 
         return $type;
