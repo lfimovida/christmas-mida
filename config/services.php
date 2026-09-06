@@ -91,34 +91,41 @@ return [
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
 
-            // Voices offered in Definições Gerais. European Portuguese only has three native
-            // voices, all of the older generation; the natural-sounding ones are high-definition
-            // multilingual voices that speak pt-PT as a secondary locale (hence the <lang> tag in
-            // the SSML). `styles` lists the emotions each voice accepts — an empty list means the
-            // voice ignores mstts:express-as.
+            // Voices offered in Definições Gerais, keyed by option id — two options can share the
+            // same Azure voice with different prosody, which is the only expressive control the
+            // pt-PT voices accept.
+            //
+            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
+            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
+            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
+            // is no natural-sounding female pt-PT option today; these are the best available.
             'voices' => [
-                'en-GB-Sonia:DragonHDLatestNeural' => [
-                    'label' => 'Sónia (HD, natural) — recomendada',
+                'fernanda_warm' => [
+                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+6%',
                     'styles' => [],
                 ],
-                'en-US-Harper:MAI-Voice-2' => [
-                    'label' => 'Harper (HD, com emoções)',
-                    'styles' => ['happy', 'hopeful', 'excited', 'softvoice', 'sad', 'regretful', 'determined'],
-                ],
-                'en-AU-Isla:MAI-Voice-2' => [
-                    'label' => 'Isla (HD, com emoções)',
-                    'styles' => ['happy', 'hopeful', 'excited', 'softvoice', 'sad', 'regretful', 'determined'],
-                ],
-                'en-US-Ava:DragonHDLatestNeural' => [
-                    'label' => 'Ava (HD)',
+                'fernanda' => [
+                    'label' => 'Fernanda — natural',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
                     'styles' => [],
                 ],
-                'pt-PT-RaquelNeural' => [
-                    'label' => 'Raquel (pt-PT nativa, geração antiga)',
+                'raquel_warm' => [
+                    'label' => 'Raquel — ritmo e tom ajustados',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+8%',
                     'styles' => [],
                 ],
-                'pt-PT-FernandaNeural' => [
-                    'label' => 'Fernanda (pt-PT nativa, geração antiga)',
+                'raquel' => [
+                    'label' => 'Raquel — natural',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
                     'styles' => [],
                 ],
             ],

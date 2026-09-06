@@ -27,8 +27,10 @@ const escapeXml = (s) =>
  * - `<mstts:express-as>` carries an emotion style when the chosen voice supports one (the
  *   MAI-Voice-2 family does; the plain pt-PT voices do not), which is what stops her sounding flat.
  */
-export function buildSsml(text, voice, style = null) {
-    const body = `<prosody rate="+2%">${escapeXml(text)}</prosody>`;
+export function buildSsml(text, voice, style = null, rate = "0%", pitch = "0%") {
+    // Rate and pitch are the only expressive controls the pt-PT voices accept; the catalogue in
+    // config/services.php pairs a voice with the values that make it sound less mechanical.
+    const body = `<prosody rate="${rate}" pitch="${pitch}">${escapeXml(text)}</prosody>`;
     const isNative = String(voice).startsWith("pt-PT");
     const localised = isNative ? body : `<lang xml:lang="${AZURE_LANG}">${body}</lang>`;
     const expressive = style ? `<mstts:express-as style="${style}">${localised}</mstts:express-as>` : localised;
@@ -88,7 +90,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         cfg.speechRecognitionLanguage = AZURE_LANG;
         cfg.speechSynthesisLanguage = AZURE_LANG;
         cfg.speechSynthesisVoiceName = t.voice;
-        return { sdk, cfg, voice: t.voice, style: t.style || null };
+        return { sdk, cfg, voice: t.voice, style: t.style || null, rate: t.rate || '0%', pitch: t.pitch || '0%' };
     }, [getToken]);
 
     const stopVisemeClock = () => {
@@ -181,7 +183,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
             cancelSpeech();
             setError(null);
             try {
-                const { sdk, cfg, voice, style } = await makeConfig();
+                const { sdk, cfg, voice, style, rate, pitch } = await makeConfig();
                 const player = new sdk.SpeakerAudioDestination();
                 playerRef.current = player;
                 const synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
@@ -237,7 +239,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
                     visemeListRef.current.sort((a, b) => a.offsetMs - b.offsetMs);
                 };
 
-                const ssml = buildSsml(clean, voice, style);
+                const ssml = buildSsml(clean, voice, style, rate, pitch);
                 synth.speakSsmlAsync(
                     ssml,
                     (result) => {

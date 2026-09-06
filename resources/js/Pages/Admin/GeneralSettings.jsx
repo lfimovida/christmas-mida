@@ -24,7 +24,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
-        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'en-GB-Sonia:DragonHDLatestNeural',
+        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
     });
 
@@ -311,9 +311,10 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
                                 <div className="border border-gray-200 rounded-lg p-4">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
                                     <p className="text-xs text-gray-500 mb-4">
-                                        As vozes marcadas como HD são de geração nova e soam mais naturais; falam
-                                        português europeu como idioma secundário. As vozes «pt-PT nativa» são da
-                                        geração anterior e ficam aqui caso seja preciso voltar atrás.
+                                        Só vozes nativas de português europeu. As vozes de geração nova da Microsoft
+                                        soam mais vivas mas falam português do Brasil, por isso ficaram de fora. As
+                                        opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
+                                        aguda, o que lhe tira algum ar mecânico.
                                     </p>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div>
