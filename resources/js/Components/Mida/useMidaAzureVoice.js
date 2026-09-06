@@ -50,7 +50,7 @@ const loadSdk = () => {
 /**
  * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void }} opts
  */
-export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) {
+export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -74,6 +74,10 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
     // the <audio> element's own currentTime, which stops when the audio stops.
     const visemeListRef = useRef([]);
     const visemeRafRef = useRef(null);
+    // Streaming replies arrive sentence by sentence, so utterances must QUEUE instead of each one
+    // cancelling the last. speak() plays immediately (a whole answer); speakNext() enqueues.
+    const queueRef = useRef([]);
+    const playingRef = useRef(false);
 
     const getToken = useCallback(async () => {
         const t = tokenRef.current;
@@ -100,6 +104,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
     };
 
     const cancelSpeech = useCallback(() => {
+        queueRef.current = [];
+        playingRef.current = false;
         stopVisemeClock();
         try {
             playerRef.current?.pause();
@@ -134,10 +140,18 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         setListening(false);
     }, []);
 
-    // One utterance: recognise until the first final result (or silence), then stop.
+    // `continuous` keeps the microphone open across turns (hands-free mode) and enables BARGE-IN:
+    // while Mida is speaking, the first words the user says cut her off, the way a person would be
+    // interrupted. Without it you have to wait for her to finish, which is what makes an assistant
+    // feel like a phone menu.
+    const continuousRef = useRef(continuous);
+    continuousRef.current = continuous;
+    const speakingRef = useRef(false);
+    speakingRef.current = speaking;
+
     const startListening = useCallback(async () => {
         if (recognizerRef.current) return;
-        cancelSpeech(); // Mida's voice must not bleed into the mic
+        if (!continuousRef.current) cancelSpeech(); // push-to-talk: never talk over her
         setError(null);
         try {
             const { sdk, cfg } = await makeConfig();
@@ -146,10 +160,24 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
             recognizerRef.current = recognizer;
             setListening(true);
 
+            // Interim results are what make barge-in feel instant: we cut her audio on the first
+            // few recognised characters instead of waiting for the sentence to be finalised.
+            // The threshold and the "is she still speaking" check keep her own voice, picked up by
+            // the microphone despite the browser's echo cancellation, from interrupting her.
+            recognizer.recognizing = (_s, e) => {
+                if (!continuousRef.current || !speakingRef.current) return;
+                const partial = (e.result?.text || "").trim();
+                if (partial.length >= 4) {
+                    cancelSpeech();
+                    onVisemeRef.current?.(0, 0);
+                }
+            };
+
             recognizer.recognized = (_s, e) => {
                 if (e.result?.reason === sdk.ResultReason.RecognizedSpeech) {
                     const text = (e.result.text || "").trim();
-                    stopListening();
+                    // Hands-free keeps the microphone open for the next turn; push-to-talk stops here.
+                    if (!continuousRef.current) stopListening();
                     if (text) onTranscriptRef.current?.(text);
                 }
             };
@@ -159,7 +187,18 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
                 }
                 stopListening();
             };
-            recognizer.sessionStopped = () => stopListening();
+            // In hands-free mode a session can end on its own (long silence); reopen it so the
+            // conversation does not die quietly.
+            recognizer.sessionStopped = () => {
+                if (continuousRef.current) {
+                    stopListening();
+                    setTimeout(() => {
+                        if (continuousRef.current) startListeningRef.current?.();
+                    }, 250);
+                } else {
+                    stopListening();
+                }
+            };
             recognizer.startContinuousRecognitionAsync(undefined, (err) => {
                 setError(String(err));
                 stopListening();
@@ -171,12 +210,16 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         }
     }, [makeConfig, cancelSpeech, stopListening]);
 
+    // startListening refers to itself through this ref (session restart above).
+    const startListeningRef = useRef(null);
+    startListeningRef.current = startListening;
+
     const toggleListening = useCallback(() => {
         if (recognizerRef.current) stopListening();
         else startListening();
     }, [startListening, stopListening]);
 
-    const speak = useCallback(
+    const speakOne = useCallback(
         async (text) => {
             const clean = stripMarkdownForSpeech(text);
             if (!clean) return;
@@ -230,7 +273,15 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
                     setSpeaking(false);
                     onVisemeRef.current?.(0, 0);
                     playerRef.current = null;
-                    onSpeechEndRef.current?.();
+                    // Next queued sentence, if a streamed reply is still arriving.
+                    const next = queueRef.current.shift();
+                    if (next) {
+                        playingRef.current = true;
+                        speakOneRef.current?.(next);
+                    } else {
+                        playingRef.current = false;
+                        onSpeechEndRef.current?.();
+                    }
                 };
 
                 // audioOffset is in 100-nanosecond ticks. Keep the list sorted by offset.
@@ -265,6 +316,36 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         [makeConfig, cancelSpeech]
     );
 
+    const speakOneRef = useRef(null);
+    speakOneRef.current = speakOne;
+
+    /** Speak a complete answer now, replacing anything queued or playing. */
+    const speak = useCallback(
+        (text) => {
+            queueRef.current = [];
+            playingRef.current = true;
+            return speakOne(text);
+        },
+        [speakOne]
+    );
+
+    /**
+     * Enqueue one chunk of a streamed reply. The first chunk starts immediately, the rest follow
+     * seamlessly — this is what removes the long silence while the whole answer is generated.
+     */
+    const speakNext = useCallback(
+        (text) => {
+            const clean = String(text ?? "").trim();
+            if (!clean) return;
+            if (playingRef.current) queueRef.current.push(clean);
+            else {
+                playingRef.current = true;
+                speakOne(clean);
+            }
+        },
+        [speakOne]
+    );
+
     // Unmount: release mic and speaker.
     useEffect(
         () => () => {
@@ -284,6 +365,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd } = {}) 
         stopListening,
         toggleListening,
         speak,
+        speakNext,
         cancelSpeech,
     };
 }
