@@ -6,11 +6,13 @@ use Illuminate\Database\Migrations\Migration;
 /**
  * Mida's voice is a business setting, changed in Definições Gerais without a deploy.
  *
- * Default: en-GB-Sonia:DragonHDLatestNeural. European Portuguese only has three native
- * voices and all are of the older generation; the natural-sounding options are the
- * high-definition multilingual voices, which speak pt-PT as a secondary locale (the SSML
- * tags the language explicitly so they do not drift into Brazilian Portuguese). The pt-PT
- * native voices stay in the catalogue so the change can be reverted from the screen.
+ * The value is an OPTION id from config('services.mida.speech.voices'), not an Azure voice
+ * name: two options can be the same voice with different prosody.
+ *
+ * Default `fernanda_warm`. Microsoft's natural-sounding new-generation voices speak Brazilian
+ * Portuguese, which is wrong for L&F, and its only native pt-PT voice of that generation is
+ * male — so the catalogue is limited to the two native female voices, each offered plain and
+ * with the rhythm slowed / pitch lifted, which is all the expressiveness they accept.
  */
 return new class extends Migration
 {
@@ -19,9 +21,9 @@ return new class extends Migration
         GeneralSetting::firstOrCreate(
             ['key' => 'mida_speech_voice'],
             [
-                'value' => 'en-GB-Sonia:DragonHDLatestNeural',
+                'value' => 'fernanda_warm',
                 'type' => 'string',
-                'description' => 'Voz usada pela Mida quando fala. As vozes HD soam mais naturais; as pt-PT nativas são da geração anterior.',
+                'description' => 'Voz usada pela Mida quando fala. Só vozes nativas de português europeu.',
             ]
         );
 

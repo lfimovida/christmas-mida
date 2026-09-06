@@ -54,16 +54,22 @@ class MidaController extends Controller
             return $response->body();
         });
 
-        // The voice is a business setting (Definições Gerais), not a deploy-time constant: the
-        // env value is only the fallback for an environment that has never set one.
+        // The voice is a business setting (Definições Gerais), not a deploy-time constant. The
+        // setting stores an OPTION id, because two options can be the same Azure voice with
+        // different prosody; the env value is only a fallback for an environment that never set one.
         $voices = (array) config('services.mida.speech.voices', []);
-        $voice = (string) GeneralSetting::getValue('mida_speech_voice', config('services.mida.speech.voice'));
-        if (! isset($voices[$voice]) && $voices !== []) {
-            $voice = (string) config('services.mida.speech.voice');
+        $option = (string) GeneralSetting::getValue('mida_speech_voice', '');
+
+        if (! isset($voices[$option])) {
+            // Tolerate a raw Azure voice name (what the setting held before options existed).
+            $match = collect($voices)->search(fn ($meta) => ($meta['voice'] ?? null) === $option);
+            $option = $match !== false ? $match : (string) array_key_first($voices);
         }
+
+        $meta = $voices[$option] ?? [];
+        $voice = $meta['voice'] ?? config('services.mida.speech.voice');
         $style = GeneralSetting::getValue('mida_speech_style', config('services.mida.speech.style'));
-        $allowed = $voices[$voice]['styles'] ?? [];
-        if ($style !== null && $style !== '' && ! in_array($style, $allowed, true)) {
+        if ($style !== null && $style !== '' && ! in_array($style, $meta['styles'] ?? [], true)) {
             $style = null;   // a style the chosen voice does not know would just be ignored
         }
 
@@ -72,6 +78,8 @@ class MidaController extends Controller
             'region' => $region,
             'voice' => $voice,
             'style' => $style ?: null,
+            'rate' => $meta['rate'] ?? '0%',
+            'pitch' => $meta['pitch'] ?? '0%',
         ]);
     }
 
