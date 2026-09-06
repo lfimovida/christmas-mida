@@ -78,6 +78,11 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     // cancelling the last. speak() plays immediately (a whole answer); speakNext() enqueues.
     const queueRef = useRef([]);
     const playingRef = useRef(false);
+    // One synthesis in flight at a time. Speaking a streamed reply sentence by sentence opens a
+    // synthesiser per sentence; closing one whose websocket is still connecting made the SDK log
+    // "Websocket not ready" and drop the message. A generation counter lets a cancelled utterance
+    // recognise that it is stale instead of tearing down a socket mid-handshake.
+    const speakGenRef = useRef(0);
 
     const getToken = useCallback(async () => {
         const t = tokenRef.current;
@@ -106,6 +111,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     const cancelSpeech = useCallback(() => {
         queueRef.current = [];
         playingRef.current = false;
+        speakGenRef.current += 1;      // anything in flight is now stale
         stopVisemeClock();
         try {
             playerRef.current?.pause();
@@ -114,12 +120,19 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             /* already closed */
         }
         playerRef.current = null;
-        try {
-            synthRef.current?.close();
-        } catch {
-            /* already closed */
-        }
+        const stale = synthRef.current;
         synthRef.current = null;
+        if (stale) {
+            // Deferred: closing inside the SDK's own callback stack is what produces
+            // "Websocket not ready". A tick later the handshake has settled either way.
+            setTimeout(() => {
+                try {
+                    stale.close();
+                } catch {
+                    /* already closed, or never finished connecting */
+                }
+            }, 0);
+        }
         setSpeaking(false);
         onVisemeRef.current?.(0, 0);
     }, []);
@@ -225,8 +238,10 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             if (!clean) return;
             cancelSpeech();
             setError(null);
+            const gen = ++speakGenRef.current;
             try {
                 const { sdk, cfg, voice, style, rate, pitch } = await makeConfig();
+                if (gen !== speakGenRef.current) return;   // cancelled while the token was fetched
                 const player = new sdk.SpeakerAudioDestination();
                 playerRef.current = player;
                 const synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
@@ -294,6 +309,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 synth.speakSsmlAsync(
                     ssml,
                     (result) => {
+                        if (gen !== speakGenRef.current) return;
                         if (result.reason !== sdk.ResultReason.SynthesizingAudioCompleted) {
                             setError(result.errorDetails || "Falha na síntese de voz.");
                             setSpeaking(false);
@@ -302,7 +318,10 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                         if (synthRef.current === synth) synthRef.current = null;
                     },
                     (err) => {
-                        setError(String(err));
+                        // Benign when we cancelled mid-handshake (barge-in, new turn): the socket
+                        // was never ready, and surfacing it would put a red line under her face.
+                        const benign = /websocket not ready|is closed|aborted/i.test(String(err));
+                        if (gen === speakGenRef.current && !benign) setError(String(err));
                         setSpeaking(false);
                         synth.close();
                         if (synthRef.current === synth) synthRef.current = null;

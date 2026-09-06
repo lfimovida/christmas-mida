@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -47,9 +48,14 @@ export default function MidaWidget({ enabled = false, speech = false }) {
     const [entering, setEntering] = useState(false);
     useEffect(() => {
         if (!stage) return undefined;
+        const previous = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
         setEntering(true);
         const id = setTimeout(() => setEntering(false), 2600);   // length of the walk-in clip
-        return () => clearTimeout(id);
+        return () => {
+            clearTimeout(id);
+            document.body.style.overflow = previous;
+        };
     }, [stage]);
     const conversationRef = useRef(false);
     // Remember whether the last message was dictated so the reply is spoken
@@ -335,8 +341,10 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 </div>
             )}
 
-            {stage && open && (
-                <div className="fixed inset-0 z-50 flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+            {stage && open && typeof document !== "undefined" && createPortal(
+                // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
+                // own stacking context, so "full screen" was not full screen.
+                <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
                     <div className="flex items-center justify-between px-5 py-3">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <button
@@ -370,7 +378,8 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             </p>
                         )}
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             <Sheet open={open} onOpenChange={setOpen}>
