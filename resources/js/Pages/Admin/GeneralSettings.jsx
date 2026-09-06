@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -24,7 +24,13 @@ export default function GeneralSettings({ auth, settings }) {
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
+        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'en-GB-Sonia:DragonHDLatestNeural',
+        mida_speech_style: settings?.mida_speech_style?.value ?? '',
     });
+
+    // Emotions are per-voice: most voices accept none, so the picker only appears when the
+    // chosen voice actually supports them (and the stored style is cleared when it cannot).
+    const voiceStyles = midaVoices?.[data.mida_speech_voice]?.styles ?? [];
 
     useEffect(() => {
         if (flash?.success) {
@@ -296,6 +302,69 @@ export default function GeneralSettings({ auth, settings }) {
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_validity_period?.description}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Voz da Mida */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        As vozes marcadas como HD são de geração nova e soam mais naturais; falam
+                                        português europeu como idioma secundário. As vozes «pt-PT nativa» são da
+                                        geração anterior e ficam aqui caso seja preciso voltar atrás.
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <label htmlFor="mida_speech_voice" className="block text-sm font-medium text-primary mb-1">
+                                                Voz
+                                            </label>
+                                            <select
+                                                id="mida_speech_voice"
+                                                name="mida_speech_voice"
+                                                value={data.mida_speech_voice}
+                                                onChange={(e) => {
+                                                    const voice = e.target.value;
+                                                    setData((prev) => ({
+                                                        ...prev,
+                                                        mida_speech_voice: voice,
+                                                        mida_speech_style: (midaVoices?.[voice]?.styles ?? []).includes(prev.mida_speech_style)
+                                                            ? prev.mida_speech_style
+                                                            : '',
+                                                    }));
+                                                }}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                            >
+                                                {Object.entries(midaVoices).map(([value, meta]) => (
+                                                    <option key={value} value={value}>{meta.label}</option>
+                                                ))}
+                                            </select>
+                                            {errors?.mida_speech_voice && (
+                                                <p className="text-xs text-red-600 mt-1">{errors.mida_speech_voice}</p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label htmlFor="mida_speech_style" className="block text-sm font-medium text-primary mb-1">
+                                                Emoção
+                                            </label>
+                                            <select
+                                                id="mida_speech_style"
+                                                name="mida_speech_style"
+                                                value={data.mida_speech_style}
+                                                disabled={voiceStyles.length === 0}
+                                                onChange={(e) => setData("mida_speech_style", e.target.value)}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md disabled:bg-gray-100 disabled:text-gray-400"
+                                            >
+                                                <option value="">Neutra</option>
+                                                {voiceStyles.map((st) => (
+                                                    <option key={st} value={st}>{st}</option>
+                                                ))}
+                                            </select>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {voiceStyles.length === 0
+                                                    ? 'Esta voz não aceita emoções.'
+                                                    : 'Aplica-se a todas as respostas faladas.'}
                                             </p>
                                         </div>
                                     </div>

@@ -90,6 +90,38 @@ return [
             // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // Voices offered in Definições Gerais. European Portuguese only has three native
+            // voices, all of the older generation; the natural-sounding ones are high-definition
+            // multilingual voices that speak pt-PT as a secondary locale (hence the <lang> tag in
+            // the SSML). `styles` lists the emotions each voice accepts — an empty list means the
+            // voice ignores mstts:express-as.
+            'voices' => [
+                'en-GB-Sonia:DragonHDLatestNeural' => [
+                    'label' => 'Sónia (HD, natural) — recomendada',
+                    'styles' => [],
+                ],
+                'en-US-Harper:MAI-Voice-2' => [
+                    'label' => 'Harper (HD, com emoções)',
+                    'styles' => ['happy', 'hopeful', 'excited', 'softvoice', 'sad', 'regretful', 'determined'],
+                ],
+                'en-AU-Isla:MAI-Voice-2' => [
+                    'label' => 'Isla (HD, com emoções)',
+                    'styles' => ['happy', 'hopeful', 'excited', 'softvoice', 'sad', 'regretful', 'determined'],
+                ],
+                'en-US-Ava:DragonHDLatestNeural' => [
+                    'label' => 'Ava (HD)',
+                    'styles' => [],
+                ],
+                'pt-PT-RaquelNeural' => [
+                    'label' => 'Raquel (pt-PT nativa, geração antiga)',
+                    'styles' => [],
+                ],
+                'pt-PT-FernandaNeural' => [
+                    'label' => 'Fernanda (pt-PT nativa, geração antiga)',
+                    'styles' => [],
+                ],
+            ],
         ],
 
         'azure' => [
