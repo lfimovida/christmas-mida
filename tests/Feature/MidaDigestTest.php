@@ -49,12 +49,10 @@ class MidaDigestTest extends TestCase
 
         config()->set('services.mida.enabled', true);
 
-        GeneralSetting::updateOrCreate(['key' => 'mida_visibility'], [
-            'value' => MidaAccess::MODE_ALL,
-            'type' => 'string',
-        ]);
+        // A digest is only reachable by someone who may see Mida at all, so the
+        // consultants below have to be on the list.
         GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], [
-            'value' => json_encode(MidaAccess::DEFAULT_ROLES),
+            'value' => json_encode([...MidaAccess::DEFAULT_ROLES, 'Consultant']),
             'type' => 'json',
         ]);
 

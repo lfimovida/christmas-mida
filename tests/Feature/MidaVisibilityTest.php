@@ -16,7 +16,7 @@ use Tests\TestCase;
  * MIDA_ENABLED=true — the old `?mode=god` gate having been removed with the
  * avatar release. Shipping that to production would have put a floating AI
  * widget in front of the whole company, so visibility became a business setting
- * with a deliberately narrow default.
+ * with a deliberately narrow default: ONE list of cargos, empty meaning nobody.
  *
  * Two things are tested together on purpose, because in the previous shape they
  * were NOT the same thing: the `midaEnabled` page prop (does the widget mount?)
@@ -52,14 +52,9 @@ class MidaVisibilityTest extends TestCase
         $this->consultant->assignRole('Consultant');
     }
 
-    /** The two rows the migration ships, recreated for the in-test schema. */
-    private function seedSettings(string $mode = MidaAccess::DEFAULT_MODE, ?array $roles = null): void
+    /** The row the migration ships, recreated for the in-test schema. */
+    private function seedSettings(?array $roles = null): void
     {
-        GeneralSetting::updateOrCreate(['key' => 'mida_visibility'], [
-            'value' => $mode,
-            'type' => 'string',
-        ]);
-
         GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], [
             'value' => json_encode($roles ?? MidaAccess::DEFAULT_ROLES),
             'type' => 'json',
@@ -68,61 +63,67 @@ class MidaVisibilityTest extends TestCase
 
     // ------------------------------------------------------------- RESOLUTION --
 
-    public function test_default_is_roles_limited_to_ceo_and_superadmin(): void
+    public function test_the_default_list_is_ceo_and_superadmin_only(): void
     {
-        $this->assertSame(MidaAccess::MODE_ROLES, MidaAccess::visibility());
         $this->assertSame(['CEO', 'SuperAdmin'], MidaAccess::visibleRoles());
 
         $this->assertTrue(MidaAccess::allowsUser($this->ceo));
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
     }
 
-    public function test_mode_all_shows_her_to_every_logged_in_user(): void
+    public function test_a_user_whose_role_is_on_the_list_sees_her(): void
     {
-        $this->seedSettings(MidaAccess::MODE_ALL);
+        $this->seedSettings(['Consultant']);
+
+        $this->assertTrue(MidaAccess::allowsUser($this->consultant));
+    }
+
+    public function test_a_user_whose_role_is_not_on_the_list_does_not(): void
+    {
+        $this->seedSettings(['Consultant']);
+
+        $this->assertFalse(MidaAccess::allowsUser($this->ceo));
+    }
+
+    public function test_every_role_on_the_list_means_everyone(): void
+    {
+        $this->seedSettings(Role::pluck('name')->all());
 
         $this->assertTrue(MidaAccess::allowsUser($this->ceo));
         $this->assertTrue(MidaAccess::allowsUser($this->consultant));
     }
 
-    public function test_mode_none_shows_her_to_nobody(): void
+    public function test_an_empty_list_hides_her_from_everyone(): void
     {
-        $this->seedSettings(MidaAccess::MODE_NONE);
+        $this->seedSettings([]);
 
+        $this->assertSame([], MidaAccess::visibleRoles());
         $this->assertFalse(MidaAccess::allowsUser($this->ceo));
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
     }
 
-    public function test_mode_roles_follows_the_selected_roles(): void
-    {
-        $this->seedSettings(MidaAccess::MODE_ROLES, ['Consultant']);
-
-        $this->assertTrue(MidaAccess::allowsUser($this->consultant));
-        $this->assertFalse(MidaAccess::allowsUser($this->ceo));
-    }
-
-    public function test_an_unconfigured_environment_beats_the_setting(): void
+    public function test_an_unconfigured_environment_beats_the_list(): void
     {
         config()->set('services.mida.enabled', false);
-        $this->seedSettings(MidaAccess::MODE_ALL);
+        $this->seedSettings(Role::pluck('name')->all());
 
         $this->assertFalse(MidaAccess::allowsUser($this->ceo));
         $this->assertFalse(MidaAccess::forUser($this->ceo));
     }
 
-    public function test_a_broken_setting_falls_back_to_the_safe_default(): void
+    public function test_a_missing_setting_falls_back_to_the_safe_default(): void
     {
-        $this->seedSettings('todos-mesmo');
+        GeneralSetting::where('key', 'mida_visible_roles')->delete();
 
-        $this->assertSame(MidaAccess::MODE_ROLES, MidaAccess::visibility());
+        $this->assertSame(['CEO', 'SuperAdmin'], MidaAccess::visibleRoles());
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
     }
 
     // --------------------------------------------------------------- GOD MODE --
 
-    public function test_god_mode_gives_mida_to_a_user_the_setting_excludes(): void
+    public function test_god_mode_gives_mida_to_a_user_the_list_excludes(): void
     {
-        $this->seedSettings(MidaAccess::MODE_NONE);
+        $this->seedSettings([]);
 
         // A plain page load: excluded.
         $this->actingAs($this->consultant)->get('/painel');
@@ -153,7 +154,7 @@ class MidaVisibilityTest extends TestCase
 
     public function test_the_api_refuses_a_user_who_cannot_see_her(): void
     {
-        // Default setting: CEO + SuperAdmin only.
+        // Default list: CEO + SuperAdmin only.
         $this->actingAs($this->consultant)
             ->getJson('/web-api/mida/conversations')
             ->assertNotFound();
@@ -179,13 +180,22 @@ class MidaVisibilityTest extends TestCase
             ->assertJsonStructure(['items']);
     }
 
-    public function test_mode_none_closes_the_api_for_everyone(): void
+    public function test_an_empty_list_closes_the_api_for_everyone(): void
     {
-        $this->seedSettings(MidaAccess::MODE_NONE);
+        $this->seedSettings([]);
 
         $this->actingAs($this->ceo)
             ->getJson('/web-api/mida/conversations')
             ->assertNotFound();
+    }
+
+    public function test_the_api_answers_a_user_added_to_the_list(): void
+    {
+        $this->seedSettings(['CEO', 'SuperAdmin', 'Consultant']);
+
+        $this->actingAs($this->consultant)
+            ->getJson('/web-api/mida/conversations')
+            ->assertOk();
     }
 
     // ------------------------------------------------------------- SHARED PROP --

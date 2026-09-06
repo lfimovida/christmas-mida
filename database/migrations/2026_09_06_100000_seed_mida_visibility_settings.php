@@ -8,36 +8,37 @@ use Illuminate\Database\Migrations\Migration;
  * Who sees the Mida assistant — a business setting, like her voice, changed in
  * Definições Gerais without a deploy.
  *
- * The default is deliberately restrictive (`roles` limited to CEO + SuperAdmin)
- * so that shipping this to production does NOT put a floating AI widget in front
- * of the whole company: someone has to widen it on purpose. Until now she was
- * visible to every logged-in user wherever MIDA_ENABLED=true.
+ * One setting, one concept: the list of cargos that see her. Empty means nobody,
+ * every cargo ticked means everybody; there is no separate on/off switch to
+ * disagree with it.
+ *
+ * The default is deliberately narrow (CEO + SuperAdmin) so that shipping this to
+ * production does NOT put a floating AI widget in front of the whole company:
+ * someone has to widen it on purpose. Until now she was visible to every
+ * logged-in user wherever MIDA_ENABLED=true.
  */
 return new class extends Migration
 {
     public function up(): void
     {
         GeneralSetting::firstOrCreate(
-            ['key' => 'mida_visibility'],
-            [
-                'value' => MidaAccess::DEFAULT_MODE,
-                'type' => 'string',
-                'description' => 'Quem vê a Mida: todos os utilizadores, apenas os cargos escolhidos, ou ninguém.',
-            ]
-        );
-
-        GeneralSetting::firstOrCreate(
             ['key' => 'mida_visible_roles'],
             [
                 'value' => json_encode(MidaAccess::DEFAULT_ROLES),
                 'type' => 'json',
-                'description' => 'Cargos que veem a Mida quando a visibilidade está em «apenas alguns cargos».',
+                'description' => 'Cargos que veem a Mida. Sem cargos escolhidos, ninguém a vê.',
             ]
         );
+
+        // An earlier shape of this branch also carried a `mida_visibility` mode
+        // (all/roles/none). It was dropped before release — one list says the
+        // same thing — so a machine that ran that version is cleaned up here
+        // rather than left with a row nothing reads.
+        GeneralSetting::where('key', 'mida_visibility')->delete();
     }
 
     public function down(): void
     {
-        GeneralSetting::whereIn('key', ['mida_visibility', 'mida_visible_roles'])->delete();
+        GeneralSetting::whereIn('key', ['mida_visible_roles', 'mida_visibility'])->delete();
     }
 };
