@@ -848,11 +848,14 @@ class MidaToolScopingTest extends TestCase
         }
 
         // insurance_types has NOT NULL business_sector_id / slug / rv_code, all unique.
-        \App\Models\BusinessSector::updateOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        // setUp() already seeded the sectors, so reuse the one that is there rather than insert a
+        // second "Seguros" over its unique name.
+        $sectorId = \App\Models\BusinessSector::where('slug', 'insurances')->value('id')
+            ?? \App\Models\BusinessSector::where('name', 'Seguros')->value('id');
 
         $type = new \App\Models\InsuranceType();
         $type->forceFill([
-            'business_sector_id' => 1,
+            'business_sector_id' => $sectorId,
             'name' => $name,
             'slug' => \Illuminate\Support\Str::slug($name),
             'rv_code' => 'T' . mb_substr(md5($name), 0, 6),
