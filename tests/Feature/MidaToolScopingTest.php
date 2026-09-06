@@ -14,6 +14,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
 use Database\Seeders\CommissionStatusSeeder;
+use Database\Seeders\ProposalStatusSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -46,6 +47,12 @@ class MidaToolScopingTest extends TestCase
         foreach (['CEO', 'FinancialDirector', 'Consultant', 'TeamDirector', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
+
+        // Reference rows the application cannot run without: production seeds them from the
+        // container entrypoint, and RefreshDatabase wipes them. Without the proposal statuses
+        // every process-creating path fails with ModelNotFoundException, which is a test
+        // artefact rather than a real defect.
+        $this->seed(ProposalStatusSeeder::class);
 
         $this->ceo = User::factory()->create(['name' => 'Chefia']);
         $this->ceo->assignRole('CEO');
