@@ -46,8 +46,83 @@ use Throwable;
  */
 class MidaToolRegistry
 {
-    public function __construct(private readonly MidaKnowledgeService $knowledge)
+    public function __construct(
+        private readonly MidaKnowledgeService $knowledge,
+        private readonly MidaMemoryService $memory,
+        private readonly MidaErrorReporter $reporter,
+    ) {
+    }
+
+    /**
+     * Conversation this registry is executing for. Only used to tag GlitchTip
+     * events — a tool that fails for one conversation and not another is the
+     * difference between "the tool is broken" and "the model sent it nonsense".
+     */
+    private ?int $conversationId = null;
+
+    public function forConversation(?int $conversationId): void
     {
+        $this->conversationId = $conversationId;
+    }
+
+    /**
+     * Short PT-PT progress phrase per tool, streamed to the UI as soon as the
+     * call starts (SSE `tool` event) so the user sees what Mida is doing instead
+     * of a spinner. Deliberately next to the catalog: a tool added without a
+     * label falls back to a generic phrase, and labelFor() is the only reader.
+     */
+    private const TOOL_LABELS = [
+        'get_current_user' => 'A confirmar quem és…',
+        'list_processes' => 'A consultar os processos de crédito…',
+        'get_process' => 'A abrir o processo…',
+        'list_policies' => 'A consultar as apólices…',
+        'get_policy' => 'A abrir a apólice…',
+        'list_notifications' => 'A ver as tuas notificações…',
+        'search_product_docs' => 'A consultar as condições do produto…',
+        'search_user_manual' => 'A procurar no manual do utilizador…',
+        'get_commission_summary' => 'A consultar as tuas comissões…',
+        'list_commission_months' => 'A ver o histórico de comissões…',
+        'list_commission_policies' => 'A detalhar as comissões por apólice…',
+        'get_wallet_status' => 'A consultar a tua carteira…',
+        'get_debt_and_retention' => 'A ver a dívida e o fundo de retenção…',
+        'get_policy_risk_counts' => 'A avaliar a carteira em risco…',
+        'list_at_risk_policies' => 'A listar as apólices em risco…',
+        'search_policy_holder' => 'A procurar o tomador…',
+        'get_process_pipeline_counts' => 'A somar o pipeline de processos…',
+        'get_process_documents_status' => 'A verificar os documentos do processo…',
+        'get_fine_summary' => 'A ler a FINE…',
+        'list_leads' => 'A consultar as leads…',
+        'get_leads_pipeline_counts' => 'A somar o funil de leads…',
+        'list_team_members' => 'A consultar a tua equipa…',
+        'get_production_summary' => 'A calcular a produção…',
+        'get_academy_progress' => 'A ver o teu progresso na Academia…',
+        'list_upcoming_trainings' => 'A consultar as próximas formações…',
+        'add_lead_note' => 'A registar a nota na lead…',
+        'mark_notification_read' => 'A marcar a notificação como lida…',
+        'add_process_note' => 'A registar a nota no processo…',
+        'update_process_priority' => 'A alterar a prioridade do processo…',
+        'update_process_stage' => 'A mover a etapa do processo…',
+        'assign_process' => 'A atribuir o processo…',
+        'cancel_policy' => 'A anular a apólice…',
+        'reactivate_policy' => 'A reativar a apólice…',
+        'create_credit_process' => 'A criar o processo de crédito…',
+        'update_process_funding_details' => 'A atualizar os dados de financiamento…',
+        'update_process_pending_side' => 'A atualizar a pendência do processo…',
+        'add_process_account_holder' => 'A acrescentar o titular…',
+        'update_process_credit_manager' => 'A atribuir o gestor de crédito…',
+        'create_lead' => 'A criar a lead…',
+        'update_lead_status' => 'A atualizar o estado da lead…',
+        'record_lead_contact_attempt' => 'A registar a tentativa de contacto…',
+        'claim_lead' => 'A apanhar a lead para ti…',
+        'convert_lead' => 'A converter a lead…',
+        'remember' => 'A guardar isso na memória…',
+        'forget' => 'A esquecer isso…',
+    ];
+
+    /** The phrase the UI shows while a tool runs. Never throws, never empty. */
+    public static function labelFor(string $tool): string
+    {
+        return self::TOOL_LABELS[$tool] ?? 'A consultar os dados…';
     }
 
     /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
@@ -198,6 +273,8 @@ class MidaToolRegistry
             return $this->fail("Não tem permissão para usar a ferramenta '{$name}'.");
         }
 
+        $this->reporter->toolBreadcrumb($name, $args, $user, $this->conversationId);
+
         try {
             return match ($name) {
                 'get_current_user' => $this->getCurrentUser($user),
@@ -243,11 +320,60 @@ class MidaToolRegistry
                 'record_lead_contact_attempt' => $this->recordLeadContactAttempt($args, $user),
                 'claim_lead' => $this->claimLead($args, $user),
                 'convert_lead' => $this->convertLead($args, $user),
+                'remember' => $this->rememberFact($args, $user),
+                'forget' => $this->forgetFact($args, $user),
                 default => $this->fail("Ferramenta não implementada: {$name}"),
             };
         } catch (Throwable $e) {
+            // The model still gets a usable error string (so it can explain
+            // itself in PT-PT), but a human now gets told too. Argument VALUES
+            // never leave this method — MidaErrorReporter reports keys only.
+            $this->reporter->captureToolFailure($e, $name, $args, $user, $this->conversationId);
+
             return $this->fail('Erro ao executar a ferramenta: ' . $e->getMessage());
         }
+    }
+
+    // ---------------------------------------------------------- MEMÓRIA (LT) --
+
+    private function rememberFact(array $args, User $user): array
+    {
+        $result = $this->memory->remember(
+            $user,
+            (string) ($args['key'] ?? ''),
+            (string) ($args['value'] ?? ''),
+            (string) ($args['source'] ?? 'stated'),
+        );
+
+        if (! $result['ok']) {
+            return $this->fail($result['message']);
+        }
+
+        return $this->ok(array_filter([
+            'saved' => true,
+            'key' => $result['memory']->key,
+            'value' => $result['memory']->value,
+            'message' => $result['message'],
+            'evicted' => $result['evicted'] ?? null,
+            'note' => 'Confirme ao utilizador, numa frase curta, o que ficou memorizado.',
+        ], fn ($v) => $v !== null));
+    }
+
+    private function forgetFact(array $args, User $user): array
+    {
+        $result = $this->memory->forget($user, (string) ($args['key'] ?? ''));
+
+        if (! $result['ok']) {
+            // Not an error the user caused: list what there IS, so Mida can ask
+            // which one instead of insisting a memory does not exist.
+            return $this->ok([
+                'forgotten' => false,
+                'message' => $result['message'],
+                'current_keys' => $this->memory->all($user)->pluck('key')->all(),
+            ]);
+        }
+
+        return $this->ok(['forgotten' => true, 'message' => $result['message']]);
     }
 
     // ----------------------------------------------------------------- READ --
@@ -2964,6 +3090,49 @@ class MidaToolRegistry
                         'properties' => [
                             'lead_id' => ['type' => 'integer'],
                             'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            /*
+             * Long-term memory. Deliberately NOT in WRITE_TOOLS: the dry-run
+             * protocol exists for actions that touch client records and send
+             * e-mails, and forcing a "posso guardar isto?" preview on "trata-me
+             * por tu" would make the feature unusable. What guards these instead
+             * is MidaMemoryService, which refuses anything that looks like client
+             * or RGPD-sensitive data no matter what the model asks for.
+             */
+            'remember' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'remember',
+                    'description' => 'Memoriza DURADOURAMENTE uma preferência ou facto que o utilizador afirmou sobre a FORMA COMO TRABALHA, para ser lembrado em conversas futuras '
+                        . '(ex.: "trata-me por tu", "mostra sempre valores líquidos", "a minha equipa é a do Porto", "prefiro respostas curtas"). '
+                        . 'Use quando o utilizador pedir explicitamente para se lembrar de algo, ou quando ele afirmar uma preferência estável de trabalho. '
+                        . 'NUNCA memorize dados de clientes, nomes de terceiros, NIF, contactos, IBAN, dados de saúde nem nada sensível — a ferramenta recusa e devolve erro. '
+                        . 'Não memorize factos transitórios ("hoje estou com pressa") nem resultados de consultas (números, listas, valores) — esses obtêm-se com as outras ferramentas.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['key', 'value'],
+                        'properties' => [
+                            'key' => ['type' => 'string', 'description' => 'Identificador curto e estável da preferência, em minúsculas (ex.: "tratamento", "formato_valores", "detalhe_resposta"). Reutilize a mesma chave para atualizar uma preferência já memorizada.'],
+                            'value' => ['type' => 'string', 'description' => 'A preferência em si, numa frase curta e na terceira pessoa (ex.: "Prefere ser tratado por tu."). Máx. 300 caracteres.'],
+                            'source' => ['type' => 'string', 'enum' => ['stated', 'inferred'], 'description' => '"stated" se o utilizador o disse explicitamente; "inferred" se foi conclusão sua. Por omissão "stated".'],
+                        ],
+                    ],
+                ],
+            ],
+            'forget' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'forget',
+                    'description' => 'Apaga uma preferência memorizada, pela sua chave. Use quando o utilizador disser que algo mudou, que já não é assim, ou que se esqueça de uma preferência. '
+                        . 'Se não souber a chave exata, chame na mesma — a ferramenta devolve a lista das chaves existentes para poder perguntar ao utilizador qual delas.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['key'],
+                        'properties' => [
+                            'key' => ['type' => 'string', 'description' => 'A chave da memória a apagar.'],
                         ],
                     ],
                 ],
