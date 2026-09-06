@@ -842,8 +842,16 @@ class MidaToolScopingTest extends TestCase
     /** InsuranceType is not mass-assignable, so build it explicitly rather than loosen the model. */
     private function insuranceType(string $name = 'Vida'): \App\Models\InsuranceType
     {
-        return \App\Models\InsuranceType::firstWhere('name', $name)
-            ?? tap(new \App\Models\InsuranceType())->forceFill(['name' => $name])->tap(fn ($t) => $t->save());
+        $existing = \App\Models\InsuranceType::firstWhere('name', $name);
+        if ($existing) {
+            return $existing;
+        }
+
+        $type = new \App\Models\InsuranceType();
+        $type->forceFill(['name' => $name]);
+        $type->save();
+
+        return $type;
     }
 
     /** @param array<string, mixed> $extra */
