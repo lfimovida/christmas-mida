@@ -783,7 +783,7 @@ class MidaToolScopingTest extends TestCase
     {
         $this->insuranceType();
 
-        [$ok, $data] = $this->runTool('start_insurance_proposal', ['dry_run' => true], $this->consultant);
+        [$ok, $data] = $this->runTool('start_insurance_proposal', ['dry_run' => true], $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame('missing_fields', $data['status']);
@@ -797,7 +797,7 @@ class MidaToolScopingTest extends TestCase
     {
         $this->insuranceType();
 
-        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true]), $this->consultant);
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true]), $this->agent);
 
         $this->assertTrue($ok);
         $this->assertSame('preview', $data['status']);
@@ -809,7 +809,7 @@ class MidaToolScopingTest extends TestCase
     {
         $type = $this->insuranceType();
 
-        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => false]), $this->consultant);
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => false]), $this->agent);
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertTrue($data['success']);
