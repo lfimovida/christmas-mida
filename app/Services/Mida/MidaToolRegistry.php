@@ -1200,7 +1200,10 @@ class MidaToolRegistry
             'status' => $args['status'] ?? 'novo',
             'notes' => $args['notes'] ?? null,
             'priority_flag' => $this->truthy($args['priority_flag'] ?? false),
-            'rating' => isset($args['rating']) ? (int) $args['rating'] : null,
+            // NOTE: `rating` (and any other column with a DB default and NOT NULL) must be OMITTED when the
+            // caller did not supply it. Sending an explicit null is not the same as not sending the field —
+            // the UI never posts it, so the column default (0) applies; posting null violates the constraint.
+            'rating' => isset($args['rating']) ? (int) $args['rating'] : 0,
             'assigned_consultant_id' => ! empty($args['assigned_consultant_id']) ? (int) $args['assigned_consultant_id'] : null,
         ];
 
