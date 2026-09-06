@@ -7,6 +7,7 @@ import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
+import MidaProactive from "./MidaProactive";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -310,15 +311,19 @@ export default function MidaWidget({ enabled = false, speech = false }) {
     return (
         <>
             {!open && (
-                <button
-                    type="button"
-                    onClick={() => setOpen(true)}
-                    aria-label="Abrir assistente Mida"
-                    className="fixed z-40 flex items-center justify-center h-14 w-14 rounded-full bg-white shadow-lg ring-2 ring-accent hover:ring-[3px] overflow-hidden transition-all focus:outline-none focus:ring-4 focus:ring-accent"
+                <div
+                    className="fixed z-40"
                     style={{
                         bottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
                         right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
                     }}
+                >
+                    <MidaProactive enabled={enabled} onOpen={() => setOpen(true)} />
+                    <button
+                    type="button"
+                    onClick={() => setOpen(true)}
+                    aria-label="Abrir assistente Mida"
+                    className="relative flex items-center justify-center h-14 w-14 rounded-full bg-white shadow-lg ring-2 ring-accent hover:ring-[3px] overflow-hidden transition-all focus:outline-none focus:ring-4 focus:ring-accent"
                 >
                     <img
                         src="/mida/avatar/mida-fab.png"
@@ -326,7 +331,8 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                         className="h-full w-full object-cover object-top rounded-full"
                         draggable={false}
                     />
-                </button>
+                    </button>
+                </div>
             )}
 
             {stage && open && (

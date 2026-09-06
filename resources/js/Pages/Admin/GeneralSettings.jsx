@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [] }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -27,11 +27,26 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
         mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
+        // Quem vê a Mida: só a lista de cargos. Vazia = ninguém. O default do
+        // lado do servidor é CEO + SuperAdmin, para que uma instalação nova não
+        // a mostre a toda a gente.
+        mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
+            ? settings.mida_visible_roles.value
+            : ['CEO', 'SuperAdmin'],
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
     // chosen voice actually supports them (and the stored style is cleared when it cannot).
     const voiceStyles = midaVoices?.[data.mida_speech_voice]?.styles ?? [];
+
+    const toggleMidaRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            mida_visible_roles: prev.mida_visible_roles.includes(name)
+                ? prev.mida_visible_roles.filter((r) => r !== name)
+                : [...prev.mida_visible_roles, name],
+        }));
+    };
 
     useEffect(() => {
         if (flash?.success) {
@@ -306,6 +321,65 @@ export default function GeneralSettings({ auth, settings, midaVoices = {} }) {
                                             </p>
                                         </div>
                                     </div>
+                                </div>
+
+                                {/* Quem vê a Mida */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Quem vê a Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        Escolha os cargos que têm a assistente disponível. Vale para o botão
+                                        flutuante e também para a API que lhe responde — quem não a vê não a
+                                        consegue usar por outro caminho.
+                                        <br />
+                                        <strong>Sem nenhum cargo escolhido, ninguém vê a Mida</strong> — é assim que
+                                        se desliga. Com todos escolhidos, vê-a toda a gente.
+                                        <br />
+                                        Independentemente desta lista, abrir qualquer página com
+                                        <code className="mx-1 px-1 bg-gray-100 rounded">?mode=god</code>
+                                        continua a dar acesso à Mida, para testes.
+                                    </p>
+
+                                    <div className="flex items-center justify-between mb-2">
+                                        <p className="text-sm font-medium text-primary">Cargos</p>
+                                        <div className="flex gap-3 text-xs">
+                                            <button
+                                                type="button"
+                                                className="text-primary hover:underline"
+                                                onClick={() => setData('mida_visible_roles', roles.map((r) => r.name))}
+                                            >
+                                                Selecionar todos
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="text-primary hover:underline"
+                                                onClick={() => setData('mida_visible_roles', [])}
+                                            >
+                                                Limpar
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                        {roles.map((role) => (
+                                            <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={data.mida_visible_roles.includes(role.name)}
+                                                    onChange={() => toggleMidaRole(role.name)}
+                                                />
+                                                {role.label}
+                                            </label>
+                                        ))}
+                                    </div>
+
+                                    {data.mida_visible_roles.length === 0 && (
+                                        <p className="text-xs text-amber-600 mt-3">
+                                            Nenhum cargo escolhido: a Mida está escondida de todos os utilizadores.
+                                        </p>
+                                    )}
+                                    {errors?.mida_visible_roles && (
+                                        <p className="text-xs text-red-600 mt-1">{errors.mida_visible_roles}</p>
+                                    )}
                                 </div>
 
                                 {/* Voz da Mida */}

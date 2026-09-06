@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
+use App\Models\Role;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -39,6 +40,12 @@ class GeneralSettingsController extends Controller
             'settings' => $settings,
             // Catalogue for the Mida voice picker: value => label + the emotions it accepts.
             'midaVoices' => config('services.mida.speech.voices', []),
+            // Cargos da plataforma para o seletor «Quem vê a Mida». Lidos da BD
+            // (e não de uma lista fixa) para que um papel novo apareça aqui sem
+            // mais um deploy.
+            'roles' => Role::orderBy('display_name')->get(['name', 'display_name'])
+                ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
+                ->values(),
         ]);
     }
 
@@ -66,6 +73,8 @@ class GeneralSettingsController extends Controller
             'mida_speech_voice' => 'nullable|string|max:120',
             'mida_speech_style' => 'nullable|string|max:60',
             'mida_speech_rate' => 'nullable|string|max:8',
+            'mida_visible_roles' => 'nullable|array',
+            'mida_visible_roles.*' => 'string|max:120',
         ]);
 
         // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
@@ -87,6 +96,21 @@ class GeneralSettingsController extends Controller
                 GeneralSetting::setValue('mida_speech_rate', $rate);
             }
         }
+        // Quem vê a Mida: uma lista de cargos e mais nada. Lista vazia = ninguém,
+        // e é gravada como tal — é assim que se desliga. Os cargos só são
+        // gravados depois de validados contra a tabela de roles: um nome
+        // inventado no pedido não pode criar um cargo fantasma que depois
+        // ninguém percebe porque está na lista.
+        // Gravado sem guarda de presença de propósito: uma lista vazia é uma
+        // escolha ("ninguém"), e é a única forma de a desligar. Com um
+        // array_key_exists() à frente, desmarcar o último cargo não gravava nada
+        // — a chave desaparece do pedido quando o array vai vazio — e o ecrã
+        // dizia "guardado" com a Mida na mesma à vista de toda a gente.
+        // O endpoint valida campos obrigatórios, por isso qualquer chamada que
+        // chegue aqui é uma submissão completa do formulário, não um patch.
+        $known = Role::pluck('name')->all();
+        $midaRoles = array_values(array_intersect((array) ($validated['mida_visible_roles'] ?? []), $known));
+        GeneralSetting::setValue('mida_visible_roles', $midaRoles);
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);

@@ -266,6 +266,9 @@ Route::middleware('auth')->group(function () {
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
             Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->name('speech.token');
+            // O único sítio onde a Mida fala primeiro: o resumo do dia,
+            // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
+            Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
             Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
