@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
-export const MODEL_VERSION = "2026-09-06-v46";
+export const MODEL_VERSION = "2026-09-06-v47";
 const MODEL_URL = `/mida/avatar/mida.glb?v=${MODEL_VERSION}`;
 // The standing, full-body Mida — used by the full-screen mode, where there is room for her.
 const MODEL_URL_FULL = `/mida/avatar/mida-full.glb?v=${MODEL_VERSION}`;
