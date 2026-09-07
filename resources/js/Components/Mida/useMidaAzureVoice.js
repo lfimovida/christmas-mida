@@ -252,8 +252,18 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
 
                 // Sample the viseme list against real playback time, every frame.
                 const tick = () => {
+                    // Self-terminating: without this a tick belonging to a finished utterance keeps
+                    // rescheduling forever, holding visemeRafRef non-null, and the NEXT utterance
+                    // then refuses to start its own clock.
+                    if (gen !== speakGenRef.current) {
+                        visemeRafRef.current = null;
+                        return;
+                    }
                     const el = player.internalAudio;           // HTMLAudioElement owned by the SDK
-                    const playing = el ? !el.paused && !el.ended : true;
+                    // Before playback begins the SDK has not created its <audio> yet. Treat that as
+                    // "not playing" (mouth closed) rather than "playing", now that the clock can
+                    // start ahead of the audio.
+                    const playing = el ? !el.paused && !el.ended : startedAt.t !== null;
                     const ms = el
                         ? el.currentTime * 1000
                         : startedAt.t === null
@@ -278,10 +288,18 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     visemeRafRef.current = requestAnimationFrame(tick);
                 };
 
+                // The clock is started HERE, not only from onAudioStart. The SDK does not reliably
+                // fire onAudioStart for every utterance once its audio context has been reused — the
+                // second reply onwards played fine but with a dead mouth, because the clock that
+                // drives the visemes was never started again. tick() already handles "audio has not
+                // begun yet" (it reads el.paused), so starting early is safe.
+                const startVisemeClock = () => {
+                    if (visemeRafRef.current === null) visemeRafRef.current = requestAnimationFrame(tick);
+                };
                 player.onAudioStart = () => {
                     startedAt.t = performance.now();
                     setSpeaking(true);
-                    if (visemeRafRef.current === null) visemeRafRef.current = requestAnimationFrame(tick);
+                    startVisemeClock();
                 };
                 player.onAudioEnd = () => {
                     stopVisemeClock();
@@ -306,6 +324,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 };
 
                 const ssml = buildSsml(clean, voice, style, rate, pitch);
+                startVisemeClock();
                 synth.speakSsmlAsync(
                     ssml,
                     (result) => {
