@@ -25,6 +25,10 @@ import MidaProactive from "./MidaProactive";
  */
 export default function MidaWidget({ enabled = false, speech = false }) {
     const avatarRef = useRef(null);
+    // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
+    // mounted behind the portal). Visemes are delivered through the imperative handle, so an avatar
+    // without a ref simply never moves its mouth — which is what happened in full screen.
+    const stageAvatarRef = useRef(null);
     // Phones get a shorter hero so the conversation still owns most of the screen, and the
     // panel is sized in dynamic viewport units so the mobile browser chrome cannot hide the input.
     const [compact, setCompact] = useState(
@@ -251,7 +255,10 @@ export default function MidaWidget({ enabled = false, speech = false }) {
     const browserVoice = useMidaVoice({ onTranscript });
     const azureVoice = useMidaAzureVoice({
         onTranscript,
-        onViseme: (id) => avatarRef.current?.applyViseme?.(id),
+        onViseme: (id) => {
+            avatarRef.current?.applyViseme?.(id);
+            stageAvatarRef.current?.applyViseme?.(id);
+        },
         // Hands-free keeps the microphone open the whole time, so she can be interrupted
         // mid-sentence instead of the mic only reopening once she has finished.
         continuous: conversation,
@@ -464,6 +471,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                     <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
                         <div className="flex-1 min-h-0 min-w-0 flex items-end justify-center lg:justify-end lg:pr-4">
                             <MidaAvatar
+                                ref={stageAvatarRef}
                                 state={avatarState}
                                 variant="full"
                                 height={stageAvatarHeight}
