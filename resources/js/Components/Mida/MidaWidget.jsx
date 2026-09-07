@@ -442,18 +442,10 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                                     <FaHeadset className="h-4 w-4" />
                                 </button>
                             )}
-                            {ttsSupported && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSpeech((v) => !v)}
-                                    aria-pressed={speech}
-                                    aria-label={speech ? "Desligar a voz" : "Ligar a voz"}
-                                    title={speech ? "Voz ligada" : "Voz desligada"}
-                                    className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
-                                >
-                                    {speech ? <FaVolumeUp className="h-4 w-4" /> : <FaVolumeMute className="h-4 w-4" />}
-                                </button>
-                            )}
+                            {/* No voice on/off here: `speech` is a page prop (the backend has an Azure
+                                key), not state — there is no setter to call. The sheet header shows it
+                                as a read-only indicator and this used to call a setSpeech that does not
+                                exist, which threw on click. */}
                             <button
                                 type="button"
                                 onClick={() => setStage(false)}
