@@ -129,11 +129,33 @@ return [
         // enough that the table never becomes a quiet archive of other people's
         // messages. Raise it only with a reason.
         'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
-        // Maps our notification type keys → Meta-approved template names. Only the
-        // two Phase-1 client-facing types are wired; add more as templates are approved.
+        // Maps our notification type keys → Meta-approved template names.
+        //
+        // Single source of truth: templateName(), templateNames() and the
+        // Email/Email+WhatsApp selector on /admin/definicoes-email all read this
+        // same array, so a type only becomes routable through WhatsApp once it
+        // has a line here — and the admin toggle appears the moment it does.
+        //
+        // An entry whose template is NOT yet approved on the WABA is inert but
+        // noisy: the send is refused and logged ("No WhatsApp template mapped"
+        // is the missing-entry case; an unapproved NAME comes back from Meta as
+        // an error on the ledger row). The channel toggle is per type, so the
+        // safe order is: approve on Meta → turn the type's channel to "both".
         'templates' => [
+            // Phase 1 — approved and in use.
             'rgpd_consent_request' => env('WHATSAPP_TEMPLATE_RGPD_CONSENT', 'rgpd_consent_request'),
             'funding_documents_request' => env('WHATSAPP_TEMPLATE_DOCS_REQUEST', 'funding_documents_request'),
+
+            // The rest of the client-facing credit flow. Each has a trigger
+            // point wired; each still needs L&F to create and get the template
+            // approved on their own Meta account (guia-app-whatsapp, Passo 13)
+            // before the admin routes the type through WhatsApp.
+            'rgpd_consent_reminder' => env('WHATSAPP_TEMPLATE_RGPD_REMINDER', 'rgpd_consent_reminder'),
+            'funding_documents_reminder' => env('WHATSAPP_TEMPLATE_DOCS_REMINDER', 'funding_documents_reminder'),
+            'funding_documents_rejected' => env('WHATSAPP_TEMPLATE_DOCS_REJECTED', 'funding_documents_rejected'),
+            'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
+            'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
+            'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
         ],
     ],
 

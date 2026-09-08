@@ -149,8 +149,17 @@ class RgpdWhatsAppPurgeTest extends TestCase
 
         RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
 
-        $this->assertFalse((bool) $holder->fresh()->whatsapp_opt_in);
-        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $holder->fresh()->phone_number);
+        $fresh = $holder->fresh();
+        $this->assertFalse((bool) $fresh->whatsapp_opt_in);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $fresh->phone_number);
+        $this->assertNull($fresh->whatsapp_opt_in_at);
+        $this->assertNull($fresh->whatsapp_opt_in_by);
+        $this->assertNull($fresh->whatsapp_opt_in_source);
+        $this->assertNull(
+            $fresh->whatsapp_opt_in_text,
+            'a frase do consentimento é o que sobraria a dizer que o «Removido» autorizou WhatsApp'
+        );
+        $this->assertNull($fresh->whatsapp_opt_in_ip);
     }
 
     /** A process that never used WhatsApp must not break the withdrawal. */
@@ -208,6 +217,13 @@ class RgpdWhatsAppPurgeTest extends TestCase
             'email'               => 'joana@teste.pt',
             'phone_number'        => '912 345 678',
             'whatsapp_opt_in'     => $optIn,
+            // A prova completa do consentimento, para a purga ter tudo o que
+            // tem de limpar — em especial o texto, a única coluna que sobrando
+            // continuaria a afirmar POR PALAVRAS que o titular autorizou.
+            'whatsapp_opt_in_at'     => $optIn ? now()->subDay() : null,
+            'whatsapp_opt_in_source' => $optIn ? AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM : null,
+            'whatsapp_opt_in_text'   => $optIn ? AccountHolder::WHATSAPP_CONSENT_TEXT : null,
+            'whatsapp_opt_in_ip'     => $optIn ? '198.51.100.7' : null,
             'first_holder'        => true,
         ])->save();
 

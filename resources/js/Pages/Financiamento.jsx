@@ -6,6 +6,7 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
+import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
 import { FINANCING_TYPES } from "@/lib/financingTypes";
 import { FaUser, FaSpinner } from "react-icons/fa";
@@ -24,6 +25,10 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
         client_phone: "",
         // Never pre-checked — see MarketingConsentCheckbox.
         marketing_consent: false,
+        // Never pre-checked here either: this form CREATES the holder, so there
+        // is no prior consent for the box to reflect. (The RGPD page is the one
+        // that may start it checked — see WhatsAppConsentCheckbox.)
+        whatsapp_opt_in: false,
     });
 
     // Add conversion tracking function
@@ -301,6 +306,17 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                 <MarketingConsentCheckbox
                                     checked={data.marketing_consent}
                                     onChange={(value) => setData('marketing_consent', value)}
+                                />
+
+                                {/* WhatsApp channel (LF-152). Optional, and it
+                                    deliberately does NOT gate the submit button:
+                                    a financing request must never depend on it.
+                                    Ticked here, the RGPD request that follows
+                                    this submission goes out by email AND
+                                    WhatsApp. */}
+                                <WhatsAppConsentCheckbox
+                                    checked={data.whatsapp_opt_in}
+                                    onChange={(value) => setData('whatsapp_opt_in', value)}
                                 />
 
                                 {consentError && (

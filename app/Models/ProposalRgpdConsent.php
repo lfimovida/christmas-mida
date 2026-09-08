@@ -288,9 +288,8 @@ class ProposalRgpdConsent extends Model
      * Best-effort and fully gated inside WhatsAppService — the feature flag, the
      * admin's channel choice, the holder's opt-in and the Meta credentials are
      * all checked there, so this is a no-op in every environment that has not
-     * deliberately turned the channel on. It must never affect the email flow,
-     * hence the catch: a WhatsApp problem cannot be allowed to abort a consent
-     * dispatch.
+     * deliberately turned the channel on. sendToHolder() owns the try/catch, so
+     * a WhatsApp problem can never abort a consent dispatch.
      *
      * The signing URL is rebuilt from the consent token because dispatchForHolder
      * owns the per-holder URL.
@@ -300,38 +299,47 @@ class ProposalRgpdConsent extends Model
         AccountHolder $holder,
         self $consent
     ): void {
-        try {
-            $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-            $consultant = $proposal->creator?->name;
+        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
 
-            \App\Services\WhatsAppService::sendTemplateForType(
-                'rgpd_consent_request',
-                (bool) $holder->whatsapp_opt_in,
-                $holder->phone_number,
-                [
-                    $consent->client_name,
-                    $consultant,
-                    $signingUrl,
-                ],
-                // Snapshot of the Meta template body, using all THREE variables
-                // in order ({{1}} name, {{2}} consultant, {{3}} link) — the
-                // approved template has to use them all. Short on purpose.
-                //
-                // A proposal with no creator sends {{2}} empty; WhatsAppService
-                // refuses that send rather than letting Meta answer 132000, so
-                // the snapshot below is never written for those.
-                "Olá {$consent->client_name}, {$consultant} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {$signingUrl}",
-                $proposal,
-                $holder->id,
-                $proposal->creator_id,
-            );
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Failed to send RGPD consent WhatsApp for holder', [
-                'proposal_id' => $proposal->id,
-                'holder_id'   => $holder->id,
-                'error'       => $e->getMessage(),
-            ]);
-        }
+        // Template slot {{2}}. Two deliberate choices here:
+        //
+        // responsibleConsultant() (assignee ?? creator) and not creator: it is
+        // what the rest of the app means by "consultor responsável", and on a
+        // reassigned process the bare creator named the wrong person on WhatsApp
+        // while the email named the right one.
+        //
+        // The fallback is load-bearing, not defensive. A public funding
+        // submission has creator_id = null by design (FinanciamentoController:
+        // "Public form, no creator"), and WhatsAppService refuses outright to
+        // send a template with an empty slot — so without this, EVERY process
+        // born on the public form had its RGPD WhatsApp silently refused, which
+        // is precisely the case the client opt-in on that form exists to serve.
+        //
+        // "a equipa de crédito" and not the company name: the approved template
+        // body already reads "{{2}} (Grupo L&F)", so the literal would render
+        // "Grupo L&F (Grupo L&F) precisa do seu consentimento".
+        $consultant = $proposal->responsibleConsultant()?->name ?? 'a equipa de crédito';
+
+        \App\Services\WhatsAppService::sendToHolder(
+            $holder,
+            $proposal,
+            'rgpd_consent_request',
+            [
+                $consent->client_name,
+                $consultant,
+                $signingUrl,
+            ],
+            // Snapshot of the Meta template body, using all THREE variables in
+            // order ({{1}} name, {{2}} consultant, {{3}} link) — the approved
+            // template has to use them all. Short on purpose.
+            //
+            // This is the ledger's record of what the client was actually sent,
+            // so it has to match the APPROVED template character for character —
+            // including the trailing "Obrigado.", which is not decoration: Meta
+            // refuses a template whose body ends in a variable, so every approved
+            // template of ours that ends in a link carries a closing word.
+            "Olá {$consent->client_name}, {$consultant} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {$signingUrl} Obrigado.",
+        );
     }
 
     /**

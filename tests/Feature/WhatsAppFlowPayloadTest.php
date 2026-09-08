@@ -101,17 +101,7 @@ class WhatsAppFlowPayloadTest extends TestCase
      */
     private function makeProcess(array $holders): Proposal
     {
-        // ProposalStatus is not mass-assignable — same forceFill dance the
-        // other credit-process feature tests use.
-        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
-        if (! $status) {
-            $status = new ProposalStatus();
-            $status->forceFill([
-                'slug'               => 'funding-pending-validation',
-                'name'               => 'Pendente de Validação',
-                'business_sector_id' => 2,
-            ])->save();
-        }
+        $status = $this->fundingEntryStatus();
 
         $proposal = Proposal::create([
             'business_sector_id' => 2,
@@ -139,6 +129,29 @@ class WhatsAppFlowPayloadTest extends TestCase
         }
 
         return $proposal->fresh();
+    }
+
+    /**
+     * The entry status every funding proposal needs. Extracted because the
+     * public-form tests below go through FinanciamentoController, which aborts
+     * outright when it is missing, without ever calling makeProcess().
+     *
+     * ProposalStatus is not mass-assignable — same forceFill dance the other
+     * credit-process feature tests use.
+     */
+    private function fundingEntryStatus(): ProposalStatus
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return $status;
     }
 
     /** Body parameters of the nth captured Meta call, in order. */
@@ -180,6 +193,48 @@ class WhatsAppFlowPayloadTest extends TestCase
     }
 
     /**
+     * A process born on the public financing form has creator_id = null by
+     * design. Slot {{2}} used to be filled from the creator alone, and
+     * WhatsAppService refuses outright to send a template with an empty slot —
+     * so EVERY public submission had its RGPD WhatsApp silently refused, which
+     * is exactly the message the opt-in on that form exists to deliver.
+     *
+     * Asserted rather than left to a log line nobody reads.
+     */
+    public function test_a_process_with_no_consultant_still_sends_the_rgpd_request(): void
+    {
+        $proposal = $this->makeProcess([
+            ['name' => 'Ana Ferreira', 'phone' => '912345678', 'optIn' => true],
+        ]);
+        $proposal->forceFill(['creator_id' => null, 'assigned_id' => null])->save();
+
+        ProposalRgpdConsent::dispatchForProposal($proposal->fresh());
+
+        Http::assertSentCount(1);
+        $this->assertSame('a equipa de crédito', $this->paramsOfCall(0)[1]);
+    }
+
+    /**
+     * {{2}} follows the RESPONSIBLE consultant, not the creator: on a reassigned
+     * process the two disagree, and the email already names the responsible one.
+     */
+    public function test_the_rgpd_request_names_the_responsible_consultant_not_the_creator(): void
+    {
+        $assignee = User::factory()->create(['name' => 'Marta Responsavel']);
+        $assignee->assignRole('Consultant');
+
+        $proposal = $this->makeProcess([
+            ['name' => 'Ana Ferreira', 'phone' => '912345678', 'optIn' => true],
+        ]);
+        $proposal->forceFill(['assigned_id' => $assignee->id])->save();
+
+        ProposalRgpdConsent::dispatchForProposal($proposal->fresh());
+
+        Http::assertSentCount(1);
+        $this->assertSame('Marta Responsavel', $this->paramsOfCall(0)[1]);
+    }
+
+    /**
      * Two holders, two consents, two DIFFERENT signing links. Sending the same
      * link twice would let either holder sign on the other's behalf.
      */
@@ -205,6 +260,52 @@ class WhatsAppFlowPayloadTest extends TestCase
             ['+351912345678', '+351932345678'],
             WhatsAppMessage::orderBy('id')->pluck('phone')->all()
         );
+    }
+
+    /**
+     * The whole point of the checkbox on /financiamento, end to end: a member of
+     * the public ticks it, and the RGPD request that follows his submission
+     * leaves on WhatsApp as well as by email — no member of staff involved.
+     */
+    public function test_a_public_submission_that_opts_in_is_messaged_on_whatsapp(): void
+    {
+        $this->fundingEntryStatus();
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type'    => 'Nova Aquisição',
+            'client_name'       => 'Diogo Ferreira',
+            'client_email'      => 'diogo.ferreira@example.com',
+            'client_phone'      => '912345680',
+            'whatsapp_opt_in'   => true,
+        ])->assertSessionHasNoErrors();
+
+        Http::assertSentCount(1);
+
+        $consent = ProposalRgpdConsent::latest('id')->firstOrFail();
+        $this->assertSame([
+            'Diogo Ferreira',
+            // Sem consultor no formulário público — ver o teste do slot vazio.
+            'a equipa de crédito',
+            route('public.rgpd.show', ['token' => $consent->token]),
+        ], $this->paramsOfCall(0));
+        $this->assertSame('+351912345680', Http::recorded()[0][0]->data()['to']);
+    }
+
+    /** No opt-in on the public form means no WhatsApp, email only. */
+    public function test_a_public_submission_without_the_opt_in_sends_nothing_on_whatsapp(): void
+    {
+        $this->fundingEntryStatus();
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type'    => 'Nova Aquisição',
+            'client_name'       => 'Diogo Ferreira',
+            'client_email'      => 'diogo.ferreira@example.com',
+            'client_phone'      => '912345680',
+        ])->assertSessionHasNoErrors();
+
+        Http::assertSentCount(0);
     }
 
     /** The opt-in is per holder, not per process. */

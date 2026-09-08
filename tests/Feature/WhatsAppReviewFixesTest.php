@@ -312,17 +312,93 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertSame(1, WhatsAppMessage::count());
     }
 
-    /** And the real path that produces it: a proposal with no creator. */
-    public function test_a_process_with_no_consultant_sends_nothing_rather_than_an_empty_name(): void
+    /**
+     * The real path that used to produce an empty slot: a proposal with no
+     * creator, which is EVERY submission from the public financing form.
+     *
+     * The refusal above still stands — an empty {{2}} must never reach Meta.
+     * What changed (LF-152, com o opt-in público) is that this path no longer
+     * produces one: the slot falls back to a generic name, so a client who
+     * asked to be contacted by WhatsApp on the public form actually is.
+     * Sending nothing here would have made that checkbox decorative.
+     */
+    public function test_a_process_with_no_consultant_falls_back_instead_of_sending_an_empty_name(): void
     {
         [$proposal, $holder] = $this->makeProcess();
         $proposal->creator_id = null;
+        $proposal->assigned_id = null;
         $proposal->save();
 
         ProposalRgpdConsent::dispatchForHolder($proposal->fresh(), $holder, null);
 
-        Http::assertNothingSent();
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(1, WhatsAppMessage::count());
+
+        $params = array_column(
+            Http::recorded()[0][0]->data()['template']['components'][0]['parameters'],
+            'text'
+        );
+        $this->assertSame('a equipa de crédito', $params[1]);
+        $this->assertNotSame('', trim($params[1]), 'a recusa de slots vazios continua a valer');
+    }
+
+    /**
+     * The holder card has to be able to say WHERE the consent came from: _by is
+     * null whenever the client granted it himself, and "Registado a {data}" with
+     * no author reads as "registado por ninguém".
+     */
+    public function test_the_card_is_told_where_the_consent_came_from(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        $holder->forceFill([
+            'whatsapp_opt_in'        => true,
+            'whatsapp_opt_in_at'     => now(),
+            'whatsapp_opt_in_by'     => null,
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+        ])->save();
+
+        $props = $this->actingAs($creator)
+            ->get(route('process.detail', $proposal->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $card = $props['proposal']['fundingProposal']['accountHolders'][0];
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM, $card['whatsapp_opt_in_source']);
+        $this->assertNull($card['whatsapp_opt_in_by']);
+    }
+
+    /**
+     * Opted in with a number the channel cannot write to. Without this flag the
+     * card is indistinguishable from a reachable holder and the WhatsApp simply
+     * never goes out — the exact silence the public form can now produce, since
+     * it accepts the opt-in without validating the phone's shape.
+     */
+    public function test_the_card_is_told_when_the_number_cannot_be_messaged(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        $holder->forceFill([
+            'whatsapp_opt_in' => true,
+            'phone_number'    => '600000000', // nine digits, not a Portuguese number
+        ])->save();
+
+        $props = $this->actingAs($creator)
+            ->get(route('process.detail', $proposal->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertFalse($props['proposal']['fundingProposal']['accountHolders'][0]['whatsapp_phone_usable']);
+    }
+
+    public function test_the_card_reports_a_usable_number_as_usable(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        $holder->forceFill(['whatsapp_opt_in' => true, 'phone_number' => '912345678'])->save();
+
+        $props = $this->actingAs($creator)
+            ->get(route('process.detail', $proposal->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertTrue($props['proposal']['fundingProposal']['accountHolders'][0]['whatsapp_phone_usable']);
     }
 
     // -----------------------------------------------------------------
@@ -450,15 +526,26 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertTrue((bool) $fresh->whatsapp_opt_in);
         $this->assertNotNull($fresh->whatsapp_opt_in_at, 'um consentimento sem data não se demonstra');
         $this->assertSame($creator->id, (int) $fresh->whatsapp_opt_in_by);
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_STAFF, $fresh->whatsapp_opt_in_source);
+        $this->assertSame(
+            AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+            $fresh->whatsapp_opt_in_text,
+            'a prova guarda a etiqueta que a equipa viu, não a frase na 1.ª pessoa que o cliente lê'
+        );
+        $this->assertNotNull($fresh->whatsapp_opt_in_ip);
     }
 
     public function test_saving_an_unrelated_field_does_not_move_the_consent_date(): void
     {
         [$proposal, $holder, $creator] = $this->makeProcess();
         $holder->forceFill([
-            'whatsapp_opt_in'    => true,
-            'whatsapp_opt_in_at' => now()->subMonth(),
-            'whatsapp_opt_in_by' => $creator->id,
+            'whatsapp_opt_in'        => true,
+            'whatsapp_opt_in_at'     => now()->subMonth(),
+            'whatsapp_opt_in_by'     => $creator->id,
+            // Um consentimento dado pelo próprio cliente: uma gravação da equipa
+            // não o pode reetiquetar como registado por ela.
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            'whatsapp_opt_in_text'   => AccountHolder::WHATSAPP_CONSENT_TEXT,
         ])->save();
         $original = $holder->fresh()->whatsapp_opt_in_at;
 
@@ -472,6 +559,17 @@ class WhatsAppReviewFixesTest extends TestCase
             $holder->fresh()->whatsapp_opt_in_at->toDateTimeString(),
             'a data é o registo de QUANDO o cliente autorizou, não de quando alguém gravou o cartão'
         );
+        $fresh = $holder->fresh();
+        $this->assertSame(
+            AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            $fresh->whatsapp_opt_in_source,
+            'uma gravação da equipa não pode reescrever a origem de um consentimento do cliente'
+        );
+        $this->assertSame(
+            AccountHolder::WHATSAPP_CONSENT_TEXT,
+            $fresh->whatsapp_opt_in_text,
+            'o texto guardado é o que a pessoa leu — reescrevê-lo esvazia a prova'
+        );
     }
 
     public function test_turning_it_off_clears_the_evidence_with_it(): void
@@ -479,6 +577,9 @@ class WhatsAppReviewFixesTest extends TestCase
         [$proposal, $holder, $creator] = $this->makeProcess();
         $holder->forceFill([
             'whatsapp_opt_in' => true, 'whatsapp_opt_in_at' => now(), 'whatsapp_opt_in_by' => $creator->id,
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_STAFF,
+            'whatsapp_opt_in_text' => AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+            'whatsapp_opt_in_ip' => '127.0.0.1',
         ])->save();
 
         $this->actingAs($creator)->patch(
@@ -490,6 +591,9 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertFalse((bool) $fresh->whatsapp_opt_in);
         $this->assertNull($fresh->whatsapp_opt_in_at, 'uma data sobre um consentimento retirado lê-se como permissão');
         $this->assertNull($fresh->whatsapp_opt_in_by);
+        $this->assertNull($fresh->whatsapp_opt_in_source);
+        $this->assertNull($fresh->whatsapp_opt_in_text, 'a frase é a parte que continuaria a afirmar a autorização');
+        $this->assertNull($fresh->whatsapp_opt_in_ip);
     }
 
     /** An explicit null used to pass validation and be cast to false — a silent withdrawal. */

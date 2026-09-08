@@ -266,8 +266,14 @@ class RgpdConsentWithdrawalService
                 $holder->birth_date      = null;
                 $holder->whatsapp_opt_in = false;
                 // The evidence goes with the consent it evidences (fase 1).
+                // whatsapp_opt_in_text especially: it is the only column that
+                // would survive the purge still asserting, in words, that a
+                // person now called "Removido" authorised contact by WhatsApp.
                 $holder->whatsapp_opt_in_at = null;
                 $holder->whatsapp_opt_in_by = null;
+                $holder->whatsapp_opt_in_source = null;
+                $holder->whatsapp_opt_in_text = null;
+                $holder->whatsapp_opt_in_ip = null;
                 $holder->save();
             });
     }

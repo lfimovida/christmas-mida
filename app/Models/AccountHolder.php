@@ -9,14 +9,95 @@ class AccountHolder extends Model
 {
     use HasFactory;
 
+    /**
+     * Where a WhatsApp opt-in was granted. Stored on whatsapp_opt_in_source so
+     * the proof can name the act instead of inferring it from a null _by, which
+     * would otherwise mean both "the client granted it" and "a row from before
+     * we kept evidence".
+     */
+    public const WHATSAPP_SOURCE_PUBLIC_FORM = 'public_form';
+    public const WHATSAPP_SOURCE_RGPD_PAGE = 'rgpd_page';
+    public const WHATSAPP_SOURCE_STAFF = 'staff';
+
+    /**
+     * The sentence the CLIENT reads and agrees to, on the public financing form
+     * and on the RGPD signing page. Stored verbatim on every consent it
+     * produces, exactly like MarketingConsent::CONSENT_TEXT — change this and
+     * older consents keep the wording their owner actually saw.
+     *
+     * Mirrored in resources/js/Components/WhatsAppConsentCheckbox.jsx. Change
+     * one and you must change the other; a test asserts they match.
+     */
+    public const WHATSAPP_CONSENT_TEXT = 'Autorizo o Grupo L&F a contactar-me por WhatsApp sobre o meu processo de crédito, no número indicado acima.';
+
+    /**
+     * The label a member of staff ticks on the holder card. Deliberately NOT
+     * WHATSAPP_CONSENT_TEXT: storing the client's first-person sentence against
+     * a consent the team recorded would claim he read something he was never
+     * shown, and "no número indicado acima" is not true of the backoffice card.
+     *
+     * Mirrored in the HolderCard block of Pages/ProcessManagement/Detail.jsx.
+     */
+    public const WHATSAPP_CONSENT_TEXT_STAFF = 'O cliente autorizou o contacto via WhatsApp (RGPD)';
+
     protected $casts = [
         // RGPD opt-in for the WhatsApp channel (LF-152). Off by default; the
         // WhatsAppService refuses to message a holder unless this is true.
-        // The _at/_by pair is the evidence for it — see the migration.
+        // The _at/_by/_source/_text/_ip set is the evidence for it — see the
+        // migrations. The last three are plain strings, hence no cast.
         'whatsapp_opt_in' => 'boolean',
         'whatsapp_opt_in_at' => 'datetime',
         'added_at' => 'datetime',
     ];
+
+    /**
+     * Record (or withdraw) the WhatsApp opt-in together with its evidence.
+     *
+     * The transition rule lives HERE and nowhere else, because it now has three
+     * callers — the public financing form, the RGPD signing page and the staff
+     * holder card — and writing it out three times is how the bug this method
+     * encodes gets reintroduced in one of them:
+     *
+     *   false → true   stamp everything: this is the moment consent was given.
+     *   true  → true   touch NOTHING. An unrelated re-save must not move the
+     *                  date (it is the Art. 7 record of WHEN the person agreed),
+     *                  must not relabel a client-given consent as staff-given,
+     *                  and must not rewrite the stored wording with today's —
+     *                  which would defeat the whole point of keeping it.
+     *   → false        clear the lot. A date or a sentence left behind on a
+     *                  withdrawn consent reads as a permission that still stands.
+     *
+     * $userId is the staff member who recorded it, and is null whenever the
+     * client consented himself: the public routes have no authenticated user,
+     * and a sentinel would collide with the User::find() the detail page runs.
+     * $source is what tells those two apart afterwards.
+     *
+     * Does not save — the caller owns that, so this composes with the other
+     * writes already happening on the holder in the same request.
+     */
+    public function recordWhatsAppOptIn(
+        bool $optIn,
+        string $source,
+        string $text,
+        ?int $userId = null,
+        ?string $ip = null
+    ): void {
+        if ($optIn && !$this->whatsapp_opt_in) {
+            $this->whatsapp_opt_in_at = now();
+            $this->whatsapp_opt_in_by = $userId;
+            $this->whatsapp_opt_in_source = $source;
+            $this->whatsapp_opt_in_text = $text;
+            $this->whatsapp_opt_in_ip = $ip;
+        } elseif (!$optIn) {
+            $this->whatsapp_opt_in_at = null;
+            $this->whatsapp_opt_in_by = null;
+            $this->whatsapp_opt_in_source = null;
+            $this->whatsapp_opt_in_text = null;
+            $this->whatsapp_opt_in_ip = null;
+        }
+
+        $this->whatsapp_opt_in = $optIn;
+    }
 
     public function fundingProposal()
     {

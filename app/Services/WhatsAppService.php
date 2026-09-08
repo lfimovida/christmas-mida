@@ -187,6 +187,65 @@ class WhatsAppService
     }
 
     // ------------------------------------------------------------------
+    /**
+     * Send a template to one account holder of a process — the shape EVERY
+     * client-facing notification in the credit flow has.
+     *
+     * sendTemplateForType() is the transport and stays deliberately dumb about
+     * where its arguments come from. This is the layer above it, and it exists
+     * because the two original call sites were ~24 lines each of which ~18 were
+     * identical: read the holder's opt-in and phone, pass the holder and the
+     * consultant ids through, and wrap the whole thing in a try/catch so a
+     * WhatsApp problem can never take down the email or the stage transition it
+     * sits next to. Only the ordered parameters and the body snapshot genuinely
+     * differ per notification type, and those stay at the call site, next to the
+     * business code that computes them.
+     *
+     * The try/catch is the part that matters most. It is not defensive padding:
+     * every one of these sends happens beside an email dispatch or a stage
+     * change that MUST complete. Leaving it to be remembered at each new call
+     * site is how one of them eventually ships without it.
+     *
+     * A null holder is a no-op, not an error — a process can legitimately be
+     * missing the titular this message would go to, and that is the email
+     * flow's problem to report, not this one's.
+     *
+     * @param  array<int, mixed>  $templateParams  Positional body variables ({{1}}, {{2}}…).
+     */
+    public static function sendToHolder(
+        ?\App\Models\AccountHolder $holder,
+        ?Proposal $proposal,
+        string $typeKey,
+        array $templateParams,
+        string $bodySnapshot
+    ): ?WhatsAppMessage {
+        if (! $holder) {
+            return null;
+        }
+
+        try {
+            return self::sendTemplateForType(
+                $typeKey,
+                (bool) $holder->whatsapp_opt_in,
+                $holder->phone_number,
+                $templateParams,
+                $bodySnapshot,
+                $proposal,
+                $holder->id,
+                $proposal?->creator_id,
+            );
+        } catch (\Throwable $e) {
+            Log::warning("Failed to send '{$typeKey}' WhatsApp to holder", [
+                'proposal_id' => $proposal?->id,
+                'holder_id'   => $holder->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Phase 2 (LF-152) — two-way conversation
     // ------------------------------------------------------------------
 

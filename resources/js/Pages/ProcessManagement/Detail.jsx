@@ -1471,7 +1471,31 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+/**
+ * Quem registou o consentimento de WhatsApp, em palavras.
+ *
+ * Vem da ORIGEM e não do `_by`, porque o `_by` é null sempre que foi o próprio
+ * cliente a autorizar (as rotas públicas não têm utilizador autenticado) — e
+ * «Registado a {data}» sem autor lê-se como «registado por ninguém».
+ *
+ * Fora do componente de propósito: uma função declarada no corpo remontava a
+ * subárvore a cada tecla.
+ */
+function whatsappConsentActor(source, byName) {
+    switch (source) {
+        case 'staff':
+            return byName ? `por ${byName}` : 'pela equipa';
+        case 'public_form':
+            return 'pelo próprio cliente, no formulário de financiamento';
+        case 'rgpd_page':
+            return 'pelo próprio cliente, na página de consentimento RGPD';
+        default:
+            // Linhas anteriores à coluna de origem: o _by ainda diz o nome.
+            return byName ? `por ${byName}` : '';
+    }
+}
+
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1734,8 +1758,17 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                     {whatsappOptIn && (
                         <p className="mt-1 ml-6 text-xs text-gray-500">
                             {whatsappOptInAt
-                                ? `Registado a ${whatsappOptInAt}${whatsappOptInBy ? ` por ${whatsappOptInBy}` : ''}`
+                                ? `Registado a ${whatsappOptInAt} ${whatsappConsentActor(whatsappOptInSource, whatsappOptInBy)}`.trim()
                                 : 'Registado antes de passarmos a guardar a data — sem registo de quando nem por quem'}
+                        </p>
+                    )}
+                    {/* Autorizou, mas o canal não conseguiria escrever-lhe. Sem
+                        este aviso é indistinguível de um titular contactável, e
+                        o WhatsApp limita-se a não sair. */}
+                    {whatsappOptIn && !whatsappPhoneUsable && (
+                        <p className="mt-1 ml-6 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                            Autorizou o contacto por WhatsApp, mas o número não é utilizável pelo canal.
+                            Corrige o contacto acima para o WhatsApp poder sair.
                         </p>
                     )}
                 </div>
@@ -6982,6 +7015,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
                                             whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
+                                            whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
+                                            whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
                                             docsHasToken={docsRequest.has_token}
@@ -7009,8 +7044,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
                                                 whatsappOptIn={holder2Data.whatsapp_opt_in}
-                                            whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
-                                            whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
+                                                whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
+                                                whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
+                                                whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
+                                                whatsappPhoneUsable={holder2Data.whatsapp_phone_usable !== false}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
                                                 docsHasToken={docsRequest.has_token}

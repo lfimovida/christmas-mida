@@ -54,12 +54,19 @@ class FinanciamentoController extends Controller
             // Optional by design: marketing consent must never gate a
             // financing request.
             'marketing_consent' => 'sometimes|boolean',
+            // Same rule for the WhatsApp channel (LF-152): ticking it must never
+            // gate a financing request either. 'sometimes|boolean' and not
+            // 'nullable|boolean' — an explicit null has to fail here rather than
+            // be coerced into a false, the trap ProcessManagementController's
+            // updateAccountHolder documents at length.
+            'whatsapp_opt_in' => 'sometimes|boolean',
         ]);
 
         // Kept out of $validated so it does not leak into the notification
-        // template's payload.
-        unset($validated['marketing_consent']);
+        // template's payload — or into the Log::error data dump below.
+        unset($validated['marketing_consent'], $validated['whatsapp_opt_in']);
         $marketingConsent = $request->boolean('marketing_consent');
+        $whatsappOptIn = $request->boolean('whatsapp_opt_in');
 
         try {
             DB::beginTransaction();
@@ -111,6 +118,29 @@ class FinanciamentoController extends Controller
             $accountHolder->email = $validated['client_email'];
             $accountHolder->phone_number = $validated['client_phone'];
             $accountHolder->first_holder = true;
+
+            // WhatsApp consent, given by the client himself on this form
+            // (LF-152). It has to be written HERE, before the save and inside
+            // the transaction, because dispatchForProposal() further down
+            // re-reads the holders from the database — an opt-in set after the
+            // commit would simply not be seen, and the RGPD request would go out
+            // by email only.
+            //
+            // Set directly rather than through recordWhatsAppOptIn(): this is a
+            // brand-new holder with no prior state, so there is no transition to
+            // protect. _by stays null because a public route has no
+            // authenticated user — whatsapp_opt_in_source is what identifies the
+            // act, and a sentinel id here would collide with the User::find()
+            // the process detail runs on _by.
+            if ($whatsappOptIn) {
+                $accountHolder->whatsapp_opt_in = true;
+                $accountHolder->whatsapp_opt_in_at = now();
+                $accountHolder->whatsapp_opt_in_by = null;
+                $accountHolder->whatsapp_opt_in_source = AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM;
+                $accountHolder->whatsapp_opt_in_text = AccountHolder::WHATSAPP_CONSENT_TEXT;
+                $accountHolder->whatsapp_opt_in_ip = $request->ip();
+            }
+
             $fundingProposal->accountHolders()->save($accountHolder);
 
             DB::commit();

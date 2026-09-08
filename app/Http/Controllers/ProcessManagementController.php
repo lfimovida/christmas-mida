@@ -872,6 +872,11 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
 
+        // Same reminder on WhatsApp (LF-152), through the sender the cron shares,
+        // so a lembrete sent by hand and one sent automatically never say
+        // different things.
+        SendCreditProcessReminders::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
+
         // Unlike the devolution resend, this one gets a history row: an email to
         // the client fired by a person should carry that person's name.
         try {
@@ -2543,6 +2548,14 @@ class ProcessManagementController extends Controller
                     'phone' => $holder['phone'] ?? $holder['phone_number'] ?? '',
                     'phone_number' => $holder['phone'] ?? $holder['phone_number'] ?? '',
                     'whatsapp_opt_in' => (bool) ($holder['whatsapp_opt_in'] ?? false),
+                    // Evidence mirrored by updateAccountHolder's mock branch, so
+                    // the trainee card reads like the real one.
+                    'whatsapp_opt_in_at' => $holder['whatsapp_opt_in_at'] ?? null,
+                    'whatsapp_opt_in_by' => $holder['whatsapp_opt_in_by'] ?? null,
+                    'whatsapp_opt_in_source' => $holder['whatsapp_opt_in_source'] ?? null,
+                    'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164(
+                        $holder['phone'] ?? $holder['phone_number'] ?? null
+                    ) !== null,
                     'first_holder' => $holder['first_holder'] ?? ($index === 0),
                     'documents' => array_map(function($doc) {
                         return [
@@ -3210,6 +3223,17 @@ class ProcessManagementController extends Controller
                         'whatsapp_opt_in_by' => $holder->whatsapp_opt_in_by
                             ? \App\Models\User::find($holder->whatsapp_opt_in_by)?->name
                             : null,
+                        // WHERE the consent was given. Needed because _by is null
+                        // whenever the client consented himself, and "Registado a
+                        // {data}" with no author reads as "registado por ninguém".
+                        'whatsapp_opt_in_source' => $holder->whatsapp_opt_in_source,
+                        // Would the channel actually be able to write to this
+                        // number? Computed at render time and never stored: the
+                        // RGPD page lets the client rewrite his phone, so a usable
+                        // number can stop being one (and the other way round).
+                        // Without this, a holder who authorised WhatsApp with an
+                        // unusable number looks identical to one who is reachable.
+                        'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164($holder->phone_number) !== null,
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -4150,6 +4174,57 @@ class ProcessManagementController extends Controller
     /**
      * Update proposal stage (drag-and-drop)
      */
+    /**
+     * The two client-facing stage messages on WhatsApp: "crédito aprovado" and
+     * "escriturado" (LF-152).
+     *
+     * Both guards mirror the email blocks above them exactly — fire only on the
+     * transition INTO the stage, never on a re-save of a process already there.
+     * They carry the same known limitation the email comments already record: a
+     * process that goes back a stage and forward again messages the client twice,
+     * because nothing persists "already told". Fixing that is one column applied
+     * to all three client stage messages at once, not to this one.
+     *
+     * The `?: 'GC {id}'` on the number is belt-and-braces, not a case we have
+     * seen: Proposal::saving() numbers every credit process, so the column is
+     * effectively never empty. It stays because the failure mode if that ever
+     * changes is silent — WhatsAppService refuses a template with an empty
+     * variable and only logs — and one line is cheaper than that silence.
+     */
+    private function sendClientStageWhatsApp(
+        Proposal $proposal,
+        $firstHolder,
+        ?string $oldStage,
+        ?string $newStage
+    ): void {
+        if (! $firstHolder) {
+            return;
+        }
+
+        $clientName = $firstHolder->name;
+        $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_approved_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, boas notícias: o crédito do processo {$processNumber} foi aprovado pelo banco. A equipa de crédito do Grupo L&F entra em contacto para os próximos passos.",
+            );
+        }
+
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_deeded_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, o processo {$processNumber} foi escriturado com sucesso. Obrigado pela confiança no Grupo L&F.",
+            );
+        }
+    }
+
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
@@ -4305,6 +4380,12 @@ class ProcessManagementController extends Controller
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -4481,6 +4562,12 @@ class ProcessManagementController extends Controller
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -4556,7 +4643,23 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
                 if (array_key_exists('whatsapp_opt_in', $validated)) {
-                    $accountHolders[$holderIndex]['whatsapp_opt_in'] = (bool) $validated['whatsapp_opt_in'];
+                    $optIn = (bool) $validated['whatsapp_opt_in'];
+                    $accountHolders[$holderIndex]['whatsapp_opt_in'] = $optIn;
+                    // Mirror the evidence too, so a trainee's card reads the same
+                    // sentence a real gestor's does instead of falling into the
+                    // "sem registo" branch meant for pre-2026-09 rows. Stores the
+                    // NAME, not an id: the mock read path has no User lookup.
+                    // Same transition rule as the model — stamp on the way in,
+                    // clear on the way out.
+                    if ($optIn && empty($accountHolders[$holderIndex]['whatsapp_opt_in_at'])) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = now()->format('d-m-Y H:i');
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = Auth::user()?->name;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF;
+                    } elseif (!$optIn) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = null;
+                    }
                 }
                 $accountHolders[$holderIndex]['birth_date'] = $birthDate;
 
@@ -4587,22 +4690,23 @@ class ProcessManagementController extends Controller
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
         if (array_key_exists('whatsapp_opt_in', $validated)) {
-            $optIn = (bool) $validated['whatsapp_opt_in'];
-
-            // Stamp WHEN the consent was recorded and WHO recorded it, but only
-            // on the transition into it — re-saving an unrelated field must not
-            // move the date, which is the Art. 7 record of when the client
-            // agreed. Turning it off clears the evidence with it: keeping a date
-            // on a withdrawn consent would read as a permission that stands.
-            if ($optIn && !$holder->whatsapp_opt_in) {
-                $holder->whatsapp_opt_in_at = now();
-                $holder->whatsapp_opt_in_by = Auth::id();
-            } elseif (!$optIn) {
-                $holder->whatsapp_opt_in_at = null;
-                $holder->whatsapp_opt_in_by = null;
-            }
-
-            $holder->whatsapp_opt_in = $optIn;
+            // The transition rule (stamp only on false→true, leave a standing
+            // consent alone, clear the whole evidence set on withdrawal) lives on
+            // the model, because this is one of THREE places that record this
+            // consent — the public financing form and the RGPD signing page are
+            // the others, and writing the rule out three times is how the "an
+            // unrelated re-save moved the Art. 7 date" bug gets back in.
+            //
+            // The staff label, not the client's first-person sentence: storing
+            // the latter here would claim the client read something he was never
+            // shown. whatsapp_opt_in_source is what tells the two apart later.
+            $holder->recordWhatsAppOptIn(
+                (bool) $validated['whatsapp_opt_in'],
+                \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
+                \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+                Auth::id(),
+                $request->ip(),
+            );
         }
         $holder->birth_date = $birthDate;
         $holder->save();
