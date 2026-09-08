@@ -285,9 +285,23 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
         });
     };
 
+    // Contexto que a Mida recebe com a primeira mensagem (MidaInlinePanel):
+    // formação, módulo e a sua descrição — o único "conteúdo" que a plataforma
+    // tem sobre os vídeos —, secção e vídeo atual. 08/09: à pergunta «do que
+    // fala este vídeo» a Mida só tinha o título, ia ao manual e não encontrava
+    // nada. Com a descrição do módulo responde ao que sabe; sem ela, diz que
+    // ainda não tem o conteúdo (bloco ACADEMIA do MidaSystemPrompt).
     const midaContext = useMemo(() => {
-        if (!current) return formacao?.titulo || 'Formação';
-        return `${formacao?.titulo || 'Formação'} — vídeo "${current.titulo}"`;
+        const formacaoTitulo = formacao?.titulo || 'Formação';
+        if (!current) return `formação "${formacaoTitulo}"`;
+        const desc = (current.module_descricao || '').trim();
+        return [
+            `formação "${formacaoTitulo}"`,
+            `módulo "${current.module_nome || ''}"`,
+            desc ? `descrição do módulo: «${desc}»` : 'o módulo não tem descrição registada',
+            `secção "${current.section_titulo || 'Geral'}"`,
+            `vídeo ${current.numero ? `${current.numero}. ` : ''}"${current.titulo}" (${current.completed ? 'já concluído' : 'por concluir'})`,
+        ].join('; ');
     }, [formacao, current]);
 
     const tabs = [
