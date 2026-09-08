@@ -167,7 +167,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
     public function test_the_credit_approval_sends_name_and_process_number(): void
     {
         [$proposal] = $this->makeProcess();
-        $proposal->forceFill(['number' => 'GC-2026-0042', 'stage' => 'Banco Selecionado'])->save();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Banco Selecionado'])->save();
 
         $this->actingAs($this->consultant)->patch(
             route('process.update-stage', $proposal->id),
@@ -175,13 +175,13 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         );
 
         Http::assertSentCount(1);
-        $this->assertSame(['Ana Ferreira', 'GC-2026-0042'], $this->paramsOfCall(0));
+        $this->assertSame(['Ana Ferreira', 'N° GC 5002'], $this->paramsOfCall(0));
     }
 
     public function test_the_deed_sends_name_and_process_number(): void
     {
         [$proposal] = $this->makeProcess();
-        $proposal->forceFill(['number' => 'GC-2026-0042', 'stage' => 'Escrituras Agendada'])->save();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Escrituras Agendada'])->save();
 
         $this->actingAs($this->consultant)->patch(
             route('process.update-stage', $proposal->id),
@@ -189,7 +189,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         );
 
         Http::assertSentCount(1);
-        $this->assertSame(['Ana Ferreira', 'GC-2026-0042'], $this->paramsOfCall(0));
+        $this->assertSame(['Ana Ferreira', 'N° GC 5002'], $this->paramsOfCall(0));
     }
 
     /**
@@ -217,7 +217,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
     public function test_re_saving_the_same_stage_does_not_message_the_client_twice(): void
     {
         [$proposal] = $this->makeProcess();
-        $proposal->forceFill(['number' => 'GC-2026-0042', 'stage' => 'Crédito Aprovado'])->save();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Crédito Aprovado'])->save();
 
         $this->actingAs($this->consultant)->patch(
             route('process.update-stage', $proposal->id),
@@ -231,7 +231,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
     public function test_a_holder_without_the_opt_in_is_never_messaged(): void
     {
         [$proposal] = $this->makeProcess(optIn: false);
-        $proposal->forceFill(['number' => 'GC-2026-0042', 'stage' => 'Banco Selecionado'])->save();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Banco Selecionado'])->save();
 
         $this->actingAs($this->consultant)->patch(
             route('process.update-stage', $proposal->id),

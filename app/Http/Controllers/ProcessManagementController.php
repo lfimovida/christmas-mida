@@ -4185,11 +4185,17 @@ class ProcessManagementController extends Controller
      * because nothing persists "already told". Fixing that is one column applied
      * to all three client stage messages at once, not to this one.
      *
-     * The `?: 'GC {id}'` on the number is belt-and-braces, not a case we have
-     * seen: Proposal::saving() numbers every credit process, so the column is
+     * The number is written the way the rest of the platform writes it —
+     * "N° GC 5002" — and not as the bare column value. What is stored is just
+     * "5002"; every screen, PDF and page title puts the prefix in front. A
+     * client who reads "o crédito do processo 5002" has to work out what that
+     * is, when the page he was sent to says "N° GC 5002" at the top.
+     *
+     * The `?: $id` inside is belt-and-braces, not a case we have seen:
+     * Proposal::saving() numbers every credit process, so the column is
      * effectively never empty. It stays because the failure mode if that ever
      * changes is silent — WhatsAppService refuses a template with an empty
-     * variable and only logs — and one line is cheaper than that silence.
+     * variable and only logs — and one expression is cheaper than that silence.
      */
     private function sendClientStageWhatsApp(
         Proposal $proposal,
@@ -4202,7 +4208,7 @@ class ProcessManagementController extends Controller
         }
 
         $clientName = $firstHolder->name;
-        $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+        $processNumber = 'N° GC ' . ($proposal->number ?: $proposal->id);
 
         if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
             \App\Services\WhatsAppService::sendToHolder(
