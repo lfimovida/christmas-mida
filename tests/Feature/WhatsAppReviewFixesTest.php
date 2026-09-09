@@ -217,8 +217,13 @@ class WhatsAppReviewFixesTest extends TestCase
 
         $body = WhatsAppMessage::where('type_key', 'funding_documents_request')->value('body');
         $this->assertNotNull($body, 'a mensagem de documentos tem de sair');
-        $this->assertStringContainsString('no seu processo de Nova Aquisição', $body);
+        // A regra é nomear o PROCESSO, não o produto — a preposição que vem antes
+        // é redacção e pode mudar (mudou: "faltam documentos no seu processo de X"
+        // passou a "a análise do seu processo de X", porque o primeiro pedido não
+        // é uma queixa). O que não pode mudar é o "processo de" antes do tipo.
+        $this->assertStringContainsString('processo de Nova Aquisição', $body);
         $this->assertStringNotContainsString('do seu Nova Aquisição', $body);
+        $this->assertStringNotContainsString('no seu Nova Aquisição', $body);
     }
 
     public function test_consumer_credit_keeps_the_lender_the_rest_of_the_app_shows(): void

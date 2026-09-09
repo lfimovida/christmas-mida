@@ -106,6 +106,13 @@ class FundingDocumentRequestService
             // Snapshot of the Meta template body, using all THREE variables in
             // order ({{1}} name, {{2}} financing type, {{3}} link).
             //
+            // "precisamos dos seus documentos" and NOT "faltam documentos": this is
+            // the FIRST time we ask. "Faltam" reads as a complaint about an
+            // incomplete submission, and had the client looking for something he
+            // had never sent — he has just signed the RGPD. The email for this
+            // same event says "solicitamos o envio dos seguintes documentos"; the
+            // reminder is the one that may say "continuam em falta".
+            //
             // "no seu processo de {X}" and NOT "do seu {X}": the type is the only
             // value in this codebase that gets written inside a Portuguese
             // sentence rather than as a standalone label, and the possessive did
@@ -119,7 +126,7 @@ class FundingDocumentRequestService
             // so every one of ours that ends in a link carries a closing word.
             // The snapshot is the ledger's record of what the client was actually
             // sent, so it has to match.
-            "Olá {$firstHolder->name}, faltam documentos no seu processo de {$financingLabel} no Grupo L&F. Envie aqui: {$uploadUrl} Obrigado.",
+            "Olá {$firstHolder->name}, para avançarmos com a análise do seu processo de {$financingLabel} no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
         );
 
         // Audit the RGPD-complete milestone in ProposalStatusHistory. We
