@@ -1,0 +1,1082 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Document;
+use App\Models\House;
+use App\Models\RealEstateProcess;
+use App\Models\RealEstateProcessNote;
+use App\Models\RealEstateProcessStageHistory;
+use App\Models\RealEstateReminderLog;
+use App\Models\RealEstateRgpdConsent;
+use App\Models\Role;
+use App\Models\User;
+use App\Services\DocumentStorageService;
+use App\Services\RealEstateOwnerReminderService;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Processos de Imobiliário — hub, listas, detalhe e acções (LF-1166, F0–F2).
+ *
+ * Decalcado do ProcessManagementController do crédito, parte a parte: o mesmo
+ * controlo de acesso por papel, o mesmo scope de visibilidade (próprios /
+ * estrutura / tudo), os mesmos endpoints de prioridade, etapa e pendência, o
+ * mesmo padrão de notas. O que é próprio da mediação — proprietário, imóvel,
+ * contrato de angariação, RGPD do proprietário, lembretes diários — vive nos
+ * métodos do fim.
+ */
+class RealEstateProcessController extends Controller
+{
+    /** 403 e não 404 (card LF-1166): quem não tem papel no módulo não entra. */
+    private function checkAccess(): void
+    {
+        $user = Auth::user();
+        if (! $user || ! $user->hasAnyRole(RealEstateProcess::allowedRoles())) {
+            abort(403, 'Não tens permissão para aceder aos Processos de Imobiliário.');
+        }
+    }
+
+    private function scopedQuery()
+    {
+        return RealEstateProcess::query()->visibleTo(Auth::user());
+    }
+
+    private function findVisible($id): RealEstateProcess
+    {
+        return $this->scopedQuery()->findOrFail($id);
+    }
+
+    private function canClose(): bool
+    {
+        return Auth::user()->hasAnyRole(RealEstateProcess::CLOSE_ROLES);
+    }
+
+    /**
+     * Quem pode fazer o quê num processo. Mesma forma do crédito, com uma
+     * diferença deliberada: aqui o consultor trabalha o processo sozinho (não
+     * há Gestor(a) de Crédito a meio), por isso pode mudar etapa, prioridade e
+     * pendência nos SEUS processos; só fechar (terminais e Escriturado) fica
+     * para o Gestor(a) de Imobiliário / CEO. Ver docs/imobiliario-F0-F2-notas.md.
+     */
+    private function canEdit(RealEstateProcess $process, string $action = 'edit'): bool
+    {
+        $user = Auth::user();
+
+        if ($action === 'close') {
+            return $this->canClose();
+        }
+
+        // Processo fechado: só quem pode fechar o reabre; as notas continuam
+        // abertas para registar o seguimento.
+        if ($process->isCompleted() && $action !== 'add_note' && ! $this->canClose()) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(RealEstateProcess::CLOSE_ROLES)) {
+            return true;
+        }
+
+        // Direção (Operações/Financeira) vê tudo mas não mexe — como no crédito.
+        if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
+            return false;
+        }
+
+        if ($user->hasRole('AdministrativeCoordinator')) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(['Consultant', 'RealEstateAgent'])) {
+            return (int) $process->creator_id === (int) $user->id
+                || (int) $process->assigned_user_id === (int) $user->id;
+        }
+
+        if ($user->hasAnyRole(RealEstateProcess::STRUCTURE_ROLES)) {
+            $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->all();
+
+            return in_array((int) $process->creator_id, $ids, true)
+                || in_array((int) $process->assigned_user_id, $ids, true);
+        }
+
+        return false;
+    }
+
+    private function permissionsFor(RealEstateProcess $process): array
+    {
+        $edit = $this->canEdit($process);
+
+        return [
+            'canEditStage' => $edit,
+            'canClose' => $this->canClose(),
+            'canEditPriority' => $edit,
+            'canEditPendingSide' => $edit,
+            'canEditOwner' => $edit,
+            'canEditHouse' => $edit,
+            'canAddNote' => $this->canEdit($process, 'add_note'),
+            'canSendRgpd' => $edit,
+            'canManageContract' => $edit,
+            'canManageReminders' => $edit,
+        ];
+    }
+
+    private function seesOnlyOwn(): bool
+    {
+        return Auth::user()->hasAnyRole(RealEstateProcess::OWN_ONLY_ROLES)
+            && ! Auth::user()->hasAnyRole(RealEstateProcess::SEE_ALL_ROLES);
+    }
+
+    /** As constantes que o frontend recebe em vez de repetir. */
+    private function constants(): array
+    {
+        return [
+            'stages' => RealEstateProcess::STAGES,
+            'terminalStages' => RealEstateProcess::TERMINAL_STAGES,
+            'completedStages' => RealEstateProcess::COMPLETED_STAGES,
+            'completedSlugs' => RealEstateProcess::COMPLETED_SLUGS,
+            'stagesBehindGate' => RealEstateProcess::stagesBehindGate(),
+            'gateStage' => RealEstateProcess::GATE_STAGE,
+            'stagePendingSideMap' => RealEstateProcess::STAGE_TO_PENDING_SIDE,
+            'priorities' => RealEstateProcess::PRIORITIES,
+            'priorityLabels' => RealEstateProcess::PRIORITY_LABELS,
+            'contractTypeLabels' => RealEstateProcess::CONTRACT_TYPE_LABELS,
+        ];
+    }
+
+    // ------------------------------------------------------------------- hub
+
+    public function index(): Response
+    {
+        $this->checkAccess();
+        $base = $this->scopedQuery();
+
+        $stages = collect(RealEstateProcess::STAGES)->map(fn ($stage) => [
+            'label' => $stage,
+            'count' => (clone $base)->where('stage', $stage)->count(),
+        ])->values();
+
+        $priorities = collect(RealEstateProcess::PRIORITIES)->mapWithKeys(fn ($p) => [
+            $p => (clone $base)->active()->where('priority', $p)->count(),
+        ]);
+
+        $completed = collect(RealEstateProcess::COMPLETED_SLUGS)->map(
+            fn ($stage) => (clone $base)->where('stage', $stage)->count()
+        );
+
+        return Inertia::render('RealEstateProcesses/Index', [
+            'stages' => $stages,
+            'priorities' => $priorities,
+            'completed' => $completed,
+            'consultants' => $this->seesOnlyOwn() ? [] : $this->consultantGrouping($base, true),
+            'showConsultants' => ! $this->seesOnlyOwn(),
+            'constants' => $this->constants(),
+        ]);
+    }
+
+    /**
+     * «Por consultor»: o responsável (atribuído, senão criador), só com
+     * processos activos — mesma atribuição que o crédito.
+     */
+    private function consultantGrouping($base, bool $withCount = false): array
+    {
+        $viewer = Auth::user();
+
+        return (clone $base)
+            ->active()
+            ->with(['assignee', 'creator'])
+            ->get()
+            ->groupBy(fn ($p) => $p->assigned_user_id ?? $p->creator_id)
+            ->map(function ($processes) use ($viewer, $withCount) {
+                $person = $processes->first()->assignee ?? $processes->first()->creator;
+                if (! $person) {
+                    return null;
+                }
+
+                return array_filter([
+                    'id' => $person->id,
+                    'name' => $person->name,
+                    'count' => $withCount ? $processes->count() : null,
+                    'isMe' => (int) $person->id === (int) $viewer->id,
+                ], fn ($v) => $v !== null);
+            })
+            ->filter()
+            ->sortBy('name')
+            ->values()
+            ->toArray();
+    }
+
+    private function sideMenuData(): array
+    {
+        $base = $this->scopedQuery();
+
+        return [
+            'stages' => collect(RealEstateProcess::STAGES)->map(fn ($stage) => [
+                'label' => $stage,
+                'count' => (clone $base)->where('stage', $stage)->count(),
+            ])->values(),
+            'completed' => collect(RealEstateProcess::COMPLETED_SLUGS)->map(
+                fn ($stage) => (clone $base)->where('stage', $stage)->count()
+            ),
+            'consultants' => $this->seesOnlyOwn() ? [] : $this->consultantGrouping($base),
+            'showConsultants' => ! $this->seesOnlyOwn(),
+        ];
+    }
+
+    // ----------------------------------------------------------------- listas
+
+    private function transformProcess(RealEstateProcess $p): array
+    {
+        $house = $p->house;
+
+        return [
+            'id' => $p->id,
+            'number' => $p->number,
+            'ownerName' => $p->owner_name,
+            'ownerEmail' => $p->owner_email,
+            'stage' => $p->stage,
+            'priority' => $p->priority,
+            'contractType' => $p->listing_contract_type,
+            'issuedAt' => $p->issued_at?->toIso8601String(),
+            'createdAt' => $p->created_at?->toIso8601String(),
+            'escrituradoAt' => $p->escriturado_at?->toIso8601String(),
+            'closedAt' => $p->closed_at?->toIso8601String(),
+            'consultantName' => $p->responsibleConsultant()?->name,
+            'consultantId' => $p->assigned_user_id ?? $p->creator_id,
+            'pendingSide' => $p->effectivePendingSide(),
+            'house' => $house ? [
+                'id' => $house->id,
+                'price' => $house->price !== null ? (float) $house->price : null,
+                'location' => $house->location,
+                'city' => $house->city,
+                'propertyType' => $house->property_type,
+                'area' => $house->area !== null ? (float) $house->area : null,
+                'bedrooms' => $house->bedrooms,
+                'bathrooms' => $house->bathrooms,
+                'image' => $house->relationLoaded('images') ? $house->images->first()?->image_path : null,
+            ] : null,
+        ];
+    }
+
+    private function listPayload($query, Request $request): array
+    {
+        if ($request->filled('search')) {
+            $search = trim((string) $request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('owner_name', 'like', "%{$search}%")
+                    ->orWhere('owner_email', 'like', "%{$search}%")
+                    ->orWhere('number', 'like', "%{$search}%")
+                    ->orWhereHas('house', fn ($h) => $h->where('location', 'like', "%{$search}%")
+                        ->orWhere('city', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($request->filled('consultant_id')) {
+            $id = (int) $request->consultant_id;
+            $query->where(fn ($q) => $q->where('assigned_user_id', $id)
+                ->orWhere(fn ($s) => $s->whereNull('assigned_user_id')->where('creator_id', $id)));
+        }
+
+        if ($request->filled('priority') && in_array($request->priority, RealEstateProcess::PRIORITIES, true)) {
+            $query->where('priority', $request->priority);
+        }
+
+        return $query->with(['house.images', 'assignee', 'creator'])
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn ($p) => $this->transformProcess($p))
+            ->all();
+    }
+
+    private function renderList(string $mode, string $filter, string $title, array $processes, Request $request, array $extra = []): Response
+    {
+        return Inertia::render('RealEstateProcesses/List', array_merge([
+            'mode' => $mode,
+            'filter' => $filter,
+            'title' => $title,
+            'processes' => $processes,
+            'sideMenu' => $this->sideMenuData(),
+            'canUseDragAndDrop' => true,
+            'canClose' => $this->canClose(),
+            'constants' => $this->constants(),
+            'activeFilters' => [
+                'search' => $request->input('search'),
+                'consultant' => $request->filled('consultant_id')
+                    ? User::select('id', 'name')->find($request->consultant_id)
+                    : null,
+            ],
+        ], $extra));
+    }
+
+    public function showByPriority(string $priority, Request $request): Response
+    {
+        $this->checkAccess();
+        if (! in_array($priority, RealEstateProcess::PRIORITIES, true)) {
+            abort(404);
+        }
+
+        $processes = $this->listPayload($this->scopedQuery()->active()->where('priority', $priority), $request);
+
+        return $this->renderList('priority', $priority, RealEstateProcess::PRIORITY_LABELS[$priority], $processes, $request);
+    }
+
+    public function showByStage(string $stage, Request $request): Response
+    {
+        $this->checkAccess();
+        $stage = urldecode($stage);
+        if (! in_array($stage, RealEstateProcess::STAGES, true)) {
+            abort(404);
+        }
+
+        $processes = $this->listPayload($this->scopedQuery()->where('stage', $stage), $request);
+
+        return $this->renderList('stage', $stage, $stage, $processes, $request);
+    }
+
+    public function showCompleted(string $status, Request $request): Response
+    {
+        $this->checkAccess();
+        $stage = RealEstateProcess::COMPLETED_SLUGS[$status] ?? null;
+        if (! $stage) {
+            abort(404);
+        }
+
+        $labels = [
+            'escriturados' => 'Escriturados',
+            'nao-qualificados' => 'Não Qualificados',
+            'recusados' => 'Recusados',
+            'expirados' => 'Expirados',
+        ];
+
+        $processes = $this->listPayload($this->scopedQuery()->where('stage', $stage), $request);
+
+        return $this->renderList('completed', $status, $labels[$status], $processes, $request);
+    }
+
+    public function showByConsultant(int $userId, Request $request): Response
+    {
+        $this->checkAccess();
+        if ($this->seesOnlyOwn()) {
+            abort(403);
+        }
+
+        $consultant = User::select('id', 'name')->findOrFail($userId);
+        $query = $this->scopedQuery()->active()->where(fn ($q) => $q->where('assigned_user_id', $userId)
+            ->orWhere(fn ($s) => $s->whereNull('assigned_user_id')->where('creator_id', $userId)));
+
+        $processes = $this->listPayload($query, $request);
+
+        return $this->renderList('consultant', (string) $userId, $consultant->name, $processes, $request);
+    }
+
+    /** Pesquisa global do hub: todos os processos visíveis que batem com o termo. */
+    public function search(Request $request): Response
+    {
+        $this->checkAccess();
+        $processes = $this->listPayload($this->scopedQuery(), $request);
+
+        return $this->renderList('search', (string) $request->input('search', ''), 'Pesquisa', $processes, $request);
+    }
+
+    // ---------------------------------------------------------------- criação
+
+    /**
+     * Em nome de quem se pode criar: os papéis de gestão escolhem um consultor
+     * (o seu, ou qualquer um para quem vê tudo); o consultor cria em nome próprio.
+     */
+    private function assignableUsers(): array
+    {
+        $user = Auth::user();
+
+        if ($user->hasAnyRole(RealEstateProcess::SEE_ALL_ROLES)) {
+            return User::role(array_merge(RealEstateProcess::OWN_ONLY_ROLES, RealEstateProcess::STRUCTURE_ROLES))
+                ->where('id', '!=', $user->id)
+                ->orderBy('name')
+                ->get(['id', 'name', 'email'])
+                ->toArray();
+        }
+
+        if ($user->hasAnyRole(RealEstateProcess::STRUCTURE_ROLES)) {
+            $ids = $user->getTeamMembers()->pluck('id')->all();
+
+            return $ids
+                ? User::whereIn('id', $ids)->orderBy('name')->get(['id', 'name', 'email'])->toArray()
+                : [];
+        }
+
+        return [];
+    }
+
+    public function create(): Response
+    {
+        $this->checkAccess();
+
+        // Imóveis já registados que ainda não têm processo activo — para a
+        // opção «a partir de um imóvel existente» (decisão 06/09).
+        $activeHouseIds = RealEstateProcess::active()->whereNotNull('house_id')->pluck('house_id');
+        $houses = House::query()
+            ->whereNotIn('id', $activeHouseIds)
+            ->orderByDesc('id')
+            ->limit(200)
+            ->get(['id', 'title', 'location', 'city', 'property_type', 'price', 'area', 'bedrooms', 'bathrooms'])
+            ->map(fn ($h) => [
+                'id' => $h->id,
+                'label' => trim(($h->property_type ? $h->property_type . ' — ' : '') . $h->location . ($h->city ? ', ' . $h->city : '')),
+                'price' => (float) $h->price,
+            ])
+            ->values();
+
+        return Inertia::render('RealEstateProcesses/Create', [
+            'users' => $this->assignableUsers(),
+            'houses' => $houses,
+            'constants' => $this->constants(),
+        ]);
+    }
+
+    public function store(Request $request)
+    {
+        $this->checkAccess();
+        $user = Auth::user();
+
+        $request->merge(['owner_email' => $request->owner_email ? Str::lower(trim($request->owner_email)) : null]);
+
+        $validated = $request->validate([
+            'owner_name' => 'required|string|max:255',
+            'owner_email' => 'nullable|email|max:255',
+            'owner_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s-]{7,20}$/'],
+            'owner_nif' => 'nullable|digits:9',
+            'priority' => 'nullable|in:' . implode(',', RealEstateProcess::PRIORITIES),
+            'creator_id' => 'nullable|integer|exists:users,id',
+            'house_mode' => 'required|in:existing,new',
+            'house_id' => 'required_if:house_mode,existing|nullable|integer|exists:houses,id',
+            'house.location' => 'required_if:house_mode,new|nullable|string|max:255',
+            'house.city' => 'required_if:house_mode,new|nullable|string|max:255',
+            'house.district' => 'nullable|string|max:255',
+            'house.postal_code' => 'nullable|string|max:20',
+            'house.property_type' => 'required_if:house_mode,new|nullable|string|max:255',
+            'house.price' => 'required_if:house_mode,new|nullable|numeric|min:0|max:999999999.99',
+            'house.area' => 'required_if:house_mode,new|nullable|numeric|min:0|max:999999.99',
+            'house.bedrooms' => 'nullable|integer|min:0|max:50',
+            'house.bathrooms' => 'nullable|integer|min:0|max:50',
+            'house.listing_type' => 'nullable|in:buy,rent',
+            'house.description' => 'nullable|string|max:5000',
+            'notes' => 'nullable|string|max:5000',
+        ], [
+            'owner_name.required' => 'O nome do proprietário é obrigatório.',
+            'owner_email.email' => 'O email do proprietário deve ser um endereço válido.',
+            'owner_phone.regex' => 'O contacto deve ter entre 7 e 20 caracteres (números, espaços, hífens ou +).',
+            'owner_nif.digits' => 'O NIF deve ter 9 dígitos.',
+            'house_id.required_if' => 'Escolhe o imóvel.',
+            'house.location.required_if' => 'A morada do imóvel é obrigatória.',
+            'house.city.required_if' => 'A localidade do imóvel é obrigatória.',
+            'house.property_type.required_if' => 'A tipologia do imóvel é obrigatória.',
+            'house.price.required_if' => 'O preço do imóvel é obrigatório.',
+            'house.area.required_if' => 'A área bruta do imóvel é obrigatória.',
+        ]);
+
+        // Em nome de quem — só entre os que este utilizador pode escolher.
+        $creatorId = $user->id;
+        if (! empty($validated['creator_id'])) {
+            $allowed = collect($this->assignableUsers())->pluck('id')->map(fn ($id) => (int) $id);
+            if ($allowed->contains((int) $validated['creator_id'])) {
+                $creatorId = (int) $validated['creator_id'];
+            }
+        }
+        $assignee = User::find($creatorId);
+
+        try {
+            $process = DB::transaction(function () use ($validated, $user, $creatorId, $assignee) {
+                if ($validated['house_mode'] === 'existing') {
+                    $house = House::findOrFail($validated['house_id']);
+                } else {
+                    $h = $validated['house'];
+                    // O imóvel nasce fora do site público: pendente e inactivo,
+                    // como os que um RealEstateAgent regista em /admin/imoveis.
+                    // A publicação é a etapa «Anúncio do Imóvel» (F3, Q9).
+                    $house = House::create([
+                        'listing_type' => $h['listing_type'] ?? 'buy',
+                        'location' => $h['location'],
+                        'city' => $h['city'],
+                        'district' => $h['district'] ?? null,
+                        'property_type' => $h['property_type'],
+                        'price' => $h['price'],
+                        'area' => $h['area'],
+                        'bedrooms' => (int) ($h['bedrooms'] ?? 0),
+                        'bathrooms' => (int) ($h['bathrooms'] ?? 0),
+                        'description' => $h['description'] ?? null,
+                        'location_description' => ! empty($h['postal_code']) ? 'Código-postal: ' . $h['postal_code'] : null,
+                        'agent_id' => $creatorId,
+                        'agent_name' => $assignee?->name,
+                        'status' => 'pending',
+                        'is_active' => false,
+                    ]);
+                }
+
+                $process = RealEstateProcess::create([
+                    'owner_name' => $validated['owner_name'],
+                    'owner_email' => $validated['owner_email'] ?? null,
+                    'owner_phone' => $validated['owner_phone'] ?? null,
+                    'owner_nif' => $validated['owner_nif'] ?? null,
+                    'priority' => $validated['priority'] ?? 'media',
+                    'stage' => 'Novo',
+                    'house_id' => $house->id,
+                    'creator_id' => $user->id,
+                    'assigned_user_id' => $creatorId,
+                    'supervisor_id' => $assignee?->supervisor_id,
+                    'issued_at' => now(),
+                ]);
+
+                RealEstateProcessStageHistory::create([
+                    'real_estate_process_id' => $process->id,
+                    'user_id' => $user->id,
+                    'from_stage' => null,
+                    'to_stage' => 'Novo',
+                    'description' => 'Processo criado' . ($creatorId !== $user->id ? ' em nome de ' . $assignee?->name : ''),
+                ]);
+
+                if (! empty($validated['notes'])) {
+                    RealEstateProcessNote::create([
+                        'real_estate_process_id' => $process->id,
+                        'user_id' => $user->id,
+                        'note' => $validated['notes'],
+                    ]);
+                }
+
+                return $process;
+            });
+        } catch (\Throwable $e) {
+            Log::error('RealEstateProcessController store error: ' . $e->getMessage(), ['exception' => $e]);
+
+            return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao criar o processo. Por favor, tenta novamente.']);
+        }
+
+        return redirect()->route('real-estate.process.detail', ['id' => $process->id])
+            ->with('success', 'Processo criado com sucesso!');
+    }
+
+    // ---------------------------------------------------------------- detalhe
+
+    private static function roleCode(?User $user): string
+    {
+        return match ($user?->getRoleNames()->first()) {
+            'CEO' => 'CEO',
+            'RealEstateManager' => 'GI',
+            'Consultant', 'RealEstateAgent' => 'CO',
+            'TeamDirector' => 'DE',
+            'JuniorDistrictDirector' => 'DDJ',
+            default => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2)),
+        };
+    }
+
+    private function personCard(?User $user): ?array
+    {
+        if (! $user) {
+            return null;
+        }
+        $role = Role::where('name', $user->getRoleNames()->first())->first();
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'phone' => $user->phone_number,
+            'role' => $role?->display_name,
+        ];
+    }
+
+    private function rgpdPayload(RealEstateProcess $process): array
+    {
+        $consent = $process->activeRgpdConsent();
+        if (! $consent) {
+            return ['status' => 'missing', 'proof' => null];
+        }
+
+        $status = match (true) {
+            $consent->rejected_at !== null => 'rejected',
+            $consent->signed_at !== null => 'signed',
+            $consent->sent_at === null => 'email_invalid',
+            default => 'pending',
+        };
+
+        return [
+            'status' => $status,
+            'sent_at_formatted' => $consent->sent_at?->format('d-m-Y H:i'),
+            'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+            'rejected_at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
+            'rejected_explicit' => $consent->rejected_at !== null && $consent->rejected_ip !== null,
+            'public_url' => $consent->isPending() ? $consent->publicUrl() : null,
+            'proof' => $consent->signed_at ? [
+                'client_name' => $consent->client_name,
+                'client_email' => $consent->client_email,
+                'client_nif' => $consent->client_nif,
+                'client_phone' => $consent->client_phone,
+                'process_number' => $process->number,
+                'property_label' => $process->house?->location,
+                'consultant_name' => $consent->consultant?->name,
+                'signed_at_formatted' => $consent->signed_at->format('d-m-Y H:i:s'),
+                'marketing_consent' => $consent->marketing_consent,
+            ] : null,
+        ];
+    }
+
+    private function contractPayload(RealEstateProcess $process): array
+    {
+        $doc = $process->listingContractDocument;
+
+        return [
+            'type' => $process->listing_contract_type,
+            'type_label' => RealEstateProcess::CONTRACT_TYPE_LABELS[$process->listing_contract_type] ?? null,
+            'starts_at' => $process->listing_contract_starts_at?->toDateString(),
+            'ends_at' => $process->listing_contract_ends_at?->toDateString(),
+            'commission_pct' => $process->listing_commission_pct !== null ? (float) $process->listing_commission_pct : null,
+            'registered_at_formatted' => $process->listing_contract_registered_at?->format('d-m-Y H:i:s'),
+            'registered_by' => $process->listingContractRegistrar?->name,
+            'document' => $doc ? [
+                'id' => $doc->id,
+                'name' => $doc->name,
+                'url' => route('documents.view', ['id' => $doc->id]),
+                'uploaded_by' => $doc->creator?->name,
+                'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+            ] : null,
+            'complete' => $process->hasListingContract(),
+        ];
+    }
+
+    public function showDetail($id): Response
+    {
+        $this->checkAccess();
+
+        $process = $this->scopedQuery()
+            ->with([
+                'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
+                'listingContractDocument.creator', 'listingContractRegistrar',
+                // .roles: os autores das notas passam por getRoleNames() e a
+                // guarda de lazy loading (fora de produção) não perdoa.
+                'notes.user.roles', 'stageHistories.user', 'reminderLogs.sender',
+            ])
+            ->findOrFail($id);
+
+        $consultant = $process->responsibleConsultant();
+        // Superior hierárquico: o guardado na criação; se entretanto mudou, o
+        // supervisor actual do consultor responsável.
+        $supervisor = $process->supervisor ?? $consultant?->supervisor;
+
+        $house = $process->house;
+        $next = $process->nextReminderAt();
+
+        return Inertia::render('RealEstateProcesses/Detail', [
+            'process' => [
+                'id' => $process->id,
+                'number' => $process->number,
+                'stage' => $process->stage,
+                'priority' => $process->priority,
+                'pending_side' => $process->effectivePendingSide(),
+                'pending_side_manual' => (bool) $process->pending_side_manual,
+                'is_completed' => $process->isCompleted(),
+                'issued_at_formatted' => $process->issued_at?->format('d-m-Y'),
+                'created_at_formatted' => $process->created_at?->format('d-m-Y H:i'),
+                'closed_at_formatted' => $process->closed_at?->format('d-m-Y H:i'),
+                'owner' => [
+                    'name' => $process->owner_name,
+                    'email' => $process->owner_email,
+                    'phone' => $process->owner_phone,
+                    'nif' => $process->owner_nif,
+                ],
+                'house' => $house ? [
+                    'id' => $house->id,
+                    'title' => $house->title,
+                    'location' => $house->location,
+                    'city' => $house->city,
+                    'district' => $house->district,
+                    'property_type' => $house->property_type,
+                    'price' => $house->price !== null ? (float) $house->price : null,
+                    'area' => $house->area !== null ? (float) $house->area : null,
+                    'bedrooms' => $house->bedrooms,
+                    'bathrooms' => $house->bathrooms,
+                    'listing_type' => $house->listing_type,
+                    'description' => $house->description,
+                    'images' => $house->images->map(fn ($i) => $i->image_path)->values(),
+                ] : null,
+                'consultant' => $this->personCard($consultant),
+                'supervisor' => $this->personCard($supervisor),
+                'rgpd' => $this->rgpdPayload($process),
+                'contract' => $this->contractPayload($process),
+                'gate_block_reason' => $process->gateBlockReason(),
+                'notes' => $process->notes->map(fn ($n) => [
+                    'id' => $n->id,
+                    'note' => $n->note,
+                    'created_at' => $n->created_at->toISOString(),
+                    'created_at_formatted' => $n->created_at->format('d-m-Y H:i'),
+                    'user' => [
+                        'id' => $n->user?->id,
+                        'name' => $n->user?->name ?? 'Utilizador removido',
+                        'role_code' => self::roleCode($n->user),
+                    ],
+                ])->values(),
+                'stage_history' => $process->stageHistories->map(fn ($h) => [
+                    'id' => $h->id,
+                    'from' => $h->from_stage,
+                    'to' => $h->to_stage,
+                    'description' => $h->description,
+                    'user' => $h->user?->name,
+                    'at_formatted' => $h->created_at->format('d-m-Y H:i'),
+                ])->values(),
+                'reminders' => [
+                    'enabled' => (bool) $process->reminders_enabled,
+                    'time' => $process->reminder_time ?: RealEstateProcess::DEFAULT_REMINDER_TIME,
+                    'due' => $process->ownerRemindersDue(),
+                    'next_at_formatted' => $next?->format('d-m-Y'),
+                    'next_time_formatted' => $next?->format('H:i:s'),
+                    'history' => $process->reminderLogs->map(fn ($l) => [
+                        'id' => $l->id,
+                        'kind' => $l->kind,
+                        'subject' => $l->subject,
+                        'recipient' => $l->recipient_email,
+                        'sent_by' => $l->sender?->name,
+                        'sent_at_formatted' => $l->sent_at->setTimezone(RealEstateProcess::OFFICE_TIMEZONE)->format('d/m/Y \à\s H\hi'),
+                    ])->values(),
+                ],
+            ],
+            'permissions' => $this->permissionsFor($process),
+            'sideMenu' => $this->sideMenuData(),
+            'constants' => $this->constants(),
+        ]);
+    }
+
+    // ------------------------------------------------ prioridade / etapa / lado
+
+    public function updatePriority(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate([
+            'priority' => 'required|in:' . implode(',', RealEstateProcess::PRIORITIES),
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'priority')) {
+            abort(403, 'Não tens permissão para alterar a prioridade deste processo.');
+        }
+
+        $process->priority = $validated['priority'];
+        $process->save();
+
+        return $request->header('X-Inertia')
+            ? redirect()->back()
+            : response()->json(['success' => true]);
+    }
+
+    /**
+     * Mudança de etapa — o mesmo endpoint serve o arrastar do cartão e o
+     * «GUARDAR» do detalhe. Regras, por ordem: permissão; terminais só para
+     * quem fecha; portão F2 (RGPD + contrato) para tudo depois de «Angariação
+     * do Imóvel»; histórico com quem/quando; pendência automática pelo hook.
+     */
+    public function updateStage(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate([
+            'stage' => ['required', 'string', 'in:' . implode(',', RealEstateProcess::allStages())],
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
+        $old = $process->stage;
+        $new = $validated['stage'];
+
+        if ($old === $new) {
+            return $request->header('X-Inertia') ? redirect()->back() : response()->json(['success' => true]);
+        }
+
+        if (RealEstateProcess::isCompletedStage($new) && ! $this->canClose()) {
+            abort(403, 'Apenas o Gestor(a) de Imobiliário e o CEO podem fechar um processo.');
+        }
+
+        if (RealEstateProcess::stageRequiresGate($new) && ($reason = $process->gateBlockReason())) {
+            throw ValidationException::withMessages(['stage' => $reason]);
+        }
+
+        DB::transaction(function () use ($process, $old, $new, $validated) {
+            if ($new === 'Escriturado') {
+                $process->escriturado_at = now();
+            } elseif ($old === 'Escriturado') {
+                $process->escriturado_at = null;
+            }
+            $process->closed_at = RealEstateProcess::isCompletedStage($new) ? now() : null;
+            $process->stage = $new;
+            $process->save();
+
+            RealEstateProcessStageHistory::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => Auth::id(),
+                'from_stage' => $old,
+                'to_stage' => $new,
+                'description' => $validated['notes'] ?? null,
+            ]);
+        });
+
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Etapa atualizada.');
+        }
+
+        return response()->json(['success' => true, 'stage' => $process->stage]);
+    }
+
+    public function updatePendingSide(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate([
+            'pending_side' => 'required|in:' . implode(',', array_merge(RealEstateProcess::PENDING_SIDES, ['Auto'])),
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'pending_side')) {
+            abort(403, 'Não tens permissão para alterar a pendência deste processo.');
+        }
+
+        if ($validated['pending_side'] === 'Auto') {
+            $process->pending_side_manual = false;
+            $auto = RealEstateProcess::pendingSideForStage($process->stage);
+            if ($auto !== null) {
+                $process->pending_side = $auto;
+            }
+        } else {
+            $process->pending_side = $validated['pending_side'];
+            $process->pending_side_manual = true;
+        }
+        $process->save();
+
+        return $request->header('X-Inertia') ? redirect()->back() : response()->json(['success' => true]);
+    }
+
+    // ------------------------------------------------- proprietário / imóvel
+
+    public function updateOwner(Request $request, $id)
+    {
+        $this->checkAccess();
+        $request->merge(['owner_email' => $request->owner_email ? Str::lower(trim($request->owner_email)) : null]);
+        $validated = $request->validate([
+            'owner_name' => 'required|string|max:255',
+            'owner_email' => 'nullable|email|max:255',
+            'owner_phone' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s-]{7,20}$/'],
+            'owner_nif' => 'nullable|digits:9',
+        ], [
+            'owner_name.required' => 'O nome do proprietário é obrigatório.',
+            'owner_email.email' => 'O email do proprietário deve ser um endereço válido.',
+            'owner_nif.digits' => 'O NIF deve ter 9 dígitos.',
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'owner')) {
+            abort(403);
+        }
+
+        $emailChanged = ($validated['owner_email'] ?? null) !== $process->owner_email;
+        $process->fill($validated)->save();
+
+        // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
+        // o consultor reenvia de propósito (como no crédito, superseded_at).
+        if ($emailChanged) {
+            RealEstateRgpdConsent::supersedePendingFor($process);
+        }
+
+        return redirect()->back()->with('success', 'Dados do proprietário guardados.');
+    }
+
+    public function updateHouse(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate([
+            'location' => 'required|string|max:255',
+            'city' => 'required|string|max:255',
+            'district' => 'nullable|string|max:255',
+            'property_type' => 'required|string|max:255',
+            'price' => 'required|numeric|min:0|max:999999999.99',
+            'area' => 'required|numeric|min:0|max:999999.99',
+            'bedrooms' => 'nullable|integer|min:0|max:50',
+            'bathrooms' => 'nullable|integer|min:0|max:50',
+            'description' => 'nullable|string|max:5000',
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'house') || ! $process->house) {
+            abort(403);
+        }
+
+        $process->house->fill($validated + ['bedrooms' => $validated['bedrooms'] ?? 0, 'bathrooms' => $validated['bathrooms'] ?? 0])->save();
+
+        return redirect()->back()->with('success', 'Dados do imóvel guardados.');
+    }
+
+    // ------------------------------------------------------------------ notas
+
+    public function addNote(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate(['note' => 'required|string|max:5000']);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'add_note')) {
+            abort(403, 'Não tens permissão para adicionar notas a este processo.');
+        }
+
+        RealEstateProcessNote::create([
+            'real_estate_process_id' => $process->id,
+            'user_id' => Auth::id(),
+            'note' => $validated['note'],
+        ]);
+
+        return redirect()->back()->with('success', 'Nota adicionada.');
+    }
+
+    // ------------------------------------------------------------------- RGPD
+
+    public function sendRgpd(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'rgpd')) {
+            abort(403);
+        }
+
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            throw ValidationException::withMessages([
+                'owner_email' => 'Indica um email válido do proprietário antes de enviar o pedido RGPD.',
+            ]);
+        }
+
+        $consent = RealEstateRgpdConsent::dispatchForProcess($process, Auth::id());
+
+        if ($consent->sent_at === null && $consent->isPending()) {
+            return redirect()->back()->withErrors([
+                'rgpd' => 'O pedido RGPD não foi enviado — confirma o email do proprietário e tenta novamente.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Pedido RGPD enviado ao proprietário.');
+    }
+
+    // -------------------------------------------------- contrato de angariação
+
+    public const CONTRACT_MAX_KB = 16384;
+
+    public function saveListingContract(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'contract')) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => 'nullable|date',
+            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+            // Obrigatório enquanto não houver PDF no processo; depois é substituição.
+            'file' => ($process->listing_contract_document_id ? 'nullable' : 'required') . '|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+        ], [
+            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
+            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
+            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
+            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+            'file.required' => 'Carrega o PDF do contrato de angariação assinado.',
+            'file.mimes' => 'O contrato de angariação tem de ser um ficheiro PDF.',
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        DB::transaction(function () use ($request, $process, $validated) {
+            if ($request->hasFile('file')) {
+                $file = $request->file('file');
+                $path = DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/contract');
+
+                $document = Document::create([
+                    'name' => $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => '',
+                    'is_public' => false,
+                    'is_sensitive' => true,
+                    'document_type' => 'listing_contract',
+                    'real_estate_process_id' => $process->id,
+                    'house_id' => $process->house_id,
+                    'created_by' => Auth::id(),
+                ]);
+
+                // O anterior sai do disco e da tabela: só há um contrato válido.
+                if ($old = $process->listingContractDocument) {
+                    DocumentStorageService::deleteDocument($old);
+                }
+
+                $process->listing_contract_document_id = $document->id;
+            }
+
+            $process->listing_contract_type = $validated['listing_contract_type'];
+            $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
+            $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
+            $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
+            $process->listing_contract_registered_by = Auth::id();
+            $process->listing_contract_registered_at = now();
+            $process->save();
+        });
+
+        return redirect()->back()->with('success', 'Contrato de angariação registado.');
+    }
+
+    // -------------------------------------------------------------- lembretes
+
+    public function updateReminders(Request $request, $id)
+    {
+        $this->checkAccess();
+        $validated = $request->validate([
+            'reminders_enabled' => 'required|boolean',
+            'reminder_time' => ['required', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+        ], [
+            'reminder_time.regex' => 'Indica uma hora válida (HH:MM).',
+        ]);
+
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'reminders')) {
+            abort(403);
+        }
+
+        $process->reminders_enabled = (bool) $validated['reminders_enabled'];
+        $process->reminder_time = $validated['reminder_time'];
+        $process->save();
+
+        return redirect()->back()->with('success', 'Horário do lembrete atualizado.');
+    }
+
+    public function sendReminderNow(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'reminders')) {
+            abort(403);
+        }
+
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            throw ValidationException::withMessages([
+                'owner_email' => 'Indica um email válido do proprietário antes de disparar o lembrete.',
+            ]);
+        }
+
+        $log = RealEstateOwnerReminderService::send($process, RealEstateReminderLog::KIND_MANUAL, Auth::user());
+
+        if (! $log) {
+            return redirect()->back()->withErrors([
+                'reminder' => 'O lembrete não foi enviado. Confirma que o tipo «Imobiliário — Lembrete Diário ao Proprietário» está ativo nas Definições de Email.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Lembrete enviado ao proprietário.');
+    }
+}

@@ -98,6 +98,16 @@ class DocumentsController extends Controller
             'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
         ])) return true;
 
+        // O contrato de angariação (e, mais tarde, os documentos do imóvel) de
+        // um processo de imobiliário (LF-1166): quem vê o processo vê o
+        // ficheiro — o mesmo scope que serve as listas e o detalhe.
+        if ($document->real_estate_process_id) {
+            return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+                && \App\Models\RealEstateProcess::query()->visibleTo($user)
+                    ->whereKey($document->real_estate_process_id)
+                    ->exists();
+        }
+
         // A candidate's file (CC, certidão de registo criminal, comprovativo de
         // IBAN) belongs to whoever manages the academy — the same roles
         // routes/academy.php gates candidate management to, and Candidates/Show.jsx

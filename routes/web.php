@@ -58,7 +58,14 @@ Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeContro
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
-Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->name('property-details');
+// O hub dos Processos de Imobiliário (LF-1166) tem de ficar ANTES de
+// /imobiliario/{id}: registado depois, o {id} público apanhava «processos» e
+// devolvia 404 do imóvel. O resto do módulo (/imobiliario/processos/...) tem
+// mais segmentos e não colide; vive no grupo autenticado mais abaixo.
+Route::get('/imobiliario/processos', [\App\Http\Controllers\RealEstateProcessController::class, 'index'])
+    ->middleware('auth')
+    ->name('real-estate.processes');
+Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->whereNumber('id')->name('property-details');
 Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favorites');
 
 // Email copy-link helper — auto-copies a URL to clipboard when opened in browser
@@ -197,6 +204,12 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+
+    // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
+    // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
+    Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
+    Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->name('public.real-estate-rgpd.accept');
+    Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->name('public.real-estate-rgpd.reject');
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
@@ -625,6 +638,33 @@ Route::middleware('auth')->group(function () {
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
             ->name('process.delete');
+    });
+
+    // Processos de Imobiliário (LF-1166, F0–F2). O acesso por papel é
+    // verificado no controlador (403 para quem não tem papel no módulo), como
+    // no crédito; a visibilidade é o scope RealEstateProcess::visibleTo.
+    // (o GET do hub, /imobiliario/processos, está registado no topo do ficheiro
+    // — ver a nota junto a /imobiliario/{id}.)
+    Route::group(['prefix' => 'imobiliario/processos', 'as' => 'real-estate.process.'], function () {
+        Route::get('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'create'])->name('create');
+        Route::post('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'store'])->name('store');
+        Route::get('/pesquisa', [\App\Http\Controllers\RealEstateProcessController::class, 'search'])->name('search');
+        Route::get('/prioridade/{priority}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByPriority'])->name('priority');
+        Route::get('/etapa/{stage}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByStage'])->name('stage');
+        Route::get('/concluidos/{status}', [\App\Http\Controllers\RealEstateProcessController::class, 'showCompleted'])->name('completed');
+        Route::get('/consultor/{userId}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByConsultant'])->whereNumber('userId')->name('consultant');
+        Route::get('/detalhe/{id}', [\App\Http\Controllers\RealEstateProcessController::class, 'showDetail'])->whereNumber('id')->name('detail');
+
+        Route::patch('/{id}/prioridade', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePriority'])->whereNumber('id')->name('update-priority');
+        Route::patch('/{id}/etapa', [\App\Http\Controllers\RealEstateProcessController::class, 'updateStage'])->whereNumber('id')->name('update-stage');
+        Route::patch('/{id}/pendencia', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePendingSide'])->whereNumber('id')->name('update-pending-side');
+        Route::patch('/{id}/proprietario', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOwner'])->whereNumber('id')->name('update-owner');
+        Route::patch('/{id}/imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'updateHouse'])->whereNumber('id')->name('update-house');
+        Route::post('/{id}/notas', [\App\Http\Controllers\RealEstateProcessController::class, 'addNote'])->whereNumber('id')->name('add-note');
+        Route::post('/{id}/rgpd/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendRgpd'])->whereNumber('id')->name('send-rgpd');
+        Route::post('/{id}/contrato', [\App\Http\Controllers\RealEstateProcessController::class, 'saveListingContract'])->whereNumber('id')->name('save-contract');
+        Route::patch('/{id}/lembretes', [\App\Http\Controllers\RealEstateProcessController::class, 'updateReminders'])->whereNumber('id')->name('update-reminders');
+        Route::post('/{id}/lembretes/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendReminderNow'])->whereNumber('id')->name('send-reminder');
     });
 
     // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
