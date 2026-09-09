@@ -9,6 +9,7 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
@@ -31,6 +32,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <SimulateCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {<RecruitmentCard invertColors />}

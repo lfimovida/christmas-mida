@@ -11,6 +11,7 @@ const CATALOG = {
     simulations: { title: "Ver Simulações", href: () => route("simulations.index") },
     "proposal-review": { title: "Propostas", href: () => route("proposal.review") },
     processes: { title: "Processos de Crédito", href: () => route("processes") },
+    "real-estate-processes": { title: "Processos de Imobiliário", href: () => route("real-estate.processes") },
     leads: { title: "Leads", href: () => route("dashboard.leads") },
     "leads-crm": { title: "Leads (CRM)", href: () => route("leads.index") },
     charges: { title: "Cobranças", href: () => route("dashboard.charges") },

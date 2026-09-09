@@ -106,3 +106,32 @@ export function hasHousingManagementAccess(user) {
 		return false;
 	});
 }
+
+// Quem entra nos Processos de Imobiliário (LF-1166). Espelha
+// RealEstateProcess::allowedRoles() no backend — o servidor é quem decide,
+// isto só decide se o cartão aparece.
+export function hasRealEstateProcessesAccess(user) {
+	if (!user || !user.roles) {
+		return false;
+	}
+
+	const allowedRoles = [
+		'RealEstateManager',
+		'CEO',
+		'SuperAdmin',
+		'OperationsDirector',
+		'FinancialDirector',
+		'Consultant',
+		'RealEstateAgent',
+		'AdministrativeCoordinator',
+		'TeamDirector',
+		'JuniorDistrictDirector',
+		'Coordinator',
+		'NationalCoordinator',
+	];
+
+	return user.roles.some((role) => {
+		const name = typeof role === 'string' ? role : role?.name;
+		return allowedRoles.includes(name);
+	});
+}
