@@ -196,6 +196,15 @@ class Document extends Model
     /**
      * Get the house this document belongs to
      */
+    /**
+     * O processo de imobiliário a que este documento pertence (contrato de
+     * angariação assinado; mais tarde, os documentos do imóvel do processo).
+     */
+    public function realEstateProcess()
+    {
+        return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');
+    }
+
     public function house()
     {
         return $this->belongsTo(House::class);

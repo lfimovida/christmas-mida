@@ -1,0 +1,486 @@
+<?php
+
+namespace App\Models;
+
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Processo de Imobiliário (LF-1166 — F0/F1/F2 do épico LF-1148).
+ *
+ * O irmão imobiliário do processo de crédito (Proposal, sector 2): um funil por
+ * imóvel/proprietário, pendências automáticas por etapa com override manual,
+ * histórico de etapa, notas, lembretes diários ao proprietário e RGPD por link
+ * público. As constantes desta classe são a única fonte das etapas, das
+ * prioridades e da regra «de que lado está a pendência» — o frontend recebe-as
+ * como props em vez de as repetir.
+ */
+class RealEstateProcess extends Model
+{
+    use HasFactory;
+
+    protected $guarded = [];
+
+    protected $casts = [
+        'business_sector_id' => 'integer',
+        'house_id' => 'integer',
+        'creator_id' => 'integer',
+        'assigned_user_id' => 'integer',
+        'supervisor_id' => 'integer',
+        'listing_contract_document_id' => 'integer',
+        'listing_contract_registered_by' => 'integer',
+        'pending_side_manual' => 'boolean',
+        'reminders_enabled' => 'boolean',
+        'issued_at' => 'datetime',
+        'listing_contract_starts_at' => 'date',
+        'listing_contract_ends_at' => 'date',
+        'listing_contract_registered_at' => 'datetime',
+        'listing_commission_pct' => 'decimal:2',
+        'last_reminder_sent_on' => 'date',
+        'escriturado_at' => 'datetime',
+        'closed_at' => 'datetime',
+    ];
+
+    /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
+    public const SECTOR_SLUG = 'real-estate';
+
+    /** O funil, pela ordem da secção 1 da spec (LF-1148). */
+    public const STAGES = [
+        'Novo',
+        'Angariação do Imóvel',
+        'Requisição de Documentos do Imóvel',
+        'Marketing do Imóvel',
+        'Anúncio do Imóvel',
+        'Propostas Recebidas',
+        'CPCV',
+        'Processo em Análise de Crédito',
+        'Escriturado',
+    ];
+
+    /** Estados terminais do cartão «Em que etapa se encontra…». */
+    public const TERMINAL_STAGES = ['Não Qualificado', 'Recusado', 'Expirado'];
+
+    /**
+     * Etapas que fecham o processo. «Escriturado» é simultaneamente a última
+     * etapa do funil e o estado concluído — o agrupador chama-se sempre
+     * «Escriturados» (Margarida, 09/09; nunca «Convertidas»).
+     */
+    public const COMPLETED_STAGES = ['Escriturado', 'Não Qualificado', 'Recusado', 'Expirado'];
+
+    /** slug da rota «concluídos» => etapa. */
+    public const COMPLETED_SLUGS = [
+        'escriturados' => 'Escriturado',
+        'nao-qualificados' => 'Não Qualificado',
+        'recusados' => 'Recusado',
+        'expirados' => 'Expirado',
+    ];
+
+    /** Prioridades, com as cores do XD (ecrã 47/48). */
+    public const PRIORITIES = ['muito_alta', 'alta', 'media', 'baixa'];
+
+    public const PRIORITY_LABELS = [
+        'muito_alta' => 'Muito Alta',
+        'alta' => 'Alta',
+        'media' => 'Média',
+        'baixa' => 'Baixa',
+    ];
+
+    /** Lados da pendência: L&F (gestão/back-office), C (consultor), Proprietário. */
+    public const PENDING_SIDES = ['LF', 'C', 'Proprietário'];
+
+    /**
+     * De que lado está a pendência em cada etapa. Decisão do agente (LF-1166):
+     * o proprietário tem a bola quando lhe falta assinar (RGPD/contrato),
+     * entregar os documentos do imóvel ou decidir sobre propostas; o consultor
+     * quando o processo acaba de nascer; a L&F no marketing, anúncio, CPCV e
+     * análise de crédito. Terminais mapeiam para null — o lado fica congelado.
+     */
+    public const STAGE_TO_PENDING_SIDE = [
+        'Novo' => 'C',
+        'Angariação do Imóvel' => 'Proprietário',
+        'Requisição de Documentos do Imóvel' => 'Proprietário',
+        'Marketing do Imóvel' => 'LF',
+        'Anúncio do Imóvel' => 'LF',
+        'Propostas Recebidas' => 'Proprietário',
+        'CPCV' => 'LF',
+        'Processo em Análise de Crédito' => 'LF',
+        'Escriturado' => null,
+        'Não Qualificado' => null,
+        'Recusado' => null,
+        'Expirado' => null,
+    ];
+
+    /**
+     * Última etapa alcançável sem RGPD assinado e contrato de angariação
+     * carregado. Tudo o que vem a seguir no funil exige os dois (F2).
+     */
+    public const GATE_STAGE = 'Angariação do Imóvel';
+
+    public const CONTRACT_TYPES = ['exclusivo', 'aberto'];
+
+    public const CONTRACT_TYPE_LABELS = ['exclusivo' => 'Exclusivo', 'aberto' => 'Aberto'];
+
+    public const DEFAULT_REMINDER_TIME = '12:00';
+
+    public const OFFICE_TIMEZONE = 'Europe/Lisbon';
+
+    public static function pendingSideForStage(?string $stage): ?string
+    {
+        return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
+    }
+
+    public static function isTerminalStage(?string $stage): bool
+    {
+        return in_array($stage, self::TERMINAL_STAGES, true);
+    }
+
+    public static function isCompletedStage(?string $stage): bool
+    {
+        return in_array($stage, self::COMPLETED_STAGES, true);
+    }
+
+    /** As 12 opções do cartão de etapa, pela ordem do XD. */
+    public static function allStages(): array
+    {
+        return array_merge(self::STAGES, self::TERMINAL_STAGES);
+    }
+
+    /**
+     * Etapas que exigem o portão F2 (RGPD + contrato): as do funil depois de
+     * «Angariação do Imóvel». Fechar o processo (terminais) nunca exige.
+     */
+    public static function stagesBehindGate(): array
+    {
+        $gateIndex = array_search(self::GATE_STAGE, self::STAGES, true);
+
+        return array_values(array_slice(self::STAGES, $gateIndex + 1));
+    }
+
+    public static function stageRequiresGate(?string $stage): bool
+    {
+        return in_array($stage, self::stagesBehindGate(), true);
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (RealEstateProcess $process) {
+            // Mesma regra do crédito: a etapa arrasta o lado da pendência,
+            // excepto quando alguém o fixou à mão.
+            if ($process->isDirty('stage') && ! $process->pending_side_manual) {
+                $side = self::pendingSideForStage($process->stage);
+                if ($side !== null) {
+                    $process->pending_side = $side;
+                }
+            }
+
+            if (! $process->pending_side) {
+                $process->pending_side = self::pendingSideForStage($process->stage) ?? 'C';
+            }
+
+            if (! $process->number) {
+                $process->number = self::generateNumber();
+            }
+
+            if (! $process->issued_at) {
+                $process->issued_at = now();
+            }
+
+            if (! $process->business_sector_id) {
+                $process->business_sector_id = BusinessSector::where('slug', self::SECTOR_SLUG)->value('id');
+            }
+        });
+    }
+
+    /**
+     * LFI.MM.NNN — o padrão que o card pede, decalcado do LFS.MM.NNN histórico
+     * do crédito: prefixo fixo, mês corrente a dois dígitos, sequência do mês a
+     * três. Dentro de uma transação a leitura do máximo é bloqueada; fora dela
+     * uma colisão é apanhada pelo índice único e repetida em performInsert().
+     */
+    public static function generateNumber(?Carbon $when = null): string
+    {
+        $when = $when ?: now();
+        $prefix = 'LFI.' . $when->format('m') . '.';
+
+        $query = self::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
+
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+
+        $last = $query->value('number');
+        $lastSeq = $last ? (int) Str::afterLast($last, '.') : 0;
+
+        return $prefix . str_pad((string) ($lastSeq + 1), 3, '0', STR_PAD_LEFT);
+    }
+
+    private const NUMBER_COLLISION_RETRIES = 3;
+
+    protected function performInsert(Builder $query)
+    {
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                return parent::performInsert($query);
+            } catch (\Illuminate\Database\QueryException $e) {
+                $isCollision = (string) ($e->errorInfo[1] ?? '') === '1062'
+                    && str_contains($e->getMessage(), 'real_estate_processes_number_unique');
+                if ($attempt >= self::NUMBER_COLLISION_RETRIES || ! $isCollision) {
+                    throw $e;
+                }
+                $this->number = self::generateNumber();
+                $this->exists = false;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ relações
+
+    public function businessSector(): BelongsTo
+    {
+        return $this->belongsTo(BusinessSector::class);
+    }
+
+    public function house(): BelongsTo
+    {
+        return $this->belongsTo(House::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'creator_id');
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_user_id');
+    }
+
+    public function supervisor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'supervisor_id');
+    }
+
+    public function listingContractDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'listing_contract_document_id');
+    }
+
+    public function listingContractRegistrar(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'listing_contract_registered_by');
+    }
+
+    public function stageHistories(): HasMany
+    {
+        return $this->hasMany(RealEstateProcessStageHistory::class)->orderByDesc('id');
+    }
+
+    public function notes(): HasMany
+    {
+        return $this->hasMany(RealEstateProcessNote::class)->orderByDesc('id');
+    }
+
+    public function reminderLogs(): HasMany
+    {
+        return $this->hasMany(RealEstateReminderLog::class)->orderByDesc('sent_at');
+    }
+
+    public function rgpdConsents(): HasMany
+    {
+        return $this->hasMany(RealEstateRgpdConsent::class);
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id');
+    }
+
+    // ------------------------------------------------------------------- scopes
+
+    /**
+     * Quem vê o quê (decisão 06/09, igual ao crédito): consultor/agente só os
+     * seus; papéis de estrutura a sua estrutura (getTeamMembers); direção e o
+     * Gestor(a) de Imobiliário tudo. Os restantes papéis não veem nada — o
+     * controlador já os travou com 403 antes de chegar aqui.
+     */
+    public function scopeVisibleTo(Builder $query, ?User $user): Builder
+    {
+        if (! $user) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->hasAnyRole(self::SEE_ALL_ROLES)) {
+            return $query;
+        }
+
+        if ($user->hasAnyRole(self::OWN_ONLY_ROLES)) {
+            return $query->where(function ($q) use ($user) {
+                $q->where('creator_id', $user->id)->orWhere('assigned_user_id', $user->id);
+            });
+        }
+
+        if ($user->hasAnyRole(self::STRUCTURE_ROLES)) {
+            $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->unique()->all();
+
+            return $query->where(function ($q) use ($ids) {
+                $q->whereIn('creator_id', $ids)->orWhereIn('assigned_user_id', $ids);
+            });
+        }
+
+        return $query->whereRaw('1 = 0');
+    }
+
+    /** Vê e gere o módulo todo. */
+    public const SEE_ALL_ROLES = ['RealEstateManager', 'CEO', 'SuperAdmin', 'OperationsDirector', 'FinancialDirector'];
+
+    /** Só os seus. O RealEstateAgent (papel já existente) conta como consultor. */
+    public const OWN_ONLY_ROLES = ['Consultant', 'RealEstateAgent', 'AdministrativeCoordinator'];
+
+    /** A sua estrutura (User::getTeamMembers). */
+    public const STRUCTURE_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'];
+
+    /** Quem pode fechar um processo (etapas terminais e Escriturado). */
+    public const CLOSE_ROLES = ['RealEstateManager', 'CEO', 'SuperAdmin'];
+
+    public static function allowedRoles(): array
+    {
+        return array_merge(self::SEE_ALL_ROLES, self::OWN_ONLY_ROLES, self::STRUCTURE_ROLES);
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNotIn('stage', self::COMPLETED_STAGES);
+    }
+
+    // ------------------------------------------------------------------ estado
+
+    public function isCompleted(): bool
+    {
+        return self::isCompletedStage($this->stage);
+    }
+
+    /**
+     * O lado a MOSTRAR — a mesma derivação do crédito (Proposal::effectivePendingSide):
+     * automático segue a etapa; manual ou terminal devolve a coluna.
+     */
+    public function effectivePendingSide(): ?string
+    {
+        if (! $this->pending_side_manual) {
+            $auto = self::pendingSideForStage($this->stage);
+            if ($auto !== null) {
+                return $auto;
+            }
+        }
+
+        return $this->pending_side;
+    }
+
+    /** O consentimento que conta: o mais recente não substituído. */
+    public function activeRgpdConsent(): ?RealEstateRgpdConsent
+    {
+        return $this->rgpdConsents()->whereNull('superseded_at')->latest('id')->first();
+    }
+
+    public function rgpdSigned(): bool
+    {
+        return $this->rgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
+            ->whereNull('rejected_at')
+            ->exists();
+    }
+
+    public function hasListingContract(): bool
+    {
+        return $this->listing_contract_document_id !== null
+            && in_array($this->listing_contract_type, self::CONTRACT_TYPES, true);
+    }
+
+    /**
+     * Porque é que o processo não pode passar de «Angariação do Imóvel» —
+     * null quando pode. A mesma frase serve o 422 do servidor e o tooltip.
+     */
+    public function gateBlockReason(): ?string
+    {
+        $missing = [];
+        if (! $this->rgpdSigned()) {
+            $missing[] = 'o consentimento RGPD assinado pelo proprietário';
+        }
+        if (! $this->hasListingContract()) {
+            $missing[] = 'o contrato de angariação assinado (PDF carregado)';
+        }
+        if (! $missing) {
+            return null;
+        }
+
+        return 'O processo não pode avançar para além de «' . self::GATE_STAGE . '» sem '
+            . implode(' e ', $missing) . '.';
+    }
+
+    /**
+     * Data/hora (Lisboa) do próximo lembrete automático ao proprietário, ou
+     * null quando não há lembrete a sair: processo fechado, lembretes
+     * desligados, pendência do lado da L&F/consultor ou proprietário sem email.
+     */
+    public function nextReminderAt(?Carbon $now = null): ?Carbon
+    {
+        if (! $this->ownerRemindersDue()) {
+            return null;
+        }
+
+        $now = ($now ?: now())->copy()->setTimezone(self::OFFICE_TIMEZONE);
+        [$h, $m] = array_map('intval', explode(':', $this->reminder_time ?: self::DEFAULT_REMINDER_TIME) + [0, 0]);
+
+        $candidate = $now->copy()->setTime($h, $m, 0);
+        $sentToday = $this->last_reminder_sent_on
+            && $this->last_reminder_sent_on->toDateString() === $now->toDateString();
+
+        if ($sentToday || $candidate->lte($now)) {
+            $candidate->addDay();
+        }
+
+        return $candidate;
+    }
+
+    /** Há motivo para lembrar o proprietário todos os dias? */
+    public function ownerRemindersDue(): bool
+    {
+        return $this->reminders_enabled
+            && ! $this->isCompleted()
+            && $this->effectivePendingSide() === 'Proprietário'
+            && filter_var($this->owner_email, FILTER_VALIDATE_EMAIL) !== false;
+    }
+
+    /** O que o proprietário tem em mãos — as linhas do email de lembrete. */
+    public function ownerPendingItems(): array
+    {
+        $items = [];
+        if (! $this->rgpdSigned()) {
+            $items[] = 'Assinar o consentimento para o tratamento dos dados (RGPD).';
+        }
+        if (! $this->hasListingContract()) {
+            $items[] = 'Assinar e devolver o contrato de angariação do imóvel.';
+        }
+        if ($this->stage === 'Requisição de Documentos do Imóvel') {
+            $items[] = 'Entregar os documentos do imóvel pedidos pelo consultor.';
+        }
+        if ($this->stage === 'Propostas Recebidas') {
+            $items[] = 'Analisar as propostas recebidas e dar resposta ao consultor.';
+        }
+
+        return $items;
+    }
+
+    /** Consultor responsável: o atribuído, senão quem criou. */
+    public function responsibleConsultant(): ?User
+    {
+        return $this->assignee ?? $this->creator;
+    }
+}
