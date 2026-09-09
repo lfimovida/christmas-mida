@@ -94,3 +94,13 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
     ->onOneServer()
     ->withoutOverlapping();
 
+
+// Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
+// Corre a cada minuto para respeitar a hora escolhida em cada processo; o
+// dedupe é last_reminder_sent_on + a dedupe_key única do registo (1 por dia).
+// NOTE (prod): como os banks:send-*, precisa de entrada de cron directa no host.
+Schedule::command('reminders:real-estate-owner')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
