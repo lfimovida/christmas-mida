@@ -65,6 +65,17 @@ trait MakesRealEstateProcesses
         ])->fresh();
     }
 
+    /** Um pedido RGPD enviado e ainda por assinar (o que torna um lembrete accionável). */
+    protected function sendPendingRgpd(RealEstateProcess $process): \App\Models\RealEstateRgpdConsent
+    {
+        return $process->rgpdConsents()->create([
+            'consultant_id' => $process->assigned_user_id,
+            'client_email' => $process->owner_email,
+            'client_name' => $process->owner_name,
+            'sent_at' => now()->subDay(),
+        ]);
+    }
+
     /** Assina o RGPD do processo directamente (para os testes do portão). */
     protected function signRgpd(RealEstateProcess $process): void
     {

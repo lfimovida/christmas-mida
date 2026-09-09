@@ -202,9 +202,12 @@ class DocumentsController extends Controller
      */
     public function view($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -259,9 +262,12 @@ class DocumentsController extends Controller
      */
     public function download($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');

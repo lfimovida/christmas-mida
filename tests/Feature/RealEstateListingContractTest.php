@@ -118,6 +118,42 @@ class RealEstateListingContractTest extends TestCase
         $this->actingAs($this->userWithRole('Trainee'))->get(route('documents.view', ['id' => $docId]))->assertForbidden();
     }
 
+    /**
+     * H1 da revisão: com house_id o contrato entrava no ramo dos documentos do
+     * IMÓVEL e ficava legível por qualquer agente imobiliário / marketing, e
+     * listado (apagável) na página do imóvel em Gestão de Imóveis.
+     */
+    public function test_the_contract_is_not_a_house_document(): void
+    {
+        $this->upload($this->consultant);
+        $docId = $this->process->fresh()->listing_contract_document_id;
+        $this->assertNull(Document::find($docId)->house_id);
+
+        // (AdministrativeCoordinator e OperationsDirector não entram aqui: são
+        // administradores de TODOS os documentos no DocumentsController, com
+        // ou sem house_id — regra anterior a este módulo, igual para o crédito.)
+        foreach (['RealEstateAgent', 'MarketingDirector'] as $role) {
+            $outsider = $this->userWithRole($role);
+            $this->actingAs($outsider)->get(route('documents.view', ['id' => $docId]))->assertForbidden();
+            $this->actingAs($outsider)->get(route('documents.download', ['id' => $docId]))->assertForbidden();
+        }
+
+        $agent = $this->userWithRole('RealEstateAgent');
+        $this->actingAs($agent)->get(route('admin.houses.edit', ['id' => $this->process->house_id]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('house.documents', fn ($docs) => ! collect($docs)->pluck('id')->contains($docId)));
+    }
+
+    public function test_a_replaced_contract_id_answers_404_not_500(): void
+    {
+        $this->upload($this->consultant);
+        $first = $this->process->fresh()->listing_contract_document_id;
+        $this->upload($this->consultant);
+
+        $this->actingAs($this->consultant)->get(route('documents.view', ['id' => $first]))->assertNotFound();
+        $this->actingAs($this->consultant)->get(route('documents.download', ['id' => $first]))->assertNotFound();
+    }
+
     public function test_the_detail_carries_the_badge_and_the_document(): void
     {
         $this->upload($this->consultant);

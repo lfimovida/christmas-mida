@@ -126,6 +126,33 @@ class RealEstateProcessController extends Controller
         ];
     }
 
+    /** O papel pode editar algum processo? (arrastar cartões, botões de acção) */
+    private function canEditSomething(): bool
+    {
+        $user = Auth::user();
+
+        return $user->hasAnyRole(RealEstateProcess::CLOSE_ROLES)
+            || $user->hasAnyRole(['Consultant', 'RealEstateAgent'])
+            || $user->hasAnyRole(RealEstateProcess::STRUCTURE_ROLES);
+    }
+
+    /**
+     * Um papel de estrutura só navega pelos consultores da SUA estrutura —
+     * doutra forma /consultor/{id} devolvia o nome de qualquer utilizador.
+     */
+    private function canBrowseConsultant(int $userId): bool
+    {
+        $user = Auth::user();
+        if ($this->seesOnlyOwn()) {
+            return false;
+        }
+        if ($user->hasAnyRole(RealEstateProcess::SEE_ALL_ROLES)) {
+            return true;
+        }
+
+        return $user->getTeamMembers()->pluck('id')->push($user->id)->contains($userId);
+    }
+
     private function seesOnlyOwn(): bool
     {
         return Auth::user()->hasAnyRole(RealEstateProcess::OWN_ONLY_ROLES)
@@ -276,7 +303,7 @@ class RealEstateProcessController extends Controller
             });
         }
 
-        if ($request->filled('consultant_id')) {
+        if ($request->filled('consultant_id') && $this->canBrowseConsultant((int) $request->consultant_id)) {
             $id = (int) $request->consultant_id;
             $query->where(fn ($q) => $q->where('assigned_user_id', $id)
                 ->orWhere(fn ($s) => $s->whereNull('assigned_user_id')->where('creator_id', $id)));
@@ -301,12 +328,14 @@ class RealEstateProcessController extends Controller
             'title' => $title,
             'processes' => $processes,
             'sideMenu' => $this->sideMenuData(),
-            'canUseDragAndDrop' => true,
+            // Quem só vê (Direção, Coordenador Administrativo) não recebe alvos
+            // de arrastar que responderiam sempre 403.
+            'canUseDragAndDrop' => $this->canEditSomething(),
             'canClose' => $this->canClose(),
             'constants' => $this->constants(),
             'activeFilters' => [
                 'search' => $request->input('search'),
-                'consultant' => $request->filled('consultant_id')
+                'consultant' => ($request->filled('consultant_id') && $this->canBrowseConsultant((int) $request->consultant_id))
                     ? User::select('id', 'name')->find($request->consultant_id)
                     : null,
             ],
@@ -364,6 +393,9 @@ class RealEstateProcessController extends Controller
         if ($this->seesOnlyOwn()) {
             abort(403);
         }
+        if (! $this->canBrowseConsultant($userId)) {
+            abort(404);
+        }
 
         $consultant = User::select('id', 'name')->findOrFail($userId);
         $query = $this->scopedQuery()->active()->where(fn ($q) => $q->where('assigned_user_id', $userId)
@@ -412,15 +444,41 @@ class RealEstateProcessController extends Controller
         return [];
     }
 
+    /**
+     * Que imóveis se podem ligar a um processo novo (H2 da revisão): nunca um
+     * imóvel com processo activo (um processo por imóvel), e — para quem só vê
+     * os seus / a sua estrutura — só os seus (agent_id) ou os ainda não
+     * publicados. Quem vê tudo liga qualquer um. A mesma regra serve a lista
+     * do formulário e a validação do store(), para não haver dois critérios.
+     */
+    private function attachableHousesQuery()
+    {
+        $user = Auth::user();
+        $activeHouseIds = RealEstateProcess::active()->whereNotNull('house_id')->pluck('house_id');
+
+        $query = House::query()->whereNotIn('id', $activeHouseIds);
+
+        if ($user->hasAnyRole(RealEstateProcess::SEE_ALL_ROLES)) {
+            return $query;
+        }
+
+        $ownerIds = $user->hasAnyRole(RealEstateProcess::STRUCTURE_ROLES)
+            ? $user->getTeamMembers()->pluck('id')->push($user->id)->all()
+            : [$user->id];
+
+        return $query->where(function ($q) use ($ownerIds) {
+            $q->whereIn('agent_id', $ownerIds)
+                ->orWhere('status', '!=', 'approved');
+        });
+    }
+
     public function create(): Response
     {
         $this->checkAccess();
 
-        // Imóveis já registados que ainda não têm processo activo — para a
-        // opção «a partir de um imóvel existente» (decisão 06/09).
-        $activeHouseIds = RealEstateProcess::active()->whereNotNull('house_id')->pluck('house_id');
-        $houses = House::query()
-            ->whereNotIn('id', $activeHouseIds)
+        // Imóveis já registados que este utilizador pode ligar a um processo —
+        // para a opção «a partir de um imóvel existente» (decisão 06/09).
+        $houses = $this->attachableHousesQuery()
             ->orderByDesc('id')
             ->limit(200)
             ->get(['id', 'title', 'location', 'city', 'property_type', 'price', 'area', 'bedrooms', 'bathrooms'])
@@ -478,6 +536,17 @@ class RealEstateProcessController extends Controller
             'house.price.required_if' => 'O preço do imóvel é obrigatório.',
             'house.area.required_if' => 'A área bruta do imóvel é obrigatória.',
         ]);
+
+        // O imóvel existente tem de ser um que este utilizador possa ligar: sem
+        // processo activo e seu / da sua estrutura / por publicar (ver
+        // attachableHousesQuery). Antes, qualquer id de `houses` servia — e o
+        // processo dava escrita sobre o anúncio de outro agente.
+        if ($validated['house_mode'] === 'existing'
+            && ! $this->attachableHousesQuery()->whereKey($validated['house_id'])->exists()) {
+            throw ValidationException::withMessages([
+                'house_id' => 'Este imóvel não pode ser ligado a um processo novo: já tem um processo ativo ou não é teu (nem da tua estrutura).',
+            ]);
+        }
 
         // Em nome de quem — só entre os que este utilizador pode escolher.
         $creatorId = $user->id;
@@ -669,6 +738,17 @@ class RealEstateProcessController extends Controller
         $house = $process->house;
         $next = $process->nextReminderAt();
 
+        // Um processo já para lá do portão que volta a ter motivo de bloqueio
+        // (contrato apagado à mão, consentimento retirado) não tem quem o avise;
+        // fica pelo menos no log.
+        if (RealEstateProcess::stageRequiresGate($process->stage) && ($blocked = $process->gateBlockReason())) {
+            Log::warning('Processo de imobiliário para lá do portão com o portão fechado', [
+                'process_id' => $process->id,
+                'stage' => $process->stage,
+                'reason' => $blocked,
+            ]);
+        }
+
         return Inertia::render('RealEstateProcesses/Detail', [
             'process' => [
                 'id' => $process->id,
@@ -723,7 +803,9 @@ class RealEstateProcessController extends Controller
                     'from' => $h->from_stage,
                     'to' => $h->to_stage,
                     'description' => $h->description,
-                    'user' => $h->user?->name,
+                    // Sem utilizador é o proprietário na página pública (o
+                    // RgpdConsentController grava user_id = null) — não o consultor.
+                    'user' => $h->user?->name ?? ($h->user_id === null ? 'Proprietário (página pública)' : '—'),
                     'at_formatted' => $h->created_at->format('d-m-Y H:i'),
                 ])->values(),
                 'reminders' => [
@@ -805,6 +887,13 @@ class RealEstateProcessController extends Controller
         }
 
         DB::transaction(function () use ($process, $old, $new, $validated) {
+            // Reabrir um processo que o proprietário recusou: o consentimento
+            // recusado deixa de contar, senão nunca mais se podia pedir outro e
+            // o portão ficava fechado para sempre (M2 da revisão).
+            if (RealEstateProcess::isCompletedStage($old) && ! RealEstateProcess::isCompletedStage($new)) {
+                RealEstateRgpdConsent::supersedeRejectedFor($process);
+            }
+
             if ($new === 'Escriturado') {
                 $process->escriturado_at = now();
             } elseif ($old === 'Escriturado') {
@@ -911,7 +1000,30 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $process->house->fill($validated + ['bedrooms' => $validated['bedrooms'] ?? 0, 'bathrooms' => $validated['bathrooms'] ?? 0])->save();
+        $house = $process->house;
+        $data = $validated + ['bedrooms' => $validated['bedrooms'] ?? 0, 'bathrooms' => $validated['bathrooms'] ?? 0];
+
+        // Um imóvel já aprovado (publicado no site) não se reescreve a partir do
+        // processo: as alterações seguem o MESMO circuito de aprovação que o
+        // agente imobiliário tem em Gestão de Imóveis (Admin\HouseController::update
+        // → pending_changes + status pending → approve()). Quem gere imóveis
+        // aprova lá. Os imóveis ainda não aprovados (os criados a partir do
+        // processo) editam-se directamente.
+        if ($house->status === 'approved') {
+            $pending = [];
+            foreach ($data as $key => $value) {
+                if ($house->$key != $value) {
+                    $pending[$key] = ['old' => $house->$key, 'new' => $value];
+                }
+            }
+            if ($pending) {
+                $house->update(['pending_changes' => $pending, 'status' => 'pending']);
+            }
+
+            return redirect()->back()->with('success', 'Alterações ao imóvel enviadas para aprovação em Gestão de Imóveis.');
+        }
+
+        $house->fill($data)->save();
 
         return redirect()->back()->with('success', 'Dados do imóvel guardados.');
     }
@@ -993,40 +1105,64 @@ class RealEstateProcessController extends Controller
             'file.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
 
-        DB::transaction(function () use ($request, $process, $validated) {
-            if ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $path = DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/contract');
+        // O ficheiro é escrito ANTES da transacção — o disco não faz rollback —
+        // e apagado se a gravação falhar, para não ficar um PDF órfão com dados
+        // do proprietário no disco privado.
+        $file = $request->file('file');
+        $path = $file ? DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/contract') : null;
 
-                $document = Document::create([
-                    'name' => $file->getClientOriginalName(),
-                    'path' => $path,
-                    'size' => $file->getSize(),
-                    'url' => '',
-                    'is_public' => false,
-                    'is_sensitive' => true,
-                    'document_type' => 'listing_contract',
-                    'real_estate_process_id' => $process->id,
-                    'house_id' => $process->house_id,
-                    'created_by' => Auth::id(),
-                ]);
+        try {
+            $old = DB::transaction(function () use ($file, $path, $process, $validated) {
+                $old = null;
+                if ($file) {
+                    // Só real_estate_process_id, NUNCA house_id: com house_id o
+                    // contrato entrava no ramo dos documentos do imóvel
+                    // (DocumentsController, Admin\HouseController::edit) e ficava
+                    // legível/apagável por qualquer agente imobiliário (H1).
+                    $document = Document::create([
+                        'name' => $file->getClientOriginalName(),
+                        'path' => $path,
+                        'size' => $file->getSize(),
+                        'url' => '',
+                        'is_public' => false,
+                        'is_sensitive' => true,
+                        'document_type' => 'listing_contract',
+                        'real_estate_process_id' => $process->id,
+                        'created_by' => Auth::id(),
+                    ]);
 
-                // O anterior sai do disco e da tabela: só há um contrato válido.
-                if ($old = $process->listingContractDocument) {
-                    DocumentStorageService::deleteDocument($old);
+                    $old = $process->listingContractDocument;
+                    $process->listing_contract_document_id = $document->id;
                 }
 
-                $process->listing_contract_document_id = $document->id;
-            }
+                $process->listing_contract_type = $validated['listing_contract_type'];
+                $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
+                $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
+                $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
+                $process->listing_contract_registered_by = Auth::id();
+                $process->listing_contract_registered_at = now();
+                $process->save();
 
-            $process->listing_contract_type = $validated['listing_contract_type'];
-            $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
-            $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
-            $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
-            $process->listing_contract_registered_by = Auth::id();
-            $process->listing_contract_registered_at = now();
-            $process->save();
-        });
+                return $old;
+            });
+        } catch (\Throwable $e) {
+            if ($path) {
+                DocumentStorageService::deleteFile($path);
+            }
+            throw $e;
+        }
+
+        // O anterior sai do disco e da tabela depois de o novo estar gravado:
+        // só há um contrato válido. Os discos estão a 'throw' => false, por
+        // isso o resultado é verificado — um apagar falhado fica registado em
+        // vez de deixar um PDF sem linha.
+        if ($old && ! DocumentStorageService::deleteDocument($old)) {
+            Log::warning('Contrato de angariação anterior não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $old->id,
+                'path' => $old->path,
+            ]);
+        }
 
         return redirect()->back()->with('success', 'Contrato de angariação registado.');
     }

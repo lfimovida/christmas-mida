@@ -141,6 +141,25 @@ class RealEstateProcessVisibilityTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('processes', fn ($list) => count($list) === 1));
     }
 
+    public function test_structure_roles_cannot_browse_consultants_outside_their_structure(): void
+    {
+        // Nem o nome de um utilizador alheio sai pela rota do consultor.
+        $this->actingAs($this->de1)->get(route('real-estate.process.consultant', ['userId' => $this->c3->id]))->assertNotFound();
+        $this->actingAs($this->de1)->get(route('real-estate.process.stage', ['stage' => 'Novo', 'consultant_id' => $this->c3->id]))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('activeFilters.consultant', null));
+
+        $this->actingAs($this->userWithRole('RealEstateManager'))->get(route('real-estate.process.consultant', ['userId' => $this->c3->id]))->assertOk();
+    }
+
+    public function test_view_only_roles_get_no_drag_and_drop(): void
+    {
+        $this->actingAs($this->userWithRole('OperationsDirector'))->get(route('real-estate.process.stage', ['stage' => 'Novo']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('canUseDragAndDrop', false));
+        $this->actingAs($this->c1)->get(route('real-estate.process.stage', ['stage' => 'Novo']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('canUseDragAndDrop', true));
+    }
+
     public function test_search_filters_by_owner_number_and_property(): void
     {
         $manager = $this->userWithRole('RealEstateManager');

@@ -120,6 +120,74 @@ class RealEstateProcessCreationTest extends TestCase
         $this->assertSame(1, House::count(), 'não foi criado imóvel novo');
     }
 
+    /** H2 da revisão: um consultor não pode apropriar-se do anúncio publicado de outro agente. */
+    public function test_an_existing_house_must_be_free_and_the_users_own_or_unpublished(): void
+    {
+        $agent = $this->userWithRole('RealEstateAgent');
+        $published = $this->makeHouse(['agent_id' => $agent->id, 'status' => 'approved', 'is_active' => true, 'price' => 500000]);
+        $mine = $this->makeHouse(['agent_id' => $this->consultant->id, 'status' => 'approved', 'is_active' => true]);
+        $unpublished = $this->makeHouse(['status' => 'pending', 'is_active' => false]);
+
+        $attach = fn ($house) => $this->actingAs($this->consultant)
+            ->from(route('real-estate.process.create'))
+            ->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $house->id, 'house' => []]));
+
+        $attach($published)->assertSessionHasErrors('house_id');
+        $this->assertSame(0, RealEstateProcess::count());
+
+        $attach($mine)->assertSessionHasNoErrors();
+        $attach($unpublished)->assertSessionHasNoErrors();
+        $this->assertSame(2, RealEstateProcess::count());
+
+        // A lista do formulário segue a mesma regra.
+        $this->actingAs($this->consultant)->get(route('real-estate.process.create'))
+            ->assertInertia(fn ($page) => $page->where('houses', fn ($houses) => ! collect($houses)->pluck('id')->contains($published->id)));
+
+        // Quem vê tudo pode ligar qualquer imóvel livre.
+        $manager = $this->userWithRole('RealEstateManager');
+        $this->actingAs($manager)->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $published->id, 'house' => []]))
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_one_active_process_per_house(): void
+    {
+        $house = $this->makeHouse(['agent_id' => $this->consultant->id]);
+        $this->makeProcess($this->consultant, ['house_id' => $house->id]);
+
+        $this->actingAs($this->consultant)
+            ->from(route('real-estate.process.create'))
+            ->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $house->id, 'house' => []]))
+            ->assertSessionHasErrors('house_id');
+        $this->assertSame(1, RealEstateProcess::where('house_id', $house->id)->count());
+
+        // Fechado o primeiro, o imóvel volta a estar livre.
+        RealEstateProcess::query()->update(['stage' => 'Escriturado', 'closed_at' => now()]);
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $house->id, 'house' => []]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, RealEstateProcess::active()->where('house_id', $house->id)->count());
+    }
+
+    public function test_editing_a_published_house_goes_through_the_approval_flow(): void
+    {
+        $house = $this->makeHouse(['agent_id' => $this->consultant->id, 'status' => 'approved', 'is_active' => true, 'price' => 500000]);
+        $process = $this->makeProcess($this->consultant, ['house_id' => $house->id]);
+        $payload = ['location' => $house->location, 'city' => $house->city, 'property_type' => $house->property_type, 'price' => 1, 'area' => 108, 'bedrooms' => 3, 'bathrooms' => 2];
+
+        $this->actingAs($this->consultant)->patch(route('real-estate.process.update-house', ['id' => $process->id]), $payload)->assertSessionHasNoErrors();
+
+        $fresh = $house->fresh();
+        $this->assertSame(500000.0, (float) $fresh->price, 'o anúncio publicado não muda sem aprovação');
+        $this->assertSame('pending', $fresh->status);
+        $this->assertSame(1, (int) $fresh->pending_changes['price']['new']);
+
+        // Um imóvel ainda não aprovado (criado a partir do processo) edita-se directamente.
+        $draft = $this->makeHouse(['agent_id' => $this->consultant->id, 'status' => 'pending', 'is_active' => false, 'price' => 300000]);
+        $process2 = $this->makeProcess($this->consultant, ['house_id' => $draft->id]);
+        $this->actingAs($this->consultant)->patch(route('real-estate.process.update-house', ['id' => $process2->id]), ['price' => 310000] + $payload)->assertSessionHasNoErrors();
+        $this->assertSame(310000.0, (float) $draft->fresh()->price);
+    }
+
     public function test_the_form_validates_owner_and_house(): void
     {
         $this->actingAs($this->consultant)
