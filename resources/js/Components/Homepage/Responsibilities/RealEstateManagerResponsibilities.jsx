@@ -5,6 +5,7 @@ import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 /**
  * Homepage do Gestor(a) de Imobiliário (LF-1166): o papel já existia no
@@ -20,6 +21,7 @@ export default function RealEstateManagerResponsibilities() {
             <RealEstateAnalyticsCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
+            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

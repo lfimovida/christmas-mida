@@ -73,3 +73,33 @@ sempre pela opção mais próxima do processo de crédito. Tudo é revisável.
     (`Homepage/RealEstateManager.jsx` criada) e este módulo.
 14. **Trainee / modo mock**: sem processos de imobiliário de treino — Trainee
     recebe 403.
+
+## Ronda de correções (revisão adversária + validação Chrome, 09/09)
+
+- **Contrato de angariação** já não leva `house_id`: ficava legível/apagável por
+  qualquer agente imobiliário pelo ramo dos documentos do imóvel (H1).
+- **Imóvel existente**: só se liga um imóvel sem processo activo e seu / da
+  estrutura / por publicar (`attachableHousesQuery`); editar um imóvel já
+  aprovado a partir do processo segue o circuito `pending_changes` da Gestão
+  de Imóveis, nunca escreve directo (H2).
+- **RGPD**: pedido substituído → página «expirada» sem dados (M1); reabrir um
+  processo recusado substitui a recusa e permite pedir de novo (M2);
+  lembretes só depois de um pedido RGPD ter saído e só com algo accionável (M3).
+- **Contrato**: ficheiro escrito antes da transacção e apagado em falha;
+  resultado do apagar do anterior verificado e registado (M4). Um id de
+  documento já apagado dá 404 (era 500 pelo catch genérico do DocumentsController).
+- **Lembretes**: registo escrito antes do envio, chave única contra corridas
+  sobrepostas (M5); o assunto registado é o que sai.
+- **Histórico**: acções do proprietário na página pública com `user_id` nulo,
+  mostradas como «Proprietário (página pública)».
+- **Prova RGPD**: mantém-se igual à do crédito — IP e user-agent ficam na base
+  de dados (`$hidden`) e não saem para o browser; foi pedido mostrá-los, mas o
+  crédito também não os mostra (comentário em ProcessManagementController).
+
+### Conhecidos, por decidir
+- A sequência `LFI.MM.NNN` não reinicia por ano (Setembro de 2027 continua a
+  de 2026): o padrão não tem ano; o índice único garante unicidade.
+- Depois da assinatura, editar os dados do proprietário não invalida o
+  consentimento — a mesma forma do crédito.
+- `NorthCoordinator`/`SouthCoordinator` não entram no módulo (não têm equipa
+  em `getTeamMembers`), como no crédito.

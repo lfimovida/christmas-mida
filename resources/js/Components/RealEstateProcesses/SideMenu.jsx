@@ -49,8 +49,8 @@ function SideMenu({
 
     // Função, não componente: ver a nota no ProcessManagementSideMenu (identidade da subárvore).
     const content = (isMobile) => (
-        <div className={`flex flex-col ${isMobile ? "h-full" : "max-h-[calc(100vh-8rem)] bg-white rounded-2xl shadow-below"}`}>
-            <div className={`flex-1 overflow-y-auto ${isMobile ? "p-4" : "p-4 sm:p-6"}`}>
+        <div className={`flex flex-col ${isMobile ? "h-full" : "bg-white rounded-2xl shadow-below"}`}>
+            <div className={`flex-1 ${isMobile ? "p-4 overflow-y-auto" : "p-4 sm:p-6"}`}>
                 {!isMobile && <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">Processos</h2>}
 
                 <div className="mb-6">
@@ -127,7 +127,10 @@ function SideMenu({
                 </div>
             </div>
 
-            <aside className="hidden lg:block w-72 xl:w-80 flex-shrink-0 sticky top-24 self-start">{content(false)}</aside>
+            {/* Cresce com o conteúdo; só quando não cabe no ecrã é que faz scroll —
+                e faz-o na própria coluna, com a barra visível, em vez de num
+                interior de altura fixa que escondia as «Concluídas». */}
+            <aside className="hidden lg:block w-72 xl:w-80 flex-shrink-0 sticky top-24 self-start max-h-[calc(100vh-7rem)] overflow-y-auto">{content(false)}</aside>
         </>
     );
 }

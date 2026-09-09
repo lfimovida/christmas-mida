@@ -15,6 +15,9 @@ export const PRIORITY_META = {
 
 export const PRIORITY_ORDER = ["muito_alta", "alta", "media", "baixa"];
 
+/** Lados da pendência (RealEstateProcess::PENDING_SIDES) como se leem no cartão. */
+export const PENDING_SIDE_LABELS = { LF: "L&F", C: "Consultor", "Proprietário": "Proprietário" };
+
 /** Os três alvos de estado do arrastar (XD: estrela, X, triângulo). */
 export const COMPLETED_TARGETS = [
     { type: "escriturado", stage: "Escriturado", label: "Escriturado" },

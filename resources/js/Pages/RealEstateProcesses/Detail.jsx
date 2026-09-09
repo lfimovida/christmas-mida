@@ -195,10 +195,12 @@ function OwnerCard({ process, permissions, constants }) {
         rejected: `Consentimento ${rgpd.rejected_explicit ? "recusado" : "expirado"} em ${rgpd.rejected_at_formatted}`,
     }[rgpd.status] || "";
 
-    const rgpdAction = rgpd.status === "signed" || (rgpd.status === "rejected" && rgpd.proof)
+    // Recusado num processo fechado: só a prova (se a houver). Recusado num
+    // processo reaberto pelo Gestor(a)/CEO: pode pedir-se de novo.
+    const rgpdAction = rgpd.status === "signed" || (rgpd.status === "rejected" && rgpd.proof && process.is_completed)
         ? { action: "Ver prova", onAction: () => setProofOpen(true) }
-        : permissions.canSendRgpd && rgpd.status !== "rejected"
-            ? { action: rgpd.status === "missing" ? "Enviar RGPD" : "Reenviar pedido", onAction: sendRgpd, actionBusy: sendingRgpd }
+        : permissions.canSendRgpd && (rgpd.status !== "rejected" || !process.is_completed)
+            ? { action: rgpd.status === "missing" ? "Enviar RGPD" : rgpd.status === "rejected" ? "Pedir novo consentimento" : "Reenviar pedido", onAction: sendRgpd, actionBusy: sendingRgpd }
             : {};
 
     return (

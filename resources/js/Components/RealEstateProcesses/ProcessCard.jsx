@@ -4,7 +4,7 @@ import { FaArrowsAlt, FaCalendarAlt, FaEllipsisV, FaEnvelope, FaStar, FaTimes, F
 import { PersonIcon } from "@/Components/Icons";
 import { BedIcon, HouseIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import PriorityIcon from "./PriorityIcon";
-import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_TARGETS, formatPrice, formatArea, formatShortDate } from "@/lib/realEstateProcess";
+import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_TARGETS, PENDING_SIDE_LABELS, formatPrice, formatArea, formatShortDate } from "@/lib/realEstateProcess";
 
 /**
  * Cartão de processo (XD ecrã 48): avatar, nome do proprietário, nº do
@@ -98,6 +98,12 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
 
                 <h3 className="text-black font-extrabold text-lg leading-tight mb-1">{process.ownerName}</h3>
                 <p className="text-gray-700 text-base mb-2">N° {process.number}</p>
+                {/* De que lado está a pendência — o cartão do crédito também o diz. */}
+                {process.pendingSide && (
+                    <span className={`inline-block self-start text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full mb-2 ${process.pendingSide === "Proprietário" ? "bg-yellow-100 text-yellow-800" : process.pendingSide === "C" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
+                        Pendência: {PENDING_SIDE_LABELS[process.pendingSide] || process.pendingSide}
+                    </span>
+                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
                     {process.ownerEmail && <span className="inline-flex items-center gap-1 min-w-0"><FaEnvelope className="w-3 h-3 text-accent flex-shrink-0" /><span className="truncate">{process.ownerEmail}</span></span>}
                     <span className="inline-flex items-center gap-1"><FaCalendarAlt className="w-3 h-3 text-accent" />{formatShortDate(process.issuedAt || process.createdAt)}</span>
@@ -118,8 +124,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                         <div className="flex items-center justify-between gap-2 mt-1">
                             <span className="font-bold text-sm truncate">{house.propertyType}</span>
                             <span className="flex items-center gap-3 text-[11px] text-gray-200 flex-shrink-0">
-                                <span>{formatArea(house.area)}</span>
-                                <span className="inline-flex items-center gap-1"><HouseIcon className="w-3 h-3" />{house.bedrooms ?? "—"}</span>
+                                <span className="inline-flex items-center gap-1"><HouseIcon className="w-3 h-3" />{formatArea(house.area)}</span>
                                 <span className="inline-flex items-center gap-1"><BedIcon className="w-3 h-3" />{house.bedrooms ?? "—"}</span>
                                 <span className="inline-flex items-center gap-1"><ShowerIcon className="w-3 h-3" />{house.bathrooms ?? "—"}</span>
                             </span>

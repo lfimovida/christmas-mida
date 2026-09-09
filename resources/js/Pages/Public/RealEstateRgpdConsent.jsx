@@ -16,7 +16,7 @@ const DATA_FIELDS = [
  * imobiliária: quem pede, para quê, o que se trata, e as duas autorizações
  * (obrigatória + marketing opcional).
  */
-export default function RealEstateRgpdConsent({ state, token, clientName, propertyLabel, clientData, signedAt, rejectedAt, rejectedExplicit, marketingConsent = null }) {
+export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, marketingConsent = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -66,8 +66,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, proper
                         <h1 className="text-2xl font-black text-black sm:text-4xl">A tua privacidade é importante para nós</h1>
                         <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{clientName ? `, ${clientName}` : ""}!</h2>
                         <p className="mt-4 leading-relaxed text-neutral-700">
-                            Para podermos angariar, promover e acompanhar a venda do teu imóvel
-                            {propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}</span>)</> : null}, o <span className="font-bold text-black">Grupo L&amp;F</span> precisa da tua autorização para tratar os teus dados pessoais.
+                            Para podermos angariar, promover e acompanhar a venda do teu imóvel, o <span className="font-bold text-black">Grupo L&amp;F</span> precisa da tua autorização para tratar os teus dados pessoais.
                         </p>
 
                         <form onSubmit={submit} noValidate>
