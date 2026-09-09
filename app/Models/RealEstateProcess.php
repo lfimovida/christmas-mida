@@ -449,20 +449,47 @@ class RealEstateProcess extends Model
         return $candidate;
     }
 
-    /** Há motivo para lembrar o proprietário todos os dias? */
+    /**
+     * Há motivo para lembrar o proprietário todos os dias? Só quando há algo
+     * que ele possa de facto fazer (ownerPendingItems) e depois de lhe ter sido
+     * pedido o RGPD pelo menos uma vez: um lembrete diário antes de qualquer
+     * pedido seria um email a alguém a quem ainda nada foi pedido (M3).
+     */
     public function ownerRemindersDue(): bool
     {
         return $this->reminders_enabled
             && ! $this->isCompleted()
             && $this->effectivePendingSide() === 'Proprietário'
-            && filter_var($this->owner_email, FILTER_VALIDATE_EMAIL) !== false;
+            && filter_var($this->owner_email, FILTER_VALIDATE_EMAIL) !== false
+            && $this->rgpdRequested()
+            && $this->ownerPendingItems() !== [];
+    }
+
+    /** O RGPD já foi assinado ou, pelo menos, pedido (email saiu) alguma vez. */
+    public function rgpdRequested(): bool
+    {
+        return $this->rgpdSigned()
+            || $this->rgpdConsents()->whereNotNull('sent_at')->exists();
+    }
+
+    /** Há um pedido RGPD pendente que o proprietário pode assinar (link válido). */
+    public function hasPendingRgpdRequest(): bool
+    {
+        return $this->rgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNotNull('sent_at')
+            ->exists();
     }
 
     /** O que o proprietário tem em mãos — as linhas do email de lembrete. */
     public function ownerPendingItems(): array
     {
         $items = [];
-        if (! $this->rgpdSigned()) {
+        // Só se lembra de assinar o que foi pedido: sem pedido enviado não há
+        // link para assinar e a linha seria um beco sem saída.
+        if (! $this->rgpdSigned() && $this->hasPendingRgpdRequest()) {
             $items[] = 'Assinar o consentimento para o tratamento dos dados (RGPD).';
         }
         if (! $this->hasListingContract()) {

@@ -4,9 +4,12 @@ namespace App\Notifications;
 
 class RealEstateOwnerReminderNotification extends BaseNotification
 {
+    /** Público: o histórico de lembretes regista exactamente o assunto que saiu. */
+    public const SUBJECT = 'Lembrete: o teu processo de imobiliário aguarda a tua ação — Grupo L&F';
+
     protected function getSubject(): string
     {
-        return 'Lembrete: o teu processo de imobiliário aguarda a tua ação — Grupo L&F';
+        return self::SUBJECT;
     }
 
     protected function getView(): string

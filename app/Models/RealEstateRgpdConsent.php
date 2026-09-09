@@ -98,8 +98,18 @@ class RealEstateRgpdConsent extends Model
             ->latest('id')
             ->first();
 
-        if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
+        // Assinado: devolve-se intacto, nada é enviado. Recusado: só conta
+        // enquanto o processo estiver fechado; num processo activo (reaberto
+        // pelo Gestor(a)/CEO) a recusa antiga é substituída e pede-se de novo.
+        if ($active && $active->signed_at !== null) {
             return $active;
+        }
+        if ($active && $active->rejected_at !== null) {
+            if ($process->isCompleted()) {
+                return $active;
+            }
+            $active->update(['superseded_at' => now()]);
+            $active = null;
         }
 
         if ($active) {
@@ -161,6 +171,15 @@ class RealEstateRgpdConsent extends Model
      * O email do proprietário mudou com um pedido pendente: o link antigo
      * deixa de contar (fica para auditoria) e o consultor reenvia de propósito.
      */
+    /** Ao reabrir um processo recusado, a recusa antiga deixa de ser o consentimento activo. */
+    public static function supersedeRejectedFor(RealEstateProcess $process): void
+    {
+        self::where('real_estate_process_id', $process->id)
+            ->whereNull('superseded_at')
+            ->whereNotNull('rejected_at')
+            ->update(['superseded_at' => now()]);
+    }
+
     public static function supersedePendingFor(RealEstateProcess $process): void
     {
         self::where('real_estate_process_id', $process->id)

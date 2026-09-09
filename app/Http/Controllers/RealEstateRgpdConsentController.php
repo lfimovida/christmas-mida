@@ -27,25 +27,30 @@ class RealEstateRgpdConsentController extends Controller
     {
         $consent = RealEstateRgpdConsent::with('process.house')->where('token', $token)->firstOrFail();
 
+        // Um pedido substituído (o email do proprietário foi corrigido) está na
+        // caixa de correio errada: nem formulário nem dados — lê-se como expirado.
         $state = match (true) {
-            $consent->isRejected() => 'expired',
+            $consent->isRejected(), $consent->superseded_at !== null => 'expired',
             $consent->isSigned() => 'accepted',
             default => 'pending',
         };
 
         $process = $consent->process;
 
+        // Os dados só viajam quando a página os mostra: o formulário (pendente,
+        // pré-preenchido como no crédito) e o recibo (assinado).
+        $clientData = $state === 'expired' ? null : [
+            'name' => $consent->client_name ?? $process?->owner_name ?? '',
+            'email' => $consent->client_email ?? $process?->owner_email ?? '',
+            'nif' => $consent->client_nif ?? $process?->owner_nif ?? '',
+            'phone' => $consent->client_phone ?? $process?->owner_phone ?? '',
+        ];
+
         return Inertia::render('Public/RealEstateRgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $consent->client_name,
-            'propertyLabel' => $process?->house?->location,
-            'clientData' => [
-                'name' => $consent->client_name ?? $process?->owner_name ?? '',
-                'email' => $consent->client_email ?? $process?->owner_email ?? '',
-                'nif' => $consent->client_nif ?? $process?->owner_nif ?? '',
-                'phone' => $consent->client_phone ?? $process?->owner_phone ?? '',
-            ],
+            'clientName' => $state === 'expired' ? null : $consent->client_name,
+            'clientData' => $clientData,
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             'rejectedExplicit' => $consent->rejected_ip !== null,
@@ -98,9 +103,11 @@ class RealEstateRgpdConsentController extends Controller
                         'owner_phone' => $validated['phone'],
                     ])->save();
 
+                    // user_id nulo: quem agiu foi o proprietário, na página
+                    // pública — o detalhe mostra-o como tal, não como o consultor.
                     RealEstateProcessStageHistory::create([
                         'real_estate_process_id' => $process->id,
-                        'user_id' => $consent->consultant_id,
+                        'user_id' => null,
                         'from_stage' => $process->stage,
                         'to_stage' => $process->stage,
                         'description' => 'O proprietário assinou o consentimento RGPD na página pública.',
@@ -152,7 +159,7 @@ class RealEstateRgpdConsentController extends Controller
 
                     RealEstateProcessStageHistory::create([
                         'real_estate_process_id' => $process->id,
-                        'user_id' => $consent->consultant_id,
+                        'user_id' => null,
                         'from_stage' => $old,
                         'to_stage' => 'Recusado',
                         'description' => 'O proprietário recusou explicitamente o RGPD na página pública.',

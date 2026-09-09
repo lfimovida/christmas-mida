@@ -37,8 +37,42 @@ class RealEstateReminderTest extends TestCase
         Notification::fake();
 
         $this->consultant = $this->userWithRole('Consultant', $this->userWithRole('TeamDirector'));
-        // Em «Angariação do Imóvel» a bola é do proprietário.
+        // Em «Angariação do Imóvel» a bola é do proprietário — e há um pedido
+        // RGPD enviado por assinar, que é o que dá ao lembrete algo para pedir.
         $this->process = $this->makeProcess($this->consultant, ['stage' => 'Angariação do Imóvel']);
+        $this->sendPendingRgpd($this->process);
+    }
+
+    public function test_no_reminder_before_any_rgpd_request_went_out(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        $fresh = $this->makeProcess($this->consultant, ['stage' => 'Angariação do Imóvel', 'owner_email' => 'outro.dono@example.test']);
+
+        Artisan::call('reminders:real-estate-owner', ['--process' => $fresh->id]);
+        Notification::assertNothingSent();
+        $this->assertFalse($fresh->fresh()->ownerRemindersDue());
+        $this->assertNull($fresh->fresh()->nextReminderAt());
+    }
+
+    public function test_no_reminder_when_nothing_is_left_for_the_owner_to_do(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        $this->process->rgpdConsents()->update(['signed_at' => now()]);
+        $this->registerContract($this->process);
+
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+        $this->assertSame([], $this->process->fresh()->ownerPendingItems());
+    }
+
+    public function test_the_signing_link_always_travels_while_a_request_is_pending(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        Artisan::call('reminders:real-estate-owner');
+
+        Notification::assertSentOnDemand(RealEstateOwnerReminderNotification::class, function ($n) {
+            return is_string($n->logData()['signing_url']) && str_contains($n->logData()['signing_url'], '/publico/rgpd-imobiliario/');
+        });
     }
 
     private function lisbon(string $when): void
@@ -61,6 +95,7 @@ class RealEstateReminderTest extends TestCase
         $log = RealEstateReminderLog::sole();
         $this->assertSame(RealEstateReminderLog::KIND_AUTO, $log->kind);
         $this->assertSame('real_estate_owner_reminder', $log->email_type_key);
+        $this->assertSame(\App\Notifications\RealEstateOwnerReminderNotification::SUBJECT, $log->subject);
         $this->assertSame('2026-09-09', $this->process->fresh()->last_reminder_sent_on->toDateString());
 
         // Segunda corrida no mesmo dia: nada.

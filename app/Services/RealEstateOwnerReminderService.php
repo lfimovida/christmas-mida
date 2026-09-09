@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
 use App\Models\User;
+use App\Notifications\RealEstateOwnerReminderNotification;
 use Carbon\Carbon;
 
 /**
@@ -50,6 +51,28 @@ class RealEstateOwnerReminderService
             return null;
         }
 
+        // O registo é escrito ANTES do envio: a chave única é o que impede
+        // duas corridas sobrepostas (cron + artisan à mão) de enviarem as
+        // duas — a segunda bate no 1062 aqui e nunca chega ao email (M5).
+        // Se o envio falhar, o registo sai, para que a próxima corrida repita.
+        try {
+            $log = RealEstateReminderLog::create([
+                'real_estate_process_id' => $process->id,
+                'kind' => $kind,
+                'sent_by' => $sentBy?->id,
+                'email_type_key' => self::TYPE_KEY,
+                'recipient_email' => $process->owner_email,
+                'subject' => RealEstateOwnerReminderNotification::SUBJECT,
+                'dedupe_key' => $dedupeKey,
+                'sent_at' => now(),
+            ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ((string) ($e->errorInfo[1] ?? '') === '1062') {
+                return null; // outra corrida já enviou o de hoje
+            }
+            throw $e;
+        }
+
         $ok = EmailNotificationService::send(
             self::TYPE_KEY,
             self::payload($process) + ['is_manual' => $kind === RealEstateReminderLog::KIND_MANUAL],
@@ -58,19 +81,10 @@ class RealEstateOwnerReminderService
         );
 
         if (! $ok) {
+            $log->delete();
+
             return null;
         }
-
-        $log = RealEstateReminderLog::create([
-            'real_estate_process_id' => $process->id,
-            'kind' => $kind,
-            'sent_by' => $sentBy?->id,
-            'email_type_key' => self::TYPE_KEY,
-            'recipient_email' => $process->owner_email,
-            'subject' => 'Lembrete: o teu processo de imobiliário aguarda a tua ação',
-            'dedupe_key' => $dedupeKey,
-            'sent_at' => now(),
-        ]);
 
         if ($kind === RealEstateReminderLog::KIND_AUTO) {
             $process->forceFill([
