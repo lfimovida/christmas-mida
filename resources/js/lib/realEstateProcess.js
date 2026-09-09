@@ -1,0 +1,133 @@
+// Helpers puros dos Processos de Imobiliário (LF-1166) — sem React, para
+// poderem ser testados com `node --test tests/js/realEstateProcess.test.mjs`.
+//
+// As etapas, prioridades e o mapa de pendências vêm do servidor
+// (RealEstateProcess::* via a prop `constants`); aqui só vive o que é
+// apresentação: cores, rótulos, agrupamento por mês e formatação.
+
+/** Cores das prioridades, como no XD (ecrã 47/48): vermelho, laranja, amarelo, verde. */
+export const PRIORITY_META = {
+    muito_alta: { label: "Muito Alta", bg: "bg-red-600", text: "text-red-600", ring: "ring-red-600" },
+    alta: { label: "Alta", bg: "bg-orange-500", text: "text-orange-500", ring: "ring-orange-500" },
+    media: { label: "Média", bg: "bg-yellow-400", text: "text-yellow-500", ring: "ring-yellow-400" },
+    baixa: { label: "Baixa", bg: "bg-green-600", text: "text-green-600", ring: "ring-green-600" },
+};
+
+export const PRIORITY_ORDER = ["muito_alta", "alta", "media", "baixa"];
+
+/** Os três alvos de estado do arrastar (XD: estrela, X, triângulo). */
+export const COMPLETED_TARGETS = [
+    { type: "escriturado", stage: "Escriturado", label: "Escriturado" },
+    { type: "recusado", stage: "Recusado", label: "Recusado" },
+    { type: "nao-qualificado", stage: "Não Qualificado", label: "Não Qualificado" },
+];
+
+export const COMPLETED_MENU = [
+    { slug: "escriturados", label: "Escriturados" },
+    { slug: "nao-qualificados", label: "Não Qualificadas" },
+    { slug: "recusados", label: "Recusadas" },
+    { slug: "expirados", label: "Expiradas" },
+];
+
+const MONTHS_PT = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+
+/** "2026-08" → "Agosto 2026". */
+export function monthLabel(key) {
+    if (!key || !/^\d{4}-\d{2}$/.test(key)) return "Sem data";
+    const [year, month] = key.split("-").map(Number);
+    return `${MONTHS_PT[month - 1] ?? "?"} ${year}`;
+}
+
+/** Chave "AAAA-MM" de uma data ISO (ou null). Usa a data local do browser. */
+export function monthKey(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Agrupa por mês (mais recente primeiro), como o XD «Agosto 2026 — 8 Processos».
+ * `dateOf` escolhe a data: criação nas listas normais, escritura nos Escriturados.
+ * Sem data válida caem num grupo final «Sem data», nunca desaparecem.
+ */
+export function groupByMonth(processes, dateOf = (p) => p.createdAt) {
+    const groups = new Map();
+    for (const p of processes || []) {
+        const key = monthKey(dateOf(p)) ?? "none";
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(p);
+    }
+    return [...groups.entries()]
+        .sort(([a], [b]) => {
+            if (a === "none") return 1;
+            if (b === "none") return -1;
+            return b.localeCompare(a);
+        })
+        .map(([key, items]) => ({ key, label: key === "none" ? "Sem data" : monthLabel(key), items }));
+}
+
+/** "8 Processos" / "1 Processo". */
+export function processCountLabel(n) {
+    return `${n} ${n === 1 ? "Processo" : "Processos"}`;
+}
+
+/** 240000 → "240.000€" (como House::formatted_price). */
+export function formatPrice(value) {
+    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
+    const n = Math.round(Number(value));
+    return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
+}
+
+/** 108 → "108 m²". */
+export function formatArea(value) {
+    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
+    return `${Math.round(Number(value))} m²`;
+}
+
+/** ISO → "14/02/2026". */
+export function formatShortDate(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+}
+
+/** Filtro de pesquisa local (nome, número, email, morada). */
+export function matchesProcessQuery(process, query) {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) return true;
+    const compact = q.replace(/\s/g, "");
+    const fields = [
+        process.ownerName,
+        process.ownerEmail,
+        process.number,
+        process.house?.location,
+        process.house?.city,
+    ];
+    return fields.some((f) => {
+        const v = (f || "").toLowerCase();
+        return v.includes(q) || v.replace(/\s/g, "").includes(compact);
+    });
+}
+
+/**
+ * Pode escolher-se esta etapa no cartão «Em que etapa se encontra…»?
+ * Devolve { enabled, reason } — a razão é o tooltip da opção desativada.
+ */
+export function stageOptionState(stage, { constants, canEdit, canClose, gateBlockReason }) {
+    const isCompleted = (constants.completedStages || []).includes(stage);
+    if (!canEdit) {
+        return { enabled: false, reason: "Sem permissão para alterar a etapa." };
+    }
+    if (isCompleted && !canClose) {
+        return { enabled: false, reason: "Apenas o Gestor(a) de Imobiliário e o CEO podem fechar um processo." };
+    }
+    if ((constants.stagesBehindGate || []).includes(stage) && gateBlockReason) {
+        return { enabled: false, reason: gateBlockReason };
+    }
+    return { enabled: true, reason: null };
+}

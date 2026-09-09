@@ -1,0 +1,158 @@
+import { useForm } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+
+// Os quatro campos que o proprietário confirma antes de consentir — a mesma
+// tabela da página do crédito (Public/RgpdConsent.jsx).
+const DATA_FIELDS = [
+    { key: "name", label: "Nome", type: "text", placeholder: "Preenche o teu nome" },
+    { key: "nif", label: "NIF", type: "text", inputMode: "numeric", maxLength: 9, digitsOnly: true, placeholder: "Preenche o teu NIF" },
+    { key: "email", label: "Email", type: "text", placeholder: "Preenche o teu email" },
+    { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
+];
+
+/**
+ * Página pública do consentimento RGPD do proprietário de um imóvel
+ * (LF-1166 F2). Réplica da página do crédito com o âmbito da mediação
+ * imobiliária: quem pede, para quê, o que se trata, e as duas autorizações
+ * (obrigatória + marketing opcional).
+ */
+export default function RealEstateRgpdConsent({ state, token, clientName, propertyLabel, clientData, signedAt, rejectedAt, rejectedExplicit, marketingConsent = null }) {
+    const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
+        name: clientData?.name || "",
+        email: clientData?.email || "",
+        nif: clientData?.nif || "",
+        phone: clientData?.phone || "",
+        terms_accepted: false,
+        marketing_consent: false,
+    });
+
+    const validate = () => {
+        const next = {};
+        if (!data.name.trim()) next.name = "Indica o teu nome.";
+        if (!data.email.trim()) next.email = "Indica o teu email.";
+        else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email.trim())) next.email = "Indica um email válido.";
+        if (!data.nif.trim()) next.nif = "Indica o teu NIF.";
+        else if (data.nif.length !== 9) next.nif = "O NIF deve ter 9 dígitos.";
+        if (!data.phone.trim()) next.phone = "Indica o teu contacto telefónico.";
+        return next;
+    };
+
+    const submit = (e) => {
+        e.preventDefault();
+        const clientErrors = validate();
+        clearErrors();
+        if (Object.keys(clientErrors).length > 0) {
+            Object.entries(clientErrors).forEach(([field, message]) => setError(field, message));
+            return;
+        }
+        post(route("public.real-estate-rgpd.accept", { token }));
+    };
+
+    const handleReject = () => {
+        if (!window.confirm("Tens a certeza que pretendes RECUSAR o consentimento RGPD?\n\nEsta ação não pode ser anulada e o processo de mediação do teu imóvel será encerrado.")) return;
+        post(route("public.real-estate-rgpd.reject", { token }));
+    };
+
+    const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };
+
+    return (
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+            <SeoHead title="Consentimento RGPD — Imobiliário" />
+            <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
+
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+                {state === "pending" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">A tua privacidade é importante para nós</h1>
+                        <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{clientName ? `, ${clientName}` : ""}!</h2>
+                        <p className="mt-4 leading-relaxed text-neutral-700">
+                            Para podermos angariar, promover e acompanhar a venda do teu imóvel
+                            {propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}</span>)</> : null}, o <span className="font-bold text-black">Grupo L&amp;F</span> precisa da tua autorização para tratar os teus dados pessoais.
+                        </p>
+
+                        <form onSubmit={submit} noValidate>
+                            <p className="mt-8 font-bold text-black">Lista de dados que vais consentir que tratemos:</p>
+                            <p className="mt-1 text-sm text-neutral-500">Confirma os teus dados e preenche o que estiver em falta.</p>
+                            <div className="mt-3 overflow-hidden rounded-xl">
+                                {DATA_FIELDS.map(({ key, label, ...field }) => {
+                                    const missing = !String(data[key] || "").trim();
+                                    return (
+                                        <div key={key} className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
+                                            <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
+                                                {label}
+                                                {missing && <span className="rounded-full bg-[#E2A90C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Em falta</span>}
+                                            </label>
+                                            <input id={key} aria-label={label} value={data[key]} onChange={(e) => setData(key, field.digitsOnly ? e.target.value.replace(/\D/g, "") : e.target.value)} type={field.type} inputMode={field.inputMode} maxLength={field.maxLength} placeholder={field.placeholder}
+                                                className={missing ? "w-3/5 rounded-md border border-[#E2A90C] bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]" : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"} />
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            {DATA_FIELDS.map(({ key, label }) => (errors[key] ? <p key={`err-${key}`} className="mt-1 text-xs text-red-600">{label}: {errors[key]}</p> : null))}
+
+                            <p className="mt-8 font-bold text-black">Para que fim:</p>
+                            <ul className="mt-3 overflow-hidden rounded-xl">
+                                {["Registo e acompanhamento do processo de angariação do teu imóvel.", "Promoção do imóvel (fotografias, anúncios e divulgação a potenciais compradores).", "Comunicação contigo sobre visitas, propostas recebidas e contrato-promessa."].map((t) => (
+                                    <li key={t} className="border-b border-white bg-[#E6E6E6] px-5 py-3 text-sm font-bold text-black last:border-0">{t}</li>
+                                ))}
+                            </ul>
+
+                            <div className="mt-8 space-y-2.5">
+                                <label htmlFor="terms_accepted" className="flex cursor-pointer items-start gap-3">
+                                    <input id="terms_accepted" type="checkbox" checked={data.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]" />
+                                    <span className="text-sm leading-relaxed text-neutral-600">
+                                        Li e aceito as <a href={route("terms-of-use")} target="_blank" rel="noopener noreferrer" className="font-bold text-[#E2A90C] underline">Condições gerais de utilização</a> e a{" "}
+                                        <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-[#E2A90C] underline">Política de Privacidade</a> do Grupo L&amp;F, autorizando o tratamento dos meus dados para a mediação do meu imóvel (Obrigatório).
+                                    </span>
+                                </label>
+                                <label htmlFor="marketing_consent" className="flex cursor-pointer items-start gap-3">
+                                    <input id="marketing_consent" type="checkbox" checked={data.marketing_consent} onChange={(e) => setData("marketing_consent", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]" />
+                                    <span className="text-sm leading-relaxed text-neutral-600">Autorizo o Grupo L&amp;F a utilizar as minhas informações de contacto para me enviar novidades, oportunidades e campanhas de marketing (Opcional).</span>
+                                </label>
+                            </div>
+                            {errors.terms_accepted && <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>}
+
+                            <p className="mt-4 text-sm text-neutral-600">Poderás <span className="font-bold text-[#E2A90C]">retirar o teu consentimento</span> a qualquer momento contactando o consultor responsável pelo teu processo.</p>
+
+                            <div className="mt-8 flex flex-wrap items-center gap-6">
+                                <button type="button" onClick={handleReject} disabled={processing} className="text-base text-[#E2A90C] underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50">Não autorizo</button>
+                                <button type="submit" disabled={processing || !data.terms_accepted} className="rounded-full bg-[#E2A90C] px-9 py-3 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50">{processing ? "A registar…" : "Autorizar e avançar"}</button>
+                            </div>
+                        </form>
+                    </>
+                )}
+
+                {state === "accepted" && (
+                    <div className="text-center">
+                        <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">Consentimento registado</h1>
+                        <h2 className="mb-5 text-xl font-bold text-black sm:text-2xl">Obrigado{clientName ? `, ${clientName}` : ""}!</h2>
+                        <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">O teu consentimento foi registado com sucesso. O teu consultor vai dar seguimento ao processo do teu imóvel.</p>
+                        <div className="mx-auto mt-7 max-w-md rounded-2xl bg-[#E6E6E6] p-5 text-left sm:p-6">
+                            <p className="mb-3 text-center text-sm font-bold text-black">Dados que autorizaste a tratar</p>
+                            <dl className="space-y-2 text-sm text-black">
+                                {clientData?.name && <div><dt className="inline font-bold">Nome: </dt><dd className="inline">{clientData.name}</dd></div>}
+                                {clientData?.email && <div><dt className="inline font-bold">Email: </dt><dd className="inline break-all">{clientData.email}</dd></div>}
+                                {clientData?.nif && <div><dt className="inline font-bold">NIF: </dt><dd className="inline">{clientData.nif}</dd></div>}
+                                {clientData?.phone && <div><dt className="inline font-bold">Contacto Telefónico: </dt><dd className="inline">{clientData.phone}</dd></div>}
+                            </dl>
+                            {marketingConsent !== null && (
+                                <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black"><span className="font-bold">Comunicações de marketing: </span>{marketingConsent ? "autorizadas" : "não autorizadas"}.</p>
+                            )}
+                        </div>
+                        <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-500">Já não pretendes que tratemos os teus dados? Podes retirar o teu consentimento a qualquer momento junto do consultor responsável pelo teu processo.</p>
+                        {signedAt && <p className="mt-10 text-sm text-neutral-400">Registado em {formatDate(signedAt)}</p>}
+                    </div>
+                )}
+
+                {state === "expired" && (
+                    <div className="text-center">
+                        <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">{rejectedExplicit ? "Consentimento recusado" : "Pedido expirado"}</h1>
+                        <p className="mx-auto mb-2 max-w-lg leading-relaxed text-neutral-700">{rejectedExplicit ? "A tua recusa do consentimento RGPD foi registada. O processo de mediação do teu imóvel foi encerrado." : "Este pedido de consentimento já não está ativo."}</p>
+                        <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">Se mudaste de ideias e ainda pretendes avançar, contacta o teu consultor para iniciar um novo processo.</p>
+                        {rejectedAt && <p className="mt-6 text-sm text-neutral-400">Recusado em {formatDate(rejectedAt)}</p>}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

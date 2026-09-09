@@ -1,0 +1,617 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, router, usePage } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
+import { FaArrowLeft, FaBars, FaCheck, FaChevronDown, FaExclamationTriangle, FaFilePdf, FaPaperPlane, FaSpinner, FaCircle } from "react-icons/fa";
+import { PersonIcon } from "@/Components/Icons";
+import { handleToast } from "@/Components/toast";
+import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
+import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
+import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
+import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState } from "@/lib/realEstateProcess";
+
+const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+
+/** Cartão de contacto (Superior Hierárquico / Consultor) — como o ContactCard do crédito. */
+function ContactCard({ title, person, emptyText }) {
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[220px]">
+            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
+            {person ? (
+                <div className="flex items-start gap-3">
+                    <div className="bg-accent rounded-full w-12 h-12 flex items-center justify-center flex-shrink-0"><PersonIcon className="w-6 h-6 text-black" /></div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                        <p className="text-black font-bold text-sm sm:text-base">{person.name}</p>
+                        {person.role && <p className="text-gray-500 text-xs">{person.role}</p>}
+                        <p className="text-gray-600 text-xs sm:text-sm">{person.phone || "—"}</p>
+                        <p className="text-gray-600 text-xs sm:text-sm break-all">{person.email || "—"}</p>
+                    </div>
+                </div>
+            ) : <p className="text-gray-500 text-sm">{emptyText}</p>}
+        </div>
+    );
+}
+
+/** Faixa de estado do topo (XD 49/50): amarela enquanto falta algo, verde com tudo assinado. */
+function StatusBand({ rgpd, contract, ownerName }) {
+    const rgpdOk = rgpd?.status === "signed";
+    const contractOk = !!contract?.complete;
+    const ok = rgpdOk && contractOk;
+    const title = ok ? "RGPD e Contrato de Angariação assinados" : !rgpdOk && !contractOk ? "RGPD e Contrato de Angariação pendentes" : !rgpdOk ? "RGPD pendente" : "Contrato de Angariação pendente";
+    const text = ok
+        ? <>O <span className="font-bold underline">Proprietário do Imóvel</span> ({ownerName}) já assinou o consentimento e o contrato de angariação.</>
+        : <>O <span className="font-bold underline">Proprietário do Imóvel</span> ({ownerName}) ainda não {!rgpdOk && !contractOk ? "assinou o consentimento nem o contrato de angariação" : !rgpdOk ? "assinou o consentimento RGPD" : "tem o contrato de angariação registado"}.</>;
+
+    return (
+        <div className={`rounded-2xl border-l-8 px-5 py-4 ${ok ? "bg-green-50 border-green-600" : "bg-yellow-50 border-accent"}`}>
+            <p className="flex items-center gap-2 font-extrabold text-black"><FaCircle className={`w-3 h-3 ${ok ? "text-green-600" : "text-accent"}`} />{title}</p>
+            <p className="text-sm text-gray-800 mt-1 ml-5">{text}</p>
+        </div>
+    );
+}
+
+const SIDES = [
+    { id: "LF", label: "L&F", full: "L&F (gestão)" },
+    { id: "C", label: "C", full: "Consultor" },
+    { id: "Proprietário", label: "Proprietário", full: "Proprietário do Imóvel" },
+];
+
+/** «De que lado estão as pendências?» — igual ao PendingSideCard do crédito, com os lados da mediação. */
+function PendingSideCard({ pendingSide, isManual, canEdit, onSelect, onAuto }) {
+    const active = SIDES.find((s) => s.id === pendingSide) || SIDES[0];
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
+            <div className="flex items-start justify-between gap-2 mb-2">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">De que lado estão as pendências?</h3>
+                <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full ${isManual ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{isManual ? "Manual" : "Automático"}</span>
+            </div>
+            <p className="text-gray-500 text-xs sm:text-sm mb-4 text-center">{isManual ? "Definida manualmente — não muda automaticamente com a etapa." : "Atualizada automaticamente conforme a etapa do processo."}</p>
+            <div className="flex flex-col items-center flex-1">
+                <div className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center mb-3" title={active.full}><PersonIcon className="w-14 h-14 text-white" /></div>
+                <p className="text-black font-bold text-lg mb-6">{active.id === "Proprietário" ? "Proprietário" : active.full}</p>
+                <div className="flex gap-6">
+                    {SIDES.map((side) => {
+                        const isActive = side.id === active.id;
+                        const inner = (<><div className={`rounded-full w-10 h-10 flex items-center justify-center ${isActive ? "bg-accent" : "bg-gray-400"}`}><PersonIcon className="w-6 h-6 text-white" /></div><span className={`mt-1 text-xs font-bold ${isActive ? "text-black" : "text-gray-500"}`}>{side.label}</span></>);
+                        return canEdit && !isActive
+                            ? <button key={side.id} type="button" onClick={() => onSelect(side.id)} className="flex flex-col items-center hover:opacity-100 opacity-70" title={`Definir manualmente: ${side.full}`}>{inner}</button>
+                            : <div key={side.id} className="flex flex-col items-center" title={side.full}>{inner}</div>;
+                    })}
+                </div>
+                {canEdit && isManual && <button type="button" onClick={onAuto} className="mt-5 text-xs font-semibold text-primary hover:underline">Voltar a automático</button>}
+                {canEdit && !isManual && <p className="mt-4 text-[11px] text-gray-400 text-center">Clica num lado para o definir manualmente.</p>}
+            </div>
+        </div>
+    );
+}
+
+/** «Em que etapa se encontra o processo?» — 9 etapas + 3 terminais + GUARDAR; as opções bloqueadas dizem porquê. */
+function StageCard({ constants, currentStage, selected, onSelect, onSave, saving, canEdit, canClose, gateBlockReason }) {
+    const option = (stage) => {
+        const { enabled, reason } = stageOptionState(stage, { constants, canEdit, canClose, gateBlockReason });
+        const checked = selected === stage;
+        return (
+            <label key={stage} title={reason || undefined} className={`flex items-center gap-2 ${enabled ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
+                <input type="radio" name="stage" className="sr-only" checked={checked} disabled={!enabled} onChange={() => enabled && onSelect(stage)} />
+                <span className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${checked ? "bg-accent border-accent" : "border-gray-300"}`}>{checked && <FaCheck className="w-3 h-3 text-white" />}</span>
+                <span className={`text-sm ${checked ? "font-bold text-black" : "text-gray-700"}`}>{stage}{stage === currentStage && !checked ? <span className="text-gray-400 text-xs"> (atual)</span> : null}</span>
+            </label>
+        );
+    };
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-5">Em que etapa se encontra o processo?</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 mb-4">{(constants.stages || []).map(option)}</div>
+            {/* Os terminais numa linha própria, como no XD (Não Qualificado · Recusado · Expirado). */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 pt-4 border-t border-gray-100 flex-1">{(constants.terminalStages || []).map(option)}</div>
+            {gateBlockReason && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 mb-4 flex items-start gap-2"><FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />{gateBlockReason}</p>}
+            {canEdit && (
+                <button type="button" onClick={onSave} disabled={saving || selected === currentStage} className="self-start px-8 bg-accent text-white text-sm font-bold py-3 rounded-full hover:bg-accent-hover disabled:opacity-50 uppercase tracking-wide">{saving ? "A guardar..." : "Guardar"}</button>
+            )}
+        </div>
+    );
+}
+
+function Input({ label, value, onChange, disabled, type = "text", ...props }) {
+    return (
+        <div>
+            <label className="block text-sm font-bold text-black mb-1">{label}</label>
+            <input type={type} value={value ?? ""} onChange={(e) => onChange(e.target.value)} disabled={disabled} {...props} className={`w-full rounded-xl px-4 py-2.5 text-sm border-none focus:ring-2 focus:ring-accent ${disabled ? "bg-gray-100 text-gray-700" : "bg-white ring-1 ring-gray-200 text-black"}`} />
+        </div>
+    );
+}
+
+/** Barra de estado RGPD / Contrato (XD: amarela com triângulo a pendente, verde a assinada, «Ver prova»). */
+function StatusBar({ ok, text, action, onAction, actionBusy = false, href = null }) {
+    return (
+        <div className="flex items-center gap-3">
+            {!ok && <FaExclamationTriangle className="w-7 h-7 text-accent flex-shrink-0" />}
+            <div className={`flex-1 flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-white text-xs sm:text-sm ${ok ? "bg-green-600" : "bg-accent"}`}>
+                <span>{text}</span>
+                {action && (href
+                    ? <a href={href} target="_blank" rel="noopener noreferrer" className="font-bold whitespace-nowrap hover:underline">{action}</a>
+                    : <button type="button" onClick={onAction} disabled={actionBusy} className="font-bold whitespace-nowrap hover:underline disabled:opacity-60">{actionBusy ? "A enviar…" : action}</button>)}
+            </div>
+        </div>
+    );
+}
+
+/** «Detalhes do Proprietário» + RGPD + Contrato de Angariação (XD 49/50, F2). */
+function OwnerCard({ process, permissions, constants }) {
+    const { owner, rgpd, contract } = process;
+    const [editing, setEditing] = useState(false);
+    const [form, setForm] = useState({ owner_name: owner.name, owner_nif: owner.nif, owner_phone: owner.phone, owner_email: owner.email });
+    const [saving, setSaving] = useState(false);
+    const [sendingRgpd, setSendingRgpd] = useState(false);
+    const [proofOpen, setProofOpen] = useState(false);
+    const [contractOpen, setContractOpen] = useState(!contract.complete);
+    const [contractForm, setContractForm] = useState({ listing_contract_type: contract.type || "exclusivo", listing_contract_starts_at: contract.starts_at || "", listing_contract_ends_at: contract.ends_at || "", listing_commission_pct: contract.commission_pct ?? "" });
+    const [contractFile, setContractFile] = useState(null);
+    const [contractSaving, setContractSaving] = useState(false);
+    const [contractErrors, setContractErrors] = useState({});
+    const fileRef = useRef(null);
+    const [collapsed, setCollapsed] = useState(false);
+
+    useEffect(() => { setForm({ owner_name: owner.name, owner_nif: owner.nif, owner_phone: owner.phone, owner_email: owner.email }); }, [owner.name, owner.nif, owner.phone, owner.email]);
+
+    const saveOwner = () => {
+        setSaving(true);
+        router.patch(route("real-estate.process.update-owner", { id: process.id }), form, {
+            preserveScroll: true,
+            onSuccess: () => { setEditing(false); handleToast({ message: "Dados do proprietário guardados.", type: "success" }); },
+            onError: (e) => toastErrors(e, "Não foi possível guardar o proprietário."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const sendRgpd = () => {
+        setSendingRgpd(true);
+        router.post(route("real-estate.process.send-rgpd", { id: process.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: "Pedido RGPD enviado ao proprietário.", type: "success" }),
+            onError: (e) => toastErrors(e, "Não foi possível enviar o pedido RGPD."),
+            onFinish: () => setSendingRgpd(false),
+        });
+    };
+
+    const saveContract = (e) => {
+        e.preventDefault();
+        setContractSaving(true);
+        setContractErrors({});
+        const payload = { ...contractForm };
+        if (contractFile) payload.file = contractFile;
+        router.post(route("real-estate.process.save-contract", { id: process.id }), payload, {
+            preserveScroll: true, forceFormData: true,
+            onSuccess: () => { setContractFile(null); if (fileRef.current) fileRef.current.value = ""; setContractOpen(false); handleToast({ message: "Contrato de angariação registado.", type: "success" }); },
+            onError: (errors) => { setContractErrors(errors || {}); toastErrors(errors, "Não foi possível registar o contrato."); },
+            onFinish: () => setContractSaving(false),
+        });
+    };
+
+    const rgpdText = {
+        missing: "Consentimento de tratamento de dados ainda não pedido ao proprietário",
+        pending: `Consentimento de tratamento de dados pendente de assinatura — pedido enviado em ${rgpd.sent_at_formatted}`,
+        email_invalid: "O pedido RGPD não foi enviado — confirma o email do proprietário e reenvia",
+        signed: `Consentimento de tratamento de dados assinado em ${rgpd.signed_at_formatted}`,
+        rejected: `Consentimento ${rgpd.rejected_explicit ? "recusado" : "expirado"} em ${rgpd.rejected_at_formatted}`,
+    }[rgpd.status] || "";
+
+    const rgpdAction = rgpd.status === "signed" || (rgpd.status === "rejected" && rgpd.proof)
+        ? { action: "Ver prova", onAction: () => setProofOpen(true) }
+        : permissions.canSendRgpd && rgpd.status !== "rejected"
+            ? { action: rgpd.status === "missing" ? "Enviar RGPD" : "Reenviar pedido", onAction: sendRgpd, actionBusy: sendingRgpd }
+            : {};
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Proprietário</h3>
+                <div className="flex items-center gap-2">
+                    {permissions.canEditOwner && !collapsed && (editing
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={saveOwner} disabled={saving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
+                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                </div>
+            </div>
+
+            {!collapsed && (
+                <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <Input label="Nome Completo" value={form.owner_name} onChange={(v) => setForm({ ...form, owner_name: v })} disabled={!editing} />
+                        <Input label="NIF" value={form.owner_nif} onChange={(v) => setForm({ ...form, owner_nif: v.replace(/\D/g, "") })} disabled={!editing} maxLength={9} inputMode="numeric" />
+                        <Input label="Contacto" value={form.owner_phone} onChange={(v) => setForm({ ...form, owner_phone: v })} disabled={!editing} />
+                        <Input label="Email" type="email" value={form.owner_email} onChange={(v) => setForm({ ...form, owner_email: v })} disabled={!editing} />
+                    </div>
+
+                    <div className="mt-6">
+                        <p className="text-sm font-bold text-black mb-2">RGPD</p>
+                        <StatusBar ok={rgpd.status === "signed"} text={rgpdText} {...rgpdAction} />
+                        {rgpd.status === "pending" && rgpd.public_url && (
+                            <p className="mt-1 ml-10 text-[11px] text-gray-500 break-all">Link enviado ao proprietário: <a href={rgpd.public_url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{rgpd.public_url}</a></p>
+                        )}
+                    </div>
+
+                    <div className="mt-5">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                            <p className="text-sm font-bold text-black">Contrato de Angariação{contract.type_label && <span className={`ml-2 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${contract.type === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`}>{contract.type_label}</span>}</p>
+                            {permissions.canManageContract && <button type="button" onClick={() => setContractOpen((v) => !v)} className="text-xs font-bold text-accent hover:underline">{contractOpen ? "Fechar" : contract.complete ? "Alterar" : "Registar contrato"}</button>}
+                        </div>
+                        <StatusBar
+                            ok={contract.complete}
+                            text={contract.complete
+                                ? `Contrato de Angariação ${contract.type_label?.toLowerCase()} registado em ${contract.registered_at_formatted} por ${contract.registered_by || "—"}${contract.starts_at ? ` · início ${contract.starts_at.split("-").reverse().join("-")}` : ""}${contract.ends_at ? ` · fim ${contract.ends_at.split("-").reverse().join("-")}` : ""}${contract.commission_pct !== null && contract.commission_pct !== undefined ? ` · comissão ${contract.commission_pct}%` : ""}`
+                                : "Contrato de Angariação pendente — regista o tipo e carrega o PDF assinado"}
+                            action={contract.document ? "Ver PDF" : null}
+                            href={contract.document?.url}
+                        />
+                        {contract.document && <p className="mt-1 ml-10 text-[11px] text-gray-500">{contract.document.name} · carregado por {contract.document.uploaded_by || "—"} em {contract.document.uploaded_at_formatted}</p>}
+
+                        {contractOpen && permissions.canManageContract && (
+                            <form onSubmit={saveContract} className="mt-4 bg-gray-50 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-bold text-black mb-1">Tipo de contrato</label>
+                                    <div className="flex gap-4">
+                                        {Object.entries(constants.contractTypeLabels || {}).map(([v, l]) => (
+                                            <label key={v} className="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="listing_contract_type" checked={contractForm.listing_contract_type === v} onChange={() => setContractForm({ ...contractForm, listing_contract_type: v })} />{l}</label>
+                                        ))}
+                                    </div>
+                                    {contractErrors.listing_contract_type && <p className="text-xs text-red-600 mt-1">{contractErrors.listing_contract_type}</p>}
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-bold text-black mb-1">Comissão (%)</label>
+                                    <input type="number" step="0.01" min="0" max="100" value={contractForm.listing_commission_pct} onChange={(e) => setContractForm({ ...contractForm, listing_commission_pct: e.target.value })} className="w-full rounded-xl px-4 py-2.5 text-sm bg-white ring-1 ring-gray-200 border-none focus:ring-2 focus:ring-accent" />
+                                    {contractErrors.listing_commission_pct && <p className="text-xs text-red-600 mt-1">{contractErrors.listing_commission_pct}</p>}
+                                </div>
+                                <Input label="Início" type="date" value={contractForm.listing_contract_starts_at} onChange={(v) => setContractForm({ ...contractForm, listing_contract_starts_at: v })} />
+                                <div>
+                                    <Input label="Fim / validade" type="date" value={contractForm.listing_contract_ends_at} onChange={(v) => setContractForm({ ...contractForm, listing_contract_ends_at: v })} />
+                                    {contractErrors.listing_contract_ends_at && <p className="text-xs text-red-600 mt-1">{contractErrors.listing_contract_ends_at}</p>}
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="block text-sm font-bold text-black mb-1">PDF do contrato assinado {contract.document ? "(opcional — substitui o atual)" : "*"}</label>
+                                    <input ref={fileRef} type="file" accept="application/pdf" onChange={(e) => setContractFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
+                                    {contractErrors.file && <p className="text-xs text-red-600 mt-1">{contractErrors.file}</p>}
+                                </div>
+                                <div className="md:col-span-2 flex justify-end gap-3">
+                                    <button type="button" onClick={() => setContractOpen(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button>
+                                    <button type="submit" disabled={contractSaving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />Guardar contrato</>}</button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
+                </>
+            )}
+
+            {proofOpen && <RgpdProofModal rgpd={rgpd} onClose={() => setProofOpen(false)} />}
+        </div>
+    );
+}
+
+/** «Detalhes do Imóvel» — os campos de `houses` + fotografias. */
+function HouseCard({ process, permissions }) {
+    const house = process.house;
+    const [editing, setEditing] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [form, setForm] = useState(house ? { location: house.location, city: house.city, district: house.district, property_type: house.property_type, price: house.price, area: house.area, bedrooms: house.bedrooms, bathrooms: house.bathrooms, description: house.description } : {});
+
+    if (!house) {
+        return <div className="bg-white rounded-2xl p-6 shadow-below"><h3 className="text-primary font-extrabold text-lg">Detalhes do Imóvel</h3><p className="text-gray-500 text-sm mt-2">Sem imóvel associado.</p></div>;
+    }
+
+    const save = () => {
+        setSaving(true);
+        router.patch(route("real-estate.process.update-house", { id: process.id }), form, {
+            preserveScroll: true,
+            onSuccess: () => { setEditing(false); handleToast({ message: "Dados do imóvel guardados.", type: "success" }); },
+            onError: (e) => toastErrors(e, "Não foi possível guardar o imóvel."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Imóvel</h3>
+                <div className="flex items-center gap-2">
+                    {permissions.canEditHouse && !collapsed && (editing
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={save} disabled={saving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
+                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                </div>
+            </div>
+            {!collapsed && (
+                <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <Input label="Morada" value={form.location} onChange={(v) => setForm({ ...form, location: v })} disabled={!editing} />
+                        <Input label="Localidade" value={form.city} onChange={(v) => setForm({ ...form, city: v })} disabled={!editing} />
+                        <Input label="Freguesia / Zona" value={form.district} onChange={(v) => setForm({ ...form, district: v })} disabled={!editing} />
+                        <Input label="Preço (€)" type={editing ? "number" : "text"} step="0.01" value={editing ? form.price : formatPrice(house.price)} onChange={(v) => setForm({ ...form, price: v })} disabled={!editing} />
+                        <div className="grid grid-cols-3 gap-3">
+                            <Input label="Área Bruta" type={editing ? "number" : "text"} value={editing ? form.area : formatArea(house.area)} onChange={(v) => setForm({ ...form, area: v })} disabled={!editing} />
+                            <Input label="Quartos" type="number" min="0" value={form.bedrooms} onChange={(v) => setForm({ ...form, bedrooms: v })} disabled={!editing} />
+                            <Input label="Casas de Banho" type="number" min="0" value={form.bathrooms} onChange={(v) => setForm({ ...form, bathrooms: v })} disabled={!editing} />
+                        </div>
+                        <Input label="Tipologia" value={form.property_type} onChange={(v) => setForm({ ...form, property_type: v })} disabled={!editing} />
+                        <div className="md:col-span-2">
+                            <label className="block text-sm font-bold text-black mb-1">Descrição</label>
+                            <textarea rows={3} value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} disabled={!editing} className={`w-full rounded-xl px-4 py-2.5 text-sm border-none focus:ring-2 focus:ring-accent resize-none ${editing ? "bg-white ring-1 ring-gray-200" : "bg-gray-100 text-gray-700"}`} />
+                        </div>
+                    </div>
+                    {house.images?.length > 0 && (
+                        <div className="mt-4 flex gap-3 overflow-x-auto">
+                            {house.images.map((src, i) => <img key={i} src={src} alt={`Fotografia ${i + 1} do imóvel`} className="h-24 w-32 object-cover rounded-xl flex-shrink-0" />)}
+                        </div>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+/** «Notas sobre o processo» com histórico, Anular/Guardar e «Atualizado no dia …». */
+function NotesCard({ process, canAdd }) {
+    const [note, setNote] = useState("");
+    const [saving, setSaving] = useState(false);
+    const [showHistory, setShowHistory] = useState(true);
+    const notes = process.notes || [];
+
+    const save = () => {
+        if (!note.trim()) return;
+        setSaving(true);
+        router.post(route("real-estate.process.add-note", { id: process.id }), { note }, {
+            preserveScroll: true,
+            onSuccess: () => { setNote(""); handleToast({ message: "Nota adicionada.", type: "success" }); },
+            onError: (e) => toastErrors(e, "Não foi possível adicionar a nota."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Notas sobre o processo</h3>
+                <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Histórico{notes.length ? ` (${notes.length})` : ""}</button>
+            </div>
+            {canAdd && (
+                <>
+                    <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4} placeholder="Insere aqui as tuas observações..." className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:ring-2 focus:ring-accent" />
+                    <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
+                        <span className="text-xs text-accent">{notes[0] ? `Atualizado no dia ${notes[0].created_at_formatted}` : "Ainda sem notas"}</span>
+                        <div className="flex gap-3">
+                            <button type="button" onClick={() => setNote("")} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
+                            <button type="button" onClick={save} disabled={!note.trim() || saving} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                        </div>
+                    </div>
+                </>
+            )}
+            {showHistory && (
+                <div className="mt-5 space-y-4 max-h-[420px] overflow-y-auto">
+                    {notes.length === 0 ? <p className="text-gray-500 text-sm">Ainda não há notas.</p> : notes.map((n) => (
+                        <div key={n.id}>
+                            <span className="block text-sm font-bold text-gray-900 mb-1">{n.user.name}</span>
+                            <div className="flex items-center gap-3">
+                                <div className="bg-accent text-black text-xs font-black w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0">{n.user.role_code}</div>
+                                <div className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm text-gray-700 min-w-0"><span className="whitespace-pre-wrap break-words">{n.note}</span></div>
+                                <span className="text-xs text-gray-500 whitespace-nowrap">{n.created_at_formatted}</span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** «Gestão de Lembretes» (XD 49/50): próximo envio, alterar horário, disparar agora, histórico. */
+function RemindersCard({ process, canManage }) {
+    const r = process.reminders;
+    const [time, setTime] = useState(r.time);
+    const [enabled, setEnabled] = useState(r.enabled);
+    const [saving, setSaving] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+
+    const save = () => {
+        setSaving(true);
+        router.patch(route("real-estate.process.update-reminders", { id: process.id }), { reminders_enabled: enabled, reminder_time: time }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: "Horário do lembrete atualizado.", type: "success" }),
+            onError: (e) => toastErrors(e, "Não foi possível alterar o horário."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const sendNow = () => {
+        setSending(true);
+        router.post(route("real-estate.process.send-reminder", { id: process.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: "Lembrete enviado ao proprietário.", type: "success" }),
+            onError: (e) => toastErrors(e, "Não foi possível enviar o lembrete."),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    const bandText = !r.enabled
+        ? "Os lembretes automáticos estão desligados para este processo."
+        : r.due && r.next_at_formatted
+            ? <>O próximo lembrete está agendado para sair no dia <strong>{r.next_at_formatted}</strong> às <strong>{r.next_time_formatted}</strong> — e depois todos os dias à mesma hora enquanto a pendência for do proprietário.</>
+            : process.is_completed ? "Processo fechado — sem lembretes." : "Sem lembrete agendado: a pendência não está do lado do proprietário.";
+
+    return (
+        <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+            <div className="p-4 sm:p-6">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">Gestão de Lembretes</h3>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                </div>
+                {!collapsed && (
+                    <>
+                        <div className="flex items-center gap-3">
+                            <FaExclamationTriangle className={`w-7 h-7 flex-shrink-0 ${r.due ? "text-accent" : "text-gray-300"}`} />
+                            <div className={`flex-1 rounded-lg px-4 py-2.5 text-white text-xs sm:text-sm ${r.due && r.enabled ? "bg-accent" : "bg-gray-400"}`}>{bandText}</div>
+                        </div>
+                        {canManage && (
+                            <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                                <span className="text-gray-700">Altera o horário do lembrete aqui:</span>
+                                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg bg-gray-100 border-none text-sm px-3 py-1.5 focus:ring-2 focus:ring-accent" />
+                                <label className="flex items-center gap-2 text-gray-700 cursor-pointer"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="rounded text-accent focus:ring-accent" />Lembretes ativos</label>
+                                <button type="button" onClick={save} disabled={saving || (time === r.time && enabled === r.enabled)} className="text-sm font-bold text-accent hover:underline disabled:opacity-40">{saving ? "A guardar…" : "Alterar horário"}</button>
+                                <button type="button" onClick={sendNow} disabled={sending || !process.owner.email} title={!process.owner.email ? "Indica o email do proprietário" : undefined} className="ml-auto inline-flex items-center gap-2 bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"><FaPaperPlane />{sending ? "A enviar…" : "Dispara o email agora"}</button>
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
+            {!collapsed && (
+                <div className="border-t border-gray-200 p-4 sm:p-6">
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg mb-3">Histórico de Lembretes</h4>
+                    {r.history.length === 0 ? <p className="text-gray-500 text-sm">Ainda não saiu nenhum lembrete.</p> : (
+                        <div className="space-y-3 max-h-[320px] overflow-y-auto">
+                            {r.history.map((h) => (
+                                <div key={h.id}>
+                                    <span className="block text-xs font-bold text-gray-900 mb-1">{h.kind === "auto" ? "Automático" : `Manual · ${h.sent_by || "—"}`}</span>
+                                    <div className="flex items-center gap-3">
+                                        <div className="bg-accent text-black text-sm font-black w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0">LF</div>
+                                        <div className="flex-1 bg-gray-100 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-gray-700 min-w-0 truncate">{h.subject} · {h.recipient}</div>
+                                        <span className="text-xs text-gray-500 whitespace-nowrap">{h.sent_at_formatted}</span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function StageHistoryCard({ history }) {
+    const [open, setOpen] = useState(false);
+    if (!history?.length) return null;
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between gap-3">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Histórico de etapas <span className="text-gray-400 text-sm font-normal">({history.length})</span></h3>
+                <FaChevronDown className={`text-accent transition-transform ${open ? "rotate-180" : ""}`} />
+            </button>
+            {open && (
+                <ul className="mt-4 space-y-2 text-sm">
+                    {history.map((h) => (
+                        <li key={h.id} className="flex flex-wrap gap-x-3 gap-y-0.5 border-b border-gray-100 pb-2 last:border-0">
+                            <span className="text-gray-500 whitespace-nowrap">{h.at_formatted}</span>
+                            <span className="font-bold text-black">{h.from && h.from !== h.to ? `${h.from} → ${h.to}` : h.to}</span>
+                            <span className="text-gray-600">{h.user || "—"}{h.description ? ` · ${h.description}` : ""}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+    const { url } = usePage();
+    const params = new URLSearchParams(url.split("?")[1] || "");
+    const from = params.get("from");
+    const filter = params.get("filter") ? decodeURIComponent(params.get("filter")) : null;
+
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [selectedStage, setSelectedStage] = useState(process.stage);
+    const [savingStage, setSavingStage] = useState(false);
+    useEffect(() => setSelectedStage(process.stage), [process.stage]);
+
+    const back = () => {
+        if (from === "priority" && filter) return router.visit(route("real-estate.process.priority", { priority: filter }));
+        if (from === "stage" && filter) return router.visit(route("real-estate.process.stage", { stage: encodeURIComponent(filter) }));
+        if (from === "completed" && filter) return router.visit(route("real-estate.process.completed", { status: filter }));
+        if (from === "consultant" && filter) return router.visit(route("real-estate.process.consultant", { userId: filter }));
+        return router.visit(route("real-estate.processes"));
+    };
+
+    const saveStage = () => {
+        if (selectedStage === process.stage) return;
+        if ((constants.completedStages || []).includes(selectedStage) && !window.confirm(`Fechar o processo como «${selectedStage}»?`)) return;
+        setSavingStage(true);
+        router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: `Etapa atualizada para «${selectedStage}».`, type: "success" }),
+            onError: (errors) => { setSelectedStage(process.stage); toastErrors(errors, "Não foi possível alterar a etapa."); },
+            onFinish: () => setSavingStage(false),
+        });
+    };
+
+    const setPendingSide = (value, msg) => router.patch(route("real-estate.process.update-pending-side", { id: process.id }), { pending_side: value }, {
+        preserveScroll: true,
+        onSuccess: () => handleToast({ message: msg, type: "success" }),
+        onError: (e) => toastErrors(e, "Não foi possível atualizar a pendência."),
+    });
+
+    const setPriority = (priority) => router.patch(route("real-estate.process.update-priority", { id: process.id }), { priority }, {
+        preserveScroll: true,
+        onSuccess: () => handleToast({ message: `Prioridade alterada para «${PRIORITY_META[priority].label}».`, type: "success" }),
+        onError: (e) => toastErrors(e, "Não foi possível alterar a prioridade."),
+    });
+
+    const pendingSide = process.pending_side_manual ? process.pending_side : (constants.stagePendingSideMap?.[selectedStage] ?? process.pending_side);
+    const isCompletedStage = (constants.completedStages || []).includes(process.stage);
+    const sideProps = {
+        stages: sideMenu.stages, completed: sideMenu.completed, consultants: sideMenu.consultants, showConsultants: sideMenu.showConsultants,
+        currentPriority: from === "priority" ? filter : null,
+        currentStage: from === "priority" || from === "consultant" ? null : (isCompletedStage ? null : process.stage),
+        currentCompleted: isCompletedStage ? Object.entries(constants.completedSlugs || {}).find(([, s]) => s === process.stage)?.[0] : null,
+        currentConsultantId: from === "consultant" ? Number(filter) : null,
+        onBack: back,
+    };
+
+    return (
+        <AuthenticatedLayout bgColor="bg-secondary" user={auth.user}>
+            <Head title={`Processo N° ${process.number}`} />
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen pb-16">
+                <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
+                    <SideMenu {...sideProps} isMobileMenuOpen={menuOpen} setIsMobileMenuOpen={setMenuOpen} />
+
+                    <div className="flex-1 min-w-0 space-y-6">
+                        <section>
+                            <div className="lg:hidden flex justify-between items-center mb-4">
+                                <button onClick={back} className="flex items-center gap-2 text-primary font-bold hover:underline"><FaArrowLeft className="w-4 h-4" />Voltar</button>
+                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent" /></button>
+                            </div>
+                            <div className="flex items-center gap-3 flex-wrap">
+                                <PriorityIcon priority={process.priority} size="md" />
+                                <h1 className="text-2xl sm:text-3xl text-black"><span className="font-black">N°</span> <span className="font-normal">{process.number}</span></h1>
+                                {isCompletedStage && <span className="text-xs font-bold uppercase px-3 py-1 rounded-full bg-black text-white">{process.stage}</span>}
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                                <span className="bg-accent text-black text-sm font-bold px-4 py-1.5 rounded-full">Data de Emissão: {process.issued_at_formatted}</span>
+                                {permissions.canEditPriority ? (
+                                    <select value={process.priority} onChange={(e) => setPriority(e.target.value)} className="rounded-full border-none bg-white text-sm font-bold px-4 py-1.5 shadow-below focus:ring-2 focus:ring-accent" aria-label="Prioridade">
+                                        {PRIORITY_ORDER.map((p) => <option key={p} value={p}>Prioridade {PRIORITY_META[p].label}</option>)}
+                                    </select>
+                                ) : <span className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full shadow-below">Prioridade {PRIORITY_META[process.priority]?.label}</span>}
+                                {process.contract?.type_label && <span className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full shadow-below">Contrato {process.contract.type_label}</span>}
+                            </div>
+                        </section>
+
+                        <section className="flex flex-col sm:flex-row gap-4">
+                            <ContactCard title="Superior Hierárquico" person={process.supervisor} emptyText="Sem superior hierárquico definido." />
+                            <ContactCard title="Consultor Responsável" person={process.consultant} emptyText="Sem consultor associado." />
+                        </section>
+
+                        <StatusBand rgpd={process.rgpd} contract={process.contract} ownerName={process.owner.name} />
+
+                        <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6 items-stretch">
+                            <PendingSideCard pendingSide={pendingSide} isManual={process.pending_side_manual} canEdit={permissions.canEditPendingSide} onSelect={(s) => setPendingSide(s, "Pendência definida manualmente.")} onAuto={() => setPendingSide("Auto", "Pendência automática (segue a etapa).")} />
+                            <StageCard constants={constants} currentStage={process.stage} selected={selectedStage} onSelect={setSelectedStage} onSave={saveStage} saving={savingStage} canEdit={permissions.canEditStage} canClose={permissions.canClose} gateBlockReason={process.gate_block_reason} />
+                        </section>
+
+                        <OwnerCard process={process} permissions={permissions} constants={constants} />
+                        <HouseCard process={process} permissions={permissions} />
+                        <NotesCard process={process} canAdd={permissions.canAddNote} />
+                        <RemindersCard process={process} canManage={permissions.canManageReminders} />
+                        <StageHistoryCard history={process.stage_history} />
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
