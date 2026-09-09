@@ -1,0 +1,181 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
+use App\Models\RealEstateProcess;
+use App\Models\RealEstateReminderLog;
+use App\Models\User;
+use App\Notifications\RealEstateOwnerReminderNotification;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Notification;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-1166 F1 — lembretes SEMPRE diários ao proprietário (Margarida 09/09):
+ * o cron envia uma vez por dia à hora do processo enquanto a pendência
+ * estiver do lado do proprietário, pela EmailNotificationService (o tipo é
+ * gerido nas Definições de Email); o detalhe mostra a data do próximo; o
+ * botão «Dispara o email agora» envia o mesmo email e fica no histórico.
+ */
+class RealEstateReminderTest extends TestCase
+{
+    use RefreshDatabase;
+    use MakesRealEstateProcesses;
+
+    private User $consultant;
+    private RealEstateProcess $process;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+        Notification::fake();
+
+        $this->consultant = $this->userWithRole('Consultant', $this->userWithRole('TeamDirector'));
+        // Em «Angariação do Imóvel» a bola é do proprietário.
+        $this->process = $this->makeProcess($this->consultant, ['stage' => 'Angariação do Imóvel']);
+    }
+
+    private function lisbon(string $when): void
+    {
+        Carbon::setTestNow(Carbon::parse($when, 'Europe/Lisbon')->utc());
+    }
+
+    public function test_the_daily_reminder_goes_out_once_a_day_at_the_process_time(): void
+    {
+        $this->lisbon('2026-09-09 09:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->lisbon('2026-09-09 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemand(RealEstateOwnerReminderNotification::class, function ($notification, $channels, $notifiable) {
+            return $notifiable->routes['mail'] === 'maria.proprietaria@example.test';
+        });
+
+        $log = RealEstateReminderLog::sole();
+        $this->assertSame(RealEstateReminderLog::KIND_AUTO, $log->kind);
+        $this->assertSame('real_estate_owner_reminder', $log->email_type_key);
+        $this->assertSame('2026-09-09', $this->process->fresh()->last_reminder_sent_on->toDateString());
+
+        // Segunda corrida no mesmo dia: nada.
+        $this->lisbon('2026-09-09 18:00');
+        Artisan::call('reminders:real-estate-owner');
+        $this->assertSame(1, RealEstateReminderLog::count());
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+
+        // Dia seguinte: outro.
+        $this->lisbon('2026-09-10 12:30');
+        Artisan::call('reminders:real-estate-owner');
+        $this->assertSame(2, RealEstateReminderLog::count());
+    }
+
+    public function test_no_reminder_when_the_ball_is_not_with_the_owner_or_the_process_is_closed(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+
+        $this->process->forceFill(['stage' => 'Marketing do Imóvel'])->save();
+        $this->assertSame('LF', $this->process->fresh()->pending_side);
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->process->forceFill(['stage' => 'Escriturado', 'closed_at' => now()])->save();
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->process->forceFill(['stage' => 'Angariação do Imóvel', 'closed_at' => null, 'reminders_enabled' => false])->save();
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->assertSame(0, RealEstateReminderLog::count());
+    }
+
+    public function test_a_manual_pin_on_the_owner_side_also_triggers_the_reminder(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        $this->process->forceFill(['stage' => 'Marketing do Imóvel', 'pending_side' => 'Proprietário', 'pending_side_manual' => true])->save();
+
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+    }
+
+    public function test_the_admin_switch_silences_the_reminder(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        $type = EmailNotificationType::where('key', 'real_estate_owner_reminder')->firstOrFail();
+        EmailNotificationSetting::where('email_notification_type_id', $type->id)->update(['is_enabled' => false]);
+
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+        $this->assertSame(0, RealEstateReminderLog::count(), 'nada sai, nada se regista');
+        $this->assertNull($this->process->fresh()->last_reminder_sent_on);
+    }
+
+    public function test_the_detail_shows_the_next_reminder_and_the_time_can_be_changed(): void
+    {
+        $this->lisbon('2026-09-09 09:00');
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('process.reminders.due', true)
+                ->where('process.reminders.next_at_formatted', '09-09-2026')
+                ->where('process.reminders.next_time_formatted', '12:00:00'));
+
+        $this->actingAs($this->consultant)
+            ->patch(route('real-estate.process.update-reminders', ['id' => $this->process->id]), ['reminders_enabled' => true, 'reminder_time' => '16:30'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('16:30', $this->process->fresh()->reminder_time);
+
+        $this->lisbon('2026-09-09 17:00');
+        $this->assertSame('10-09-2026 16:30', $this->process->fresh()->nextReminderAt()->format('d-m-Y H:i'), 'hora já passou → amanhã');
+
+        $this->process->forceFill(['stage' => 'Marketing do Imóvel'])->save();
+        $this->assertNull($this->process->fresh()->nextReminderAt(), 'sem pendência do proprietário não há próximo');
+    }
+
+    public function test_dispara_o_email_agora_sends_the_same_email_and_logs_it_as_manual(): void
+    {
+        $this->lisbon('2026-09-09 09:00');
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.send-reminder', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+        $log = RealEstateReminderLog::sole();
+        $this->assertSame(RealEstateReminderLog::KIND_MANUAL, $log->kind);
+        $this->assertSame($this->consultant->id, $log->sent_by);
+        $this->assertNull($this->process->fresh()->last_reminder_sent_on, 'o disparo manual não conta como o automático do dia');
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.reminders.history.0.kind', 'manual'));
+
+        // Sem email do proprietário não há para onde enviar.
+        $this->process->forceFill(['owner_email' => null])->save();
+        $this->actingAs($this->consultant)
+            ->from(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->post(route('real-estate.process.send-reminder', ['id' => $this->process->id]))
+            ->assertSessionHasErrors('owner_email');
+    }
+
+    public function test_the_reminder_carries_what_the_owner_still_owes(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        Artisan::call('reminders:real-estate-owner');
+
+        Notification::assertSentOnDemand(RealEstateOwnerReminderNotification::class, function ($notification) {
+            $data = $notification->logData();
+
+            return $data['stage'] === 'Angariação do Imóvel'
+                && count($data['pending_items']) === 2
+                && str_contains($data['pending_items'][0], 'RGPD')
+                && str_contains($data['pending_items'][1], 'contrato de angariação')
+                && $data['consultant_name'] === $this->consultant->name;
+        });
+    }
+}

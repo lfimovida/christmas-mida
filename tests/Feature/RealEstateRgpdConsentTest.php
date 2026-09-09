@@ -1,0 +1,200 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\RealEstateProcess;
+use App\Models\RealEstateRgpdConsent;
+use App\Models\User;
+use App\Notifications\RealEstateRgpdConsentConfirmedNotification;
+use App\Notifications\RealEstateRgpdConsentRequestNotification;
+use App\Notifications\RealEstateRgpdSignedNotification;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Inertia\Testing\AssertableInertia;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-1166 F2 — RGPD do proprietário por link público, com prova: «Enviar
+ * RGPD» gera o token e o email; a página pública mostra/aceita/recusa; a
+ * assinatura fica com IP e data e alimenta a prova e a banda de estado.
+ */
+class RealEstateRgpdConsentTest extends TestCase
+{
+    use RefreshDatabase;
+    use MakesRealEstateProcesses;
+
+    private User $consultant;
+    private RealEstateProcess $process;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+        Notification::fake();
+
+        $this->consultant = $this->userWithRole('Consultant', $this->userWithRole('TeamDirector'));
+        $this->process = $this->makeProcess($this->consultant);
+    }
+
+    private function sendRgpd(?User $as = null)
+    {
+        return $this->actingAs($as ?? $this->consultant)
+            ->from(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->post(route('real-estate.process.send-rgpd', ['id' => $this->process->id]));
+    }
+
+    public function test_enviar_rgpd_creates_the_token_and_emails_the_owner(): void
+    {
+        $this->sendRgpd()->assertSessionHasNoErrors();
+
+        $consent = RealEstateRgpdConsent::sole();
+        $this->assertSame(64, strlen($consent->token));
+        $this->assertNotNull($consent->sent_at);
+        $this->assertTrue($consent->isPending());
+        $this->assertSame('maria.proprietaria@example.test', $consent->client_email);
+        $this->assertSame($this->consultant->id, $consent->consultant_id);
+
+        Notification::assertSentOnDemand(RealEstateRgpdConsentRequestNotification::class, function ($n, $channels, $notifiable) use ($consent) {
+            return $notifiable->routes['mail'] === 'maria.proprietaria@example.test'
+                && $n->logData()['signing_url'] === route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+        });
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('process.rgpd.status', 'pending')
+                ->where('process.rgpd.public_url', $consent->publicUrl()));
+    }
+
+    public function test_it_refuses_to_send_without_a_valid_owner_email(): void
+    {
+        $this->process->forceFill(['owner_email' => null])->save();
+        $this->sendRgpd()->assertSessionHasErrors('owner_email');
+        $this->assertSame(0, RealEstateRgpdConsent::count());
+    }
+
+    public function test_the_public_page_renders_the_pending_state(): void
+    {
+        $this->sendRgpd();
+        $consent = RealEstateRgpdConsent::sole();
+
+        $this->get(route('public.real-estate-rgpd.show', ['token' => $consent->token]))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Public/RealEstateRgpdConsent')
+                ->where('state', 'pending')
+                ->where('clientData.name', 'Maria Proprietária')
+                ->where('propertyLabel', 'Rua das Flores 12, Parada de Cunhos'));
+
+        $this->get(route('public.real-estate-rgpd.show', ['token' => str_repeat('x', 64)]))->assertNotFound();
+    }
+
+    public function test_accepting_records_the_proof_updates_the_owner_and_notifies(): void
+    {
+        $this->sendRgpd();
+        $consent = RealEstateRgpdConsent::sole();
+
+        // Sem aceitar as condições: nada.
+        $this->from(route('public.real-estate-rgpd.show', ['token' => $consent->token]))
+            ->post(route('public.real-estate-rgpd.accept', ['token' => $consent->token]), [
+                'name' => 'Maria Proprietária', 'email' => 'maria.proprietaria@example.test', 'nif' => '123456789', 'phone' => '912345678',
+            ])->assertSessionHasErrors('terms_accepted');
+        $this->assertNull($consent->fresh()->signed_at);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])
+            ->post(route('public.real-estate-rgpd.accept', ['token' => $consent->token]), [
+                'name' => 'Maria Proprietária Silva',
+                'email' => 'maria.proprietaria@example.test',
+                'nif' => '123456789',
+                'phone' => '912345678',
+                'terms_accepted' => 'on',
+                'marketing_consent' => 'on',
+            ])->assertRedirect(route('public.real-estate-rgpd.show', ['token' => $consent->token]));
+
+        $consent->refresh();
+        $this->assertNotNull($consent->signed_at);
+        $this->assertSame('203.0.113.9', $consent->getAttributes()['signed_ip']);
+        $this->assertTrue($consent->marketing_consent);
+        $this->assertTrue($this->process->fresh()->rgpdSigned());
+        $this->assertSame('123456789', $this->process->fresh()->owner_nif, 'o NIF confirmado passa para o processo');
+        $this->assertSame('Maria Proprietária Silva', $this->process->fresh()->owner_name);
+
+        Notification::assertSentOnDemand(RealEstateRgpdConsentConfirmedNotification::class);
+        Notification::assertSentTo($this->consultant, RealEstateRgpdSignedNotification::class, fn ($n) => empty($n->logData()['rejected']));
+
+        $this->get(route('public.real-estate-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->where('marketingConsent', true));
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('process.rgpd.status', 'signed')
+                ->where('process.rgpd.proof.client_nif', '123456789')
+                ->where('process.rgpd.proof.process_number', $this->process->number)
+                ->where('process.rgpd.proof.consultant_name', $this->consultant->name)
+                ->where('process.rgpd.proof.marketing_consent', true)
+                ->missing('process.rgpd.proof.signed_ip'));
+
+        $this->assertDatabaseHas('real_estate_process_stage_histories', [
+            'real_estate_process_id' => $this->process->id,
+            'description' => 'O proprietário assinou o consentimento RGPD na página pública.',
+        ]);
+
+        // Assinado: reenviar não cria outro pedido nem outro email.
+        $this->sendRgpd();
+        $this->assertSame(1, RealEstateRgpdConsent::count());
+        Notification::assertSentOnDemandTimes(RealEstateRgpdConsentRequestNotification::class, 1);
+    }
+
+    public function test_refusing_closes_the_process_as_recusado(): void
+    {
+        $this->sendRgpd();
+        $consent = RealEstateRgpdConsent::sole();
+
+        $this->post(route('public.real-estate-rgpd.reject', ['token' => $consent->token]))
+            ->assertRedirect(route('public.real-estate-rgpd.show', ['token' => $consent->token]));
+
+        $fresh = $this->process->fresh();
+        $this->assertSame('Recusado', $fresh->stage);
+        $this->assertNotNull($fresh->closed_at);
+        $this->assertNotNull($consent->fresh()->rejected_at);
+        $this->assertDatabaseHas('real_estate_process_stage_histories', [
+            'real_estate_process_id' => $fresh->id,
+            'from_stage' => 'Novo',
+            'to_stage' => 'Recusado',
+        ]);
+        Notification::assertSentTo($this->consultant, RealEstateRgpdSignedNotification::class, fn ($n) => $n->logData()['rejected'] === true);
+
+        $this->get(route('public.real-estate-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'expired')->where('rejectedExplicit', true));
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('process.rgpd.status', 'rejected')->where('process.is_completed', true));
+    }
+
+    public function test_changing_the_owner_email_supersedes_a_pending_request(): void
+    {
+        $this->sendRgpd();
+        $consent = RealEstateRgpdConsent::sole();
+
+        $this->actingAs($this->consultant)
+            ->patch(route('real-estate.process.update-owner', ['id' => $this->process->id]), [
+                'owner_name' => 'Maria Proprietária',
+                'owner_email' => 'outro@example.test',
+                'owner_phone' => '912345678',
+            ])->assertSessionHasNoErrors();
+
+        $this->assertNotNull($consent->fresh()->superseded_at);
+        $this->assertNull($this->process->fresh()->activeRgpdConsent());
+
+        // Reenviar cria um pedido novo para o email novo.
+        $this->sendRgpd()->assertSessionHasNoErrors();
+        $this->assertSame(2, RealEstateRgpdConsent::count());
+        $this->assertSame('outro@example.test', $this->process->fresh()->activeRgpdConsent()->client_email);
+    }
+
+    public function test_a_stranger_cannot_send_the_rgpd(): void
+    {
+        $this->sendRgpd($this->userWithRole('Consultant'))->assertNotFound();
+        $this->assertSame(0, RealEstateRgpdConsent::count());
+    }
+}
