@@ -127,6 +127,11 @@ return [
         // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
         // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
         'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
+        // LF-1165 — limite de tokens da RESPOSTA do modelo na extração da FINE,
+        // separado do da Mida (MIDA_MAX_TOKENS, 2048). Uma FINE com vários
+        // cenários produz um JSON bem maior; o gpt-4.1 aceita até 32k de saída.
+        // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
+        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 16000),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`

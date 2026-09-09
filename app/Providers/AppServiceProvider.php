@@ -29,6 +29,18 @@ class AppServiceProvider extends ServiceProvider
                 default => new \App\Services\Mida\AzureOpenAIProvider(),
             }
         );
+
+        // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
+        // seu limite de resposta: 2048 tokens chegam para uma conversa, não
+        // para o JSON de uma FINE com vários cenários (chegava cortado em
+        // produção, «O serviço de IA não devolveu um resultado válido»).
+        $this->app->when(\App\Services\Fine\FineExtractionService::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(
+                    maxTokens: (int) config('services.fine.max_tokens'),
+                ),
+            });
     }
 
     /**
