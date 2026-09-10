@@ -144,6 +144,23 @@ class FineAzureRateLimitTest extends TestCase
         $this->assertLessThanOrEqual(120.0, array_sum($sleeps->getArrayCopy()));
     }
 
+    /**
+     * Revisão R-6: a espera curta é limitada ao que resta — com 30 s de orçamento
+     * e Retry-After 30, o jitter não a pode levar acima dos 30 s.
+     */
+    public function test_the_short_wait_never_passes_the_budget_by_the_jitter(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '125'])
+            ->pushResponse($this->ok('{"fields":{"ok":4}}'));
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 30, attempts: 5);
+        $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $this->assertCount(1, $sleeps);
+        $this->assertSame(30.0, $sleeps[0]);
+    }
+
     public function test_it_gives_up_only_when_not_even_retry_after_fits(): void
     {
         Http::fakeSequence(self::URL)

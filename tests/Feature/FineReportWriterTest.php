@@ -473,6 +473,10 @@ class FineReportWriterTest extends TestCase
         $writer = new FineReportWriter($this->fakeProvider('Resumo sem montantes.', $captured));
         $writer->writeFor($p, 0);
 
+        // Revisão R-5: a linha do BPI TEM de ir para o modelo — sem ela o
+        // «140000 não é enviado» abaixo passava sem provar nada.
+        $this->assertStringContainsString('- Banco: BPI', $captured->user);
+
         // The ambiguous legacy cell reaches the model under NO label at all.
         $this->assertStringNotContainsString('495', $captured->user);
         $this->assertStringNotContainsString('140000', $captured->user);
