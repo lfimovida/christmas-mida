@@ -220,10 +220,60 @@ class FineSingleUploadFlowTest extends TestCase
     /** LF-1127 (aprovado): aviso informativo quando o separador já tinha valores. */
     public function test_the_prior_values_toast_is_informational_and_present(): void
     {
-        $block = $this->slice('let targetHadValues = false;', 5000);
+        // Do início do cálculo ao disparo das cotações: o bloco cresceu e uma
+        // janela fixa de 5000 caracteres já não chegava ao toast.
+        $src = $this->detailSource();
+        $start = strpos($src, 'let targetHadValues = false;');
+        $end = strpos($src, 'runAutoLifeQuotes(autoQuoteTargets);', (int) $start);
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+        $block = substr($src, $start, $end - $start);
 
-        $this->assertStringContainsString('Este separador já tinha valores anteriores', $block);
+        $this->assertStringContainsString('A coluna deste banco já tinha valores', $block);
         $this->assertStringContainsString("type: 'info'", $block);
+        // LF-100211 (U2): mede a COLUNA do banco, não o separador inteiro.
+        $this->assertStringContainsString('simColumnIsFilled(next[idx], colBefore)', $block);
+        $this->assertStringNotContainsString('if (simScenarioIsFilled(next[idx])) targetHadValues = true;', $block);
+    }
+
+    /**
+     * LF-100211 (U1): uma análise falhada deixava só um toast de ~4 s. O erro
+     * fica ao pé do «Adiciona mais FINES», com «Tentar de novo», até ser fechado
+     * ou até outra FINE ser carregada.
+     */
+    public function test_a_failed_analysis_leaves_a_persistent_inline_error_with_retry(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString("setFineError({ message, fileName: file.name || '' });", $src);
+        $this->assertStringContainsString('data-testid="fine-analyze-error"', $src);
+        $this->assertStringContainsString('Tentar de novo', $src);
+        $this->assertStringContainsString('retry: () => analyzeFineFile(lastFineFileRef.current)', $src);
+        // Um novo carregamento limpa o erro anterior.
+        $this->assertMatchesRegularExpression('/lastFineFileRef\.current = file;\s*setFineError\(null\);/', $src);
+    }
+
+    /**
+     * LF-100211 (U2): aplicar uma FINE já não muda o separador ativo em
+     * silêncio — só quando o aberto ficou vazio, e o toast diz para onde.
+     */
+    public function test_applying_a_fine_keeps_the_active_tab_unless_it_is_empty(): void
+    {
+        $src = $this->detailSource();
+        $block = $this->slice('let keepIdx = activeIdx;', 1200);
+
+        $this->assertStringContainsString('!simScenarioIsFilled(next[activeIdx])', $block);
+        $this->assertStringContainsString('Valores aplicados em:', $block);
+        $this->assertStringNotContainsString('setActiveIdx(appliedIdx)', $src);
+    }
+
+    /** LF-100211 (B1): um separador criado por uma FINE não copia as colunas vazias. */
+    public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
+    {
+        $this->assertStringContainsString(
+            'blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))',
+            $this->detailSource()
+        );
     }
 
     /**

@@ -141,21 +141,65 @@ export function simMatchingScenarioIndex(scenarios = [], previous = null, fallba
     return clamp(fallbackIdx);
 }
 
+// Linhas que não contam como "valor preenchido": as herdadas do processo e os
+// metadados de cada coluna.
+const SIM_NOT_OFFER_EXPENSES = [
+    "valorAquisicao",
+    "valorEmprestimo",
+    "seguroVidaFonte", // proveniência, não um valor
+    // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
+    // impostosEscritura, que já conta.
+    "impostosEscrituraProprio",
+];
+
 export function simScenarioIsFilled(scenario) {
     if (!scenario) return false;
-    const ignoredExpenses = [
-        "valorAquisicao",
-        "valorEmprestimo",
-        "seguroVidaFonte", // proveniência, não um valor
-        // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
-        // impostosEscritura, que já conta.
-        "impostosEscrituraProprio",
-    ];
     const anyValue = (bucket, ignored = []) =>
         Object.entries(bucket || {}).some(([key, values]) =>
             !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
         );
-    return anyValue(scenario.expenses, ignoredExpenses) || anyValue(scenario.rates);
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// LF-100211 (U2): a COLUNA `col` do cenário já tem valores? Mesma regra do
+// simScenarioIsFilled, só para uma coluna — o aviso «substituíram os valores»
+// de uma FINE media o separador inteiro e aparecia numa coluna nova.
+export function simColumnIsFilled(scenario, col) {
+    if (!scenario || col == null || col < 0) return false;
+    const anyValue = (bucket, ignored = []) =>
+        Object.entries(bucket || {}).some(([key, values]) => {
+            const v = ignored.includes(key) ? null : values?.[col];
+            return v != null && String(v).trim() !== "";
+        });
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// Um cenário novo do mesmo processo: as colunas de banco do `source` (todas,
+// ou só as que `keepColumn(nome, i)` aceita) com os valores herdados do
+// processo (aquisição / empréstimo); tudo o resto vazio.
+//
+// LF-100211 (B1): uma FINE que cria um separador passa só as colunas do
+// empréstimo ATUAL — copiar todas as colunas VAZIAS dos outros bancos fazia o
+// relatório desse cenário anunciar 6 bancos para 1 oferta.
+export function simScenarioLike(source, type, keepColumn = null) {
+    const cols = (source?.banks || [])
+        .map((_, i) => i)
+        .filter(i => !keepColumn || keepColumn(source.banks[i], i));
+    return {
+        name: "",
+        type,
+        // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
+        // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
+        impostosEscrituraComum: "",
+        banks: cols.map(i => source.banks[i]),
+        expenses: Object.fromEntries(Object.keys(source.expenses || {}).map(key => [
+            key,
+            cols.map(i => (
+                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key]?.[i] || "") : ""
+            )),
+        ])),
+        rates: Object.fromEntries(Object.keys(source.rates || {}).map(key => [key, cols.map(() => "")])),
+    };
 }
 
 export function simFilledScenarioCount(scenarios = []) {

@@ -48,6 +48,8 @@ import {
     simScenarioLabel,
     simScenarioLabels,
     simScenarioIsFilled,
+    simColumnIsFilled,
+    simScenarioLike,
     simFilledScenarioCount,
     // LF-1150 — impostos da escritura (IMT + Selo) como valor do CENÁRIO.
     SIM_TAX_KEY,
@@ -2343,7 +2345,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, lifeQuoteCoverages = "", bankFines = [] }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [] }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2510,24 +2512,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
     };
 
-    // Um cenário novo do mesmo processo: mesmas colunas de banco (para as
-    // extrações da FINE caírem na coluna certa) e os valores herdados do
+    // Um cenário novo do mesmo processo: mesmas colunas de banco (ou só as que
+    // keepColumn aceita — ver simScenarioLike) e os valores herdados do
     // processo; tudo o resto vazio.
-    const blankScenarioLike = (source, type) => ({
-        name: "",
-        type,
-        // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
-        // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
-        impostosEscrituraComum: "",
-        banks: [...source.banks],
-        expenses: Object.fromEntries(Object.keys(source.expenses).map(key => [
-            key,
-            source.banks.map((_, i) => (
-                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key][i] || "") : ""
-            )),
-        ])),
-        rates: Object.fromEntries(Object.keys(source.rates).map(key => [key, source.banks.map(() => "")])),
-    });
+    const blankScenarioLike = (source, type, keepColumn = null) => simScenarioLike(source, type, keepColumn);
 
     // Tipos de cenário (LF-343) que ainda não existem no mapa.
     const missingScenarioTypes = SIM_SCENARIO_TYPES.filter(t => !scenarios.some(s => s.type === t.key));
@@ -2559,7 +2547,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // extração e o modal de revisão vivem aqui, ao pé do mapa que preenchem.
     // Regista-se o picker no pai a cada render (mesmo padrão do onRegisterPdf).
     useEffect(() => {
-        if (onRegisterFineAnalyzer) onRegisterFineAnalyzer(openFinePicker);
+        if (onRegisterFineAnalyzer) {
+            onRegisterFineAnalyzer(openFinePicker, {
+                retry: () => analyzeFineFile(lastFineFileRef.current),
+                dismiss: () => setFineError(null),
+            });
+        }
     });
     useEffect(() => {
         if (onFineAnalyzingChange) onFineAnalyzingChange(fineAnalyzing);
@@ -2648,9 +2641,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         } : prev);
     };
 
-    const handleFineFileSelected = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file || !proposalId) return;
+    // LF-100211 (U1): uma análise falhada deixava só um toast de ~4 s (o PDF é
+    // apagado no servidor). O erro fica também ao pé do «Adiciona mais FINES»,
+    // com «Tentar de novo» sobre o MESMO ficheiro, até a GC o fechar ou
+    // carregar outra FINE.
+    const [fineError, setFineError] = useState(null);
+    const lastFineFileRef = useRef(null);
+    useEffect(() => {
+        if (onFineErrorChange) onFineErrorChange(fineError);
+    }, [fineError]);
+
+    const handleFineFileSelected = (e) => analyzeFineFile(e.target.files?.[0]);
+
+    const analyzeFineFile = async (file) => {
+        if (!file || !proposalId || fineAnalyzing) return;
+        lastFineFileRef.current = file;
+        setFineError(null);
 
         setFineAnalyzing(true);
         try {
@@ -2725,9 +2731,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         } catch (err) {
             // Nothing was submitted (no BankFine on failure), so there is no list to
             // refresh — just surface the extraction error.
+            const message = err?.response?.data?.message || 'Tente novamente.';
+            setFineError({ message, fileName: file.name || '' });
             handleToast({
                 message: 'Não foi possível analisar a FINE',
-                description: err?.response?.data?.message || 'Tente novamente.',
+                description: message,
                 type: 'error',
             });
         } finally {
@@ -2760,16 +2768,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
         // 1) Copy the checked values into the map (client-side; the map's own
         //    auto-save persists them — there is no "Guardar" button since #186).
-        //    O separador que recebeu a FINE fica SELECIONADO no fim: o PDF e a
-        //    página pública do cliente usam o cenário ativo, por isso deixar a
-        //    aba antiga (vazia) selecionada arriscava enviar um mapa em branco
-        //    ao cliente (validação #190, achado 3).
+        //    O separador ativo NÃO muda (LF-100211, U2), salvo quando fica vazio
+        //    e a FINE caiu noutro: o PDF e a página pública do cliente usam o
+        //    cenário ativo, e deixar uma aba vazia selecionada arriscava enviar
+        //    um mapa em branco ao cliente (validação #190, achado 3).
         //    A aplicação é calculada FORA do updater do setScenarios: o updater
         //    só corre na fase de render, por isso ler dele o índice aplicado era
         //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
         //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
         //    mais recente, e o resultado é aplicado de uma vez.
         let appliedIdx = null;
+        const appliedIdxs = [];
         let next = [...scenariosRef.current];
         // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
         // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
@@ -2808,17 +2817,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     next[adoptIdx] = { ...next[adoptIdx], type: group.type, name: '' };
                     idx = adoptIdx;
                 } else {
-                    // O cenário que a FINE descreve ainda não existe no mapa —
-                    // cria-se com as mesmas colunas de banco.
-                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
+                    // Cenário novo: só a coluna ATUAL (LF-100211 B1, ver simScenarioLike).
+                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))];
                     idx = next.length - 1;
                     created += 1;
                 }
             }
             usedIdx.add(idx);
 
-            // LF-1127: o aviso mede o separador ANTES desta aplicação.
-            if (simScenarioIsFilled(next[idx])) targetHadValues = true;
+            // LF-1127: o aviso mede o destino ANTES desta aplicação.
+            // LF-100211 (U2): a COLUNA deste banco, não o separador — uma FINE
+            // numa coluna nova de um separador com outros bancos dizia que
+            // tinha substituído valores que nunca existiram.
+            const colBefore = simBankColumnIndex(next[idx], bankName);
+            if (colBefore >= 0 && simColumnIsFilled(next[idx], colBefore)) targetHadValues = true;
 
             const clone = JSON.parse(JSON.stringify(next[idx]));
             // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
@@ -2856,20 +2868,35 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             }
             next[idx] = clone;
             if (appliedIdx === null) appliedIdx = idx;
+            if (!appliedIdxs.includes(idx)) appliedIdxs.push(idx);
         }
         setScenarios(next);
+        // LF-100211 (U2): a GC fica no separador em que estava — o «Gerar
+        // rascunho» e o PDF usam o separador ativo, e mudá-lo sem aviso fazia-os
+        // seguir para outro cenário. Exceção, dita no toast: o separador aberto
+        // ficou VAZIO e a FINE caiu noutro (validação #190, achado 3).
+        let keepIdx = activeIdx;
+        if (appliedIdx !== null && !appliedIdxs.includes(activeIdx) && !simScenarioIsFilled(next[activeIdx])) {
+            keepIdx = appliedIdx;
+        }
+        const switchedTab = keepIdx !== activeIdx;
         if (appliedIdx !== null) {
-            setActiveIdx(appliedIdx);
+            if (switchedTab) setActiveIdx(keepIdx);
             // Segura a seleção contra o reload parcial que a submissão dispara
             // já a seguir (ver pendingActiveIdxRef).
-            pendingActiveIdxRef.current = { proposalId, idx: appliedIdx };
+            pendingActiveIdxRef.current = { proposalId, idx: keepIdx };
         }
+        const tabLabels = simScenarioLabels(next);
+        const appliedNote = appliedIdxs.length
+            ? ` Valores aplicados em: ${appliedIdxs.map(i => `«${tabLabels[i]}»`).join(', ')}.`
+                + (switchedTab ? ` Mudámos para «${tabLabels[keepIdx]}» porque o separador aberto está vazio.` : '')
+            : '';
         if (targetHadValues) {
             // LF-1127 — informativo apenas: nada foi apagado sem confirmação
             // (os campos que sobrescrevem valores começam desmarcados), mas a
-            // GC deve saber que o separador não estava vazio.
+            // GC deve saber que a coluna deste banco não estava vazia.
             handleToast({
-                message: 'Este separador já tinha valores anteriores',
+                message: 'A coluna deste banco já tinha valores',
                 description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
                 type: 'info',
             });
@@ -2886,9 +2913,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             setFineReview(null);
             handleToast({
                 message: 'Valores aplicados ao mapa',
-                description: created > 0
+                description: (created > 0
                     ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente. As alterações são guardadas automaticamente.`
-                    : 'Reveja os valores aplicados antes de seguirem para o cliente. As alterações são guardadas automaticamente.',
+                    : 'Reveja os valores aplicados antes de seguirem para o cliente. As alterações são guardadas automaticamente.') + appliedNote,
                 type: 'success',
             });
             return;
@@ -2908,9 +2935,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             setFineReview(null);
             handleToast({
                 message: 'FINE submetida',
-                description: created > 0
+                description: (created > 0
                     ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
-                    : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.',
+                    : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.') + appliedNote,
                 type: 'success',
             });
         } catch (err) {
@@ -4767,8 +4794,19 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null }) {
     const [showReport, setShowReport] = useState(false);
+    // LF-100211 (R1): com o serviço de IA no limite, a análise pode esperar
+    // até ~2 min pela quota — o botão di-lo em vez de um spinner mudo.
+    const [fineSlow, setFineSlow] = useState(false);
+    useEffect(() => {
+        if (!fineAnalyzing) {
+            setFineSlow(false);
+            return undefined;
+        }
+        const timer = setTimeout(() => setFineSlow(true), 15000);
+        return () => clearTimeout(timer);
+    }, [fineAnalyzing]);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
     // LF-100091 — Mida escreve o relatório. O rascunho da IA vive numa coluna
@@ -5122,13 +5160,41 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
                             </div>
                             <div className="text-center text-xs font-semibold text-accent leading-tight">
-                                {fineAnalyzing ? <>A analisar<br />a FINE…</> : <>Adiciona<br />mais FINES</>}
+                                {fineAnalyzing
+                                    ? (fineSlow ? <>A aguardar<br />o serviço de IA…</> : <>A analisar<br />a FINE…</>)
+                                    : <>Adiciona<br />mais FINES</>}
                             </div>
                             <div className="text-center text-[10px] text-accent/60">Pdf</div>
                         </button>
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
                 </div>
+
+                {/* LF-100211 (U1): o erro da análise fica aqui até a GC o fechar
+                    ou carregar outra FINE — o toast desaparece em ~4 s. */}
+                {canManage && fineError && (
+                    <div role="alert" data-testid="fine-analyze-error" className="mt-3 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        <div className="flex-1 min-w-0">
+                            <p className="font-semibold">Não foi possível analisar a FINE{fineError.fileName ? ` «${fineError.fileName}»` : ''}</p>
+                            <p className="break-words">{fineError.message}</p>
+                        </div>
+                        {onRetryFine && (
+                            <button
+                                type="button"
+                                onClick={onRetryFine}
+                                disabled={fineAnalyzing}
+                                className="shrink-0 rounded-md border border-red-300 bg-white px-2 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                            >
+                                {fineAnalyzing ? 'A analisar…' : 'Tentar de novo'}
+                            </button>
+                        )}
+                        {onDismissFineError && (
+                            <button type="button" onClick={onDismissFineError} title="Fechar" aria-label="Fechar aviso" className="shrink-0 p-1 text-red-400 hover:text-red-700">
+                                <FaTimes size={10} />
+                            </button>
+                        )}
+                    </div>
+                )}
 
                 {/* LF-1092: uma FINE sem banco associado NÃO aparece na página de
                     escolha do cliente. Em vez de falhar em silêncio, avisa e deixa
@@ -6036,7 +6102,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const mapScenarioIdxRef = useRef(0);
     const insurancePdfBlobRef = useRef(null);
     const fineAnalyzerRef = useRef(null);
+    const fineActionsRef = useRef(null);
     const [fineAnalyzing, setFineAnalyzing] = useState(false);
+    const [fineAnalyzeError, setFineAnalyzeError] = useState(null);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -7365,8 +7433,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     lifeQuoteCoverages={lifeQuoteCoverages}
                                     bankContacts={bankContacts}
                                     clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
-                                    onRegisterFineAnalyzer={(fn) => { fineAnalyzerRef.current = fn; }}
+                                    onRegisterFineAnalyzer={(fn, actions) => { fineAnalyzerRef.current = fn; fineActionsRef.current = actions || null; }}
                                     onFineAnalyzingChange={setFineAnalyzing}
+                                    onFineErrorChange={setFineAnalyzeError}
                                     bankFines={bankFines}
                                 />
                                 {effectivePermissions.canSendToBanks && (
@@ -7383,6 +7452,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         aiEnabled={fineExtractionEnabled}
                                         onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
                                         fineAnalyzing={fineAnalyzing}
+                                        fineError={fineAnalyzeError}
+                                        onRetryFine={() => fineActionsRef.current?.retry?.()}
+                                        onDismissFineError={() => fineActionsRef.current?.dismiss?.()}
                                     />
                                 )}
                             </div>
