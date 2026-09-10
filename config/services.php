@@ -142,8 +142,10 @@ return [
         // com 3 × Retry-After): até este total de espera, cada espera = a maior
         // indicação do Azure (Retry-After / x-ratelimit-reset-*) + jitter, e no
         // máximo este número de pedidos. Cabe no pedido web (Apache Timeout 300).
-        'rate_limit_budget_seconds' => (int) (env('FINE_RATE_LIMIT_BUDGET_SECONDS') ?: 120),
-        'rate_limit_max_attempts' => (int) (env('FINE_RATE_LIMIT_MAX_ATTEMPTS') ?: 5),
+        // Revisão L-9: `is_numeric` e não `?:` — com `?:` um 0 explícito (desligar
+        // a espera) virava o valor por omissão; vazio continua a dar o omisso.
+        'rate_limit_budget_seconds' => is_numeric(env('FINE_RATE_LIMIT_BUDGET_SECONDS')) ? (int) env('FINE_RATE_LIMIT_BUDGET_SECONDS') : 120,
+        'rate_limit_max_attempts' => is_numeric(env('FINE_RATE_LIMIT_MAX_ATTEMPTS')) ? (int) env('FINE_RATE_LIMIT_MAX_ATTEMPTS') : 5,
         // LF-100211 (N1) — extração determinística: com a temperatura da Mida
         // (0.4) a mesma FINE mudava de spread/TAN entre execuções (2 de 8 FINEs
         // reais no stress test de 10/09). Vazio → 0.

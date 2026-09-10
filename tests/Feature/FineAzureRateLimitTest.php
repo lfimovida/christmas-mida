@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Spatie\Permission\Models\Role;
@@ -160,6 +161,88 @@ class FineAzureRateLimitTest extends TestCase
         }
         $this->assertCount(1, $sleeps);
         Http::assertSentCount(2);
+    }
+
+    /** Revisão L-2: uma pista a 0 não pode gastar as tentativas em ~2 s. */
+    public function test_a_zero_hint_still_waits_a_sane_minimum(): void
+    {
+        $sequence = Http::fakeSequence(self::URL);
+        for ($i = 0; $i < 4; $i++) {
+            $sequence->push(['error' => []], 429, ['Retry-After' => '0']);
+        }
+        $sequence->pushResponse($this->ok('{"fields":{"ok":3}}'));
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+        $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $waits = $sleeps->getArrayCopy();
+        $this->assertCount(4, $waits);
+        foreach ($waits as $i => $wait) {
+            $this->assertGreaterThanOrEqual(($i + 1) * 5.0, $wait, 'espera ' . ($i + 1));
+        }
+        $this->assertLessThanOrEqual(120.0, array_sum($waits));
+    }
+
+    /** O jitter fica entre 0 e 1 s acima da indicação do Azure (antes sem teste). */
+    public function test_every_wait_is_the_hint_plus_at_most_one_second_of_jitter(): void
+    {
+        $sequence = Http::fakeSequence(self::URL);
+        for ($i = 0; $i < 10; $i++) {
+            $sequence->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '30'])
+                ->pushResponse($this->ok());
+        }
+
+        for ($run = 0; $run < 10; $run++) {
+            [$provider, $sleeps] = $this->fineProvider();
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->assertCount(1, $sleeps);
+            $this->assertGreaterThanOrEqual(30.0, $sleeps[0]);
+            $this->assertLessThanOrEqual(31.0, $sleeps[0]);
+        }
+    }
+
+    /**
+     * Revisão L-3: o 400 do JSON mode não contava para o máximo (6 pedidos com
+     * «máx. 5»), não era lembrado e o aviso no log não tinha teste.
+     */
+    public function test_the_json_mode_fallback_counts_as_an_attempt_is_logged_and_remembered(): void
+    {
+        (new \ReflectionProperty(AzureOpenAIProvider::class, 'responseFormatRejected'))->setValue(null, []);
+        Log::spy();
+
+        $sequence = Http::fakeSequence(self::URL)
+            ->push(['error' => ['code' => 'BadRequest', 'message' => "Invalid parameter: 'response_format' of type 'json_object' is not supported with this model."]], 400);
+        for ($i = 0; $i < 4; $i++) {
+            $sequence->push(['error' => []], 429, ['Retry-After' => '1']);
+        }
+        $sequence->pushResponse($this->ok('{"fields":{"second":1}}'));
+
+        $sleeps = new \ArrayObject();
+        $provider = new AzureOpenAIProvider(
+            maxTokens: 4000,
+            rateLimitBudgetSeconds: 120,
+            rateLimitMaxAttempts: 5,
+            responseFormat: ['type' => 'json_object'],
+            sleeper: function (float $s) use ($sleeps) { $sleeps[] = $s; },
+        );
+
+        try {
+            $provider->chat([['role' => 'system', 'content' => 'Devolve JSON.']]);
+            $this->fail('400 + 4 × 429 esgota os 5 pedidos');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIProvider::RATE_LIMITED_MESSAGE, $e->getMessage());
+        }
+        Http::assertSentCount(5);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains((string) $message, 'rejected response_format'))->once();
+
+        // A chamada seguinte já não manda o response_format (nem paga outro 400).
+        $result = $provider->chat([['role' => 'system', 'content' => 'Devolve JSON.']]);
+        $this->assertSame('{"fields":{"second":1}}', $result['content']);
+        $sent = Http::recorded()->map(fn ($pair) => $pair[0]->data())->values();
+        $this->assertCount(6, $sent);
+        $this->assertArrayNotHasKey('response_format', $sent[5]);
+
+        (new \ReflectionProperty(AzureOpenAIProvider::class, 'responseFormatRejected'))->setValue(null, []);
     }
 
     public function test_the_wait_budget_is_never_exceeded_and_ends_in_a_clear_message(): void

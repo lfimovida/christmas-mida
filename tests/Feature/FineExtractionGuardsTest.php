@@ -139,6 +139,23 @@ class FineExtractionGuardsTest extends TestCase
         $this->assertSame(5, $this->fineConfigWithEmptyEnv('FINE_RATE_LIMIT_MAX_ATTEMPTS')['rate_limit_max_attempts']);
     }
 
+    /** Revisão L-9: um 0 explícito desliga a espera (com `?:` virava 120/5). */
+    public function test_an_explicit_zero_switches_the_rate_limit_wait_off(): void
+    {
+        foreach (['FINE_RATE_LIMIT_BUDGET_SECONDS' => 'rate_limit_budget_seconds', 'FINE_RATE_LIMIT_MAX_ATTEMPTS' => 'rate_limit_max_attempts'] as $var => $key) {
+            $orig = getenv($var);
+            try {
+                $_ENV[$var] = '0';
+                $_SERVER[$var] = '0';
+                putenv("$var=0");
+                $this->assertSame(0, (require config_path('services.php'))['fine'][$key], $var);
+            } finally {
+                unset($_ENV[$var], $_SERVER[$var]);
+                $orig === false ? putenv($var) : putenv("$var=" . $orig);
+            }
+        }
+    }
+
     public function test_form_feed_only_pdf_hits_sem_ocr_guard_without_calling_the_provider(): void
     {
         $dir = sys_get_temp_dir() . '/fine_ocr_' . uniqid();

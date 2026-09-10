@@ -31,6 +31,15 @@ class AzureOpenAIProvider implements MidaProvider
     private readonly Closure $sleeper;
 
     /**
+     * Revisão L-3 — deployments (endpoint|deployment|api-version) que já
+     * recusaram o `response_format` neste processo: as chamadas seguintes não
+     * pagam outro 400.
+     *
+     * @var array<string, true>
+     */
+    private static array $responseFormatRejected = [];
+
+    /**
      * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
      *   null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
      *   A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
@@ -92,7 +101,8 @@ class AzureOpenAIProvider implements MidaProvider
             'temperature' => $this->temperature ?? (float) $cfg['temperature'],
         ];
 
-        if ($this->responseFormat !== null) {
+        $formatKey = "{$endpoint}|{$deployment}|{$apiVersion}";
+        if ($this->responseFormat !== null && ! isset(self::$responseFormatRejected[$formatKey])) {
             $payload['response_format'] = $this->responseFormat;
         }
 
@@ -121,6 +131,9 @@ class AzureOpenAIProvider implements MidaProvider
                     'body' => mb_substr($response->body(), 0, 500),
                 ]);
                 unset($payload['response_format']);
+                self::$responseFormatRejected[$formatKey] = true;
+                // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
+                $rateLimitedAttempts++;
                 continue;
             }
 
@@ -194,8 +207,12 @@ class AzureOpenAIProvider implements MidaProvider
 
         $jitter = random_int(0, 1000) / 1000;
         $remaining = $this->rateLimitBudgetSeconds - $waited;
+        // Revisão L-2: «Retry-After: 0» era levado à letra — 4 tentativas em
+        // ~2 s. Cada espera tem um mínimo de 5 s × tentativa (limitado ao que
+        // resta do orçamento).
+        $floor = $attempt * 5.0;
 
-        $longest = ($hints === [] ? $attempt * 10.0 : max($hints)) + $jitter;
+        $longest = max($hints === [] ? $attempt * 10.0 : max($hints), $floor) + $jitter;
         if ($longest <= $remaining) {
             return $longest;
         }
@@ -205,7 +222,7 @@ class AzureOpenAIProvider implements MidaProvider
             return null;
         }
 
-        return min($shortest + $jitter, $remaining);
+        return min(max($shortest, $floor) + $jitter, $remaining);
     }
 
     /** O 400 é sobre o `response_format` (modelo/versão sem JSON mode), não outro erro qualquer. */

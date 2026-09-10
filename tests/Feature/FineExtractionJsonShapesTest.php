@@ -159,6 +159,8 @@ class FineExtractionJsonShapesTest extends TestCase
 
     private function azure(): void
     {
+        // Revisão L-3: a recusa do JSON mode é lembrada por processo — cada teste começa limpo.
+        (new \ReflectionProperty(\App\Services\Mida\AzureOpenAIProvider::class, 'responseFormatRejected'))->setValue(null, []);
         config([
             'services.mida.azure.endpoint' => 'https://example.openai.azure.com',
             'services.mida.azure.api_key' => 'test-key',
