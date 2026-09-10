@@ -57,6 +57,19 @@ class FineTaxParcelsTest extends TestCase
         $this->assertLessThan(0.7, $result['confidence']['impostos_escritura']);
     }
 
+    /** Revisão L-13: «[3542.02, "0,8%"]» não é 3542,82€. */
+    public function test_a_parcel_given_as_a_rate_is_never_summed_as_euros(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => null, 'confidence' => 1, 'parcelas' => [3542.02, '0,8%']],
+        ]);
+
+        $this->assertNull($result['extracted']['impostos_escritura']['value']);
+        $this->assertLessThanOrEqual(0.5, $result['confidence']['impostos_escritura']);
+        $this->assertArrayNotHasKey('impostosEscritura', $result['mapped']);
+        $this->assertNull(FineFieldMapper::sumParcels([3542.02, '0,8 %']));
+    }
+
     public function test_without_parcels_nothing_changes(): void
     {
         $result = (new FineFieldMapper())->normalize([

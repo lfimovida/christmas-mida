@@ -262,7 +262,8 @@ class FineFieldMapper
             if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
                 $summedParcels = self::sumParcels($parcels);
                 if ($summedParcels === null) {
-                    // Uma parcela ilegível: fica o total do modelo, para rever.
+                    // Uma parcela ilegível ou em percentagem: fica o total do
+                    // documento, se o houver (senão vazio), e vai para rever.
                     $conf = min($conf ?? 0.0, 0.5);
                 } else {
                     if ($value !== null && abs((float) $value - $summedParcels) > 0.01) {
@@ -645,6 +646,12 @@ class FineFieldMapper
     {
         $total = 0.0;
         foreach ($parcels as $parcel) {
+            // Revisão L-13: uma parcela copiada como TAXA («0,8%») não é
+            // dinheiro — somá-la dava 3542,82€ com confiança 1,0 e o valor do
+            // Selo perdia-se. Não se soma; a GC preenche.
+            if (is_string($parcel) && str_contains($parcel, '%')) {
+                return null;
+            }
             $n = self::parseMoney($parcel);
             if ($n === null) {
                 return null;
