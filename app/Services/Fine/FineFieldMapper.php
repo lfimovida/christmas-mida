@@ -238,10 +238,19 @@ class FineFieldMapper
             // basis, and the conversion happens HERE, once.
             if ($value !== null && self::isInsuranceField($field)) {
                 if (self::isAnnualBasis($basis)) {
-                    $value = round(((float) $value) / 12, 2);
-                } elseif (is_string($basis) && trim($basis) !== '' && ! self::isMonthlyBasis($basis)) {
-                    // "anual (convertido para mensal)": dividir outra vez podia
-                    // dar um doze avos do valor. Fica como veio, para rever.
+                    if ((float) $value < self::ANNUAL_PREMIUM_FLOOR) {
+                        // Revisão M-4: «anual» num valor que só pode ser mensal —
+                        // o modelo já dividiu e marcou a base do documento.
+                        // Dividir outra vez dava um doze avos. Fica, para rever.
+                        $conf = min($conf ?? 0.0, 0.5);
+                    } else {
+                        $value = round(((float) $value) / 12, 2);
+                    }
+                } elseif (! self::isMonthlyBasis($basis)) {
+                    // Revisão M-4: sem base (ou com uma base descritiva, «anual
+                    // (convertido para mensal)») não se sabe se é mensal — um
+                    // prémio anual entrava no mapa como mensal com confiança
+                    // 1,0. Não se converte; vai para «Rever».
                     $conf = min($conf ?? 0.0, 0.5);
                 }
             }
@@ -677,6 +686,13 @@ class FineFieldMapper
 
     /** Insurance premium fields that the Mapa expects on a MONTHLY basis. */
     public const INSURANCE_FIELDS = ['seguro_vida', 'seguro_multirriscos'];
+
+    /**
+     * Revisão M-4 — abaixo disto um prémio «anual» de multirriscos não é
+     * plausível (5 €/mês): é um valor já mensal com a base do documento. Um
+     * multirriscos de habitação custa tipicamente 100–500 €/ano (8–40 €/mês).
+     */
+    public const ANNUAL_PREMIUM_FLOOR = 60.0;
 
     /** Whether a field is a seguro (insurance) premium normalized to monthly. */
     public static function isInsuranceField(string $field): bool

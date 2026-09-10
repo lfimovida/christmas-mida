@@ -558,6 +558,7 @@ Estrutura da resposta (UMA FINE):
       {
         "tipo_cenario": { "value": "variavel_6m", "confidence": 0.9 },
         "montante_credito": { "value": ..., "confidence": ... },
+        "seguro_multirriscos": { "value": ..., "confidence": ..., "basis": "anual" },
         ...
       }
     ]
@@ -587,7 +588,8 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - indexante: identificação do indexante (ex.: "Euribor a 6 meses")
 - tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
-- seguro_multirriscos: valor MENSAL do seguro multirriscos exigido (Secção 8)
+- seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
+  COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
 - despesas_escritura: despesas da escritura/registo suportadas pelo cliente
 - impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
 - comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
@@ -613,8 +615,8 @@ Valores monetários: só o número (ex.: 150000.00).
 Percentagens: só o número da percentagem (ex.: 1.5 para 1,5% e 0.75 para
 0,75%). NÃO devolvas frações decimais (não uses 0.0075 para 0,75%).
 
-Seguro multirriscos: devolve o valor TAL COMO está no documento e acrescenta a
-chave "basis" com a base DESSE valor, exatamente "mensal" ou "anual" (ex.:
+Seguro multirriscos: devolve o valor TAL COMO está no documento e acrescenta
+SEMPRE a chave "basis" com a base DESSE valor, exatamente "mensal" ou "anual" (ex.:
 "valor médio anual 354,14" → { "value": 354.14, "confidence": 0.9, "basis":
 "anual" }). NÃO dividas por 12 — o sistema converte o anual em mensal.
 
