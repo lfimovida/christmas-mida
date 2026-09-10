@@ -25,6 +25,19 @@ class RealEstateLead extends Model
         'follow_up_date',
     ];
     
+    /**
+     * Atributos ocultos na serialização (toArray/toJson, payloads Inertia e respostas API).
+     *
+     * `ip_address` e `user_agent` são dados pessoais de visitantes públicos, recolhidos
+     * apenas para efeitos técnicos/antifraude. Nenhum ecrã os utiliza, por isso não devem
+     * sair para o browser. Defesa em profundidade: os controladores devem, ainda assim,
+     * projetar explicitamente as colunas necessárias.
+     */
+    protected $hidden = [
+        'ip_address',
+        'user_agent',
+    ];
+
     protected $casts = [
         'inquiry_date' => 'date',
         'follow_up_date' => 'date',

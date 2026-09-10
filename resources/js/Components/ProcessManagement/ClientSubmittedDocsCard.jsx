@@ -311,12 +311,14 @@ export default function ClientSubmittedDocsCard({
     lastSubmission = null,
     submissionHistory = [],
     onSendToBanks = null,
-    // "Enviar para os bancos" stays available for as long as the banks are
-    // still being asked for simulations — "Documentos Aprovados" and "Simulação
-    // banco" (Detail decides, from canSendDocumentsToBanks). It used to vanish
-    // after the first send, which made the send a one-shot: documentation
-    // arrives piecemeal, and the GC has to be able to forward what landed today
-    // to one bank and what lands tomorrow to another (L&F, 19/08 — LF-353).
+    // "Enviar para os bancos" stays available from "Documentos Aprovados" until
+    // the process closes (Detail decides, from canSendDocumentsToBanks). It used
+    // to vanish after the first send, which made the send a one-shot:
+    // documentation arrives piecemeal, and the GC has to be able to forward what
+    // landed today to one bank and what lands tomorrow to another (L&F, 19/08 —
+    // LF-353). It then stopped at "Simulação banco", one stage short of the
+    // normal flow — sending the report to the client moves the process on — so a
+    // document that arrived by WhatsApp had no way out (L&F, 04/09 — LF-1151).
     canSendToBanks = false,
     // A saved draft keeps the button here (the box only takes over on a real
     // send or schedule) — say so, otherwise nothing on the page tells the GC
@@ -797,7 +799,7 @@ export default function ClientSubmittedDocsCard({
     // existe, por isso o botão é definido uma vez e rendido nos dois ramos.
     const hapiPortalLink = (
         <a
-            href="https://portal.hapi.pt/"
+            href="https://lfimovida.recolhadedocumentos.pt"
             target="_blank"
             rel="noopener noreferrer"
             title="Abre o portal Hapi num novo separador"

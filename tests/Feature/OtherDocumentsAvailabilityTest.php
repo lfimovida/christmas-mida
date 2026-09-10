@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
@@ -95,6 +96,21 @@ class OtherDocumentsAvailabilityTest extends TestCase
             'phone_number'           => '912345678',
             'first_holder'           => true,
             'identity_document_type' => 'cc',
+        ])->save();
+
+        // Todo o titular real passa pelo fluxo RGPD, e a página pública do
+        // cliente fica fechada enquanto algum não tiver assinado. Sem esta linha
+        // o fixture era um processo SEM consentimento nenhum — hoje um estado
+        // bloqueado, e não a situação que este ficheiro quer exercitar (a janela
+        // documental de um processo saudável).
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => $holder->email,
+            'client_name'       => $holder->name,
+            'token'             => Str::random(48),
+            'sent_at'           => now()->subDays(2),
+            'signed_at'         => now()->subDay(),
         ])->save();
 
         return $holder->fresh();

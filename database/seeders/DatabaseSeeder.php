@@ -43,6 +43,7 @@ class DatabaseSeeder extends Seeder
             NewsCategoriesSeeder::class,
             ManualArticlesSeeder::class,
             ManualArticlesContentSeeder::class,
+            AcompanhamentoQuestionSetSeeder::class,
         ]);
     }
 }

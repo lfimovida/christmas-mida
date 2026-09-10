@@ -20,33 +20,21 @@
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
         @inertiaHead
 
-        <!-- Google tag (gtag.js) -->
-        <script async src="https://www.googletagmanager.com/gtag/js?id=AW-17872324702">
-        </script>
+        {{--
+            Marketing tags (Google Ads gtag.js + Meta Pixel) are NOT loaded here.
+            Both set cookies, so under the Política de Cookies they may only run
+            after the visitor accepts the "marketing" category. We publish the
+            IDs and resources/js/lib/tracking.js injects the tags once consent
+            exists. The Meta <noscript> pixel is gone for the same reason: it
+            fires unconditionally and cannot be gated.
+        --}}
         <script>
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
-          gtag('js', new Date());
-          gtag('config', 'AW-17872324702');
+            window.__lfTracking = {
+                googleAdsId: @json(config('tracking.google_ads_id')),
+                googleAdsConversionLabel: @json(config('tracking.google_ads_conversion_label')),
+                metaPixelId: @json(config('tracking.meta_pixel_id')),
+            };
         </script>
-
-        <!-- Meta Pixel Code -->
-        <script>
-        !function(f,b,e,v,n,t,s)
-        {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-        n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-        if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-        n.queue=[];t=b.createElement(e);t.async=!0;
-        t.src=v;s=b.getElementsByTagName(e)[0];
-        s.parentNode.insertBefore(t,s)}(window, document,'script',
-        'https://connect.facebook.net/en_US/fbevents.js');
-        fbq('init', '2216717332158595');
-        fbq('track', 'PageView');
-        </script>
-        <noscript><img height="1" width="1" style="display:none"
-        src="https://www.facebook.com/tr?id=2216717332158595&ev=PageView&noscript=1"
-        /></noscript>
-        <!-- End Meta Pixel Code -->
     </head>
 
     <body class="font-sans antialiased">

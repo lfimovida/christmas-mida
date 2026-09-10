@@ -40,7 +40,10 @@ class DocsDownloadTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
+        foreach ([
+            'CEO', 'CreditManager', 'Consultant',
+            'TeamDirector', 'NationalCoordinator', 'OperationsDirector',
+        ] as $role) {
             Role::findOrCreate($role, 'web');
         }
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
@@ -192,6 +195,80 @@ class DocsDownloadTest extends TestCase
         $doc = $this->makeDocument($proposal, $holders[0], 'Recibos de vencimento');
 
         $this->actingAs($this->creditManager)
+            ->get($this->url($proposal, [$doc->id]))
+            ->assertOk();
+    }
+
+    /**
+     * O mesmo buraco, um degrau acima do Consultor: canViewProposalDocuments()
+     * terminava em `return (bool) $user->is_interno` — um sim/não do UTILIZADOR,
+     * sem qualquer relação com o processo pedido. Como downloadSelectedDocs()
+     * carrega a proposta sem scope, bastava a um Diretor de Equipa marcado como
+     * interno — cargo que todo o resto do ProcessManagementController confina à
+     * sua equipa — trocar o id no URL para levar o dossiê completo (CC, recibos,
+     * extratos) de qualquer processo.
+     *
+     * A recusa tem de ser um 403 claro, não um ZIP vazio.
+     */
+    public function test_an_internal_team_director_cannot_download_an_out_of_team_process(): void
+    {
+        $proposal = $this->makeProcess(); // criado pela CreditManager, fora da equipa
+        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+
+        $director = User::factory()->create(['is_interno' => true]);
+        $director->assignRole('TeamDirector');
+
+        $this->actingAs($director)
+            ->get($this->url($proposal, [$doc->id]))
+            ->assertForbidden();
+    }
+
+    /** O mesmo para um Coordenador Nacional interno sem o processo na estrutura. */
+    public function test_an_internal_national_coordinator_cannot_download_an_out_of_team_process(): void
+    {
+        $proposal = $this->makeProcess();
+        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+
+        $coordinator = User::factory()->create(['is_interno' => true]);
+        $coordinator->assignRole('NationalCoordinator');
+
+        $this->actingAs($coordinator)
+            ->get($this->url($proposal, [$doc->id]))
+            ->assertForbidden();
+    }
+
+    /**
+     * O aperto não pode fechar quem já via tudo: getFilteredProposalsQuery() dá
+     * visibilidade total ao Diretor de Operações e ao Diretor Financeiro, e o
+     * download acompanha a listagem.
+     */
+    public function test_an_operations_director_can_still_download_any_process(): void
+    {
+        $proposal = $this->makeProcess();
+        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+
+        $director = User::factory()->create(['is_interno' => true]);
+        $director->assignRole('OperationsDirector');
+
+        $this->actingAs($director)
+            ->get($this->url($proposal, [$doc->id]))
+            ->assertOk();
+    }
+
+    /** E o Diretor de Equipa continua a poder descarregar o processo da SUA equipa. */
+    public function test_a_team_director_can_download_a_process_of_their_own_team(): void
+    {
+        $director = User::factory()->create(['is_interno' => true]);
+        $director->assignRole('TeamDirector');
+
+        $consultant = User::factory()->create(['is_interno' => false, 'supervisor_id' => $director->id]);
+        $consultant->assignRole('Consultant');
+
+        $proposal = $this->makeProcess();
+        $proposal->update(['creator_id' => $consultant->id]);
+        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+
+        $this->actingAs($director)
             ->get($this->url($proposal, [$doc->id]))
             ->assertOk();
     }
