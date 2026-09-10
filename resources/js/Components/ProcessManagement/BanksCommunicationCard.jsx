@@ -169,54 +169,24 @@ export default function BanksCommunicationCard({
     const nextScheduled = useMemo(() => nextPendingSend(scheduledBankSends), [scheduledBankSends]);
     const nextScheduledDue = nextScheduled ? isSendDue(nextScheduled, now) : false;
 
-    // When a pending send reaches its moment: flip the copy AND pull fresh server
-    // state a few times (2s/10s/30s) so the fired send moves into the history and
-    // drops out of "pending" — the card then clears itself. The card is removed
-    // ONLY by the server dropping the send from pending, never by the clock. Each
-    // (send, time) triggers its reload burst once; if the server still reports it
-    // pending after the retries (e.g. the scheduler did not run), the card stays,
-    // honestly showing "a ser enviado…", instead of vanishing.
-    const armedRef = useRef(new Set());
+    // Quando o envio pendente chega à hora, avança o relógio para o texto passar
+    // a "está a ser enviado…". Só isso: a caixa é retirada pelo SERVIDOR — a
+    // sentinela de 30 s do Detail (LF-1087) já recarrega scheduledBankSends e
+    // bankEmailLogs, por isso não há aqui nenhum reload próprio (recon 10/09,
+    // MEDIUM-2: dois pollers na mesma página, um a reimplementar o guarda de
+    // visitas em curso do outro).
     useEffect(() => {
         const timers = [];
-        // Iniciar um reload CANCELA qualquer visita Inertia em curso — uma
-        // gravação de outro cartão perderia o onSuccess (a mesma armadilha que a
-        // sentinela do LF-1087 documenta no Detail). Contam-se as visitas no ar
-        // e salta-se o tiro que calhar em cima de uma; os tiros seguintes do
-        // burst (e a própria sentinela dos 30s) continuam a limpar o cartão.
-        let visitsInFlight = 0;
-        const offStart = router.on('start', () => { visitsInFlight += 1; });
-        const offFinish = router.on('finish', () => { visitsInFlight = Math.max(0, visitsInFlight - 1); });
         (scheduledBankSends || [])
             .filter((s) => s && s.status === 'pending')
             .forEach((s) => {
                 const at = parseScheduledAt(s.scheduled_at);
                 if (!Number.isFinite(at)) return;
-                const key = `${s.id}:${s.scheduled_at}`;
-                const fire = () => {
-                    setNow(Date.now()); // flips copy to "a ser enviado…"
-                    if (armedRef.current.has(key)) return;
-                    armedRef.current.add(key);
-                    [2000, 10000, 30000].forEach((delay) => {
-                        timers.push(setTimeout(() => {
-                            if (visitsInFlight > 0) return;
-                            router.reload({
-                                only: ['scheduledBankSends', 'bankEmailLogs'],
-                                preserveScroll: true,
-                                preserveState: true,
-                            });
-                        }, delay));
-                    });
-                };
                 const delay = at - Date.now();
-                if (delay <= 0) fire();
-                else timers.push(setTimeout(fire, delay + 500));
+                if (delay <= 0) setNow(Date.now());
+                else timers.push(setTimeout(() => setNow(Date.now()), delay + 500));
             });
-        return () => {
-            timers.forEach(clearTimeout);
-            offStart();
-            offFinish();
-        };
+        return () => timers.forEach(clearTimeout);
     }, [scheduledBankSends]);
 
     // Envios agendados que FALHARAM (LF-1119). Um agendamento dispara sem
