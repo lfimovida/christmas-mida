@@ -278,6 +278,14 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) :', $src);
     }
 
+    /** Revisão L-18: o botão do rascunho diz que está à espera do serviço de IA. */
+    public function test_the_ai_draft_button_says_it_is_waiting_for_the_ai_service(): void
+    {
+        $block = $this->slice('const [aiSlow, setAiSlow] = useState(false);', 400);
+        $this->assertStringContainsString('setTimeout(() => setAiSlow(true), 15000)', $block);
+        $this->assertStringContainsString("{aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}", $this->detailSource());
+    }
+
     /** LF-100211 (B1): um separador criado por uma FINE não copia as colunas vazias. */
     public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
     {

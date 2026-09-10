@@ -4821,6 +4821,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     // que insere no relatório dela.
     const [aiDraft, setAiDraft] = useState(clientReport?.ai_draft || "");
     const [aiBusy, setAiBusy] = useState(false);
+    // Revisão L-18: o rascunho espera pelo 429 como a FINE (até ~2 min) — o
+    // botão di-lo em vez de um «A gerar…» mudo.
+    const [aiSlow, setAiSlow] = useState(false);
+    useEffect(() => {
+        if (!aiBusy) {
+            setAiSlow(false);
+            return undefined;
+        }
+        const timer = setTimeout(() => setAiSlow(true), 15000);
+        return () => clearTimeout(timer);
+    }, [aiBusy]);
     const [aiError, setAiError] = useState("");
     const [uploading, setUploading] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
@@ -5365,7 +5376,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     <span className="text-sm font-bold text-primary">Rascunho da Mida</span>
                                     <button type="button" onClick={generateAiDraft} disabled={aiBusy}
                                         className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
-                                        {aiBusy ? (<><FaSpinner className="animate-spin" /> A gerar…</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
+                                        {aiBusy ? (<><FaSpinner className="animate-spin" /> {aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
                                     </button>
                                 </div>
                                 <p className="text-[11px] text-gray-500 mb-2">
