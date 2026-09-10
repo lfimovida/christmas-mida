@@ -362,6 +362,12 @@ class DocsAvisosCountersSyncTest extends TestCase
     {
         $proposal = $this->makeProcess();
         $clientDoc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+        // A document attached to the process with NO slot and NO holder (the
+        // "Outros documentos" / CC case): only the proposal_id filter catches it.
+        $attachedDoc = Document::create([
+            'proposal_id' => $proposal->id,
+            'name' => 'Escritura.pdf', 'path' => 'documents/escritura.pdf',
+        ]);
         $libraryDoc = Document::create([
             'name' => 'Manual.pdf', 'path' => 'documents/manual.pdf',
             'size' => 10, 'url' => 'x', 'is_public' => true, 'created_by' => $this->creditManager->id,
@@ -373,6 +379,7 @@ class DocsAvisosCountersSyncTest extends TestCase
 
         $this->assertContains($libraryDoc->id, $ids);
         $this->assertNotContains($clientDoc->id, $ids, 'Client document leaked into the library listing.');
+        $this->assertNotContains($attachedDoc->id, $ids, 'Process-attached document leaked into the library listing.');
     }
 
     // -- LF-299 -------------------------------------------------------------
