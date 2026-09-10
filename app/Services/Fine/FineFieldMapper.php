@@ -223,12 +223,25 @@ class FineFieldMapper
 
             $value = $this->normalizeValue($rawValue, $type);
 
+            // LF-100211 (O2): a value the model DID send but that does not
+            // parse as exactly one number ("30 anos (300 meses)", "3542.02 +
+            // 2000") is dropped, never guessed — and flagged for review.
+            if ($value === null && $rawValue !== null && $rawValue !== '') {
+                $conf = 0.0;
+            }
+
             // The Mapa de Simulações expects MONTHLY insurance premiums (they sit
-            // next to the monthly prestação). The primary fix is the extraction
-            // prompt; this is the safety net: if the model tagged an annual basis,
-            // divide by 12 so an annual "354,14" becomes the ~29,51 monthly value.
-            if ($value !== null && self::isInsuranceField($field) && self::isAnnualBasis($basis)) {
-                $value = round(((float) $value) / 12, 2);
+            // next to the monthly prestação). Since LF-100211 the prompt no longer
+            // asks the model to divide: it returns the document's value and its
+            // basis, and the conversion happens HERE, once.
+            if ($value !== null && self::isInsuranceField($field)) {
+                if (self::isAnnualBasis($basis)) {
+                    $value = round(((float) $value) / 12, 2);
+                } elseif (is_string($basis) && trim($basis) !== '' && ! self::isMonthlyBasis($basis)) {
+                    // "anual (convertido para mensal)": dividir outra vez podia
+                    // dar um doze avos do valor. Fica como veio, para rever.
+                    $conf = min($conf ?? 0.0, 0.5);
+                }
             }
 
             $extracted[$field] = [
@@ -482,7 +495,7 @@ class FineFieldMapper
         }
 
         return match ($type) {
-            'money' => self::parseNumber($raw),
+            'money' => self::parseMoney($raw),
             'percent' => self::parsePercent($raw),
             'months' => self::parseMonths($raw),
             'years' => self::parseNumber($raw),
@@ -512,8 +525,35 @@ class FineFieldMapper
     /**
      * Parse a PT/EU-formatted number ("150.000,00 €", "150000.00", "3,5") into
      * a float. Ports the frontend's simParseNum so both sides agree.
+     *
+     * LF-100211 (O2) — strict: a string must hold EXACTLY ONE number. It used
+     * to strip every non-digit and glue the rest together, so "30 anos (360
+     * meses)" became 30360 and "3542.02 + 2000" became 3542.022 — silently
+     * wrong numbers on the map. Two numbers now give null. With both separators
+     * the LAST one is the decimal ("200,000.00" is 200000, not 200); a
+     * separator repeated ("1.234.567") is grouping.
      */
     public static function parseNumber($v): ?float
+    {
+        return self::parseStrict($v, false);
+    }
+
+    /**
+     * A money amount. Like parseNumber, plus the PT thousands reading of a
+     * dot-only group ("200.000" is 200 000 €, "1.010" is 1 010 €) — an amount
+     * of money in a FINE is never written with three decimals. A comma-only
+     * group of three ("200,000") could be either convention: null, for review.
+     */
+    public static function parseMoney($v): ?float
+    {
+        if (is_string($v) && preg_match('/^\s*(?:€|EUR)?\s*\d{1,3},\d{3}\s*(?:€|EUR|euros?)?\s*$/iu', $v)) {
+            return null;
+        }
+
+        return self::parseStrict($v, true);
+    }
+
+    private static function parseStrict($v, bool $dotThousands): ?float
     {
         if ($v === null || $v === '') {
             return null;
@@ -521,27 +561,48 @@ class FineFieldMapper
         if (is_int($v) || is_float($v)) {
             return (float) $v;
         }
-
-        $s = preg_replace('/[€%\s]/u', '', (string) $v);
-        $s = str_replace("\u{00A0}", '', $s); // non-breaking spaces
-
-        $hasComma = str_contains($s, ',');
-        $hasDot = str_contains($s, '.');
-
-        if ($hasComma && $hasDot) {
-            // European: dots are thousands, comma is decimal.
-            $s = str_replace('.', '', $s);
-            $s = str_replace(',', '.', $s);
-        } elseif ($hasComma) {
-            $s = str_replace(',', '.', $s);
-        }
-
-        $s = preg_replace('/[^0-9.\-]/', '', $s);
-        if ($s === '' || $s === '-' || $s === '.') {
+        if (! is_scalar($v)) {
             return null;
         }
 
-        return is_numeric($s) ? (float) $s : null;
+        // Grupos numéricos: milhares separados por espaço ("350 000,00") são
+        // UM grupo; tudo o resto que não é dígito/separador separa grupos.
+        preg_match_all(
+            '/-?\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|-?\d[\d.,]*/u',
+            (string) $v,
+            $m
+        );
+        $groups = $m[0];
+        if (count($groups) !== 1) {
+            return null;
+        }
+
+        $s = rtrim(preg_replace('/[ \x{00A0}\x{202F}]/u', '', $groups[0]), '.,');
+        $negative = str_starts_with($s, '-');
+        $s = ltrim($s, '-');
+
+        $commas = substr_count($s, ',');
+        $dots = substr_count($s, '.');
+
+        if ($commas && $dots) {
+            $s = strrpos($s, ',') > strrpos($s, '.')
+                ? str_replace(',', '.', str_replace('.', '', $s))   // PT: 1.234,56
+                : str_replace(',', '', $s);                        // EN: 1,234.56
+        } elseif ($commas > 1) {
+            $s = str_replace(',', '', $s);                         // 1,234,567
+        } elseif ($commas === 1) {
+            $s = str_replace(',', '.', $s);                        // 1234,56
+        } elseif ($dots > 1) {
+            $s = str_replace('.', '', $s);                         // 1.234.567
+        } elseif ($dots === 1 && $dotThousands && preg_match('/^\d{1,3}\.\d{3}$/', $s)) {
+            $s = str_replace('.', '', $s);                         // 200.000 (dinheiro)
+        }
+
+        if ($s === '' || ! is_numeric($s)) {
+            return null;
+        }
+
+        return $negative ? -(float) $s : (float) $s;
     }
 
     /**
@@ -582,35 +643,66 @@ class FineFieldMapper
         return in_array($field, self::INSURANCE_FIELDS, true);
     }
 
-    /** Whether a model-supplied basis tag means the value is stated per year. */
+    /**
+     * Whether a model-supplied basis tag means the value is stated per year.
+     *
+     * LF-100211 (O2) — the tag must BE the basis, not mention it: "anual
+     * (convertido para mensal)" used to match /anual/ and a value the model had
+     * already divided was divided by 12 a second time.
+     */
     public static function isAnnualBasis($basis): bool
     {
-        if (! is_string($basis) || $basis === '') {
-            return false;
-        }
-
-        return (bool) preg_match('/anual|annual|ano|year/iu', $basis);
+        return is_string($basis)
+            && in_array(mb_strtolower(trim($basis)), ['anual', 'annual', 'ano', 'por ano', 'year', 'yearly'], true);
     }
 
-    /** Parse a loan term into whole months. Accepts "360", "30 anos", "360 meses". */
+    /** Whether a basis tag says the value is already monthly. */
+    public static function isMonthlyBasis($basis): bool
+    {
+        return is_string($basis)
+            && in_array(mb_strtolower(trim($basis)), ['mensal', 'monthly', 'mes', 'mês', 'por mês', 'por mes', 'month'], true);
+    }
+
+    /**
+     * Parse a loan term into whole months. Accepts "360", "30 anos", "360 meses".
+     *
+     * LF-100211 (O2) — "30 anos (360 meses)" and "360 meses (30 anos)" are the
+     * same term said twice: 360. When the two disagree ("30 anos (300 meses)")
+     * nothing is guessed — null.
+     */
     public static function parseMonths($v): ?int
     {
         if ($v === null || $v === '') {
             return null;
         }
+        if (is_int($v) || is_float($v)) {
+            return (int) round($v);
+        }
 
         $s = mb_strtolower((string) $v);
-        $n = self::parseNumber($s);
-        if ($n === null) {
+        $unit = fn (string $pattern) => preg_match_all('/(\d+(?:[.,]\d+)?)\s*' . $pattern . '/u', $s, $m)
+            ? array_map(fn ($n) => (float) str_replace(',', '.', $n), $m[1])
+            : [];
+        $months = $unit('(?:m[eê]s|meses|months?)\b');
+        $years = $unit('(?:anos?|years?)\b');
+
+        if (count($months) > 1 || count($years) > 1) {
             return null;
         }
+        if (count($months) === 1) {
+            if (count($years) === 1 && abs($years[0] * 12 - $months[0]) > 0.5) {
+                return null;
+            }
 
-        // "anos"/"ano"/"year" with no "mes" -> years, convert to months.
-        if (preg_match('/an[eo]s?|year/u', $s) && ! preg_match('/mes|month/u', $s)) {
-            return (int) round($n * 12);
+            return (int) round($months[0]);
+        }
+        if (count($years) === 1) {
+            return (int) round($years[0] * 12);
         }
 
-        return (int) round($n);
+        $n = self::parseNumber($s);
+
+        return $n === null ? null : (int) round($n);
     }
 
     /** Mirror of simFmtMoney: "150000,00€" (no thousands separator). */
