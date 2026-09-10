@@ -740,9 +740,14 @@ export function simBankColumnIndex(scenario, bankName) {
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */
-export function simAppendBankColumn(scenario, bankName) {
+// Revisão L-17: `seeds` ({ valorAquisicao, valorEmprestimo }) semeia a coluna
+// nova com os valores do processo, como qualquer outra coluna do mapa.
+export function simAppendBankColumn(scenario, bankName, seeds = null) {
     scenario.banks.push(bankName || "");
-    for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
+    for (const key of Object.keys(scenario.expenses)) {
+        const seed = seeds && Object.prototype.hasOwnProperty.call(seeds, key) ? seeds[key] : "";
+        scenario.expenses[key].push(seed || "");
+    }
     for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
     // Uma coluna nova nasce vazia em TODAS as linhas — também nos impostos de
     // escritura, que desde 08/09 voltaram a ser de cada banco.

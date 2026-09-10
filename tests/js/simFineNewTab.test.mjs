@@ -9,7 +9,7 @@
 //    (simScenarioLike with a keepColumn filter); copying every empty bank
 //    column made the report of that scenario name banks with no offer.
 
-import { simColumnIsFilled, simScenarioLike, simScenarioIsFilled, simBankIsCurrentLoan } from "../../resources/js/lib/simulationMap.js";
+import { simColumnIsFilled, simScenarioLike, simScenarioIsFilled, simBankIsCurrentLoan, simAppendBankColumn } from "../../resources/js/lib/simulationMap.js";
 
 let failures = 0;
 function assert(cond, msg) {
@@ -59,6 +59,17 @@ assert(eq(noAtual.banks, []) && eq(noAtual.expenses.prestacao, []), "an aquisiç
 const manual = simScenarioLike(tab, null);
 assert(eq(manual.banks, ["ATUAL", "CGD", "BPI"]), "the manual «add scenario» still inherits every column");
 assert(eq(manual.expenses.prestacao, ["", "", ""]), "…with empty offer cells");
+
+// --- simAppendBankColumn with process seeds (review L-17) -------------------
+const seeded = simScenarioLike(tab, "variavel_6m", (name) => simBankIsCurrentLoan(name));
+const col = simAppendBankColumn(seeded, "BPI", { valorAquisicao: "350000,00€", valorEmprestimo: "200000,00€" });
+assert(col === 1 && eq(seeded.banks, ["ATUAL", "BPI"]), "the FINE bank column is appended after ATUAL");
+assert(seeded.expenses.valorAquisicao[1] === "350000,00€", "the new column carries the process valor de aquisição");
+assert(seeded.expenses.valorEmprestimo[1] === "200000,00€", "the new column carries the process valor do empréstimo");
+assert(seeded.expenses.prestacao[1] === "" && seeded.rates.spread[1] === "", "offer cells of the new column start empty");
+const unseeded = simScenarioLike(tab, null);
+simAppendBankColumn(unseeded, "UCI");
+assert(unseeded.expenses.valorEmprestimo[3] === "", "without seeds a new column is still blank");
 
 if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed`);

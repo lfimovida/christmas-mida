@@ -209,7 +209,8 @@ class FineSingleUploadFlowTest extends TestCase
         $src = $this->detailSource();
 
         $this->assertStringContainsString('let col = simBankColumnIndex(clone, bankName);', $src);
-        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, bankName);', $src);
+        // Revisão L-17: a coluna criada leva os valores do processo; continua a ser UMA.
+        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, bankName, fineColumnSeeds);', $src);
         $this->assertSame(
             1,
             substr_count($src, 'clone[f.bucket][f.col][col] = f.proposed;'),
@@ -265,6 +266,16 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('!simScenarioIsFilled(next[activeIdx])', $block);
         $this->assertStringContainsString('Valores aplicados em:', $block);
         $this->assertStringNotContainsString('setActiveIdx(appliedIdx)', $src);
+    }
+
+    /** Revisão L-17: a coluna que a FINE cria nasce com os valores do processo. */
+    public function test_a_column_created_by_a_fine_is_seeded_with_the_process_values(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString('simAppendBankColumn(clone, bankName, fineColumnSeeds)', $src);
+        $this->assertStringContainsString('valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) :', $src);
+        $this->assertStringContainsString('valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) :', $src);
     }
 
     /** LF-100211 (B1): um separador criado por uma FINE não copia as colunas vazias. */

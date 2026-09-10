@@ -2777,6 +2777,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
         //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
         //    mais recente, e o resultado é aplicado de uma vez.
+        // Revisão L-17: uma coluna que a FINE cria nasce com os valores do
+        // processo (aquisição / empréstimo), como qualquer outra coluna — num
+        // separador novo só a ATUAL os herdava e o banco da FINE ficava sem eles.
+        const fineColumnSeeds = {
+            valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
+            valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
+        };
         let appliedIdx = null;
         const appliedIdxs = [];
         let next = [...scenariosRef.current];
@@ -2839,7 +2846,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // escreve SEMPRE numa única coluna por separador — a escolhida no
             // dropdown de revisão (invariante verificado na LF-1127).
             let col = simBankColumnIndex(clone, bankName);
-            if (col < 0) col = simAppendBankColumn(clone, bankName);
+            if (col < 0) col = simAppendBankColumn(clone, bankName, fineColumnSeeds);
             for (const f of group.fields) {
                 if (!f.checked) continue;
                 // Também os impostos de escritura: a FINE do BPI preenche a
