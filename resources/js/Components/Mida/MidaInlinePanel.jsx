@@ -16,7 +16,9 @@ import MidaAvatar from "./Avatar/MidaAvatar";
  * a Mida saber onde o formando está — no ecrã só aparece o texto do formando.
  */
 export default function MidaInlinePanel({ context = null }) {
-    const { midaEnabled } = usePage().props;
+    // Mesma porta que o widget flutuante (midaEnabled) e a mesma capacidade de
+    // avatar (midaAvatar): quem não tem o 3D vê o retrato estático.
+    const { midaEnabled, midaAvatar } = usePage().props;
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
@@ -87,7 +89,7 @@ export default function MidaInlinePanel({ context = null }) {
                 className="rounded-t-xl"
                 style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
             >
-                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} />
+                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} static={!midaAvatar} />
             </div>
             <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light">
                 {messages.length === 0 && (

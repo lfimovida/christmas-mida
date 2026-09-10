@@ -19,11 +19,34 @@ import MidaProactive from "./MidaProactive";
  * Talks to /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
 /**
+ * `avatar` / `voice` (midaAvatar / midaVoice page props): this user's role is on
+ * MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES. Without `avatar` the panel shows the
+ * static portrait and the full-screen stage (which IS the 3D body) is not
+ * offered; without `voice` no microphone, hands-free or read-aloud control is
+ * rendered and nothing is ever spoken — the plain chat is all there is.
+ *
  * `speech` (midaSpeech page prop): the backend has an Azure Speech key, so voice
  * uses the neural pt-PT tier with real lip-sync instead of the browser APIs.
  * Fixed for the lifetime of the page (it only changes on a full reload).
  */
-export default function MidaWidget({ enabled = false, speech = false }) {
+// What the widget wires up when the role has no voice: every control hidden
+// (both *Supported false) and every action a no-op. Module-level so the
+// identity is stable — the effects below depend on these functions.
+const noop = () => {};
+const NO_VOICE = Object.freeze({
+    sttSupported: false,
+    ttsSupported: false,
+    listening: false,
+    speaking: false,
+    error: null,
+    startListening: noop,
+    stopListening: noop,
+    toggleListening: noop,
+    speak: noop,
+    cancelSpeech: noop,
+});
+
+export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false }) {
     const avatarRef = useRef(null);
     // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
     // mounted behind the portal). Visemes are delivered through the imperative handle, so an avatar
@@ -268,12 +291,14 @@ export default function MidaWidget({ enabled = false, speech = false }) {
             }
         },
     });
-    const voice = speech ? azureVoice : browserVoice;
+    // Both hooks stay inert until one of their actions is called, so a role
+    // without voice pays nothing for them beyond the state they hold.
+    const voiceTier = !voice ? NO_VOICE : speech ? azureVoice : browserVoice;
     const voiceRef = useRef(null);
-    voiceRef.current = voice;
-    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voice;
+    voiceRef.current = voiceTier;
+    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voiceTier;
     const startListeningRef = useRef(null);
-    startListeningRef.current = voice.startListening;
+    startListeningRef.current = voiceTier.startListening;
 
     // Drives the 3D avatar's pose/expression. Precedence: a reply being
     // generated beats dictation, which beats a reply being read aloud.
@@ -299,7 +324,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
         conversationRef.current = conversation;
         if (conversation) {
             // Entering hands-free mode: start by listening.
-            voice.startListening?.();
+            voiceTier.startListening?.();
         } else {
             stopListening();
         }
@@ -419,7 +444,7 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                 </div>
             )}
 
-            {stage && open && typeof document !== "undefined" && createPortal(
+            {avatar && stage && open && typeof document !== "undefined" && createPortal(
                 // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
                 // own stacking context, so "full screen" was not full screen.
                 <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
@@ -504,16 +529,19 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                             <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
                                 <span className="text-base font-semibold drop-shadow-sm">Mida</span>
                                 <span className="flex items-center gap-1">
-                                <button
-                                    type="button"
-                                    onClick={() => setStage((v) => !v)}
-                                    aria-pressed={stage}
-                                    aria-label={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
-                                    title={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
-                                    className="hidden sm:flex items-center justify-center h-8 w-8 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40 transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50"
-                                >
-                                    {stage ? <FaCompress className="h-4 w-4" /> : <FaExpand className="h-4 w-4" />}
-                                </button>
+                                {avatar && (
+                                    // The stage is the full 3D body — nothing to show a role without the avatar.
+                                    <button
+                                        type="button"
+                                        onClick={() => setStage((v) => !v)}
+                                        aria-pressed={stage}
+                                        aria-label={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                        title={stage ? "Sair do ecrã inteiro" : "Ver a Mida em ecrã inteiro"}
+                                        className="hidden sm:flex items-center justify-center h-8 w-8 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40 transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50"
+                                    >
+                                        {stage ? <FaCompress className="h-4 w-4" /> : <FaExpand className="h-4 w-4" />}
+                                    </button>
+                                )}
                                 {sttSupported && (
                                     <button
                                         type="button"
@@ -561,10 +589,10 @@ export default function MidaWidget({ enabled = false, speech = false }) {
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} />
-                            {voice.error && (
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} />
+                            {voiceTier.error && (
                                 <p className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
-                                    {voice.error}
+                                    {voiceTier.error}
                                 </p>
                             )}
 
