@@ -31,6 +31,12 @@ class FineExtractionService
      */
     public const KEY_FIELDS = ['montante_credito', 'prazo_meses', 'tan', 'taxa_fixa_taxa', 'spread', 'prestacao'];
 
+    /**
+     * Revisão P-3 — nomes normalizados que não dizem que banco é: «Caixa» é a
+     * CGD, o Crédito Agrícola ou o Montepio (ver BankNameMatcher::ALIASES).
+     */
+    private const AMBIGUOUS_BANK_NAMES = ['caixa'];
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -250,6 +256,11 @@ class FineExtractionService
         // tabela de aliases («Banco Exemplo» / «Banco Exemplo Atlântico, S.A.»)
         // dava «mais do que um banco». Ver sameBank().
         $banks = [];
+        // Revisão P-3: um banco juntado por um nome contido no outro («Banco
+        // Atlântico» / «Banco Exemplo Atlântico»), ou por um nome ambíguo
+        // («Caixa»), pode ser outro banco — junta-se, mas vai tudo para «Rever».
+        // Só o mesmo código (o nome exato ou um alias) mantém a confiança.
+        $looseMerge = false;
         foreach ($documents as $document) {
             $name = self::scalarValue($document['mutuante_nome'] ?? null);
             $code = BankNameMatcher::canonical($name);
@@ -259,6 +270,9 @@ class FineExtractionService
             $normalized = BankNameMatcher::normalize($name);
             foreach ($banks as [$otherCode, $otherNormalized]) {
                 if (self::sameBank($code, $normalized, $otherCode, $otherNormalized)) {
+                    if ($code !== $otherCode || array_intersect([$normalized, $otherNormalized], self::AMBIGUOUS_BANK_NAMES) !== []) {
+                        $looseMerge = true;
+                    }
                     continue 2;
                 }
             }
@@ -278,8 +292,13 @@ class FineExtractionService
             // Revisão L-5: um documento sem mutuante juntava-se em silêncio ao
             // banco com nome — pode ser de outro banco. Junta-se, mas os seus
             // campos vão para «Rever».
-            if ($banks !== [] && self::scalarValue($document['mutuante_nome'] ?? null) === null) {
-                Log::warning('FINE extraction: a FINE document without mutuante merged with a named one');
+            // Revisão P-4: um mutuante que se normaliza para nada («Banco»,
+            // «Portugal») também é um documento sem nome.
+            $unnamed = BankNameMatcher::canonical(self::scalarValue($document['mutuante_nome'] ?? null)) === '';
+            if ($looseMerge || ($banks !== [] && $unnamed)) {
+                Log::warning($looseMerge
+                    ? 'FINE extraction: FINE documents merged by a partial or ambiguous bank name'
+                    : 'FINE extraction: a FINE document without mutuante merged with a named one');
                 $document = self::capConfidence($document);
                 if (is_array($own)) {
                     $own = array_map(fn ($scenario) => is_array($scenario) ? self::capConfidence($scenario) : $scenario, $own);

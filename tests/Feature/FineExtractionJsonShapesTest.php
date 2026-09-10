@@ -191,6 +191,50 @@ class FineExtractionJsonShapesTest extends TestCase
         $this->assertLessThanOrEqual(0.5, $byType['fixa']['confidence']['montante_credito']);
     }
 
+    /**
+     * Revisão P-3: juntar por um nome contido no outro, ou por «Caixa» sem mais,
+     * pode juntar dois bancos — junta-se, mas vai tudo para «Rever». O mesmo
+     * banco pelo nome exato ou por um alias mantém a confiança.
+     */
+    public function test_banks_merged_by_a_partial_or_ambiguous_name_go_to_review(): void
+    {
+        $loose = [
+            ['Banco Atlântico', 'Banco Exemplo Atlântico'],
+            ['Caixa', 'Caixa Geral de Depósitos'],
+            ['Caixa', 'Caixa de Crédito Agrícola Mútuo'],
+            ['Caixa', 'Caixa'],
+        ];
+        foreach ($loose as [$a, $b]) {
+            $result = $this->extract($this->fine($a, 'mista', 2.8) . ",\n" . $this->fine($b, 'fixa', 3.4));
+            $this->assertCount(2, $result['scenarios'], "{$a} + {$b}");
+            foreach ($result['scenarios'] as $scenario) {
+                $this->assertLessThanOrEqual(0.5, $scenario['confidence']['tan'], "{$a} + {$b}: {$scenario['type']}");
+                $this->assertLessThanOrEqual(0.5, $scenario['confidence']['montante_credito'], "{$a} + {$b}: {$scenario['type']}");
+            }
+        }
+
+        foreach ([['Caixa Geral de Depósitos, S.A.', 'CGD'], ['Banco BPI, S.A.', 'BPI']] as [$a, $b]) {
+            $result = $this->extract($this->fine($a, 'mista', 2.8) . ",\n" . $this->fine($b, 'fixa', 3.4));
+            foreach ($result['scenarios'] as $scenario) {
+                $this->assertSame(1.0, $scenario['confidence']['tan'], "{$a} + {$b}: o mesmo código mantém a confiança");
+            }
+        }
+    }
+
+    /** Revisão P-4: «Banco» ou «Portugal» não identificam um banco — é um documento sem nome. */
+    public function test_a_mutuante_that_normalises_to_nothing_is_a_missing_name(): void
+    {
+        // «Banco, S.A.» normaliza para «s a», um banco desconhecido: dá «mais do
+        // que um banco», que já é o lado seguro.
+        foreach (['Banco', 'Portugal', 'Banco Portugal'] as $generic) {
+            $result = $this->extract($this->fine('Banco BPI', 'mista', 2.8) . ",\n" . $this->fine($generic, 'fixa', 3.4));
+
+            $byType = array_column($result['scenarios'], null, 'type');
+            $this->assertSame(1.0, $byType['mista']['confidence']['tan'], $generic);
+            $this->assertLessThanOrEqual(0.5, $byType['fixa']['confidence']['tan'], $generic);
+        }
+    }
+
     public function test_a_truncated_reply_still_fails_with_the_generic_message(): void
     {
         $this->expectException(RuntimeException::class);
