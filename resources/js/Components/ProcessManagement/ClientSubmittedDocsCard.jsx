@@ -734,8 +734,16 @@ export default function ClientSubmittedDocsCard({
         }, {
             preserveScroll: true,
             preserveState: false,
-            onSuccess: () => {
-                handleToast({ message: 'Documento invalidado. O processo regressou a «Documentos requisitados» e o cliente foi notificado.', type: 'success' });
+            onSuccess: (page) => {
+                // A mensagem é a do servidor: só ele sabe se o email de
+                // devolução saiu mesmo (titular sem email, endereço inválido).
+                // Prometer aqui «o cliente foi notificado» faria a GC deixar o
+                // processo à espera de uma resposta que nunca vem.
+                const flash = page?.props?.flash?.success;
+                handleToast({
+                    message: flash || 'Documento invalidado. O processo regressou a «Documentos requisitados».',
+                    type: flash && flash.includes('ATENÇÃO') ? 'error' : 'success',
+                });
                 setInvalidateTarget(null);
                 setInvalidateNote('');
             },
