@@ -114,7 +114,8 @@ class FineExtractionOutputLimitTest extends TestCase
 
         try {
             $service->extractFromPdf($pdf);
-            $this->fail('uma resposta cortada tem de falhar');
+            // O texto do fail não pode conter «cortada»: o catch apanha-o.
+            $this->fail('a extração tinha de lançar uma exceção');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('cortada', $e->getMessage());
             $this->assertStringContainsString('FINE_MAX_TOKENS', $e->getMessage());

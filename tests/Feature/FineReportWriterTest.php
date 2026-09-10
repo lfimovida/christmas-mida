@@ -78,6 +78,25 @@ class FineReportWriterTest extends TestCase
         };
     }
 
+    /**
+     * The writer must REJECT the draft, with a message containing $needle.
+     * Checked outside the try: `fail()` inside it throws an
+     * AssertionFailedError — a RuntimeException — which the catch would swallow,
+     * and a fail text quoting the draft would then satisfy the needle.
+     */
+    private function assertDraftRejected(callable $makeMap, string $draft, string $needle): void
+    {
+        $message = null;
+        try {
+            (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
+        } catch (\RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+
+        $this->assertNotNull($message, "o rascunho tem de ser rejeitado: {$draft}");
+        $this->assertStringContainsString($needle, $message, $draft);
+    }
+
     private function makeProposal(): Proposal
     {
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
@@ -1122,12 +1141,7 @@ class FineReportWriterTest extends TestCase
             'Na CGD paga menos 48,49€ por mês.' => 'mais baixa',
         ];
         foreach ($rejected as $draft => $reason) {
-            try {
-                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
-                $this->fail("tem de rejeitar: {$draft}");
-            } catch (\RuntimeException $e) {
-                $this->assertStringContainsString($reason, $e->getMessage(), $draft);
-            }
+            $this->assertDraftRejected($makeMap, $draft, $reason);
         }
 
         $accepted = 'Na CGD a prestação mensal seria de 1.100,00€, uma prestação superior em 48,49€; pelo menos o spread é de 0,65%.';
@@ -1158,34 +1172,22 @@ class FineReportWriterTest extends TestCase
             'A prestação mensal fica em 951,7€.' => '951,7€',
         ];
         foreach ($rejected as $draft => $quoted) {
-            try {
-                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
-                $this->fail("tem de rejeitar: {$draft}");
-            } catch (\RuntimeException $e) {
-                $this->assertStringContainsString($quoted, $e->getMessage(), $draft);
-            }
+            $this->assertDraftRejected($makeMap, $draft, $quoted);
         }
 
         // «2 anos» só vale com 24 meses nas linhas de prazo/estrutura — um «24»
         // noutra célula (seguro de vida 24,00) já não chega.
-        try {
-            (new FineReportWriter($this->fakeProvider('Com taxa fixa durante 2 anos.')))
-                ->writeFor($makeMap(['estrutura_taxa' => 'Euribor a 12 meses + spread 0,75%', 'seguro_vida' => '24,00']), 0);
-            $this->fail('«2 anos» sem 24 meses no prazo/estrutura tem de ser rejeitado');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('2 anos', $e->getMessage());
-        }
+        $this->assertDraftRejected(
+            fn () => $makeMap(['estrutura_taxa' => 'Euribor a 12 meses + spread 0,75%', 'seguro_vida' => '24,00']),
+            'Com taxa fixa durante 2 anos.',
+            '2 anos'
+        );
 
         // Sem a linha dos impostos (transferência), a taxa do Selo não é um facto do cenário.
         $p = $this->makeTransferProposal();
         $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
         $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'spread' => '0,65']);
-        try {
-            (new FineReportWriter($this->fakeProvider('O Imposto do Selo de 0,6% não se aplica.')))->writeFor($p, 0);
-            $this->fail('0,6% sem impostos no cenário tem de ser rejeitado');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('0,6%', $e->getMessage());
-        }
+        $this->assertDraftRejected(fn () => $p, 'O Imposto do Selo de 0,6% não se aplica.', '0,6%');
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
