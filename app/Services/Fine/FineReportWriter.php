@@ -1224,9 +1224,19 @@ PROMPT;
         foreach ($years[1] as [$raw, $offset]) {
             // Revisão L-16: uma IDADE («titular com 35 anos», «35 anos de
             // idade») não é um prazo.
-            $before = mb_strtolower(mb_strcut($modelDraft, max(0, $offset - 16), min(16, $offset)));
-            $after = mb_strtolower(mb_strcut($modelDraft, $offset + strlen($raw), 24));
-            if (preg_match('/\b(?:com|idade(?:\s+de)?|tem)\s*$/u', $before) || preg_match('/^\s*anos?\s+de\s+idade/u', $after)) {
+            // Revisão P-2: só com uma pista EXPLÍCITA de idade. «com»/«tem»
+            // sozinhos deixavam passar prazos inventados («um crédito com 40
+            // anos de prazo», «o empréstimo tem 45 anos»); e a oração que fala
+            // de prazo, empréstimo, crédito ou taxa continua a ser verificada.
+            // O offset do regex está sempre numa fronteira de carácter; o
+            // mb_strcut recuava o início para uma e deixava cair o espaço final.
+            $before = mb_strtolower(mb_substr(substr($modelDraft, 0, $offset), -40));
+            $after = mb_strtolower(mb_substr(substr($modelDraft, $offset + strlen($raw)), 0, 64));
+            $clauseAfter = preg_split('/[.,;:!?\n]/u', $after)[0];
+            $isAge = preg_match('/^\s*anos?\s+de\s+idade/u', $after)
+                || (preg_match('/(?:\bidade\s+(?:de\s+)?|\b(?:titular|cliente|proponente)(?:e?s)?\s+(?:com|tem)\s*)$/u', $before)
+                    && ! preg_match('/prazo|empr[eé]stimo|cr[eé]dito|taxa|dura[cç][aã]o/u', $clauseAfter));
+            if ($isAge) {
                 continue;
             }
             if (! $isAllowed($raw) && ! $isYearsOfTermMonths($raw)) {

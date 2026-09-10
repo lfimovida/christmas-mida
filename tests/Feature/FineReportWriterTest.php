@@ -1225,6 +1225,36 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected(fn () => $p, 'O Imposto do Selo de 0,6% não se aplica.', '0,6%');
     }
 
+    /**
+     * Revisão P-2 — a exceção das idades disparava com «com»/«tem» antes de
+     * «N anos», a forma natural de escrever um prazo: com Prazo 30 no mapa,
+     * «um crédito com 40 anos de prazo» passava. Só uma pista explícita de
+     * idade isenta; a oração que fala de prazo/crédito/taxa é verificada.
+     */
+    public function test_the_age_exemption_needs_an_explicit_age_cue(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'duracao' => '30', 'spread' => '0,75', 'estrutura_taxa' => 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,75%', 'despesas_totais' => '981,93']);
+            return $p;
+        };
+
+        $ages = 'O titular com 35 anos e a cliente tem 42 anos de idade. O segundo proponente com 38 anos, com a idade de 40 anos, '
+            . 'fica com uma prestação mensal de 951,59€ pelo prazo de 30 anos.';
+        $result = (new FineReportWriter($this->fakeProvider($ages)))->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('proponente com 38 anos', $result['draft']);
+
+        $invented = [
+            'Um crédito com 40 anos de prazo.' => '40 anos',
+            'O empréstimo tem 45 anos.' => '45 anos',
+            'Taxa fixa com 10 anos a 2,8%.' => '10 anos',
+            'Para o titular com 40 anos de prazo.' => '40 anos',
+        ];
+        foreach ($invented as $draft => $quoted) {
+            $this->assertDraftRejected($makeMap, $draft, $quoted);
+        }
+    }
+
     /** Revisão L-10/L-12: só a TAN é oferta; «-»/«n/d» não; estrutura sem algarismos é. */
     public function test_offer_detection_tan_only_digitless_text_and_structure(): void
     {
