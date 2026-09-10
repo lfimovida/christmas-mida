@@ -155,6 +155,16 @@ class FineReportWriter
             throw new RuntimeException('O cenário só tem a coluna «ATUAL» preenchida — não há bancos propostos para o relatório.');
         }
 
+        // LF-100211 (B1): uma coluna só com os valores herdados do processo
+        // (aquisição / empréstimo) é um banco SEM oferta. Enviá-la ao modelo
+        // deixava-o decidir se contava como «banco proposto» — a lista de
+        // bancos do rascunho mudava de execução para execução (7/27 no stress
+        // test de 10/09) e chegou a nomear 6 bancos para 1 oferta.
+        $banks = array_values(array_filter($banks, fn (array $bank) => $this->hasOffer($bank)));
+        if (empty($banks)) {
+            throw new RuntimeException('Nenhum banco deste cenário tem uma oferta no mapa (prestação, prazo, taxas ou custos) — não há nada para o relatório.');
+        }
+
         $isTransfer = $this->isTransfer($proposal, $current !== null);
 
         // Deterministic lowest-recurring-monthly-cost pick, computed WITHIN this
@@ -173,6 +183,9 @@ class FineReportWriter
         if ($modelDraft === '') {
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
         }
+        // LF-100211 (B1): o enquadramento é do sistema; um que o modelo tenha
+        // escrito à mesma sai, para não ficar duplicado.
+        $modelDraft = $this->withoutModelEnquadramento($modelDraft);
 
         // Reject a draft with ANY recommendation/ranking phrasing — the real
         // reports are strictly factual; the choice is the client's.
@@ -187,7 +200,9 @@ class FineReportWriter
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
         // PHP, not trusted to the model.
-        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
+        $draft = $this->enquadramento($isTransfer, $banks) . "\n\n"
+            . $modelDraft
+            . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
 
         return [
             'draft' => $draft,
@@ -195,6 +210,82 @@ class FineReportWriter
             'scenario_index' => (int) ($scenario['index'] ?? 0),
             'model' => $this->provider->name(),
         ];
+    }
+
+    /**
+     * Map cells that make a column a bank OFFER. The process seeds
+     * (loan_amount, valor_aquisicao), the legacy valor_credito and per-column
+     * metadata do not — the same rule as simColumnIsFilled on the editor side.
+     */
+    private const OFFER_FIELDS = [
+        'prestacao', 'duracao', 'spread', 'euribor', 'estrutura_taxa',
+        'seguro_vida', 'multirriscos', 'outras_obrigacoes', 'custos_operacao',
+        'impostos_escritura', 'despesas_totais',
+    ];
+
+    /**
+     * LF-100211 (B1) — a column is an offer when at least one offer cell holds
+     * something other than blank or zero. Zero counts as empty: the editor
+     * saves `despesas_totais` as 0 for a column with nothing in it.
+     */
+    private function hasOffer(array $bank): bool
+    {
+        foreach (self::OFFER_FIELDS as $field) {
+            $raw = $bank[$field] ?? null;
+            if ($raw === null || trim((string) $raw) === '') {
+                continue;
+            }
+            $n = $this->mapNumber($raw);
+            if ($n === null || abs($n) >= 0.005) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * LF-100211 (B1) — the opening sentence of the real reports, written HERE
+     * from the columns actually sent, so the list of banks is the same on every
+     * generation.
+     */
+    private function enquadramento(bool $isTransfer, array $banks): string
+    {
+        $names = array_values(array_unique(array_filter(array_map(
+            fn (array $bank) => $this->sanitize($bank['bank_name'] ?? '', 60),
+            $banks
+        ), fn (string $name) => $name !== '')));
+
+        $list = count($names) > 1
+            ? implode(', ', array_slice($names, 0, -1)) . ' e ' . end($names)
+            : ($names[0] ?? '');
+
+        $opening = $isTransfer
+            ? 'No seguimento da sua solicitação de simulação para a transferência do seu crédito habitação, '
+            : 'No seguimento da sua solicitação de simulação para o financiamento, ';
+
+        if (count($names) > 1) {
+            return $opening . "enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: {$list}.";
+        }
+
+        return $opening . 'enviamos a FINE, que demonstra a análise efetuada pelo Banco ' . ($list !== '' ? $list : 'proposto') . '.';
+    }
+
+    /**
+     * Drop an enquadramento sentence the model wrote anyway (it is told not
+     * to). Only the first sentence of the text, and only when the text starts
+     * with the formula — anything else is left for the GC to edit.
+     */
+    private function withoutModelEnquadramento(string $draft): string
+    {
+        $stripped = preg_replace(
+            '/^\s*No seguimento da sua solicitação.*?[.!?](?=\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]|\s*$)/su',
+            '',
+            $draft,
+            1
+        );
+
+        return $stripped === null ? $draft : ltrim($stripped);
     }
 
     /**
@@ -385,12 +476,9 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    não consta dos dados é rejeitado e tens de o escrever de novo.
 
 ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
-1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
-   solicitação de simulação para o financiamento, enviamos as FINEs, que
-   demonstram as análises efetuadas pelos Bancos: X, Y e Z."; em transferência,
-   "No seguimento da sua solicitação de simulação para a transferência do seu
-   crédito habitação, enviamos a FINE, que demonstra a análise efetuada pelo
-   Banco X." Usa os nomes dos bancos propostos tal como constam do cenário.
+1. Enquadramento: NÃO o escrevas. A frase "No seguimento da sua solicitação de
+   simulação…", com a lista dos bancos propostos, é posta pelo sistema antes do
+   teu texto — os bancos são exatamente os que recebes em BANCOS PROPOSTOS.
 2. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
    valor variar entre bancos, indica o valor respetivo antes do parágrafo de
    cada banco.
@@ -422,8 +510,8 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
 NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
 "Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
 email que envia o relatório já sauda o cliente, e uma saudação no rascunho
-ficaria duplicada. O teu texto começa DIRETAMENTE na frase de enquadramento
-("No seguimento da sua solicitação…").
+ficaria duplicada. O teu texto começa DIRETAMENTE no ponto 2 da estrutura (em
+transferência, no ponto 3) — o enquadramento já está escrito pelo sistema.
 NÃO escrevas fecho, despedida, assinatura nem referências aos anexos — o fecho
 (anexos, Seguro Multirriscos, validade de 30 dias) é acrescentado
 automaticamente pelo sistema a seguir ao teu texto.

@@ -894,6 +894,74 @@ class FineReportWriterTest extends TestCase
         }
     }
 
+    /**
+     * LF-100211 (B1) — stress test 10/09: 7 de 27 rascunhos aceites mudavam a
+     * lista de bancos entre execuções, e o do E2E nomeou 6 bancos para 1 oferta.
+     * Todos os bancos a mais eram colunas só com o valor do empréstimo herdado do
+     * processo. Essas colunas não chegam ao modelo, e a frase de enquadramento
+     * (com a lista) é escrita no PHP a partir das colunas enviadas.
+     */
+    public function test_placeholder_columns_are_not_forwarded_and_the_bank_list_is_built_in_php(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'spread' => '0,75', 'despesas_totais' => '981,93']);
+        // Colunas-placeholder: só o que o processo semeia, e o total 0 do editor.
+        $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00']);
+        $this->bank($p, ['bank_name' => 'SANTANDER', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'despesas_totais' => '0']);
+        $this->bank($p, ['bank_name' => 'UCI', 'loan_amount' => '200.000,00', 'prestacao' => '0,00€', 'estrutura_taxa' => '']);
+
+        $captured = new \stdClass();
+        // O modelo desobedece e escreve o seu próprio enquadramento com bancos a mais.
+        $writer = new FineReportWriter($this->fakeProvider(
+            "No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: CGD, BPI, SANTANDER e UCI. Valor de Aquisição: 350.000,00€.\n\nO montante de empréstimo simulado pelo Banco CGD é de 200.000,00€, com uma prestação mensal de 951,59€.",
+            $captured
+        ));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('- Banco: CGD', $captured->user);
+        foreach (['BPI', 'SANTANDER', 'UCI'] as $placeholder) {
+            $this->assertStringNotContainsString('- Banco: ' . $placeholder, $captured->user, "{$placeholder} não tem oferta");
+            $this->assertStringNotContainsString($placeholder, $result['draft'], "{$placeholder} não pode aparecer no rascunho");
+        }
+
+        $this->assertStringStartsWith(
+            'No seguimento da sua solicitação de simulação para o financiamento, enviamos a FINE, que demonstra a análise efetuada pelo Banco CGD.',
+            $result['draft']
+        );
+        $this->assertSame(1, substr_count($result['draft'], 'No seguimento da sua solicitação'), 'o enquadramento do modelo sai');
+        $this->assertStringContainsString('Valor de Aquisição: 350.000,00€.', $result['draft'], 'o resto da primeira linha do modelo fica');
+        // Um banco proposto → fecho no singular.
+        $this->assertStringContainsString('Em anexo segue a FINE da simulação', $result['draft']);
+    }
+
+    public function test_the_php_enquadramento_lists_every_bank_with_an_offer(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'despesas_totais' => '981,93']);
+        $this->bank($p, ['bank_name' => 'BPI', 'outras_obrigacoes' => '1.023,55']);
+        $this->bank($p, ['bank_name' => 'STD', 'estrutura_taxa' => 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,8%']);
+
+        $writer = new FineReportWriter($this->fakeProvider('O montante de empréstimo simulado pelo Banco CGD tem uma prestação mensal de 951,59€.'));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertStringStartsWith(
+            "No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: CGD, BPI e STD.\n\nO montante",
+            $result['draft']
+        );
+    }
+
+    public function test_a_scenario_whose_columns_are_all_placeholders_is_rejected(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '200.000,00', 'despesas_totais' => '0,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'loan_amount' => '200.000,00']);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Nenhum banco deste cenário tem uma oferta no mapa');
+
+        (new FineReportWriter($this->fakeProvider('unused')))->writeFor($p, 0);
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
