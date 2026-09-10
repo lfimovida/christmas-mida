@@ -121,6 +121,20 @@ class FineExtractionService
 
         $decoded = json_decode(trim($json), true);
         if (! is_array($decoded)) {
+            // 10/09 (prod, processo 185): a FINE da CGD lista o IMT e os dois
+            // Impostos do Selo em separado e o modelo escreveu a soma em vez do
+            // total — `"value": 3542.02 + 1600 + 1080` —, o que não é JSON. Uma
+            // soma/subtração de números literais num `value` resolve-se aqui;
+            // qualquer outra coisa continua a falhar como antes.
+            $repaired = self::resolveArithmeticValues(trim($json));
+            if ($repaired !== trim($json)) {
+                $decoded = json_decode($repaired, true);
+                if (is_array($decoded)) {
+                    Log::warning('FINE extraction: arithmetic expression in a value resolved', ['chars' => strlen($raw)]);
+                }
+            }
+        }
+        if (! is_array($decoded)) {
             // Início E fim: um JSON que começa bem e não descodifica está quase
             // sempre cortado — só o fim o mostra.
             Log::error('FINE extraction returned non-JSON', [
@@ -134,6 +148,27 @@ class FineExtractionService
 
         // Accept either {fields:{...}} or a bare {field:{...}} object.
         return $decoded['fields'] ?? $decoded;
+    }
+
+    /**
+     * `"value": 3542.02 + 1600 + 1080` → `"value": 6222.02`. Só números literais
+     * ligados por + ou −; nada é avaliado como código.
+     */
+    public static function resolveArithmeticValues(string $json): string
+    {
+        return (string) preg_replace_callback(
+            '/("value"\s*:\s*)(-?\d+(?:\.\d+)?(?:\s*[+\-]\s*\d+(?:\.\d+)?)+)(?=\s*[,}])/',
+            function (array $m): string {
+                preg_match_all('/([+\-]?)\s*(\d+(?:\.\d+)?)/', $m[2], $parts, PREG_SET_ORDER);
+                $total = 0.0;
+                foreach ($parts as $i => $part) {
+                    $n = (float) $part[2];
+                    $total += ($part[1] === '-' ? -$n : $n);
+                }
+                return $m[1] . rtrim(rtrim(number_format(round($total, 2), 2, '.', ''), '0'), '.');
+            },
+            $json
+        );
     }
 
     private function systemPrompt(): string
@@ -222,6 +257,10 @@ em "value" (NÃO a base do valor original no documento): normalmente "mensal".
 Usa "anual" APENAS se, excecionalmente, não conseguires converter e devolveres o
 valor anual tal como está no documento (ex.: { "value": 354.14, "confidence":
 0.9, "basis": "anual" }).
+
+Cada "value" numérico é UM número JSON. Se a FINE apresentar várias parcelas
+(ex.: IMT + Imposto do Selo sobre a aquisição + Imposto do Selo sobre o crédito),
+faz tu a soma e escreve só o total — nunca uma expressão como 3542.02 + 1600.
 PROMPT;
     }
 
