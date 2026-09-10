@@ -1032,14 +1032,32 @@ PROMPT;
     {
         $flat = $this->norm($draft);
 
-        if (preg_match('/poupan|\bpoupa(?:r|m|mos|ra)?\b/u', $flat)) {
+        // Revisão R-1: nomes de produtos («conta poupança», «Plano Poupança
+        // Reforma») que a GC escreve na estrutura da taxa não são uma poupança.
+        $withoutProducts = preg_replace('/\b(?:contas?|planos?|depositos?|seguros?)\s+(?:de\s+)?poupanca(?:\s+reforma)?\b|\bpoupanca\s+reforma\b/u', ' ', $flat);
+        if (preg_match('/poupan|\bpoupa(?:r|m|mos|ra)?\b/u', (string) $withoutProducts)) {
             throw new RuntimeException('A Mida chamou «poupança» à diferença de prestação — o relatório compara só prestações (os seguros atuais não constam do mapa). Gera o rascunho de novo.');
         }
 
+        // Revisão N-1: as palavras só contam quando falam da PRESTAÇÃO (ou do
+        // que o cliente paga). «Um spread inferior de 0,65%», «mais ou menos
+        // 50,00€» e «ao menos» são factos — rejeitá-los recriava o ciclo da T1.
+        // Entre a prestação e a palavra: no máximo 3 palavras, e nunca spread,
+        // TAN, taxa, Euribor ou comissão.
         $known = array_values(array_filter($directions));
-        if ($known !== [] && ! in_array('INFERIOR', $known, true)
-            && preg_match('/\binferior|(?<!pelo )\bmenos\b|\bmais\s+barat/u', $flat)) {
-            throw new RuntimeException('A Mida escreveu que a prestação proposta é mais baixa, mas nenhuma é inferior à atual — o rascunho foi rejeitado. Gera o rascunho de novo.');
+        if ($known !== [] && ! in_array('INFERIOR', $known, true)) {
+            $gap = '(?:(?!spread|tan\b|taxa|euribor|comiss)\w+\W+){0,3}?';
+            $lowerPrestacao = [
+                "/\\b(?:presta\\w*|mensalidade\\w*)\\W+{$gap}(?:inferior|mais\\s+baix|menor)/u",
+                "/\\b(?:inferior|mais\\s+baix\\w*|menor)\\W+{$gap}(?:presta|mensalidade)/u",
+                "/\\bpag\\w*\\s+(?:\\w+\\s+){0,2}?menos\\b/u",
+                "/\\b(?:presta\\w*|mensalidade\\w*|custo\\w*)\\W+{$gap}mais\\s+barat|\\bmais\\s+barat\\w*\\W+{$gap}(?:presta|mensalidade|custo)/u",
+            ];
+            foreach ($lowerPrestacao as $pattern) {
+                if (preg_match($pattern, $flat)) {
+                    throw new RuntimeException('A Mida escreveu que a prestação proposta é mais baixa, mas nenhuma é inferior à atual — o rascunho foi rejeitado. Gera o rascunho de novo.');
+                }
+            }
         }
     }
 

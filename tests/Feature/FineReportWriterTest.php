@@ -1222,6 +1222,39 @@ class FineReportWriterTest extends TestCase
         $this->assertStringNotContainsString('Em anexo segue a FINE com a simulação', $draft);
     }
 
+    /**
+     * Revisão N-1 / R-1 — com nenhuma prestação inferior à atual, a regra
+     * rejeitava qualquer «inferior»/«menos» e qualquer «poupança»: um spread
+     * mais baixo, «mais ou menos 50,00€» (a prosa real do GC 202), «ao menos»
+     * e a «conta poupança» da estrutura da taxa. Só a prestação conta.
+     */
+    public function test_the_lower_prestacao_rule_only_fires_on_the_prestacao(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeTransferProposal();
+            $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+            $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '1.100,00', 'spread' => '0,65', 'estrutura_taxa' => 'Euribor a 6 meses + spread 0,65% com domiciliação do ordenado e conta poupança']);
+            return $p;
+        };
+
+        $accepted = [
+            'Na CGD a prestação mensal seria de 1.100,00€, uma prestação superior em 48,49€, com um spread inferior de 0,65%.',
+            'Na CGD a prestação mensal seria de 1.100,00€. O levantamento da hipoteca tem um custo de mais ou menos 50,00€.',
+            'Na CGD a prestação mensal seria de 1.100,00€, mas ao menos o spread é de 0,65%.',
+            'Na CGD a prestação mensal seria de 1.100,00€, com um spread de 0,65% com domiciliação do ordenado e conta poupança.',
+            'Na CGD a prestação mensal seria de 1.100,00€, com a subscrição de um Plano Poupança Reforma.',
+        ];
+        foreach ($accepted as $draft) {
+            $result = (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
+            $this->assertStringContainsString($draft, $result['draft']);
+        }
+
+        $this->assertDraftRejected($makeMap, 'Na CGD a prestação mensal seria de 1.100,00€, uma prestação inferior em 48,49€.', 'mais baixa');
+        $this->assertDraftRejected($makeMap, 'Na CGD a mensalidade fica mais baixa em 48,49€.', 'mais baixa');
+        $this->assertDraftRejected($makeMap, 'Na CGD o cliente passa a pagar menos 48,49€ por mês.', 'mais baixa');
+        $this->assertDraftRejected($makeMap, 'Na CGD a prestação mensal seria de 1.100,00€, uma poupança de 48,49€ face à atual.', 'poupança');
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
