@@ -775,7 +775,7 @@ class FineReportWriterTest extends TestCase
         // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92),
         // and every money value carries the PT thousands separator so the model
         // sees ONE format ("1.051,51€", matching the hand-typed map cells).
-        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€) — prestação proposta INFERIOR à atual', $captured->user);
         // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
         // seguros que o cliente paga hoje não constam da coluna «ATUAL».
         $this->assertStringNotContainsString('Poupança', $captured->user);
@@ -837,8 +837,61 @@ class FineReportWriterTest extends TestCase
         $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
         $writer->writeFor($p, 0);
 
-        // Degrade by omission: no saving line, no invented arithmetic.
+        // Degrade by omission: no saving line, no invented arithmetic — and
+        // (LF-100211 T1) the model is told not to compare at all.
         $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::SEM_COMPARACAO_LABEL, $captured->user);
+    }
+
+    /**
+     * LF-100211 (T1) — stress test 10/09, processo 263 (só Transferência): 0/3
+     * rascunhos aceites. Nenhuma prestação proposta era MENOR do que a atual, a
+     * linha de diferença não era enviada, o prompt pedia a comparação na mesma
+     * e o modelo subtraía sozinho — a guarda rejeitava sempre. Agora cada banco
+     * recebe a sua linha (INFERIOR / SUPERIOR / IGUAL) ou a proibição explícita.
+     */
+    public function test_transfer_without_lower_prestacao_never_invites_a_subtraction(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51', 'euribor' => '3,504']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '1.100,00', 'spread' => '0,65', 'despesas_totais' => '1.130,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '1.051,51', 'spread' => '0,70', 'despesas_totais' => '1.080,00']);
+        $this->bank($p, ['bank_name' => 'STD', 'spread' => '0,80']); // sem prestação
+
+        // Um rascunho fiel: copia a diferença que o sistema calculou.
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider(
+            'No seguimento da sua solicitação de simulação para a transferência do seu crédito habitação, enviamos a FINE. '
+            . 'Na CGD a prestação mensal seria de 1.100,00€, uma prestação superior em 48,49€ face aos 1.051,51€ atuais. '
+            . 'No BPI a prestação mensal seria de 1.051,51€, a mesma prestação.',
+            $captured
+        ));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('superior em 48,49€', $result['draft']);
+        $this->assertStringContainsString(
+            FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 48,49€ (de 1.051,51€ para 1.100,00€) — prestação proposta SUPERIOR à atual',
+            $captured->user
+        );
+        $this->assertStringContainsString(
+            FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 0,00€ (de 1.051,51€ para 1.051,51€) — prestação proposta IGUAL à atual',
+            $captured->user
+        );
+        // O banco sem prestação: nada para comparar, e o prompt di-lo.
+        $std = substr($captured->user, strpos($captured->user, '- Banco: STD'));
+        $this->assertStringContainsString(FineReportWriter::SEM_COMPARACAO_LABEL, $std);
+        $this->assertStringNotContainsString('Diferença de prestação', $std);
+        // Nunca «poupança».
+        $this->assertStringNotContainsStringIgnoringCase('poupança', $captured->user);
+
+        // Uma subtração que o sistema NÃO enviou continua rejeitada.
+        $writer = new FineReportWriter($this->fakeProvider('Na CGD paga mais 49,00€ por mês do que hoje.'));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('uma diferença inventada tem de ser rejeitada');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('49,00€', $e->getMessage());
+        }
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

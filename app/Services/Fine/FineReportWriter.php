@@ -93,6 +93,16 @@ class FineReportWriter
     public const DIFERENCA_PRESTACAO_LABEL =
         'Diferença de prestação mensal face à prestação atual (calculada pelo sistema — compara SÓ prestações; não inclui seguros, que a coluna «ATUAL» não traz)';
 
+    /**
+     * LF-100211 (T1) — linha enviada, em transferência, para um banco cuja
+     * prestação o sistema NÃO pode comparar com a atual (falta a prestação do
+     * banco ou a da coluna «ATUAL»). Sem ela o modelo, a quem o sistema pede a
+     * comparação, fazia a subtração sozinho e a guarda de proveniência rejeitava
+     * o rascunho em todas as regenerações.
+     */
+    public const SEM_COMPARACAO_LABEL =
+        'Comparação com a prestação atual: NÃO FORNECIDA pelo sistema — não compares prestações nem escrevas qualquer diferença para este banco';
+
     /** Boilerplate process costs of a transferência (real-report constants). */
     private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
     private const CUSTO_LEVANTAMENTO_HIPOTECA = '50,00€';
@@ -347,8 +357,12 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    diferença compara PRESTAÇÕES e mais nada: NÃO lhe chames "poupança", nem
    "poupança mensal", nem digas que o cliente passa a pagar menos X por mês. Os
    seguros não entram nela, e a coluna «ATUAL» do mapa não traz o que o cliente
-   paga hoje de seguros, por isso a poupança total é desconhecida. Escreve
-   "uma prestação inferior em X€" ou "uma diferença de prestação de X€".
+   paga hoje de seguros, por isso a poupança total é desconhecida. A linha diz
+   o sentido: com INFERIOR escreve "uma prestação inferior em X€", com SUPERIOR
+   "uma prestação superior em X€", com IGUAL "a mesma prestação" — ou, em
+   qualquer caso, "uma diferença de prestação de X€". Se a linha disser que a
+   comparação NÃO foi fornecida, NÃO compares a prestação desse banco com a
+   atual, nem por palavras nem com números.
 6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
    com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
    linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
@@ -401,8 +415,9 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
 6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
-   prestação proposta e a diferença de prestação calculada pelo sistema, se
-   fornecida (regra 5: é uma diferença de PRESTAÇÕES, nunca uma "poupança").
+   prestação proposta e a diferença de prestação calculada pelo sistema, SÓ para
+   os bancos que a tenham (regra 5: é uma diferença de PRESTAÇÕES, nunca uma
+   "poupança"; sem essa linha não há comparação).
    Se o nome do banco atual não constar dos dados, escreve "no banco atual".
 NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
 "Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
@@ -470,20 +485,50 @@ PROMPT;
             // the very H1 error this batch removes. And the page no longer
             // offers the rival figure: with H1 the ATUAL column has no
             // comparable total at all while its insurance cells are blank.
-            if ($isTransfer && $currentPrestacao !== null) {
-                $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
-                if ($prestacao !== null && $prestacao < $currentPrestacao) {
-                    $lines[] = '    ' . self::DIFERENCA_PRESTACAO_LABEL . ': '
-                        . $this->money($currentPrestacao - $prestacao)
-                        . ' (de ' . $this->money($currentPrestacao)
-                        . ' para ' . $this->money($prestacao) . ')';
-                }
+            //
+            // LF-100211 (T1): a linha só era enviada quando a prestação
+            // proposta era MENOR. O prompt continua a pedir a comparação, por
+            // isso num processo com a proposta igual ou superior (processo 263,
+            // stress test 10/09) o modelo subtraía sozinho e a guarda rejeitava
+            // o rascunho 3 em 3 vezes. Agora vai SEMPRE uma linha: a diferença
+            // em valor absoluto com o sentido dito por extenso, ou a proibição
+            // explícita quando falta uma das prestações.
+            if ($isTransfer) {
+                $lines[] = '    ' . $this->prestacaoComparisonLine(
+                    $currentPrestacao,
+                    $this->mapNumber($bank['prestacao'] ?? null),
+                );
             }
         }
         $lines[] = '';
         $lines[] = 'Escreve o rascunho do email seguindo TODAS as regras e a estrutura do sistema.';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * LF-100211 (T1) — a comparação de UM banco com a prestação atual, sempre
+     * calculada aqui: diferença em valor absoluto + sentido (INFERIOR, SUPERIOR
+     * ou IGUAL), nunca «poupança». Sem as duas prestações, a proibição.
+     */
+    private function prestacaoComparisonLine(?float $current, ?float $proposed): string
+    {
+        if ($current === null || $proposed === null) {
+            return self::SEM_COMPARACAO_LABEL;
+        }
+
+        $diff = round($current - $proposed, 2);
+        $direction = match (true) {
+            abs($diff) < 0.005 => 'IGUAL',
+            $diff > 0 => 'INFERIOR',
+            default => 'SUPERIOR',
+        };
+
+        return self::DIFERENCA_PRESTACAO_LABEL . ': '
+            . $this->money(abs($diff))
+            . ' (de ' . $this->money($current)
+            . ' para ' . $this->money($proposed) . ')'
+            . " — prestação proposta {$direction} à atual";
     }
 
     /**
