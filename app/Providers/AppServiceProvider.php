@@ -48,6 +48,19 @@ class AppServiceProvider extends ServiceProvider
                     responseFormat: ['type' => 'json_object'],
                 ),
             });
+
+        // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
+        // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
+        // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
+        // limite de resposta e a temperatura continuam os da Mida.
+        $this->app->when(\App\Services\Fine\FineReportWriter::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(
+                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
+                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
+                ),
+            });
     }
 
     /**

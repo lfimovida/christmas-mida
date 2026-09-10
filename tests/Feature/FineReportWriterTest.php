@@ -810,7 +810,10 @@ class FineReportWriterTest extends TestCase
         $p = $this->makeProposal();
         $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
 
-        $this->app->instance(MidaProvider::class, $this->fakeProvider('O montante do empréstimo é de 495,09€.'));
+        // LF-100211: o FineReportWriter tem binding contextual do provider (espera
+        // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
+        // pelo próprio writer.
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('O montante do empréstimo é de 495,09€.')));
 
         $this->actingAs($gc)
             ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
@@ -1078,7 +1081,10 @@ class FineReportWriterTest extends TestCase
             'status'      => 'draft',
         ]);
 
-        $this->app->instance(MidaProvider::class, $this->fakeProvider('Rascunho da Mida.'));
+        // LF-100211: o FineReportWriter tem binding contextual do provider (espera
+        // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
+        // pelo próprio writer.
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('Rascunho da Mida.')));
 
         $res = $this->actingAs($gc)->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0]);
 
@@ -1107,7 +1113,10 @@ class FineReportWriterTest extends TestCase
 
         $this->assertDatabaseMissing('proposal_client_reports', ['proposal_id' => $p->id]);
 
-        $this->app->instance(MidaProvider::class, $this->fakeProvider('Rascunho novo.'));
+        // LF-100211: o FineReportWriter tem binding contextual do provider (espera
+        // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
+        // pelo próprio writer.
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('Rascunho novo.')));
 
         $this->actingAs($gc)
             ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
@@ -1125,7 +1134,10 @@ class FineReportWriterTest extends TestCase
         config(['services.fine.enabled' => true]);
         $p = $this->makeProposal();
         $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
-        $this->app->instance(MidaProvider::class, $this->fakeProvider('ok'));
+        // LF-100211: o FineReportWriter tem binding contextual do provider (espera
+        // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
+        // pelo próprio writer.
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('ok')));
 
         // A Consultant passes checkAccess but is not a bank manager → 403.
         $consultant = $this->userWithRole('Consultant');
@@ -1163,7 +1175,10 @@ class FineReportWriterTest extends TestCase
 
         $gc = $this->userWithRole('CreditTeamManager');
         $p = $this->makeProposal();
-        $this->app->instance(MidaProvider::class, $this->fakeProvider('unused'));
+        // LF-100211: o FineReportWriter tem binding contextual do provider (espera
+        // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
+        // pelo próprio writer.
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('unused')));
 
         $this->actingAs($gc)
             ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
