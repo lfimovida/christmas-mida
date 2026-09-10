@@ -1029,6 +1029,48 @@ class FineReportWriterTest extends TestCase
         (new FineReportWriter($this->fakeProvider('unused')))->writeFor($p, 0);
     }
 
+    /**
+     * Revisão M-2 — o modelo desobedece e escreve o enquadramento seguido de uma
+     * lista ou de uma continuação em minúscula: tirar a frase dele não pode
+     * levar os números dos bancos atrás.
+     */
+    public function test_stripping_the_models_enquadramento_never_eats_the_bank_paragraphs(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'spread' => '0,75']);
+            return $p;
+        };
+
+        // A resposta da revisão: enquadramento terminado em «:» e uma lista.
+        $bullets = "No seguimento da sua solicitação de simulação para o financiamento, seguem os valores:\n\n- Banco CGD: montante de 200.000,00€ e prestação mensal de 951,59€;\n- spread de 0,75%.";
+        $draft = (new FineReportWriter($this->fakeProvider($bullets)))->writeFor($makeMap(), 0)['draft'];
+        $this->assertStringContainsString('- Banco CGD: montante de 200.000,00€ e prestação mensal de 951,59€;', $draft);
+        $this->assertStringContainsString('- spread de 0,75%.', $draft);
+        $this->assertSame(1, substr_count($draft, 'No seguimento da sua solicitação'));
+
+        // Continuação em minúscula depois do ponto.
+        $lower = 'No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs. e no Banco CGD a prestação mensal é de 951,59€.';
+        $draft = (new FineReportWriter($this->fakeProvider($lower)))->writeFor($makeMap(), 0)['draft'];
+        $this->assertStringContainsString('e no Banco CGD a prestação mensal é de 951,59€.', $draft);
+
+        // Um número antes do fim da primeira frase: não se tira nada.
+        $numbers = 'No seguimento da sua solicitação, o Banco CGD simulou 200.000,00€ com uma prestação mensal de 951,59€.';
+        $draft = (new FineReportWriter($this->fakeProvider($numbers)))->writeFor($makeMap(), 0)['draft'];
+        $this->assertStringContainsString('o Banco CGD simulou 200.000,00€ com uma prestação mensal de 951,59€.', $draft);
+    }
+
+    public function test_a_reply_that_is_only_the_enquadramento_is_rejected_as_empty(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59']);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('não devolveu texto');
+
+        (new FineReportWriter($this->fakeProvider('No seguimento da sua solicitação de simulação para o financiamento, enviamos a FINE, que demonstra a análise efetuada pelo Banco CGD.')))->writeFor($p, 0);
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();

@@ -192,6 +192,10 @@ class FineReportWriter
         // LF-100211 (B1): o enquadramento é do sistema; um que o modelo tenha
         // escrito à mesma sai, para não ficar duplicado.
         $modelDraft = $this->withoutModelEnquadramento($modelDraft);
+        // Revisão M-2: um texto que era SÓ o enquadramento fica vazio.
+        if ($modelDraft === '') {
+            throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
+        }
 
         // Reject a draft with ANY recommendation/ranking phrasing — the real
         // reports are strictly factual; the choice is the client's.
@@ -279,13 +283,19 @@ class FineReportWriter
 
     /**
      * Drop an enquadramento sentence the model wrote anyway (it is told not
-     * to). Only the first sentence of the text, and only when the text starts
-     * with the formula — anything else is left for the GC to edit.
+     * to), when the text starts with the formula.
+     *
+     * Revisão M-2: a versão anterior ia, em modo /s, até ao primeiro fim de
+     * frase seguido de maiúscula OU ao fim do texto — com uma lista ou uma
+     * continuação em minúscula apagava os parágrafos dos bancos e o rascunho
+     * passava. Agora: só a PRIMEIRA linha, até ao primeiro `.`/`!`/`?` seguido
+     * de espaço (ou `:` no fim da linha, ou o fim da linha), e NUNCA por cima de
+     * um algarismo — com um número antes do fim da frase não se tira nada.
      */
     private function withoutModelEnquadramento(string $draft): string
     {
         $stripped = preg_replace(
-            '/^\s*No seguimento da sua solicitação.*?[.!?](?=\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]|\s*$)/su',
+            '/\A\s*No seguimento da sua solicitação[^\n\d]*?(?:[.!?](?=\s|\z)|:(?=[ \t]*(?:\n|\z))|(?=\n)|\z)/u',
             '',
             $draft,
             1
