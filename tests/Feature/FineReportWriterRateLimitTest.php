@@ -135,6 +135,27 @@ class FineReportWriterRateLimitTest extends TestCase
         $this->assertArrayNotHasKey('response_format', $sent[1]);
     }
 
+    /** Revisão M-1, também no rascunho: a janela de tokens passa o orçamento, o Retry-After cabe. */
+    public function test_the_writer_waits_retry_after_when_the_token_window_passes_the_budget(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => ['code' => '429']], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '125'])
+            ->pushResponse($this->ok('O montante de empréstimo simulado pelo Banco CGD tem uma prestação mensal de 951,59€.'));
+
+        $sleeps = new \ArrayObject();
+        $provider = new AzureOpenAIProvider(
+            rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
+            rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
+            sleeper: function (float $s) use ($sleeps) { $sleeps[] = $s; },
+        );
+
+        $result = (new FineReportWriter($provider))->writeFor($this->proposalWithOffer(), 0);
+
+        $this->assertStringContainsString('951,59€', $result['draft']);
+        $this->assertCount(1, $sleeps);
+        $this->assertLessThanOrEqual(31.0, $sleeps[0]);
+    }
+
     public function test_an_exhausted_budget_ends_in_the_rate_limit_message(): void
     {
         Http::fake([self::URL => Http::response(['error' => ['code' => '429']], 429, ['x-ratelimit-reset-tokens' => '50'])]);

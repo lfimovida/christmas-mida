@@ -105,6 +105,63 @@ class FineAzureRateLimitTest extends TestCase
         $this->assertNull(AzureOpenAIProvider::parseDuration(null));
     }
 
+    /**
+     * Revisão M-1: com `x-ratelimit-reset-tokens: 125` (mais do que o orçamento
+     * de 120 s) a FINE desistia logo — 0 esperas, 1 pedido —, enquanto a Mida
+     * esperava os 30 s do Retry-After e passava.
+     */
+    public function test_when_the_token_window_passes_the_budget_the_fine_still_waits_retry_after(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '125'])
+            ->pushResponse($this->ok('{"fields":{"ok":1}}'));
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+        $result = $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $this->assertSame('{"fields":{"ok":1}}', $result['content']);
+        $this->assertCount(1, $sleeps);
+        $this->assertGreaterThanOrEqual(30.0, $sleeps[0]);
+        $this->assertLessThanOrEqual(31.0, $sleeps[0]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_the_short_wait_is_capped_to_what_is_left_of_the_budget(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '100'])
+            ->push(['error' => []], 429, ['Retry-After' => '15', 'x-ratelimit-reset-tokens' => '125'])
+            ->pushResponse($this->ok('{"fields":{"ok":2}}'));
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+        $result = $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $this->assertSame('{"fields":{"ok":2}}', $result['content']);
+        $this->assertCount(2, $sleeps);
+        $this->assertGreaterThanOrEqual(100.0, $sleeps[0], 'a janela de tokens cabia: espera-se por ela');
+        $this->assertGreaterThanOrEqual(15.0, $sleeps[1], 'depois só cabe o Retry-After');
+        $this->assertLessThanOrEqual(120.0, array_sum($sleeps->getArrayCopy()));
+    }
+
+    public function test_it_gives_up_only_when_not_even_retry_after_fits(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '100'])
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '100'])
+            ->pushResponse($this->ok());
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+
+        try {
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('com ~19 s de orçamento, um Retry-After de 30 s já não cabe');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIProvider::RATE_LIMITED_MESSAGE, $e->getMessage());
+        }
+        $this->assertCount(1, $sleeps);
+        Http::assertSentCount(2);
+    }
+
     public function test_the_wait_budget_is_never_exceeded_and_ends_in_a_clear_message(): void
     {
         // Cada 429 pede 50 s: 50 + 50 cabem em 120, a 3.ª espera já não.

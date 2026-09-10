@@ -127,8 +127,8 @@ class AzureOpenAIProvider implements MidaProvider
             if ($response->status() === 429) {
                 $rateLimitedAttempts++;
                 if ($rateLimitedAttempts < $this->rateLimitMaxAttempts) {
-                    $wait = $this->rateLimitWait($response, $rateLimitedAttempts);
-                    if ($this->rateLimitBudgetSeconds === null || $waited + $wait <= $this->rateLimitBudgetSeconds) {
+                    $wait = $this->rateLimitWait($response, $rateLimitedAttempts, $waited);
+                    if ($wait !== null) {
                         if ($this->rateLimitBudgetSeconds !== null) {
                             Log::warning('Azure OpenAI 429 — a aguardar capacidade', [
                                 'attempt' => $rateLimitedAttempts,
@@ -165,28 +165,47 @@ class AzureOpenAIProvider implements MidaProvider
     }
 
     /**
-     * Segundos a esperar antes de repetir um 429.
+     * Segundos a esperar antes de repetir um 429; null = desistir.
      *
      * Mida (sem orçamento): o comportamento de sempre — Retry-After, ou 5 s por
-     * tentativa. FINE (com orçamento): a MAIOR indicação do Azure + jitter até
-     * 1 s, para duas análises paradas no mesmo 429 não voltarem juntas.
+     * tentativa. Com orçamento (FINE, rascunho do relatório): a MAIOR indicação
+     * do Azure + jitter até 1 s, para duas análises paradas no mesmo 429 não
+     * voltarem juntas — se couber no que resta do orçamento.
+     *
+     * Revisão M-1: quando a maior indicação (a janela de tokens) já não cabe,
+     * desistia-se sem uma única espera — pior do que a política da Mida, que
+     * esperava o Retry-After e passava. Agora espera-se a indicação CURTA
+     * (Retry-After; sem ele, a menor das indicações), limitada ao que resta,
+     * desde que caiba inteira; só se desiste quando nem essa cabe.
      */
-    private function rateLimitWait(Response $response, int $attempt): float
+    private function rateLimitWait(Response $response, int $attempt, float $waited): ?float
     {
         if ($this->rateLimitBudgetSeconds === null) {
             return (float) max(1, (int) ($response->header('Retry-After') ?: ($attempt * 5)));
         }
 
+        $retryAfter = self::parseDuration($response->header('retry-after-ms'), millis: true)
+            ?? self::parseDuration($response->header('Retry-After'));
         $hints = array_filter([
-            self::parseDuration($response->header('retry-after-ms'), millis: true),
-            self::parseDuration($response->header('Retry-After')),
+            $retryAfter,
             self::parseDuration($response->header('x-ratelimit-reset-tokens')),
             self::parseDuration($response->header('x-ratelimit-reset-requests')),
         ], fn (?float $s) => $s !== null);
 
-        $base = $hints === [] ? $attempt * 10.0 : max($hints);
+        $jitter = random_int(0, 1000) / 1000;
+        $remaining = $this->rateLimitBudgetSeconds - $waited;
 
-        return $base + random_int(0, 1000) / 1000;
+        $longest = ($hints === [] ? $attempt * 10.0 : max($hints)) + $jitter;
+        if ($longest <= $remaining) {
+            return $longest;
+        }
+
+        $shortest = $retryAfter ?? ($hints === [] ? $attempt * 10.0 : min($hints));
+        if ($shortest > $remaining) {
+            return null;
+        }
+
+        return min($shortest + $jitter, $remaining);
     }
 
     /** O 400 é sobre o `response_format` (modelo/versão sem JSON mode), não outro erro qualquer. */
