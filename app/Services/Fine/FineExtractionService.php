@@ -246,13 +246,23 @@ class FineExtractionService
             return $documents[0] ?? [];
         }
 
+        // Revisão L-4: o mesmo banco escrito de duas maneiras que não estão na
+        // tabela de aliases («Banco Exemplo» / «Banco Exemplo Atlântico, S.A.»)
+        // dava «mais do que um banco». Ver sameBank().
         $banks = [];
         foreach ($documents as $document) {
             $name = self::scalarValue($document['mutuante_nome'] ?? null);
             $code = BankNameMatcher::canonical($name);
-            if ($code !== '') {
-                $banks[$code] = true;
+            if ($code === '') {
+                continue;
             }
+            $normalized = BankNameMatcher::normalize($name);
+            foreach ($banks as [$otherCode, $otherNormalized]) {
+                if (self::sameBank($code, $normalized, $otherCode, $otherNormalized)) {
+                    continue 2;
+                }
+            }
+            $banks[] = [$code, $normalized];
         }
         if (count($banks) > 1) {
             Log::warning('FINE extraction: FINEs from more than one bank in one PDF', ['banks' => count($banks)]);
@@ -264,6 +274,17 @@ class FineExtractionService
         foreach ($documents as $document) {
             $own = $document['cenarios'] ?? $document['scenarios'] ?? null;
             unset($document['cenarios'], $document['scenarios']);
+
+            // Revisão L-5: um documento sem mutuante juntava-se em silêncio ao
+            // banco com nome — pode ser de outro banco. Junta-se, mas os seus
+            // campos vão para «Rever».
+            if ($banks !== [] && self::scalarValue($document['mutuante_nome'] ?? null) === null) {
+                Log::warning('FINE extraction: a FINE document without mutuante merged with a named one');
+                $document = self::capConfidence($document);
+                if (is_array($own)) {
+                    $own = array_map(fn ($scenario) => is_array($scenario) ? self::capConfidence($scenario) : $scenario, $own);
+                }
+            }
 
             if (is_array($own) && $own !== []) {
                 foreach ($own as $scenario) {
@@ -284,6 +305,40 @@ class FineExtractionService
         $merged['cenarios'] = $scenarios;
 
         return $merged;
+    }
+
+    /**
+     * Dois mutuantes são o mesmo banco quando têm o mesmo código canónico, ou —
+     * se pelo menos um NÃO é um banco da tabela de aliases — quando um nome
+     * normalizado está contido, palavra a palavra, no outro. Dois bancos
+     * conhecidos com códigos diferentes são sempre bancos diferentes.
+     */
+    private static function sameBank(string $codeA, string $nameA, string $codeB, string $nameB): bool
+    {
+        if ($codeA === $codeB) {
+            return true;
+        }
+
+        $known = array_values(BankNameMatcher::lookup());
+        if (in_array($codeA, $known, true) && in_array($codeB, $known, true)) {
+            return false;
+        }
+
+        [$short, $long] = strlen($nameA) <= strlen($nameB) ? [$nameA, $nameB] : [$nameB, $nameA];
+
+        return $short !== '' && str_contains(' ' . $long . ' ', ' ' . $short . ' ');
+    }
+
+    /** Confiança ≤ $cap em cada campo `{value, confidence}` de um objeto. */
+    private static function capConfidence(array $fields, float $cap = 0.5): array
+    {
+        foreach ($fields as $key => $entry) {
+            if (is_array($entry) && (array_key_exists('value', $entry) || array_key_exists('confidence', $entry))) {
+                $fields[$key]['confidence'] = min((float) ($entry['confidence'] ?? $cap), $cap);
+            }
+        }
+
+        return $fields;
     }
 
     /** O valor de um campo `{value, confidence}` ou escalar; vazio → null. */
@@ -444,7 +499,10 @@ class FineExtractionService
      */
     private static function evaluateArithmetic(string $expression): ?float
     {
-        if (! preg_match('/^[\d.\s+\-*\/()]+$/', $expression) || ! preg_match('/\d\s*[+\-*\/]|\)\s*[+\-*\/]|^\(/', $expression)) {
+        // Revisão L-1: um ponto sem algarismo dos dois lados («.5 + .25») era
+        // largado pelo tokenizador e dava 30 — não é uma conta que se resolva.
+        if (! preg_match('/^[\d.\s+\-*\/()]+$/', $expression) || ! preg_match('/\d\s*[+\-*\/]|\)\s*[+\-*\/]|^\(/', $expression)
+            || preg_match('/(?<!\d)\.|\.(?!\d)/', $expression)) {
             return null;
         }
         if (! preg_match_all('/\d+(?:\.\d+)?|[+\-*\/()]/', $expression, $m) || preg_replace('/[\d.\s+\-*\/()]/', '', $expression) !== '') {

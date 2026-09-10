@@ -81,6 +81,72 @@ TXT;
         $this->assertStringContainsString('spread em percentagem (Secção 4) — o CONTRATADO', $prompt);
     }
 
+    /**
+     * Revisão L-10: o teste abaixo tem um fake que devolve já o contratado, por
+     * isso não pode falhar se a regra do prompt mudar. Este fake TEM as duas
+     * leituras e segue o que o prompt do sistema manda; e o parágrafo da regra
+     * fica fixado palavra a palavra.
+     */
+    public function test_a_model_that_follows_the_prompt_puts_the_contracted_values_on_the_map(): void
+    {
+        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))->invoke(app(FineExtractionService::class));
+        $this->assertStringContainsString(
+            "Base e contratado: muitas FINEs indicam cada taxa DUAS vezes — um «spread base»\n"
+            . "(ou TAN base, sem produtos associados) e um «spread contratado» (ou TAN\n"
+            . "contratada, depois da «redução do spread base» por domiciliação de ordenado,\n"
+            . "seguros, cartões ou outros produtos). Usa SEMPRE o valor CONTRATADO em spread,\n"
+            . "tan e taxa_fixa_taxa, e usa-o de forma coerente em todos os campos do mesmo\n"
+            . "cenário (nunca a TAN contratada com o spread base). Se o documento só tiver um\n"
+            . "valor, usa esse.",
+            $prompt
+        );
+
+        $dir = sys_get_temp_dir() . '/fine-n1b-' . uniqid();
+        mkdir($dir, 0700, true);
+        $fixture = $dir . '/text.txt';
+        file_put_contents($fixture, self::BOTH_SPREADS);
+        $stub = $dir . '/pdftotext';
+        file_put_contents($stub, "#!/bin/bash\ncat " . escapeshellarg($fixture) . "\n");
+        chmod($stub, 0755);
+        config(['services.fine.pdftotext_bin' => $stub]);
+        $pdf = $dir . '/input.pdf';
+        file_put_contents($pdf, '%PDF-1.4 dummy');
+
+        $provider = new class implements MidaProvider {
+            public function chat(array $messages, array $tools = []): array
+            {
+                // As duas leituras da FINE; escolhe a que o prompt do sistema pede.
+                $readings = ['base' => ['spread' => 1.5, 'tan' => 3.85], 'contratado' => ['spread' => 0.85, 'tan' => 3.2]];
+                $asked = str_contains($messages[0]['content'] ?? '', 'Usa SEMPRE o valor CONTRATADO') ? 'contratado'
+                    : (str_contains($messages[0]['content'] ?? '', 'Usa SEMPRE o valor BASE') ? 'base' : 'base');
+                $r = $readings[$asked];
+
+                return ['content' => json_encode(['fields' => [
+                    'mutuante_nome' => ['value' => 'Banco Exemplo Atlântico, S.A.', 'confidence' => 1],
+                    'cenarios' => [[
+                        'tipo_cenario' => ['value' => 'variavel_12m', 'confidence' => 1],
+                        'montante_credito' => ['value' => 200000, 'confidence' => 1],
+                        'spread' => ['value' => $r['spread'], 'confidence' => 1],
+                        'tan' => ['value' => $r['tan'], 'confidence' => 1],
+                    ]],
+                ]]), 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
+            }
+
+            public function name(): string
+            {
+                return 'obedient-fake';
+            }
+        };
+
+        try {
+            $mapped = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf)['scenarios'][0]['mapped'];
+            $this->assertSame('0,85%', $mapped['spread']['value']);
+            $this->assertSame('3,2%', $mapped['euribor']['value']);
+        } finally {
+            @unlink($stub); @unlink($fixture); @unlink($pdf); @rmdir($dir);
+        }
+    }
+
     public function test_a_fine_quoting_base_and_contracted_reaches_the_model_whole_and_the_contracted_values_reach_the_map(): void
     {
         $dir = sys_get_temp_dir() . '/fine-n1-' . uniqid();

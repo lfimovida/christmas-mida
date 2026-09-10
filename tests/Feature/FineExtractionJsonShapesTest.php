@@ -149,6 +149,48 @@ class FineExtractionJsonShapesTest extends TestCase
         }
     }
 
+    /** Revisão L-1: «.5 + .25» dava 30 (spread 30%, confiança 1,0). */
+    public function test_a_leading_dot_decimal_is_never_evaluated(): void
+    {
+        $this->assertSame('{"a": { "value": .5 + .25 }}', FineExtractionService::resolveArithmeticValues('{"a": { "value": .5 + .25 }}'));
+
+        try {
+            $this->extract('{"fields":{"mutuante_nome":{"value":"CGD","confidence":1},"cenarios":[{"tipo_cenario":{"value":"mista","confidence":1},"montante_credito":{"value":150000,"confidence":1},"spread":{"value": .5 + .25, "confidence":1}}]}}');
+            $this->fail('«.5 + .25» não pode virar 30');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('não devolveu um resultado válido', $e->getMessage());
+        }
+    }
+
+    /** Revisão L-4: o mesmo banco desconhecido escrito de duas maneiras é UM banco. */
+    public function test_the_same_unknown_bank_spelled_two_ways_is_one_bank(): void
+    {
+        $result = $this->extract($this->fine('Banco Exemplo', 'mista', 2.8) . ",\n" . $this->fine('Banco Exemplo Atlântico, S.A.', 'fixa', 3.4));
+        $this->assertCount(2, $result['scenarios']);
+
+        foreach ([['Banco Exemplo', 'Banco Horizonte'], ['Caixa Geral de Depósitos', 'Crédito Agrícola']] as [$a, $b]) {
+            try {
+                $this->extract($this->fine($a, 'mista', 2.8) . ",\n" . $this->fine($b, 'fixa', 3.4));
+                $this->fail("{$a} e {$b} são bancos diferentes");
+            } catch (RuntimeException $e) {
+                $this->assertSame(FineExtractionService::MULTIPLE_BANKS_MESSAGE, $e->getMessage());
+            }
+        }
+    }
+
+    /** Revisão L-5: um documento sem mutuante junta-se, mas vai para «Rever». */
+    public function test_a_fine_without_mutuante_is_merged_but_sent_to_review(): void
+    {
+        $nameless = '{"fields":{"mutuante_nome":{"value":null,"confidence":0},"cenarios":[{"tipo_cenario":{"value":"fixa","confidence":1},"montante_credito":{"value":150000,"confidence":1},"tan":{"value":3.4,"confidence":1}}]}}';
+        $result = $this->extract($this->fine('CGD', 'mista', 2.8) . ",\n" . $nameless);
+
+        $this->assertCount(2, $result['scenarios']);
+        $byType = array_column($result['scenarios'], null, 'type');
+        $this->assertSame(1.0, $byType['mista']['confidence']['tan']);
+        $this->assertLessThanOrEqual(0.5, $byType['fixa']['confidence']['tan']);
+        $this->assertLessThanOrEqual(0.5, $byType['fixa']['confidence']['montante_credito']);
+    }
+
     public function test_a_truncated_reply_still_fails_with_the_generic_message(): void
     {
         $this->expectException(RuntimeException::class);
