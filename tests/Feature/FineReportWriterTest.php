@@ -1135,6 +1135,59 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('superior em 48,49€', $result['draft']);
     }
 
+    /**
+     * Revisão L-16 — a guarda de números rejeitava factos que não são células do
+     * mapa («100%», as taxas do Imposto do Selo, a idade do titular, um
+     * arredondamento a uma casa) e deixava passar «0,5 anos» pelo ×12 genérico.
+     */
+    public function test_numeric_provenance_guard_allows_standard_rates_ages_and_rounding_but_not_fractional_years(): void
+    {
+        $makeMap = function (array $extra = []): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, array_merge(['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'duracao' => '30', 'spread' => '0,75', 'estrutura_taxa' => 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,75%', 'impostos_escritura' => '6.800,00', 'despesas_totais' => '981,93'], $extra));
+            return $p;
+        };
+
+        $faithful = 'O financiamento não cobre 100% do valor de aquisição. O Imposto do Selo (0,6% sobre o crédito e 0,8% sobre a aquisição) está incluído nos 6.800,00€. '
+            . 'Para o titular com 35 anos, a prestação mensal fica em cerca de 951,6€, com taxa fixa durante 2 anos.';
+        $result = (new FineReportWriter($this->fakeProvider($faithful)))->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('cerca de 951,6€', $result['draft']);
+
+        $rejected = [
+            'Com taxa fixa durante 0,5 anos.' => '0,5 anos',
+            'A prestação mensal fica em 951,7€.' => '951,7€',
+        ];
+        foreach ($rejected as $draft => $quoted) {
+            try {
+                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
+                $this->fail("tem de rejeitar: {$draft}");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString($quoted, $e->getMessage(), $draft);
+            }
+        }
+
+        // «2 anos» só vale com 24 meses nas linhas de prazo/estrutura — um «24»
+        // noutra célula (seguro de vida 24,00) já não chega.
+        try {
+            (new FineReportWriter($this->fakeProvider('Com taxa fixa durante 2 anos.')))
+                ->writeFor($makeMap(['estrutura_taxa' => 'Euribor a 12 meses + spread 0,75%', 'seguro_vida' => '24,00']), 0);
+            $this->fail('«2 anos» sem 24 meses no prazo/estrutura tem de ser rejeitado');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('2 anos', $e->getMessage());
+        }
+
+        // Sem a linha dos impostos (transferência), a taxa do Selo não é um facto do cenário.
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'spread' => '0,65']);
+        try {
+            (new FineReportWriter($this->fakeProvider('O Imposto do Selo de 0,6% não se aplica.')))->writeFor($p, 0);
+            $this->fail('0,6% sem impostos no cenário tem de ser rejeitado');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('0,6%', $e->getMessage());
+        }
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();

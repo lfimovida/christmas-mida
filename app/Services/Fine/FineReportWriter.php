@@ -1064,14 +1064,52 @@ PROMPT;
         // se juntarem; NBSP/espaço fino como antes.
         $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
 
-        $isAllowed = function (string $raw, array $scale = [1]) use ($allowed): bool {
+        $isAllowed = function (string $raw) use ($allowed): bool {
             foreach ($this->numberCandidates($raw) as $candidate) {
                 foreach ($allowed as $a) {
-                    foreach ($scale as $factor) {
-                        if (abs($a - $candidate * $factor) < 0.005) {
-                            return true;
-                        }
+                    if (abs($a - $candidate) < 0.005) {
+                        return true;
                     }
+                }
+            }
+
+            return false;
+        };
+
+        // Revisão L-16: «951,6€» por 951,59€ — um valor permitido arredondado a
+        // uma casa decimal (só quando o número escrito tem UMA casa).
+        $isRounded = function (string $raw) use ($allowed): bool {
+            if (! preg_match('/\d[.,]\d$/', trim($raw))) {
+                return false;
+            }
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($allowed as $a) {
+                    if (abs(round($a, 1) - $candidate) < 0.005) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        // Revisão L-16: a conversão meses → anos só vale para os meses das
+        // linhas de prazo e de estrutura da taxa, e só para anos INTEIROS — o
+        // ×12 genérico deixava passar «0,5 anos» com qualquer «6» e «2 anos»
+        // com qualquer «24».
+        $termMonths = [];
+        foreach (explode("\n", $userPrompt) as $line) {
+            if (preg_match('/^\s*(?:Prazo \/ duração|Estrutura da taxa):/u', $line)) {
+                preg_match_all('/(\d+)\s*mes(?:es)?\b/iu', $line, $monthTokens);
+                foreach ($monthTokens[1] as $months) {
+                    $termMonths[] = (float) $months;
+                }
+            }
+        }
+        $isYearsOfTermMonths = function (string $raw) use ($termMonths): bool {
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                if (abs($candidate - round($candidate)) < 0.001 && in_array($candidate * 12, $termMonths)) {
+                    return true;
                 }
             }
 
@@ -1084,7 +1122,7 @@ PROMPT;
         preg_match_all("/(?:€|\bEUR\b)\s*({$number})|({$number})\s*(?:€|\bEUR\b|\beuros?\b)/iu", $modelDraft, $money, PREG_SET_ORDER);
         foreach ($money as $match) {
             $raw = ($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? '');
-            if (! $isAllowed($raw)) {
+            if (! $isAllowed($raw) && ! $isRounded($raw)) {
                 throw new RuntimeException(
                     'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
@@ -1093,8 +1131,23 @@ PROMPT;
 
         // Taxas: uma percentagem inventada (TAN, spread) é tão grave como um €.
         preg_match_all("/({$number})\s*%/u", $modelDraft, $percents);
+        // Revisão L-16: «100% do capital», e as taxas legais do Imposto do Selo
+        // (0,6% sobre o crédito, 0,8% sobre a aquisição) quando o cenário traz a
+        // linha dos impostos/escritura, não são números do mapa mas são factos.
+        $standardRates = str_contains($userPrompt, 'Imposto do Selo') ? [100.0, 0.6, 0.8] : [100.0];
+        $isStandardRate = function (string $raw) use ($standardRates): bool {
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($standardRates as $rate) {
+                    if (abs($candidate - $rate) < 0.0001) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
         foreach ($percents[1] as $raw) {
-            if (! $isAllowed($raw)) {
+            if (! $isAllowed($raw) && ! $isStandardRate($raw)) {
                 throw new RuntimeException(
                     'A Mida escreveu uma taxa (' . trim($raw, " .,") . '%) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
@@ -1104,9 +1157,16 @@ PROMPT;
         // Prazos em anos: o número de anos do mapa, ou meses do mapa escritos
         // em anos ("Fixa 24 meses" → "fixa durante 2 anos" — conversão de
         // unidade que o próprio prompt exemplifica, não aritmética inventada).
-        preg_match_all("/({$number})\s*anos?\b/iu", $modelDraft, $years);
-        foreach ($years[1] as $raw) {
-            if (! $isAllowed($raw, [1, 12])) {
+        preg_match_all("/({$number})\s*anos?\b/iu", $modelDraft, $years, PREG_OFFSET_CAPTURE);
+        foreach ($years[1] as [$raw, $offset]) {
+            // Revisão L-16: uma IDADE («titular com 35 anos», «35 anos de
+            // idade») não é um prazo.
+            $before = mb_strtolower(mb_strcut($modelDraft, max(0, $offset - 16), min(16, $offset)));
+            $after = mb_strtolower(mb_strcut($modelDraft, $offset + strlen($raw), 24));
+            if (preg_match('/\b(?:com|idade(?:\s+de)?|tem)\s*$/u', $before) || preg_match('/^\s*anos?\s+de\s+idade/u', $after)) {
+                continue;
+            }
+            if (! $isAllowed($raw) && ! $isYearsOfTermMonths($raw)) {
                 throw new RuntimeException(
                     'A Mida escreveu um prazo (' . trim($raw, " .,") . ' anos) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
