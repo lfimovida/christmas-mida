@@ -8257,6 +8257,16 @@ class ProcessManagementController extends Controller
         $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
         $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
 
+        // Revisão L-19 (LF-100211): com a leitura estrita, uma Duração com dois
+        // números («35 anos (420 meses)») dá null e o simulador respondia «Falta
+        // a duração», com a célula preenchida. Diz o que corrigir.
+        if ($termYears === null && preg_match_all('/\d+(?:[.,]\d+)?/', (string) $validated['duracao']) > 1) {
+            return response()->json([
+                'success' => false,
+                'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).',
+            ], 422);
+        }
+
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
         $first = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
