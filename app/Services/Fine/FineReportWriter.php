@@ -179,6 +179,12 @@ class FineReportWriter
             ['role' => 'user', 'content' => $userPrompt],
         ]);
 
+        // LF-100211 (S2): um rascunho cortado pelo limite de resposta acabava a
+        // meio de uma frase e seguia como bom. Como na extração da FINE, falha.
+        if (($response['finish_reason'] ?? 'stop') === 'length') {
+            throw new RuntimeException('O rascunho da Mida foi cortado antes do fim (limite de resposta). Gera de novo; se voltar a acontecer, avisa a equipa técnica — limite MIDA_MAX_TOKENS.');
+        }
+
         $modelDraft = trim((string) ($response['content'] ?? ''));
         if ($modelDraft === '') {
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
@@ -988,23 +994,56 @@ PROMPT;
             }
         }
 
-        // €-amounts in the draft: digits (with PT separators / NBSP thousands,
-        // but no plain spaces, so unrelated numbers never merge) followed by €.
-        preg_match_all('/(\d[\d.,\x{00A0}\x{202F}]*)\s*€/u', $modelDraft, $draftTokens);
+        // LF-100211 (O3): um número é UM grupo — milhares com espaço
+        // ("350 000") só em grupos de 3 algarismos, para números vizinhos não
+        // se juntarem; NBSP/espaço fino como antes.
+        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
 
-        foreach ($draftTokens[1] as $raw) {
-            $ok = false;
+        $isAllowed = function (string $raw, array $scale = [1]) use ($allowed): bool {
             foreach ($this->numberCandidates($raw) as $candidate) {
                 foreach ($allowed as $a) {
-                    if (abs($a - $candidate) < 0.005) {
-                        $ok = true;
-                        break 2;
+                    foreach ($scale as $factor) {
+                        if (abs($a - $candidate * $factor) < 0.005) {
+                            return true;
+                        }
                     }
                 }
             }
-            if (! $ok) {
+
+            return false;
+        };
+
+        // €-amounts: the number before € / EUR / euros, or after € / EUR
+        // (antes só «dígitos€» — «€ 999,99», «999,99 euros» e «999,99 EUR»
+        // passavam sem verificação).
+        preg_match_all("/(?:€|\bEUR\b)\s*({$number})|({$number})\s*(?:€|\bEUR\b|\beuros?\b)/iu", $modelDraft, $money, PREG_SET_ORDER);
+        foreach ($money as $match) {
+            $raw = ($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? '');
+            if (! $isAllowed($raw)) {
                 throw new RuntimeException(
                     'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+
+        // Taxas: uma percentagem inventada (TAN, spread) é tão grave como um €.
+        preg_match_all("/({$number})\s*%/u", $modelDraft, $percents);
+        foreach ($percents[1] as $raw) {
+            if (! $isAllowed($raw)) {
+                throw new RuntimeException(
+                    'A Mida escreveu uma taxa (' . trim($raw, " .,") . '%) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+
+        // Prazos em anos: o número de anos do mapa, ou meses do mapa escritos
+        // em anos ("Fixa 24 meses" → "fixa durante 2 anos" — conversão de
+        // unidade que o próprio prompt exemplifica, não aritmética inventada).
+        preg_match_all("/({$number})\s*anos?\b/iu", $modelDraft, $years);
+        foreach ($years[1] as $raw) {
+            if (! $isAllowed($raw, [1, 12])) {
+                throw new RuntimeException(
+                    'A Mida escreveu um prazo (' . trim($raw, " .,") . ' anos) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
             }
         }

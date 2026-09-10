@@ -1,0 +1,90 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Services\Fine\FineExtractionService;
+use App\Services\Fine\FineFieldMapper;
+use App\Services\Mida\Contracts\MidaProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * LF-100211 (N2) — stress test de 10/09: o prompt mandava o modelo somar o IMT
+ * e os Impostos do Selo; o total variava 0,1–0,9 % entre execuções em 3 das 8
+ * FINEs reais e em 6 delas nem aparecia no PDF. O modelo devolve as parcelas e
+ * a soma é feita no PHP.
+ */
+class FineTaxParcelsTest extends TestCase
+{
+    public function test_the_parcels_are_summed_in_php_to_the_cent(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => null, 'confidence' => 0.9, 'parcelas' => [3542.02, '1.600,00', '1080']],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertSame([3542.02, '1.600,00', '1080'], $result['extracted']['impostos_escritura']['parcelas']);
+        $this->assertSame('6222,02€', $result['mapped']['impostosEscritura']['value']);
+        $this->assertSame(0.9, $result['confidence']['impostos_escritura']);
+    }
+
+    public function test_the_php_sum_wins_over_a_drifting_model_total_and_flags_it(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => 6180.5, 'confidence' => 1, 'parcelas' => [3542.02, 1600, 1080]],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertLessThan(0.7, $result['confidence']['impostos_escritura'], 'um total que não bate com as parcelas vai para revisão');
+    }
+
+    public function test_a_matching_document_total_keeps_its_confidence(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => 6222.02, 'confidence' => 1, 'parcelas' => [3542.02, 1600, 1080]],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertSame(1.0, $result['confidence']['impostos_escritura']);
+    }
+
+    public function test_an_unreadable_parcel_keeps_the_model_total_for_review(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => 6222.02, 'confidence' => 1, 'parcelas' => [3542.02, '1600 + 1080']],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertLessThan(0.7, $result['confidence']['impostos_escritura']);
+    }
+
+    public function test_without_parcels_nothing_changes(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => 6222.02, 'confidence' => 1],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertArrayNotHasKey('parcelas', $result['extracted']['impostos_escritura']);
+    }
+
+    public function test_the_prompt_asks_for_parcels_not_a_sum(): void
+    {
+        $provider = new class implements MidaProvider {
+            public function chat(array $messages, array $tools = []): array
+            {
+                return [];
+            }
+
+            public function name(): string
+            {
+                return 'none';
+            }
+        };
+        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))
+            ->invoke(new FineExtractionService($provider, new FineFieldMapper()));
+
+        $this->assertStringContainsString('"parcelas"', $prompt);
+        $this->assertStringContainsString('NÃO somes tu', $prompt);
+        $this->assertStringNotContainsString('faz tu a soma', $prompt);
+    }
+}

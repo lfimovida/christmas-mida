@@ -301,18 +301,20 @@ class FineReportWriterTest extends TestCase
             0 => function () {
                 $p = $this->makeTransferProposal();
                 $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51', 'euribor' => '3,504']);
-                $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '254.588,58', 'prestacao' => '951,59', 'seguro_vida' => '30,34', 'despesas_totais' => '981,93']);
+                // LF-100211 (O3): a guarda passou a ver % e anos — o mapa traz as
+                // taxas e o período fixo que a prosa real cita.
+                $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '254.588,58', 'prestacao' => '951,59', 'seguro_vida' => '30,34', 'despesas_totais' => '981,93', 'spread' => '0,65', 'estrutura_taxa' => 'Fixa 24 meses a 2,80%, depois 3,246% (Euribor a 6 meses + spread 0,65%)']);
                 return $p;
             },
             1 => function () {
                 $p = $this->makeProposal();
-                $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '135.000,00', 'loan_amount' => '135.000,00', 'prestacao' => '488,60', 'seguro_vida' => '7,22', 'outras_obrigacoes' => '915,00', 'despesas_totais' => '600,00']);
+                $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '135.000,00', 'loan_amount' => '135.000,00', 'prestacao' => '488,60', 'duracao' => '37 anos (444 meses)', 'spread' => '0,75', 'estrutura_taxa' => 'Fixa 24 meses a 2,8%, depois 3,346% (Euribor a 6 meses + spread 0,75%)', 'seguro_vida' => '7,22', 'outras_obrigacoes' => '915,00', 'despesas_totais' => '600,00']);
                 $this->bank($p, ['bank_name' => 'BPI', 'outras_obrigacoes' => '1.023,55', 'despesas_totais' => '650,00']);
                 return $p;
             },
             2 => function () {
                 $p = $this->makeProposal();
-                $this->bank($p, ['bank_name' => 'STD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '681,00', 'impostos_escritura' => '110.000,00', 'despesas_totais' => '700,00']);
+                $this->bank($p, ['bank_name' => 'STD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '681,00', 'duracao' => '15 anos (180 meses)', 'spread' => '0,80', 'estrutura_taxa' => 'Fixa 24 meses a 2,80%, depois 3,446% (Euribor a 6 meses + spread 0,80%)', 'impostos_escritura' => '110.000,00', 'despesas_totais' => '700,00']);
                 return $p;
             },
         ];
@@ -529,6 +531,68 @@ class FineReportWriterTest extends TestCase
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString('9,43€', $e->getMessage());
         }
+    }
+
+    /**
+     * LF-100211 (O3) — sondas offline de 10/09: «€ 999,99», «999,99 euros» e
+     * «999,99 EUR» passavam (a guarda só via «dígitos€»), uma TAN ou um prazo
+     * inventados nem eram vistos, e «350 000 €» (milhares com espaço) era
+     * rejeitado sem razão.
+     */
+    public function test_numeric_provenance_guard_reads_euro_words_space_thousands_rates_and_years(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'duracao' => '30', 'spread' => '0,75', 'euribor' => '2,955', 'estrutura_taxa' => 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,75%', 'despesas_totais' => '981,93']);
+            return $p;
+        };
+
+        $faithful = 'Valor de Aquisição: 350 000 €. O montante de empréstimo simulado pelo Banco CGD é de EUR 200.000,00, '
+            . 'com uma prestação mensal de 951,59 euros (€ 951,59), pelo prazo de 30 anos, com uma TAN de 2,955% e uma taxa mista, '
+            . 'fixa durante 2 anos a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um spread de 0,75 %.';
+        $result = (new FineReportWriter($this->fakeProvider($faithful)))->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('350 000 €', $result['draft']);
+
+        $invented = [
+            'prestação de € 999,99.' => '999,99€',
+            'prestação de 999,99 euros.' => '999,99€',
+            'prestação de 999,99 EUR.' => '999,99€',
+            'com uma TAN de 3,10%.' => '3,10%',
+            'pelo prazo de 35 anos.' => '35 anos',
+        ];
+        foreach ($invented as $draft => $quoted) {
+            try {
+                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
+                $this->fail("tem de rejeitar: {$draft}");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString($quoted, $e->getMessage(), $draft);
+                $this->assertStringContainsString('rejeitado', $e->getMessage(), $draft);
+            }
+        }
+    }
+
+    /** LF-100211 (S2): um rascunho cortado pelo limite de resposta não passa como bom. */
+    public function test_a_draft_cut_by_the_output_limit_is_rejected(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'despesas_totais' => '981,93']);
+
+        $provider = new class implements MidaProvider {
+            public function chat(array $messages, array $tools = []): array
+            {
+                return ['content' => 'O montante de empréstimo simulado pelo Banco CGD tem uma prestação mensal de', 'tool_calls' => [], 'finish_reason' => 'length', 'prompt_tokens' => 1, 'completion_tokens' => 2048, 'total_tokens' => 2049];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('cortado antes do fim');
+
+        (new FineReportWriter($provider))->writeFor($p, 0);
     }
 
     /**

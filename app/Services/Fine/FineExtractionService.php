@@ -618,9 +618,12 @@ chave "basis" com a base DESSE valor, exatamente "mensal" ou "anual" (ex.:
 "valor médio anual 354,14" → { "value": 354.14, "confidence": 0.9, "basis":
 "anual" }). NÃO dividas por 12 — o sistema converte o anual em mensal.
 
-Se a FINE apresentar várias parcelas (ex.: IMT + Imposto do Selo sobre a
-aquisição + Imposto do Selo sobre o crédito), faz tu a soma e escreve só o
-total — nunca uma expressão como 3542.02 + 1600.
+Impostos da escritura: se a FINE apresentar várias parcelas (ex.: IMT + Imposto
+do Selo sobre a aquisição + Imposto do Selo sobre o crédito), NÃO somes tu —
+junta a chave "parcelas" com a lista dos valores de cada parcela, copiados do
+documento, e em "value" o total só se o próprio documento o indicar (ex.:
+{ "value": null, "confidence": 0.9, "parcelas": [3542.02, 1600, 1080] }). O
+sistema soma as parcelas.
 PROMPT;
     }
 

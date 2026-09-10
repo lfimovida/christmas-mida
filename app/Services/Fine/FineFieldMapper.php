@@ -212,10 +212,12 @@ class FineFieldMapper
             $conf = null;
             $basis = null;
 
+            $parcels = null;
             if (is_array($entry)) {
                 $rawValue = $entry['value'] ?? null;
                 $conf = isset($entry['confidence']) ? (float) $entry['confidence'] : null;
                 $basis = $entry['basis'] ?? null;
+                $parcels = $entry['parcelas'] ?? null;
             } elseif ($entry !== null) {
                 // Model returned a bare scalar without a confidence wrapper.
                 $rawValue = $entry;
@@ -244,10 +246,31 @@ class FineFieldMapper
                 }
             }
 
+            // LF-100211 (N2): o modelo somava o IMT e os Impostos do Selo e o
+            // total variava 0,1–0,9 % entre execuções, sem aparecer em lado
+            // nenhum do PDF. Agora devolve as parcelas e a soma é feita aqui.
+            $summedParcels = null;
+            if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
+                $summedParcels = self::sumParcels($parcels);
+                if ($summedParcels === null) {
+                    // Uma parcela ilegível: fica o total do modelo, para rever.
+                    $conf = min($conf ?? 0.0, 0.5);
+                } else {
+                    if ($value !== null && abs((float) $value - $summedParcels) > 0.01) {
+                        // O total do documento não bate com as parcelas.
+                        $conf = min($conf ?? 0.0, 0.5);
+                    }
+                    $value = $summedParcels;
+                }
+            }
+
             $extracted[$field] = [
                 'value' => $value,
                 'raw' => is_scalar($rawValue) ? (string) $rawValue : null,
             ];
+            if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
+                $extracted[$field]['parcelas'] = array_values(array_filter($parcels, 'is_scalar'));
+            }
             $confidence[$field] = $conf !== null ? max(0.0, min(1.0, $conf)) : null;
         }
 
@@ -603,6 +626,24 @@ class FineFieldMapper
         }
 
         return $negative ? -(float) $s : (float) $s;
+    }
+
+    /**
+     * LF-100211 (N2) — the sum of a list of money parcels, to the cent; null
+     * when any parcel is not exactly one readable amount.
+     */
+    public static function sumParcels(array $parcels): ?float
+    {
+        $total = 0.0;
+        foreach ($parcels as $parcel) {
+            $n = self::parseMoney($parcel);
+            if ($n === null) {
+                return null;
+            }
+            $total += $n;
+        }
+
+        return round($total, 2);
     }
 
     /**
