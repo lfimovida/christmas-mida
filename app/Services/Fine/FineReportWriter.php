@@ -321,14 +321,46 @@ class FineReportWriter
      */
     private function withoutModelEnquadramento(string $draft): string
     {
-        $stripped = preg_replace(
-            '/\A\s*No seguimento da sua solicitação[^\n\d]*?(?:[.!?](?=\s|\z)|:(?=[ \t]*(?:\n|\z))|(?=\n)|\z)/u',
-            '',
-            $draft,
-            1
-        );
+        if (! preg_match('/\A\s*No seguimento da sua solicitação/u', $draft)) {
+            return $draft;
+        }
 
-        return $stripped === null ? $draft : ltrim($stripped);
+        $start = strlen($draft) - strlen(ltrim($draft));
+        $newline = strpos($draft, "\n", $start);
+        $line = substr($draft, $start, $newline === false ? null : $newline - $start);
+
+        // Revisão R-3: o fim da primeira frase é um `.`/`!`/`?` seguido de
+        // espaço (ou do fim da linha) que NÃO fecha uma abreviatura — uma letra
+        // sozinha («S.A.», «n.º») ou Lda, Sr, Sra, Dr, Dra, ex, etc. Sem fim de
+        // frase, conta a linha inteira (revisão R-7).
+        $sentence = $line;
+        if (preg_match_all('/[.!?](?=\s|$)/u', $line, $ends, PREG_OFFSET_CAPTURE)) {
+            foreach ($ends[0] as [, $offset]) {
+                if (preg_match('/(?:^|[^\p{L}])(?:\p{L}|Lda|Sr|Sra|Dr|Dra|ex|etc)$/iu', substr($line, 0, $offset))) {
+                    continue;
+                }
+                $sentence = substr($line, 0, $offset + 1);
+                break;
+            }
+        }
+
+        // Nunca por cima de um algarismo (revisão M-2).
+        if (preg_match('/\d/', $sentence)) {
+            return $draft;
+        }
+
+        // Revisão R-3: só sai a FÓRMULA — a frase que o sistema já escreve
+        // («… enviamos a(s) FINE(s) …») ou uma introdução de lista terminada em
+        // «:» («… seguem os valores:»). Uma primeira frase com conteúdo próprio
+        // («… ambas em taxa mista e sem comissão de dossier») fica para a GC.
+        $flat = $this->norm($sentence);
+        $isFormula = (str_contains($flat, 'enviamos') && str_contains($flat, 'fine'))
+            || str_ends_with(rtrim($sentence), ':');
+        if (! $isFormula) {
+            return $draft;
+        }
+
+        return ltrim(substr($draft, $start + strlen($sentence)));
     }
 
     /**

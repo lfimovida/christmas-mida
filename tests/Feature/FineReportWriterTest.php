@@ -1082,6 +1082,37 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('o Banco CGD simulou 200.000,00€ com uma prestação mensal de 951,59€.', $draft);
     }
 
+    /**
+     * Revisão R-3 / R-7 — tirar o enquadramento do modelo só tira a fórmula
+     * («… enviamos as FINEs …» ou uma introdução «…:»); «S.A.» não fecha a
+     * frase; e uma primeira linha sem ponto final é a frase inteira.
+     */
+    public function test_the_enquadramento_strip_only_removes_the_formula_and_respects_abbreviations(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59']);
+            return $p;
+        };
+        $draftFor = fn (string $reply) => (new FineReportWriter($this->fakeProvider($reply)))->writeFor($makeMap(), 0)['draft'];
+
+        // Conteúdo próprio na primeira linha, sem algarismos: fica.
+        $draft = $draftFor("No seguimento da sua solicitação, apresentamos as propostas dos Bancos CGD e BPI, ambas em taxa mista e sem comissão de dossier\nO Banco CGD tem uma prestação mensal de 951,59€.");
+        $this->assertStringContainsString('ambas em taxa mista e sem comissão de dossier', $draft);
+
+        // «S.A.» não fecha a frase: sai a fórmula inteira, sem deixar pedaços.
+        $draft = $draftFor('No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: Santander Totta, S.A. e Caixa Geral de Depósitos. A prestação mensal no Banco CGD é de 951,59€.');
+        $this->assertStringNotContainsString('Santander Totta', $draft);
+        $this->assertStringNotContainsString('e Caixa Geral de Depósitos.', $draft);
+        $this->assertStringContainsString('A prestação mensal no Banco CGD é de 951,59€.', $draft);
+
+        // R-7: primeira linha sem ponto final — sai a linha inteira.
+        $draft = $draftFor("No seguimento da sua solicitação de simulação para o financiamento, enviamos a FINE\nO Banco CGD tem uma prestação mensal de 951,59€.");
+        $this->assertSame(1, substr_count($draft, 'No seguimento da sua solicitação'));
+        $this->assertStringNotContainsString('enviamos a FINE' . "\n", $draft);
+        $this->assertStringContainsString('O Banco CGD tem uma prestação mensal de 951,59€.', $draft);
+    }
+
     public function test_a_reply_that_is_only_the_enquadramento_is_rejected_as_empty(): void
     {
         $p = $this->makeProposal();
