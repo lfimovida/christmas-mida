@@ -256,6 +256,44 @@ class FundingDocumentRequestService
     }
 
     /**
+     * Stages from which the client's bank choice moves the process forward
+     * (mirrors BankChoiceController::ADVANCE_FROM).
+     */
+    private const BANK_CHOICE_ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
+
+    /**
+     * The stage approve() leaves the process in. Shared with the detail page so
+     * the confirmation dialog names the stage the service will actually set.
+     *
+     * - No stored stage: "Documentos Aprovados", as always.
+     * - Stored stage and the process still in the docs phase: the stored stage
+     *   comes back (LF-1097).
+     * - Stored stage but the process was moved by hand out of the docs phase
+     *   after the invalidation: that decision is the more recent one, so the
+     *   current stage is kept.
+     * - The stored stage is a simulation stage and the client picked a bank
+     *   while the cycle was reopened: the public page records the choice but
+     *   only advances from the simulation stages, so restoring one of them
+     *   would park the process there — land on "Banco Selecionado", the stage
+     *   the choice would have produced.
+     */
+    public static function stageAfterApproval(Proposal $proposal): string
+    {
+        $memo = $proposal->docs_stage_before_invalidation;
+        if ($memo === null) {
+            return 'Documentos Aprovados';
+        }
+        if (!in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true)) {
+            return $proposal->stage;
+        }
+        if (in_array($memo, self::BANK_CHOICE_ADVANCE_FROM, true) && !empty($proposal->selected_bank_name)) {
+            return 'Banco Selecionado';
+        }
+
+        return $memo;
+    }
+
+    /**
      * Staff approved the submitted documentation. Closes the validation cycle:
      * stage moves to "Documentos Aprovados", a positive notification fires to
      * the client. Clears any previous rejection state.
@@ -275,29 +313,36 @@ class FundingDocumentRequestService
             return true; // already approved (idempotent)
         }
 
-        // Only restore while the process is still where the invalidation left
-        // it. If someone moved it by hand in the meantime (or cancelled it),
-        // that decision is the more recent one and wins — we just drop the
-        // memo.
-        $restoredStage = $proposal->docs_stage_before_invalidation;
-        $restores = $restoredStage !== null
-            && in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true);
+        $memo = $proposal->docs_stage_before_invalidation;
+        $inDocsWindow = in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true);
+        $restores = $memo !== null && $inDocsWindow;
+        $keepsManualStage = $memo !== null && !$inDocsWindow;
+        $targetStage = self::stageAfterApproval($proposal);
 
-        DB::transaction(function () use ($proposal, $restores, $restoredStage) {
+        DB::transaction(function () use ($proposal, $targetStage) {
             $proposal->docs_approved_at = now();
-            $proposal->stage = $restores ? $restoredStage : 'Documentos Aprovados';
+            $proposal->stage = $targetStage;
             $proposal->docs_stage_before_invalidation = null;
             $proposal->save();
         });
+
+        $description = 'Documentação aprovada pela equipa de crédito.';
+        if ($restores) {
+            $description .= ' Etapa reposta em «' . $targetStage . '» ('
+                . ($targetStage !== $memo
+                    ? 'o cliente escolheu o banco enquanto a documentação estava reaberta'
+                    : 'era onde o processo estava antes da invalidação do documento')
+                . ').';
+        } elseif ($keepsManualStage) {
+            $description .= ' Etapa mantida em «' . $targetStage . '» (alterada manualmente depois da invalidação do documento).';
+        }
 
         try {
             \App\Models\ProposalStatusHistory::create([
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $approver?->id ?? $proposal->creator_id,
-                'description'        => $restores
-                    ? 'Documentação aprovada pela equipa de crédito. Etapa reposta em «' . $restoredStage . '» (era onde o processo estava antes da invalidação do documento).'
-                    : 'Documentação aprovada pela equipa de crédito.',
+                'description'        => $description,
             ]);
         } catch (\Throwable $e) {
             Log::warning('Failed to write docs approval history', [

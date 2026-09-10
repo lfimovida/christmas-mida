@@ -7179,7 +7179,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     // LF-1097 — invalidar um documento já validado: só depois
                                     // da aprovação e até às etapas terminais, exclusive. O
                                     // backend impõe as mesmas condições.
-                                    canInvalidate={!!docsRequest.can_validate && docsApproved && !stageIsTerminal}
+                                    // Also while a devolution is open: a second approved
+                                    // document found wrong joins the correction list and the
+                                    // devolution email goes out again.
+                                    canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
+                                    pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
+                                    stageAfterApproval={docsRequest.stage_after_approval || null}
                                     // Downloading is not validating: it follows whoever can
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}

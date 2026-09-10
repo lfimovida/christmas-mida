@@ -363,6 +363,13 @@ export default function ClientSubmittedDocsCard({
     // terminal). Reabre o ciclo: o processo regressa a "Documentos
     // requisitados" e o cliente é notificado com a justificação.
     canInvalidate = false,
+    // How many bank sends are still scheduled on this process. Invalidating
+    // cancels them (they would carry the invalidated document), so the dialog
+    // has to say it before the GC confirms.
+    pendingBankSends = 0,
+    // The stage the approval will leave the process in — "Documentos
+    // Aprovados", or the stage a post-approval invalidation stored.
+    stageAfterApproval = null,
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
@@ -1412,11 +1419,29 @@ export default function ClientSubmittedDocsCard({
                             Vais invalidar <strong>{invalidateTarget.name}</strong>.
                         </p>
                         <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800 mb-4">
-                            O processo <strong>regressa a «Documentos requisitados»</strong>, a janela de
-                            30 dias do cliente recomeça, a página de submissão volta a aceitar uploads e
-                            o cliente recebe o email de devolução com a tua justificação. Quando ele
-                            voltar a submeter, o processo regressa a «Documentos em validação».
+                            {isReturned ? (
+                                <>
+                                    A devolução já está com o cliente: este documento <strong>junta-se às correções
+                                    pedidas</strong> e o cliente recebe de novo o email de devolução com todas as
+                                    justificações. A etapa e o prazo não mudam.
+                                </>
+                            ) : (
+                                <>
+                                    O processo <strong>regressa a «Documentos requisitados»</strong>, a janela de
+                                    30 dias do cliente recomeça, a página de submissão volta a aceitar uploads e
+                                    o cliente recebe o email de devolução com a tua justificação. Quando ele
+                                    voltar a submeter, o processo regressa a «Documentos em validação».
+                                </>
+                            )}
                         </div>
+                        {pendingBankSends > 0 && (
+                            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 mb-4">
+                                {pendingBankSends === 1
+                                    ? 'O envio agendado aos bancos é cancelado'
+                                    : `Os ${pendingBankSends} envios agendados aos bancos são cancelados`}
+                                {' '}— levariam este documento. Podes voltar a agendar depois de aprovares a documentação corrigida.
+                            </div>
+                        )}
                         <label className="block text-xs font-black uppercase text-gray-500 mb-1">
                             Justificação (obrigatória)
                         </label>
@@ -1564,7 +1589,7 @@ export default function ClientSubmittedDocsCard({
                             <p className="text-sm text-gray-600 mb-4">
                                 Os <strong>{validation.total}</strong> documentos submetidos estão todos aprovados e não
                                 falta nenhum documento obrigatório. Ao confirmar, o processo avança para{' '}
-                                <strong>Documentos Aprovados</strong> e o cliente recebe um email a confirmar — deixa de
+                                <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> e o cliente recebe um email a confirmar — deixa de
                                 poder submeter documentos por este link.
                             </p>
                         ) : (

@@ -12,6 +12,7 @@ use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Models\ScheduledBankSend;
 use App\Models\User;
 use App\Services\FundingDocumentRequestService;
 use Database\Seeders\EmailNotificationTypesSeeder;
@@ -496,27 +497,239 @@ class DocsInvalidateValidatedDocTest extends TestCase
     }
 
     /**
-     * A reposição só vale enquanto o processo estiver onde a invalidação o
-     * deixou. Se alguém o moveu à mão entretanto, essa é a decisão mais
-     * recente: a memória é descartada e approve() segue o caminho normal, em
-     * vez de ressuscitar uma etapa que já não corresponde a nada.
+     * The restore only applies while the process is still where the
+     * invalidation left it. A stage set by hand afterwards is the more recent
+     * decision: approve() keeps it and only drops the memo — neither the old
+     * stage nor "Documentos Aprovados" may overwrite it.
      */
-    public function test_a_manual_stage_change_after_the_invalidation_discards_the_restore(): void
+    public function test_a_manual_stage_change_after_the_invalidation_is_kept_on_reapproval(): void
     {
-        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada');
         $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
 
         $proposal = $proposal->fresh();
-        $proposal->forceFill(['stage' => 'Descontinuado', 'docs_submitted_at' => now()])->save();
+        $proposal->forceFill(['stage' => 'Crédito Aprovado', 'docs_submitted_at' => now()])->save();
         Document::where('proposal_id', $proposal->id)
             ->update(['review_status' => 'approved', 'submitted_at' => now()]);
 
-        FundingDocumentRequestService::approve($proposal->fresh(), $this->creditManager);
+        $this->assertSame('Crédito Aprovado', FundingDocumentRequestService::stageAfterApproval($proposal->fresh()));
+        $this->assertTrue(FundingDocumentRequestService::approve($proposal->fresh(), $this->creditManager));
 
         $proposal = $proposal->fresh();
-        $this->assertNotSame('Crédito Aprovado', $proposal->stage, 'A etapa antiga não pode voltar por cima de uma decisão manual.');
-        $this->assertSame('Documentos Aprovados', $proposal->stage, 'Sem reposição, approve() segue o caminho normal de sempre.');
+        $this->assertSame('Crédito Aprovado', $proposal->stage, 'The manual decision must survive the approval.');
+        $this->assertNotNull($proposal->docs_approved_at);
         $this->assertNull($proposal->docs_stage_before_invalidation);
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%Etapa mantida em «Crédito Aprovado»%')
+                ->exists()
+        );
+    }
+
+    /**
+     * The client can pick a bank on the public page while the cycle is
+     * reopened, but the choice only advances from the simulation stages.
+     * Restoring "Simulação de Bancos Enviada" with a bank already chosen would
+     * park the process there, so the approval lands on "Banco Selecionado".
+     */
+    public function test_a_bank_chosen_while_the_cycle_was_reopened_lands_on_banco_selecionado(): void
+    {
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        $proposal = $proposal->fresh();
+        $proposal->forceFill([
+            'selected_bank_name' => 'CGD',
+            'stage'              => 'Documentos em validação',
+            'docs_submitted_at'  => now(),
+        ])->save();
+        Document::where('proposal_id', $proposal->id)
+            ->update(['review_status' => 'approved', 'submitted_at' => now()]);
+
+        $this->assertTrue(FundingDocumentRequestService::approve($proposal->fresh(), $this->creditManager));
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Banco Selecionado', $proposal->stage);
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%Etapa reposta em «Banco Selecionado» (o cliente escolheu o banco%')
+                ->exists()
+        );
+    }
+
+    /** Without a bank choice the stored simulation stage comes back as is. */
+    public function test_stage_after_approval_without_memo_or_bank_choice(): void
+    {
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada');
+        $proposal->forceFill(['docs_approved_at' => null, 'stage' => 'Documentos em validação'])->save();
+        $this->assertSame('Documentos Aprovados', FundingDocumentRequestService::stageAfterApproval($proposal->fresh()));
+
+        $proposal->forceFill(['docs_stage_before_invalidation' => 'Simulação de Bancos Enviada'])->save();
+        $this->assertSame('Simulação de Bancos Enviada', FundingDocumentRequestService::stageAfterApproval($proposal->fresh()));
+    }
+
+    // ——— Scheduled bank sends ———
+
+    /**
+     * A bank send scheduled while the documentation was approved carries the
+     * document being invalidated, and the cron does not look at the approval.
+     * The invalidation cancels it (the card with its cancel button is hidden
+     * from then on) and says so; sends that already went out are untouched.
+     */
+    public function test_invalidating_cancels_the_pending_bank_sends(): void
+    {
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada');
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $send = fn (array $overrides) => ScheduledBankSend::create($overrides + [
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Segue a documentação do cliente.',
+            'subject'      => 'Documentação do processo',
+            'recipients'   => [['bank_name' => 'CGD', 'email' => 'gestor@cgd.test']],
+            'document_ids' => [$doc->id],
+            'attachments'  => [],
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $pending = $send(['status' => 'pending', 'scheduled_at' => now()->addDay()]);
+        $alreadySent = $send(['status' => 'sent', 'scheduled_at' => now()->subDay(), 'sent_at' => now()->subDay()]);
+
+        $this->invalidate($proposal, $doc)
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'O envio agendado aos bancos foi cancelado'));
+
+        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertSame('sent', $alreadySent->fresh()->status);
+
+        // The scheduled time arrives: nothing goes to the bank.
+        $this->travel(2)->days();
+        $this->artisan('banks:send-scheduled')->assertExitCode(0);
+        $this->travelBack();
+
+        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%Envios agendados aos bancos cancelados: 1%')
+                ->exists()
+        );
+    }
+
+    public function test_without_pending_bank_sends_the_flash_says_nothing_about_them(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))
+            ->assertSessionHas('success', fn ($m) => !str_contains($m, 'agendado'));
+    }
+
+    // ——— A second document while the devolution is open ———
+
+    /**
+     * After an invalidation the GC finds a second approved document wrong. The
+     * "Invalidar" action stays available: the document joins the correction
+     * list and the devolution email goes out again with both notes. Stage,
+     * 30-day window and the stored stage do not move.
+     */
+    public function test_a_second_document_can_be_invalidated_while_the_devolution_is_open(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $first = $this->anyApprovedDoc($proposal);
+        $this->invalidate($proposal, $first, 'A declaração está desatualizada.')->assertSessionHasNoErrors();
+
+        $reopened = $proposal->fresh();
+        $second = Document::where('proposal_id', $proposal->id)
+            ->where('review_status', 'approved')
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('document_side')
+            ->where('id', '!=', $first->id)
+            ->firstOrFail();
+
+        $this->travel(1)->hours();
+        $this->invalidate($proposal, $second, 'O documento está ilegível.')
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'recebeu de novo o email de devolução'));
+        $this->travelBack();
+
+        $after = $proposal->fresh();
+        $this->assertSame('rejected', $second->fresh()->review_status);
+        $this->assertSame('Documentos requisitados', $after->stage);
+        $this->assertSame('Crédito Aprovado', $after->docs_stage_before_invalidation);
+        $this->assertEquals($reopened->docs_request_sent_at, $after->docs_request_sent_at, 'The 30-day window must not restart.');
+        $this->assertStringContainsString('A declaração está desatualizada.', (string) $after->docs_last_rejection_note);
+        $this->assertStringContainsString('O documento está ilegível.', (string) $after->docs_last_rejection_note);
+        $this->assertSame(
+            2,
+            ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'funding_documents_rejected')->count()
+        );
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', 'Documento validado invalidado com a devolução em curso:%')
+                ->exists()
+        );
+        // The panel's devolution history is built from these rows: the resent
+        // devolution must be the newest one, carrying both notes.
+        $latestReturn = ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Documentação rejeitada%')
+            ->orderByDesc('id')
+            ->first();
+        $this->assertStringContainsString('O documento está ilegível.', (string) $latestReturn?->description);
+        $this->assertStringContainsString('A declaração está desatualizada.', (string) $latestReturn?->description);
+    }
+
+    /** With a submission waiting for validation the normal reject path still applies. */
+    public function test_a_pending_submission_still_refuses_the_invalidation(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $first = $this->anyApprovedDoc($proposal);
+        $this->invalidate($proposal, $first)->assertSessionHasNoErrors();
+
+        // The client resubmits: the documentation is waiting for validation.
+        $proposal->fresh()->forceFill(['docs_submitted_at' => now(), 'stage' => 'Documentos em validação'])->save();
+        $second = Document::where('proposal_id', $proposal->id)
+            ->where('review_status', 'approved')
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('document_side')
+            ->firstOrFail();
+
+        $this->invalidate($proposal, $second)->assertSessionHasErrors('docs_invalidate');
+        $this->assertSame('approved', $second->fresh()->review_status);
+    }
+
+    // ——— Resending the devolution ———
+
+    /**
+     * After an invalidation the GC may find a second bad document. "Rejeitar
+     * Seleção" only records the verdict, so the resend has to rebuild the note
+     * from every document rejected now — otherwise the client only ever hears
+     * about the first one.
+     */
+    public function test_resending_the_devolution_names_every_document_rejected_since(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $first = $this->anyApprovedDoc($proposal);
+        $this->invalidate($proposal, $first, 'A declaração está desatualizada.')->assertSessionHasNoErrors();
+
+        $second = Document::where('proposal_id', $proposal->id)
+            ->where('review_status', 'approved')
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('document_side')
+            ->where('id', '!=', $first->id)
+            ->firstOrFail();
+
+        $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/reject-selected", [
+                'document_ids' => [$second->id],
+                'notes'        => [$second->id => 'O documento está ilegível.'],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/reenviar-devolucao")
+            ->assertSessionHasNoErrors();
+
+        $note = (string) $proposal->fresh()->docs_last_rejection_note;
+        $this->assertStringContainsString('A declaração está desatualizada.', $note);
+        $this->assertStringContainsString('O documento está ilegível.', $note);
     }
 
     /** O histórico nomeia a etapa perdida — sem isso não há prova do funil. */
