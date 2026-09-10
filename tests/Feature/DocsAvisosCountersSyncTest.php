@@ -267,6 +267,41 @@ class DocsAvisosCountersSyncTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    // Recon 10/09 HIGH-1: com a documentação já APROVADA a página pública recusa
+    // reenvios, por isso o email «Reenviar documento» não pode sair.
+    public function test_deleting_a_validated_doc_after_approval_does_not_notify(): void
+    {
+        Notification::fake();
+
+        $proposal = $this->makeProcess();
+        $doc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+        $proposal->update(['docs_approved_at' => now()->subDay(), 'stage' => 'Documentos Aprovados']);
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertOk();
+
+        // A eliminação acontece na mesma; o email não.
+        $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
+        Notification::assertNothingSent();
+    }
+
+    // ... e ANTES da aprovação (submetida, por validar) o aviso continua a sair.
+    public function test_deleting_a_validated_doc_before_approval_still_notifies(): void
+    {
+        Notification::fake();
+
+        $proposal = $this->makeProcess();
+        $this->assertNull($proposal->docs_approved_at);
+        $doc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertOk();
+
+        Notification::assertSentOnDemand(FundingDocumentRemovedClientNotification::class);
+    }
+
     // Review MED-3: with two titulares the removal notice must name the holder.
     public function test_removal_notice_names_the_holder_when_multi_holder(): void
     {

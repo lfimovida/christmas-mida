@@ -87,9 +87,23 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
                 Rejeitar é o caminho preferível — só se elimina em casos extremos. */}
             {docValidated && (
                 <span className="block mt-3 rounded-lg bg-amber-50 border border-amber-300 p-3 text-sm text-amber-900">
-                    Este documento <strong>já foi validado</strong>. Ao eliminá-lo, o cliente é
-                    notificado por email a pedir que o <strong>reenvie</strong>. Se só precisas de
-                    uma correção, usa antes <strong>Rejeitar</strong>.
+                    {docsApproved ? (
+                        /* Documentação já aprovada: a página do cliente recusa
+                           reenvios, por isso o servidor NÃO manda o email
+                           «Reenviar documento» — dizê-lo aqui seria mentir. */
+                        <>
+                            Este documento <strong>já foi validado</strong> e a documentação está
+                            aprovada. O cliente <strong>não é notificado</strong> — a página dele
+                            está fechada a novos envios. Se precisas de um ficheiro novo, terás de
+                            lho pedir por outro meio.
+                        </>
+                    ) : (
+                        <>
+                            Este documento <strong>já foi validado</strong>. Ao eliminá-lo, o cliente é
+                            notificado por email a pedir que o <strong>reenvie</strong>. Se só precisas de
+                            uma correção, usa antes <strong>Rejeitar</strong>.
+                        </>
+                    )}
                 </span>
             )}
             <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
