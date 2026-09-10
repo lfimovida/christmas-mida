@@ -225,6 +225,13 @@ class FineFieldMapper
 
             $value = $this->normalizeValue($rawValue, $type);
 
+            // Revisão P-1: nenhum montante nem taxa de uma FINE é negativo. Um
+            // traço que chegue ao parser como sinal («– 200.000,00 €») dava
+            // -200 000 € no mapa com confiança 1; fica vazio, para a GC.
+            if (($type === 'money' || $type === 'percent') && $value !== null && (float) $value < 0) {
+                $value = null;
+            }
+
             // LF-100211 (O2): a value the model DID send but that does not
             // parse as exactly one number ("30 anos (300 meses)", "3542.02 +
             // 2000") is dropped, never guessed — and flagged for review.
@@ -601,9 +608,14 @@ class FineFieldMapper
             return null;
         }
 
+        // Revisão P-1: entre um rótulo e o valor, um traço seguido de espaço é
+        // um separador («Spread – 0,85 %», «Montante - 200.000,00 €»), não um
+        // sinal.
+        $text = preg_replace('/([\p{L})])\s*[\x{2012}\x{2013}-]\s+(?=\d)/u', '$1 ', (string) $v);
+
         // Revisão L-8: o sinal «−» (U+2212, e os traços que os PDFs usam) e um
         // sinal separado do número («- 5») são negativos — «-5», não «5».
-        $text = preg_replace(['/[\x{2212}\x{2012}\x{2013}]/u', '/-\s+(?=\d)/u'], ['-', '-'], (string) $v);
+        $text = preg_replace(['/[\x{2212}\x{2012}\x{2013}]/u', '/-\s+(?=\d)/u'], ['-', '-'], $text);
 
         // Grupos numéricos: milhares separados por espaço ("350 000,00") são
         // UM grupo; tudo o resto que não é dígito/separador separa grupos.
@@ -670,7 +682,8 @@ class FineFieldMapper
                 return null;
             }
             $n = self::parseMoney($parcel);
-            if ($n === null) {
+            // Revisão P-1: uma parcela negativa era subtraída ao total.
+            if ($n === null || $n < 0) {
                 return null;
             }
             $total += $n;
