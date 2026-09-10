@@ -32,12 +32,15 @@ class AzureOpenAIProvider implements MidaProvider
 
     /**
      * Revisão L-3 — deployments (endpoint|deployment|api-version) que já
-     * recusaram o `response_format` neste processo: as chamadas seguintes não
-     * pagam outro 400.
+     * recusaram o `response_format` NESTA instância: as chamadas seguintes do
+     * mesmo pedido não pagam outro 400. Por instância, não estático: a FINE e o
+     * relatório recebem um provider novo em cada resolução (AppServiceProvider),
+     * e um 400 causado pelo prompt desligava o JSON mode para todas as FINEs
+     * seguintes desse worker PHP.
      *
      * @var array<string, true>
      */
-    private static array $responseFormatRejected = [];
+    private array $responseFormatRejected = [];
 
     /**
      * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
@@ -102,7 +105,7 @@ class AzureOpenAIProvider implements MidaProvider
         ];
 
         $formatKey = "{$endpoint}|{$deployment}|{$apiVersion}";
-        if ($this->responseFormat !== null && ! isset(self::$responseFormatRejected[$formatKey])) {
+        if ($this->responseFormat !== null && ! isset($this->responseFormatRejected[$formatKey])) {
             $payload['response_format'] = $this->responseFormat;
         }
 
@@ -131,7 +134,7 @@ class AzureOpenAIProvider implements MidaProvider
                     'body' => mb_substr($response->body(), 0, 500),
                 ]);
                 unset($payload['response_format']);
-                self::$responseFormatRejected[$formatKey] = true;
+                $this->responseFormatRejected[$formatKey] = true;
                 // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
                 $rateLimitedAttempts++;
                 continue;

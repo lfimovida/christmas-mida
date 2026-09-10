@@ -224,7 +224,6 @@ class FineAzureRateLimitTest extends TestCase
      */
     public function test_the_json_mode_fallback_counts_as_an_attempt_is_logged_and_remembered(): void
     {
-        (new \ReflectionProperty(AzureOpenAIProvider::class, 'responseFormatRejected'))->setValue(null, []);
         Log::spy();
 
         $sequence = Http::fakeSequence(self::URL)
@@ -258,8 +257,35 @@ class FineAzureRateLimitTest extends TestCase
         $sent = Http::recorded()->map(fn ($pair) => $pair[0]->data())->values();
         $this->assertCount(6, $sent);
         $this->assertArrayNotHasKey('response_format', $sent[5]);
+    }
 
-        (new \ReflectionProperty(AzureOpenAIProvider::class, 'responseFormatRejected'))->setValue(null, []);
+    /**
+     * Decisão L-3 (11/09): a recusa do JSON mode vale só para o pedido. Um 400
+     * causado pelo prompt («'messages' must contain the word 'json'…») ficava
+     * lembrado no processo e desligava o JSON mode para todas as FINEs seguintes
+     * do worker; o pedido seguinte resolve um provider novo e volta a usá-lo.
+     */
+    public function test_a_json_mode_rejection_is_not_remembered_by_the_next_request(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => ['code' => 'BadRequest', 'message' => "'messages' must contain the word 'json' in some form, to use 'response_format' of type 'json_object'."]], 400)
+            ->pushResponse($this->ok('{"fields":{"first":1}}'))
+            ->pushResponse($this->ok('{"fields":{"second":1}}'));
+
+        $providerOf = fn () => (new \ReflectionProperty(FineExtractionService::class, 'provider'))->getValue(app(FineExtractionService::class));
+
+        $first = $providerOf();
+        $first->chat([['role' => 'user', 'content' => 'x']]);
+
+        $next = $providerOf();
+        $this->assertNotSame($first, $next, 'cada pedido resolve um provider novo');
+        $this->assertSame('{"fields":{"second":1}}', $next->chat([['role' => 'user', 'content' => 'x']])['content']);
+
+        $sent = Http::recorded()->map(fn ($pair) => $pair[0]->data())->values();
+        $this->assertCount(3, $sent);
+        $this->assertArrayHasKey('response_format', $sent[0]);
+        $this->assertArrayNotHasKey('response_format', $sent[1]);
+        $this->assertArrayHasKey('response_format', $sent[2], 'o pedido seguinte volta a usar o JSON mode');
     }
 
     public function test_the_wait_budget_is_never_exceeded_and_ends_in_a_clear_message(): void
