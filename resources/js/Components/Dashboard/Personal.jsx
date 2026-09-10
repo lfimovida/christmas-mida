@@ -191,7 +191,7 @@ export default function PersonalDashboard({ resultados }) {
     // are earned by use, and these defaults keep day one identical to the
     // hand-written list this replaced.
     const objectiveFixed = ["simulate", "proposal-review", "processes"];
-    const objectiveDefaults = ["leads", "at-risk", "calendar"];
+    const objectiveDefaults = ["leads-crm", "leads", "at-risk", "calendar"];
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">

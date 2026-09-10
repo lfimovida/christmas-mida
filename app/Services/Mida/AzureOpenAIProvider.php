@@ -18,6 +18,17 @@ class AzureOpenAIProvider implements MidaProvider
 {
     private const MAX_ATTEMPTS = 3;
 
+    /**
+     * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
+     *   null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
+     *   A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
+     *   vários cenários, devolvida com {value, confidence} por campo, não cabe
+     *   em 2048 tokens — chegava cortada e o JSON não descodificava.
+     */
+    public function __construct(private readonly ?int $maxTokens = null)
+    {
+    }
+
     public function name(): string
     {
         return 'azure';
@@ -40,7 +51,7 @@ class AzureOpenAIProvider implements MidaProvider
 
         $payload = [
             'messages' => $messages,
-            'max_tokens' => (int) $cfg['max_tokens'],
+            'max_tokens' => $this->maxTokens ?? (int) $cfg['max_tokens'],
             'temperature' => (float) $cfg['temperature'],
         ];
 

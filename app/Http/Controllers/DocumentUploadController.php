@@ -68,14 +68,24 @@ class DocumentUploadController extends Controller
             ->get()
             ->groupBy('account_holder_id');
 
+        // Consent gate. The upload link survives a rewind — adding a 2.º
+        // titular mid-process deliberately keeps docs_request_token and
+        // docs_submitted_at so nothing the 1st titular sent is lost — which
+        // means whoever holds the link could otherwise upload the new
+        // titular's documents and submit them while he has consented to
+        // nothing. That is both an RGPD breach and a way to walk the process
+        // past the staff-side stage gate, so the page goes read-only until
+        // every titular has signed.
+        $pendingRgpdHolders = $proposal->documentsBlockedByPendingRgpd()
+            ? $proposal->pendingRgpdHolderNames()
+            : [];
+        $awaitingRgpd = $pendingRgpdHolders !== [];
+
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
         // A devolução só continua em aberto enquanto o cliente não voltar a
-        // submeter. reject() limpa docs_submitted_at, por isso qualquer submissão
-        // posterior é necessariamente mais recente do que a devolução.
-        $rejectionPending = $proposal->docs_last_rejection_at !== null
-            && ($proposal->docs_submitted_at === null
-                || $proposal->docs_submitted_at->lt($proposal->docs_last_rejection_at));
+        // submeter.
+        $rejectionPending = $proposal->docsReturnedToClient();
         // Partial submission with staging: the client may submit with at least
         // one document and keep adding more until the staff approves. Uploads
         // only reach the credit team when the client clicks "Submeter", so the
@@ -90,7 +100,7 @@ class DocumentUploadController extends Controller
         // The Cartão de Cidadão is mandatory — block submission until each holder
         // has one (on file or uploaded).
         $ccMet = $proposal->ccRequirementMet();
-        $canSubmit = !$isApproved && $ccMet
+        $canSubmit = !$isApproved && $ccMet && !$awaitingRgpd
             && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
         // Per-holder Cartão de Cidadão identity docs (given at creation). These
@@ -187,6 +197,10 @@ class DocumentUploadController extends Controller
         return Inertia::render('Public/DocumentsRequest', [
             'token'          => $token,
             'financingType'  => $financingType,
+            // Waiting on a titular's signature: the page explains itself and
+            // accepts nothing until then.
+            'awaitingRgpd'   => $awaitingRgpd,
+            'awaitingRgpdHolders' => $pendingRgpdHolders,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
             'rejectionPending' => $rejectionPending,
@@ -204,6 +218,21 @@ class DocumentUploadController extends Controller
             'hasSecondHolder' => $secondHolder !== null,
             'requiredDocuments' => $requiredDocsPayload,
         ]);
+    }
+
+    /**
+     * The titulares the page is waiting on, written out for the client
+     * ("Maria Santos" / "Maria Santos e João Silva").
+     */
+    private static function holderList(Proposal $proposal): string
+    {
+        $names = $proposal->pendingRgpdHolderNames();
+
+        if (count($names) <= 1) {
+            return $names[0] ?? 'um dos titulares';
+        }
+
+        return implode(', ', array_slice($names, 0, -1)) . ' e ' . end($names);
     }
 
     /**
@@ -260,13 +289,38 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
         }
 
+        // No document is accepted while a titular has not consented to having
+        // his data processed — see show(). Deleting stays allowed below:
+        // removing data never needs consent.
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return back()->withErrors([
+                'file' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($proposal)
+                    . '. Assim que estiver assinada, podes voltar a carregar documentos.',
+            ]);
+        }
+
+        // O titular tem de ser DESTE processo. `exists:account_holders,id`
+        // sozinho aceitava o id de um titular de qualquer outra proposta: esta
+        // rota é pública (o token é o acesso) e o serviço grava o valor tal e
+        // qual em documents.account_holder_id, pelo que um id alheio arquivava
+        // o ficheiro na pasta de outro cliente — e passava a ser servido a esse
+        // cliente, que viewDocument() autoriza por titular. viewDocument() e
+        // deleteUpload() já faziam este scope; o upload era o que faltava.
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id')->all() ?? [];
+
         $validated = $request->validate([
             'required_document_id' => 'required|integer|exists:funding_required_documents,id',
-            'account_holder_id'    => 'nullable|integer|exists:account_holders,id',
+            'account_holder_id'    => [
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::in($holderIds),
+            ],
             'cc_side'              => 'nullable|in:front,back',
             'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'account_holder_id.in' => 'Titular inválido para este processo.',
         ]);
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
@@ -369,6 +423,17 @@ class DocumentUploadController extends Controller
 
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+        }
+        // Nothing is published to the credit team while a titular is still
+        // without RGPD. Without this the client could complete the whole
+        // documentation phase — and drag the process to "Documentos em
+        // validação" — with a titular who never consented, walking straight
+        // past the staff-side stage gate.
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return back()->withErrors([
+                'submit' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($proposal)
+                    . '. Assim que estiver assinada, podes submeter a documentação.',
+            ]);
         }
         // The Cartão de Cidadão is mandatory for every holder.
         if (!$proposal->ccRequirementMet()) {

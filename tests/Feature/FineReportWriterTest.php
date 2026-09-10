@@ -1,0 +1,987 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\FundingSimulationMap;
+use App\Models\Proposal;
+use App\Models\ProposalClientReport;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Fine\FineReportWriter;
+use App\Services\Mida\Contracts\MidaProvider;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100091 — Mida writes the FINE report from the GC-APPROVED simulation map.
+ *
+ * Behavioural guarantees (the AI call is faked, so we assert our own logic):
+ *  - the AUDIT-ONLY recommendation metadata is the cheapest bank by RECURRING
+ *    monthly cost, a one-off escritura cost never flips it (blocker 1), the
+ *    map's despesas_totais is authoritative over the naive part-sum (blocker
+ *    2), and it never crosses scenario boundaries (blocker 5);
+ *  - calibration 28/08 (real GC reports in /root/Shared): the DRAFT never
+ *    contains a recommendation/ranking — a model output recommending any bank
+ *    is rejected — and the deterministic closing boilerplate (anexos,
+ *    Multirriscos, "meras simulações", 30 dias) is always appended in PHP;
+ *  - the transferência variant separates the «ATUAL» column, pre-computes the
+ *    monthly saving in PHP, and closes with the process costs (certidão
+ *    permanente / levantamento de hipoteca); missing data degrades by omission;
+ *  - the generate endpoint writes ONLY ai_draft, never body, sends no mail, and
+ *    records audit fields;
+ *  - authorization is enforced and the feature flag gates the endpoint.
+ */
+class FineReportWriterTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fakeProvider(string $reply, ?\stdClass $captured = null): MidaProvider
+    {
+        $captured = $captured ?? new \stdClass();
+        $captured->system = null;
+        $captured->user = null;
+
+        return new class($captured, $reply) implements MidaProvider {
+            public function __construct(private \stdClass $captured, private string $reply)
+            {
+            }
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                foreach ($messages as $m) {
+                    if (($m['role'] ?? null) === 'system') {
+                        $this->captured->system = $m['content'];
+                    }
+                    if (($m['role'] ?? null) === 'user') {
+                        $this->captured->user = $m['content'];
+                    }
+                }
+
+                return [
+                    'content' => $this->reply,
+                    'tool_calls' => [],
+                    'finish_reason' => 'stop',
+                    'prompt_tokens' => 0,
+                    'completion_tokens' => 0,
+                    'total_tokens' => 0,
+                ];
+            }
+
+            public function name(): string
+            {
+                return 'fake-model';
+            }
+        };
+    }
+
+    private function makeProposal(): Proposal
+    {
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'stage'              => 'Documentos Aprovados',
+            'priority'           => 'media',
+        ]);
+    }
+
+    private function makeTransferProposal(): Proposal
+    {
+        $p = $this->makeProposal();
+        FundingProposal::create([
+            'proposal_id'       => $p->id,
+            'requested_capital' => 250000,
+            'financing_type'    => 'Transferência',
+        ]);
+
+        return $p;
+    }
+
+    private function bank(Proposal $p, array $attrs): FundingSimulationMap
+    {
+        return FundingSimulationMap::create(array_merge([
+            'proposal_id'    => $p->id,
+            'scenario_index' => 0,
+        ], $attrs));
+    }
+
+    private function userWithRole(string $role): User
+    {
+        Role::findOrCreate($role, 'web');
+        $u = User::factory()->create();
+        $u->assignRole($role);
+        return $u;
+    }
+
+    public function test_writer_recommends_cheapest_by_recurring_monthly_cost(): void
+    {
+        $p = $this->makeProposal();
+        // despesas_totais is the recurring monthly total; CGD cheaper.
+        $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '150.000,00', 'prestacao' => '620,00', 'seguro_vida' => '25,00', 'multirriscos' => '15,00', 'despesas_totais' => '660,00', 'spread' => '0,90', 'euribor' => '3,20']);
+        $this->bank($p, ['bank_name' => 'BPI', 'loan_amount' => '150.000,00', 'prestacao' => '700,00', 'seguro_vida' => '30,00', 'multirriscos' => '18,00', 'despesas_totais' => '748,00', 'spread' => '1,20', 'euribor' => '3,20']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo por banco.', $captured));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
+        // Map values reached the model; rate labelled TAN (not "Euribor + spread").
+        $this->assertStringContainsString('CGD', $captured->user);
+        $this->assertStringContainsString('TAN (taxa anual nominal do mapa)', $captured->user);
+        $this->assertStringContainsString('Valor do empréstimo (deste banco)', $captured->user);
+        $this->assertSame($writer->systemPrompt(), $captured->system);
+        // Calibration 28/08: the recommendation is AUDIT METADATA only — the
+        // draft itself never carries a recommendation.
+        $this->assertStringNotContainsStringIgnoringCase('recomenda', $result['draft']);
+    }
+
+    public function test_despesas_totais_is_authoritative_over_the_naive_sum(): void
+    {
+        $p = $this->makeProposal();
+        // If the naive part-sum were used, BPI (parts 500) would beat CGD (parts
+        // 900). despesas_totais says the opposite — CGD 600 < BPI 650 — and MUST win.
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '860,00', 'seguro_vida' => '20,00', 'multirriscos' => '20,00', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '470,00', 'seguro_vida' => '15,00', 'multirriscos' => '15,00', 'despesas_totais' => '650,00']);
+
+        $writer = new FineReportWriter($this->fakeProvider('x'));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
+        $this->assertEqualsWithDelta(600.0, $result['recommendation']['monthly_total'], 0.001);
+    }
+
+    public function test_one_off_escritura_cost_never_flips_the_recommendation(): void
+    {
+        $p = $this->makeProposal();
+        // No despesas_totais → fallback recurring sum. CGD monthly 680 (+ huge
+        // one-off 5000 in outras_obrigacoes) vs BPI monthly 738. The one-off must
+        // NOT be added — CGD stays the pick.
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '640,00', 'seguro_vida' => '25,00', 'multirriscos' => '15,00', 'outras_obrigacoes' => '5.000,00', 'custos_operacao' => '900,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '698,00', 'seguro_vida' => '25,00', 'multirriscos' => '15,00', 'outras_obrigacoes' => '0,00']);
+
+        $writer = new FineReportWriter($this->fakeProvider('x'));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
+        $this->assertEqualsWithDelta(680.0, $result['recommendation']['monthly_total'], 0.001);
+    }
+
+    public function test_recommendation_never_crosses_scenario_boundaries(): void
+    {
+        $p = $this->makeProposal();
+        // Scenario 0: CGD 700. Scenario 1: BPI 500 (globally cheaper). The report
+        // for scenario 0 must recommend CGD, never the cheaper bank in scenario 1.
+        $this->bank($p, ['scenario_index' => 0, 'scenario_name' => 'Taxa fixa', 'bank_name' => 'CGD', 'despesas_totais' => '700,00']);
+        $this->bank($p, ['scenario_index' => 1, 'scenario_name' => 'Taxa variável', 'bank_name' => 'BPI', 'despesas_totais' => '500,00']);
+
+        $writer = new FineReportWriter($this->fakeProvider('x'));
+
+        $s0 = $writer->writeFor($p, 0);
+        $this->assertSame('CGD', $s0['recommendation']['bank_name']);
+        $this->assertSame(0, $s0['scenario_index']);
+
+        $s1 = $writer->writeFor($p, 1);
+        $this->assertSame('BPI', $s1['recommendation']['bank_name']);
+        $this->assertSame(1, $s1['scenario_index']);
+    }
+
+    public function test_model_recommending_any_bank_is_rejected(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+
+        // Calibration 28/08: the real reports never recommend a bank. A model
+        // recommending the NON-cheapest bank is rejected…
+        $writer = new FineReportWriter($this->fakeProvider('Recomendamos o BPI como melhor opção.'));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('a model-authored recommendation must be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('factual', $e->getMessage());
+        }
+
+        // …and so is one recommending the bank the audit rule would pick: NO
+        // recommendation belongs in the draft, full stop.
+        $writer = new FineReportWriter($this->fakeProvider('Aconselhamos a CGD, a opção mais vantajosa.'));
+        $this->expectException(\RuntimeException::class);
+        $writer->writeFor($p, 0);
+    }
+
+    /**
+     * Review 28/08 (MED): the old check only rejected a recommendation KEYWORD
+     * in the same sentence as a BANK NAME — ten recommendation phrasings walked
+     * straight through ("a primeira proposta apresentada", "as melhores
+     * condições", …). The check is now document-level: the calibrated draft
+     * must NEVER contain recommendation phrasing at all, bank named or not.
+     */
+    public function test_recommendation_phrasing_is_rejected_document_wide_even_without_a_bank_name(): void
+    {
+        $bypasses = [
+            'Sugiro que escolha a primeira proposta apresentada.',
+            'Sugerimos avançar com esta simulação.',
+            'A nossa sugestão recai sobre a segunda proposta.',
+            'Recomendamos a proposta com a prestação mais baixa.',
+            'Aconselhamos a avançar já com o processo.',
+            'Caso opte pela primeira proposta, terá menores encargos.',
+            'A primeira proposta apresenta as melhores condições.',
+            'Esta é a opção mais vantajosa para si.',
+            'É preferível a proposta mais económica.',
+            'Seria a escolha ideal para o seu perfil.',
+            'Apresentamos em primeiro lugar o banco com a prestação mais baixa.',
+        ];
+
+        foreach ($bypasses as $sentence) {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+            $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+
+            $writer = new FineReportWriter($this->fakeProvider("Resumo factual.\n{$sentence}\nMais um parágrafo."));
+            try {
+                $writer->writeFor($p, 0);
+                $this->fail("bypass sentence must be rejected: {$sentence}");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('factual', $e->getMessage(), $sentence);
+            }
+        }
+    }
+
+    /**
+     * The flip side: the STRICTLY FACTUAL prose of the three real GC reports
+     * (/root/Shared, calibration 28/08) must all pass the document-level check
+     * — including the phrases nearest the keyword list ("para a sua melhor
+     * análise", "prestação mensal de 951,59€", "poupança mensal de 99,92€",
+     * "mais o SPREAD de 0,75%", "mais ou menos"). Each body's map carries the
+     * €-amounts the prose quotes (in the GCs' own mixed formats), so this also
+     * proves the numeric-provenance guard accepts a faithful draft.
+     */
+    public function test_factual_real_report_prose_is_never_rejected(): void
+    {
+        $realBodies = [
+            // GC 202 (transferência CGD).
+            'Caros Clientes, no seguimento da sua solicitação, de simulação para transferência de CH, enviamos em anexo a FINE, que demonstra a análise efetuada pela CGD. '
+            . 'Na CGD, na FINE com taxa fixa, na transferência do Montante 254.588,58€ simulou com um valor de 951,59€, com uma taxa mista, fixa durante 2 anos, de 2,80% e depois passa a taxa variável de 3,246%, com a Euribor a 6 meses, mais o SPRED de 0.65%. '
+            . 'A referir que no Millennium BCP, tem taxa variável a 12 meses TAN 3.504%, ficou atualmente a pagar um valor de 1.051,51€. '
+            . 'Em relação à prestação mensal, fica a poupar, passando de 1.051,51€ no Millennium BCP, para uma prestação de 951,59€ na CGD, que faz uma poupança mensal de 99.92€. '
+            . 'Em relação ao Seguro de Vida Habitação, na Real Vida Seguros, ficaria 30.34€/mês. '
+            . 'A nível da transferência do CH, a única despesa que vai ter com o processo é o pagamento da Certidão Permanente no valor de 15,00€ e o levantamento da hipoteca do outro banco, que tem um custo de mais ou menos 50,00€. '
+            . 'Enviamos o presente e-mail para a sua melhor análise e aguardamos uma resposta da sua parte.',
+            // GC 234 (aquisição CGD/STD/BPI).
+            'Cara Cliente, no seguimento, da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas, pelo seguinte Banco: CGD, STD e BPI. '
+            . 'Valor de Aquisição: 135.000€. O valor do montante de empréstimo simulado pelo Banco CGD - 135.000,00€, a mensalidade fica no valor de 488.60€, a simulação foi efetuada para 37 anos (444 Meses), com uma taxa mista, fixa durante 2 anos, de 2,8% e depois passa a taxa variável de 3,346% com a Euribor a 6 meses mais SPREAD de 0.75%. '
+            . 'O valor a pagar mais ou menos, de Escritura é o seguinte: - Banco CGD: 915€ - Banco BPI: 1023.55€. '
+            . 'O valor do Seguro de Vida junto da L&F para as simulações de todos os bancos fica a 7.22€/Mensal para os 135.000€ de emprestimo.',
+            // GC LFS.08.001 (aquisição, três bancos + impostos).
+            'Cara Cliente, no seguimento, da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas, pelo seguinte Banco: CGD, STD e BPI. '
+            . 'Valor de Aquisição: 350.000€. O valor do montante de empréstimo simulado pelo Banco STD - 100.000,00€, a mensalidade fica no valor de 681€, a simulação foi efetuada para 15 anos (180 Meses), com uma taxa mista, fixa durante 2 anos, de 2,80% e depois passa a taxa variável de 3,446% com a Euribor a 6 meses mais SPREAD de 0.80%. '
+            . 'Impostos sobre o valor de aquisição de 350.000€ e empréstimo de 110.000€. '
+            . 'Em anexo seguem as FINEs das simulações todas, para que possa verificar todos os pormenores e, ainda, os valores necessários para a aquisição, que terá de proceder ao pagamento de emolumentos e os impostos queira sempre confirmar junto das entidades competentes.',
+        ];
+
+        // Per-body map fixtures whose cells carry every €-amount the prose
+        // quotes (15,00€/50,00€ are the deterministic closing constants and
+        // always allowed). Body 0 is the transferência: ATUAL 1.051,51 vs CGD
+        // 951,59 makes the system-computed saving exactly the quoted 99,92€.
+        $fixtures = [
+            0 => function () {
+                $p = $this->makeTransferProposal();
+                $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51', 'euribor' => '3,504']);
+                $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '254.588,58', 'prestacao' => '951,59', 'seguro_vida' => '30,34', 'despesas_totais' => '981,93']);
+                return $p;
+            },
+            1 => function () {
+                $p = $this->makeProposal();
+                $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '135.000,00', 'loan_amount' => '135.000,00', 'prestacao' => '488,60', 'seguro_vida' => '7,22', 'outras_obrigacoes' => '915,00', 'despesas_totais' => '600,00']);
+                $this->bank($p, ['bank_name' => 'BPI', 'outras_obrigacoes' => '1.023,55', 'despesas_totais' => '650,00']);
+                return $p;
+            },
+            2 => function () {
+                $p = $this->makeProposal();
+                $this->bank($p, ['bank_name' => 'STD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '681,00', 'impostos_escritura' => '110.000,00', 'despesas_totais' => '700,00']);
+                return $p;
+            },
+        ];
+
+        foreach ($realBodies as $i => $body) {
+            $p = $fixtures[$i]();
+
+            $writer = new FineReportWriter($this->fakeProvider($body));
+            $result = $writer->writeFor($p, 0);
+
+            $this->assertStringContainsString($body, $result['draft'], "real report body {$i} must pass");
+        }
+    }
+
+    public function test_draft_never_carries_a_recommendation_and_always_gets_the_fixed_closing(): void
+    {
+        $p = $this->makeProposal();
+        // O seguro calculado pelo NOSSO simulador é o que faz o fecho prometer
+        // a simulação do Seguro de Vida em anexo (LF-1099).
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '30,34', 'seguro_vida_fonte' => 'simulador_lf']);
+        $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+
+        $writer = new FineReportWriter($this->fakeProvider('Resumo factual por banco.'));
+        $result = $writer->writeFor($p, 0);
+
+        // No recommendation block, no ranking language.
+        $this->assertStringNotContainsStringIgnoringCase('recomenda', $result['draft']);
+        $this->assertStringNotContainsStringIgnoringCase('melhor banco', $result['draft']);
+
+        // The deterministic aquisição closing (real-report boilerplate).
+        $this->assertStringContainsString('Em anexo seguem as FINEs das simulações', $result['draft']);
+        $this->assertStringContainsString('simulação do Seguro de Vida', $result['draft']);
+        $this->assertStringContainsString('Seguro Multirriscos, será efetuado junto da Instituição', $result['draft']);
+        $this->assertStringContainsString('meras simulações; para aprovação é necessário ter o imóvel', $result['draft']);
+        $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+    }
+
+    /**
+     * LF-1099 — o fecho só promete "a simulação do Seguro de Vida" em anexo
+     * quando o cenário tem pelo menos um seguro calculado pelo NOSSO simulador
+     * (o mesmo sinal que faz o envio anexar o PDF). Prometer um anexo que não
+     * existe é pior do que omiti-lo.
+     */
+    public function test_the_insurance_attachment_sentence_is_gated_on_our_simulated_insurance(): void
+    {
+        // Sem seguro nosso: a frase não entra (o resto do fecho mantém-se).
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $result = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result['draft']);
+        $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+
+        // Um seguro com valor mas SEM proveniência do nosso simulador (valor à
+        // mão / legado) também não promete o anexo.
+        $p2 = $this->makeProposal();
+        $this->bank($p2, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00']);
+        $result2 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p2, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result2['draft']);
+
+        // Com o nosso simulador: a frase entra.
+        $p3 = $this->makeProposal();
+        $this->bank($p3, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00', 'seguro_vida_fonte' => 'simulador_lf']);
+        $result3 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p3, 0);
+        $this->assertStringContainsString('Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.', $result3['draft']);
+    }
+
+    public function test_aquisicao_prompt_carries_the_calibrated_structure_data(): void
+    {
+        $p = $this->makeProposal();
+        FundingProposal::create(['proposal_id' => $p->id, 'requested_capital' => 350000, 'financing_type' => 'Nova Aquisição']);
+        $this->bank($p, [
+            'bank_name'          => 'CGD',
+            'valor_aquisicao'    => '350.000,00',
+            'loan_amount'        => '110.000,00',
+            'prestacao'          => '749,10',
+            'duracao'            => '15 anos (180 meses)',
+            'spread'             => '0,75',
+            'estrutura_taxa'     => 'Mista: fixa 2 anos a 2,8%, depois variável Euribor 6M',
+            'outras_obrigacoes'  => '915,00',
+            'impostos_escritura' => '11.000,00',
+            'despesas_totais'    => '835,00',
+        ]);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
+        $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('TIPO DE PROCESSO: Aquisição', $captured->user);
+        $this->assertStringContainsString('Valor de aquisição: 350.000,00', $captured->user);
+        $this->assertStringContainsString('Prazo / duração: 15 anos (180 meses)', $captured->user);
+        $this->assertStringContainsString('Estrutura da taxa: Mista', $captured->user);
+        $this->assertStringContainsString('Custos Contratuais (custo único, na escritura): 915,00', $captured->user);
+        $this->assertStringContainsString('Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima): 11.000,00', $captured->user);
+        // No transferência chrome on an aquisição.
+        $this->assertStringNotContainsString('SITUAÇÃO ATUAL', $captured->user);
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
+    }
+
+    public function test_missing_impostos_escritura_is_omitted_not_invented(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '700,00', 'despesas_totais' => '735,00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
+        $writer->writeFor($p, 0);
+
+        $this->assertStringNotContainsString('IMT', $captured->user);
+        $this->assertStringNotContainsString('Valor de aquisição:', $captured->user);
+    }
+
+    /**
+     * Staging 28/08, proposal 131 (the real regression): the CGD row had
+     * loan_amount NULL, prestacao NULL and the monthly INSTALMENT (495.09€)
+     * misfiled in the legacy `mensalidade` column (projected as valor_credito),
+     * while four sibling rows carried the LOAN AMOUNT (140000.00) in that same
+     * column. The generated draft then said "O montante de empréstimo simulado
+     * pelo Banco CGD é de 495,09€" — the instalment relabelled as the loan.
+     *
+     * Guarantees now: the ambiguous valor_credito cell is NEVER forwarded to
+     * the model under any label; a missing montante is an explicit "(em falta)"
+     * line; and a draft echoing the misfiled value is rejected by the
+     * numeric-provenance guard.
+     */
+    public function test_legacy_valor_credito_cell_is_never_forwarded_and_missing_montante_is_explicit(): void
+    {
+        $p = $this->makeProposal();
+        // Verbatim proposal-131 CGD row (mensalidade = the misfiled instalment).
+        $this->bank($p, ['bank_name' => 'CGD', 'mensalidade' => '495.09€', 'duracao' => '37 anos', 'seguro_vida' => '9.43€', 'multirriscos' => '9.44€', 'custos_operacao' => '915€']);
+        // …and a sibling row where the SAME column holds the loan amount.
+        $this->bank($p, ['bank_name' => 'BPI', 'mensalidade' => '140000.00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo sem montantes.', $captured));
+        $writer->writeFor($p, 0);
+
+        // The ambiguous legacy cell reaches the model under NO label at all.
+        $this->assertStringNotContainsString('495', $captured->user);
+        $this->assertStringNotContainsString('140000', $captured->user);
+        $this->assertStringNotContainsString('Valor do crédito', $captured->user);
+        // The missing formula fields are spelled out, not silently skipped.
+        $this->assertStringContainsString('Valor do empréstimo (deste banco): ' . FineReportWriter::EM_FALTA, $captured->user);
+        $this->assertStringContainsString('Prestação mensal (valor atual do mapa): ' . FineReportWriter::EM_FALTA, $captured->user);
+        // Present fields keep their own labels (9.43 is the REAL seguro cell —
+        // never invented; its provenance is unconfirmed on this map).
+        $this->assertStringContainsString('Prazo / duração: 37 anos', $captured->user);
+        $this->assertStringContainsString('proveniência não confirmada, mensal): 9.43€', $captured->user);
+
+        // And the exact staging draft is now rejected: 495,09€ was never sent.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O montante de empréstimo simulado pelo Banco CGD é de 495,09€, com uma prestação mensal, pelo prazo de 37 anos.'
+        ));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('the misfiled instalment relabelled as montante must be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('495,09€', $e->getMessage());
+            $this->assertStringContainsString('não consta do cenário aprovado', $e->getMessage());
+        }
+    }
+
+    /**
+     * Task case (1): loan_amount missing + a value in the legacy mensalidade
+     * column + prestacao present → the montante line is "(em falta)" while the
+     * prestação keeps its own label and value, and a draft quoting the
+     * prestação under its own label passes both guards.
+     */
+    public function test_missing_loan_amount_keeps_prestacao_correctly_labelled(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'mensalidade' => '140000.00', 'prestacao' => '495,09', 'duracao' => '37 anos', 'despesas_totais' => '510,00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O Banco CGD simulou uma prestação mensal de 495,09€, pelo prazo de 37 anos.',
+            $captured
+        ));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('Valor do empréstimo (deste banco): ' . FineReportWriter::EM_FALTA, $captured->user);
+        $this->assertStringContainsString('Prestação mensal (valor atual do mapa): 495,09', $captured->user);
+        $this->assertStringNotContainsString('140000', $captured->user);
+        // The correctly-labelled prestação value is provenance-approved.
+        $this->assertStringContainsString('prestação mensal de 495,09€', $result['draft']);
+    }
+
+    /**
+     * Task case (2): the numeric-provenance guard rejects any €-amount absent
+     * from the inputs, while every reformatting of a REAL input value passes.
+     */
+    public function test_numeric_provenance_guard_rejects_amounts_absent_from_the_inputs(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '140000.00', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+            return $p;
+        };
+
+        // Reformatted real values pass (140000.00 → "140.000,00€"/"140.000€").
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O montante de empréstimo simulado pelo Banco CGD é de 140.000,00€ (ou seja, 140.000€), com uma prestação mensal de 600€.'
+        ));
+        $result = $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('140.000,00€', $result['draft']);
+
+        // An amount that exists nowhere in the inputs is rejected on the same
+        // RuntimeException path the recommendation guard uses (422 upstream).
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O seguro de vida fica em 9,43€/mês.'
+        ));
+        try {
+            $writer->writeFor($makeMap(), 0);
+            $this->fail('an invented €-amount must be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('9,43€', $e->getMessage());
+        }
+    }
+
+    /**
+     * LF-1126 (Francisco 28/08, real map): the CGD column held Custos
+     * Contratuais 202,80€ and DPA 915,00€; asked for ONE per-bank escritura
+     * number, the model wrote their sum (1.117,80€) and assertNumericProvenance
+     * rejected it — on EVERY regeneration, wedging the GC. The per-column
+     * subtotal is now pre-computed in PHP and sent as its own labelled line,
+     * so the very draft that used to be rejected passes the guard.
+     */
+    public function test_lf1126_escritura_subtotal_is_precomputed_and_the_1117_80_draft_passes(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            // Francisco's real CGD column (28/08 screenshots / dev proposal 233).
+            $this->bank($p, [
+                'bank_name'          => 'CGD',
+                'valor_aquisicao'    => '260000,00€',
+                'loan_amount'        => '200000,00€',
+                'prestacao'          => '859,41€',
+                'duracao'            => '28',
+                'outras_obrigacoes'  => '202,80€',
+                'custos_operacao'    => '915,00€',
+                'impostos_escritura' => '10822,02€',
+                'spread'             => '0,75%',
+                'euribor'            => '2,8%',
+                'despesas_totais'    => '873,45€',
+            ]);
+            return $p;
+        };
+
+        // The prompt carries the system-computed subtotal under its own label.
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
+        $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString(
+            FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 1.117,80€',
+            $captured->user
+        );
+
+        // The exact draft that used to loop 422s now passes the guard.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O valor aproximado a pagar de Escritura é o seguinte: - Banco CGD: 1.117,80€.'
+        ));
+        $result = $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('1.117,80€', $result['draft']);
+    }
+
+    /** LF-1126: subtotal degrades per column and never fabricates a 0,00€. */
+    public function test_lf1126_escritura_subtotal_single_component_and_absence(): void
+    {
+        // Only the DPA cell → the subtotal IS the DPA (the GC 234 real report
+        // quotes exactly this shape: "- Banco CGD: 915€").
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'custos_operacao' => '915,00€', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        // H2 — o VALOR degrada (é essa a intenção); o RÓTULO tem de degradar
+        // com ele. Com o rótulo completo, o email dizia "Custos Contratuais +
+        // DPA: 915,00€" faltando-lhe os Custos Contratuais.
+        $this->assertStringContainsString('APENAS o DPA', $captured->user);
+        $this->assertStringNotContainsString('Custos Contratuais + DPA, JÁ SOMADO', $captured->user);
+        $this->assertMatchesRegularExpression('/APENAS o DPA[^\n]*: 915,00€/u', $captured->user);
+
+        // Só os Custos Contratuais → o rótulo diz que o DPA não entrou. É este
+        // o caso do incidente: 202,80€ apresentados como o valor de escritura
+        // completo, ~915€ abaixo do que o cliente precisa no notário.
+        $p3 = $this->makeProposal();
+        $this->bank($p3, ['bank_name' => 'CGD', 'outras_obrigacoes' => '202,80€', 'despesas_totais' => '600,00']);
+
+        $capturedCc = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $capturedCc)))->writeFor($p3, 0);
+        $this->assertStringContainsString('APENAS Custos Contratuais', $capturedCc->user);
+        $this->assertStringContainsString('o DPA não consta do mapa', $capturedCc->user);
+        $this->assertMatchesRegularExpression('/APENAS Custos Contratuais[^\n]*: 202,80€/u', $capturedCc->user);
+
+        // Neither cell → no subtotal line at all for the whole (single-bank) map.
+        $p2 = $this->makeProposal();
+        $this->bank($p2, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+
+        $captured2 = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured2)))->writeFor($p2, 0);
+        $this->assertStringNotContainsString('Valor aproximado a pagar de Escritura', $captured2->user);
+
+        // Transferência prompts carry no escritura rows, subtotal included.
+        $t = $this->makeTransferProposal();
+        $this->bank($t, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+        $this->bank($t, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'outras_obrigacoes' => '202,80', 'custos_operacao' => '915,00', 'despesas_totais' => '981,93']);
+
+        $captured3 = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured3)))->writeFor($t, 0);
+        $this->assertStringNotContainsString('Valor aproximado a pagar de Escritura', $captured3->user);
+    }
+
+    /**
+     * Dentro do MESMO documento, a escritura e a prestação eram lidas por
+     * regras diferentes: escrituraCell() tinha a heurística de milhares
+     * ("1.500" = mil e quinhentos, porque as GCs escrevem células assim),
+     * monthlyTotal() não. A mesma célula valia 1.500,00€ numa linha e 1,50€
+     * noutra, no mesmo email.
+     */
+    public function test_every_map_cell_of_one_document_is_parsed_by_the_same_rule(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'prestacao'         => '1.500',
+            'seguro_vida'       => '40,00',
+            'multirriscos'      => '20,00',
+            'outras_obrigacoes' => '1.500',
+            // despesas_totais VAZIO de propósito: obriga monthlyTotal a
+            // recalcular a partir das parcelas — o caminho onde divergia.
+        ]);
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+
+        // Escritura: "1.500" lido como milhares, como sempre foi.
+        $this->assertStringContainsString('1.500,00€', $captured->user);
+        // E o total mensal recalculado usa a MESMA leitura: 1500 + 40 + 20.
+        $this->assertSame(1560.0, $result['recommendation']['monthly_total']);
+    }
+
+    /**
+     * O âmbito do número, dito por extenso. O relatório soma Custos
+     * Contratuais + DPA; a página do cliente soma essas duas MAIS o IMT/Selo,
+     * sob a palavra "escritura" nas duas. Com CC 202,80 + DPA 915,00 + IMT/Selo
+     * 8.500,00 são 1.117,80€ ali e 9.617,80€ aqui — nada reconciliava os dois.
+     */
+    public function test_the_escritura_subtotal_says_it_excludes_the_taxes(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'          => 'CGD',
+            'outras_obrigacoes'  => '202,80€',
+            'custos_operacao'    => '915,00€',
+            'impostos_escritura' => '8500,00€',
+            'despesas_totais'    => '600,00',
+        ]);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+
+        // O subtotal continua a ser 1.117,80€ (CC + DPA)…
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 1.117,80€', $captured->user);
+        // …e agora diz que os impostos NÃO estão lá dentro, dos dois lados.
+        $this->assertStringContainsString('NÃO inclui IMT nem Imposto do Selo', $captured->user);
+        $this->assertStringContainsString('NÃO incluídos no valor de Escritura acima', $captured->user);
+    }
+
+    /**
+     * Review F1 (PR #233): a dot-only-grouped hand-typed cell ("1.500") must be
+     * read as PT thousands (1500), not the EN decimal 1.5 — otherwise the
+     * subtotal line carries a wrong number the guard then blesses, while the
+     * true total keeps getting rejected.
+     */
+    public function test_lf1126_escritura_subtotal_reads_dot_grouped_thousands_correctly(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'outras_obrigacoes' => '1.500',
+            'custos_operacao'   => '915,00€',
+            'despesas_totais'   => '600,00',
+        ]);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 2.415,00€', $captured->user);
+    }
+
+    /**
+     * Review F3 (PR #233): explicit-zero cells are treated as absence — no
+     * "…: 0,00€" subtotal line is ever sent to the model.
+     */
+    public function test_lf1126_escritura_subtotal_omits_explicit_zero(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '0,00€', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured->user);
+    }
+
+    /**
+     * LF-1126 flip side: the guard keeps rejecting foreign values — a sum that
+     * is NOT this column's system-computed subtotal is still refused.
+     */
+    public function test_lf1126_guard_still_rejects_a_sum_that_is_not_the_precomputed_total(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '100,00', 'custos_operacao' => '200,00', 'despesas_totais' => '600,00']);
+
+        // Subtotal here is 300,00€ — quoting the OTHER map's 1.117,80€ must fail.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O valor aproximado a pagar de Escritura é o seguinte: - Banco CGD: 1.117,80€.'
+        ));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('a €-amount that is not in the inputs must still be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('1.117,80€', $e->getMessage());
+            $this->assertStringContainsString('não consta do cenário aprovado', $e->getMessage());
+        }
+    }
+
+    /** The endpoint turns a provenance rejection into a 422 for the GC. */
+    public function test_endpoint_returns_422_when_draft_quotes_an_unknown_amount(): void
+    {
+        config(['services.fine.enabled' => true]);
+
+        $gc = $this->userWithRole('CEO');
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('O montante do empréstimo é de 495,09€.'));
+
+        $this->actingAs($gc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        $this->assertNull(ProposalClientReport::where('proposal_id', $p->id)->value('ai_draft'));
+    }
+
+    public function test_transferencia_separates_the_atual_column_and_precomputes_the_saving(): void
+    {
+        $p = $this->makeTransferProposal();
+        // The client's current loan — deliberately the "cheapest" row, to prove
+        // it can never win the audit recommendation nor pose as a bank.
+        $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51', 'despesas_totais' => '500,00', 'euribor' => '3,504']);
+        $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '254.588,58', 'prestacao' => '951,59', 'duracao' => '35 anos (420 meses)', 'spread' => '0,65', 'despesas_totais' => '981,93']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo da transferência.', $captured));
+        $result = $writer->writeFor($p, 0);
+
+        // Prompt: transfer variant, ATUAL is the baseline — not a proposed bank.
+        $this->assertStringContainsString('TIPO DE PROCESSO: Transferência', $captured->user);
+        $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
+        $this->assertStringNotContainsString('- Banco: ATUAL', $captured->user);
+        // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92),
+        // and every money value carries the PT thousands separator so the model
+        // sees ONE format ("1.051,51€", matching the hand-typed map cells).
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
+        // Aquisição-only rows stay out of a transferência prompt.
+        $this->assertStringNotContainsString('Valor de aquisição', $captured->user);
+        $this->assertStringNotContainsString('IMT', $captured->user);
+
+        // Audit metadata: ATUAL (cheapest despesas) must NOT be "recommended".
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
+
+        // Closing: the transferência process costs + boilerplate, and none of
+        // the aquisição-only lines.
+        $this->assertStringContainsString('Certidão Permanente, no valor de 15,00€', $result['draft']);
+        $this->assertStringContainsString('levantamento da hipoteca junto do banco atual, com um custo aproximado de 50,00€', $result['draft']);
+        $this->assertStringContainsString('Em anexo segue a FINE com a simulação', $result['draft']);
+        $this->assertStringContainsString('meras simulações', $result['draft']);
+        $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+        $this->assertStringNotContainsString('necessário ter o imóvel', $result['draft']);
+        $this->assertStringNotContainsString('valores necessários para a aquisição', $result['draft']);
+    }
+
+    /**
+     * Review 28/08 (MED): a GC renames the baseline column to note which bank
+     * holds the current loan ("BCP ATUAL") — BankNameMatcher canonicalizes
+     * that to the BCP bank, which turned the client's CURRENT loan into a
+     * competing offer and lost the savings baseline. Any header containing the
+     * token "atual" is the baseline.
+     */
+    public function test_renamed_atual_column_is_still_the_current_loan_baseline(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'BCP ATUAL', 'prestacao' => '1.051,51', 'despesas_totais' => '500,00', 'euribor' => '3,504']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'despesas_totais' => '981,93']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo da transferência.', $captured));
+        $result = $writer->writeFor($p, 0);
+
+        // Baseline, not an offer: it feeds the SITUAÇÃO ATUAL block and the
+        // pre-computed saving, and never appears as a proposed bank.
+        $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
+        $this->assertStringNotContainsString('- Banco: BCP ATUAL', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
+
+        // Excluded from the audit metric even though it is the cheapest row.
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
+    }
+
+    public function test_transferencia_without_current_prestacao_omits_the_saving(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'ATUAL', 'euribor' => '3,504']); // no prestação
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'despesas_totais' => '981,93']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
+        $writer->writeFor($p, 0);
+
+        // Degrade by omission: no saving line, no invented arithmetic.
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
+    }
+
+    public function test_transferencia_with_only_the_atual_column_is_rejected(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+
+        $writer = new FineReportWriter($this->fakeProvider('unused'));
+
+        $this->expectException(\RuntimeException::class);
+        $writer->writeFor($p, 0);
+    }
+
+    public function test_row_340_never_claims_the_fines_life_insurance_is_ours_without_provenance(): void
+    {
+        // On main the provenance column is absent, so the seguro line must be
+        // labelled unconfirmed — never "nosso — Real Vida".
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'seguro_vida' => '25,00', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('x', $captured));
+        $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('proveniência não confirmada', $captured->user);
+        $this->assertStringNotContainsString('nosso — Real Vida', $captured->user);
+    }
+
+    public function test_writer_throws_when_map_is_empty(): void
+    {
+        $p = $this->makeProposal();
+        $writer = new FineReportWriter($this->fakeProvider('unused'));
+
+        $this->expectException(\RuntimeException::class);
+        $writer->writeFor($p, null);
+    }
+
+    public function test_endpoint_writes_ai_draft_never_touches_body_and_records_audit(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Mail::fake();
+
+        $gc = $this->userWithRole('CreditTeamManager');
+        $p = $this->makeProposal();
+        // The GC must be within the process scope (same guard as saveClientReport).
+        $p->forceFill(['credit_manager_id' => $gc->id])->save();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+
+        ProposalClientReport::create([
+            'proposal_id' => $p->id,
+            'body'        => 'Texto escrito à mão pela GC.',
+            'status'      => 'draft',
+        ]);
+
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('Rascunho da Mida.'));
+
+        $res = $this->actingAs($gc)->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0]);
+
+        $res->assertOk()->assertJson(['success' => true]);
+
+        $report = ProposalClientReport::where('proposal_id', $p->id)->first();
+        $this->assertStringContainsString('Rascunho da Mida.', $report->ai_draft); // written
+        $this->assertSame('Texto escrito à mão pela GC.', $report->body);          // NEVER overwritten
+        $this->assertSame('draft', $report->status);                               // not "sent"
+        $this->assertSame($gc->id, $report->updated_by);                           // audit
+        $this->assertSame('fake-model', $report->ai_draft_model);                  // audit
+        $this->assertSame('CGD', $report->ai_draft_recommendation['bank_name']);   // audit
+        $this->assertNotNull($report->ai_draft_generated_at);
+
+        // Draft generation sends nothing — the "Enviar" gate is untouched.
+        Mail::assertNothingSent();
+    }
+
+    public function test_endpoint_creates_a_report_row_when_none_exists(): void
+    {
+        config(['services.fine.enabled' => true]);
+
+        $gc = $this->userWithRole('CEO');
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+
+        $this->assertDatabaseMissing('proposal_client_reports', ['proposal_id' => $p->id]);
+
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('Rascunho novo.'));
+
+        $this->actingAs($gc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertOk();
+
+        $report = ProposalClientReport::where('proposal_id', $p->id)->first();
+        $this->assertNotNull($report);
+        $this->assertStringContainsString('Rascunho novo.', $report->ai_draft);
+        $this->assertTrue(in_array($report->body, [null, ''], true)); // no body invented
+        $this->assertSame('draft', $report->status);
+    }
+
+    public function test_endpoint_authorization_matrix(): void
+    {
+        config(['services.fine.enabled' => true]);
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('ok'));
+
+        // A Consultant passes checkAccess but is not a bank manager → 403.
+        $consultant = $this->userWithRole('Consultant');
+        $this->actingAs($consultant)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertForbidden();
+
+        // An UNRELATED CreditTeamManager — not the credit_manager, not the
+        // creator, not assigned — passes the role gate but must be stopped by
+        // the per-process scope guard (same as saveClientReport). Review 28/08
+        // blocker: without assertBankManagerProcessScope any GC could generate
+        // (and read back) the AI draft of any process in the system.
+        $unrelatedGc = $this->userWithRole('CreditTeamManager');
+        $this->actingAs($unrelatedGc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertForbidden();
+
+        // The GC the process is assigned to IS allowed.
+        $assignedGc = $this->userWithRole('CreditTeamManager');
+        $p->forceFill(['credit_manager_id' => $assignedGc->id])->save();
+        $this->actingAs($assignedGc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertOk();
+
+        // CEO is allowed on any process.
+        $ceo = $this->userWithRole('CEO');
+        $this->actingAs($ceo)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertOk();
+    }
+
+    public function test_endpoint_is_404_when_feature_flag_off(): void
+    {
+        config(['services.fine.enabled' => false]);
+
+        $gc = $this->userWithRole('CreditTeamManager');
+        $p = $this->makeProposal();
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('unused'));
+
+        $this->actingAs($gc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertNotFound();
+    }
+}

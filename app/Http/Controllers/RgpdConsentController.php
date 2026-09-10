@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MarketingConsent;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -9,6 +10,7 @@ use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\RgpdCancellationNotifier;
 use App\Services\RgpdConsentWithdrawalService;
+use App\Support\ConsentDocumentScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -58,6 +60,20 @@ class RgpdConsentController extends Controller
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
+            // A titular added to a process already under way (LF-100084):
+            // his refusal does NOT close the process (see reject() above), so
+            // the page must not tell him the proposal was refused.
+            'isLateAddition' => $consent->isLateAddition(),
+            // «Documentos Abrangidos» (LF-225): os documentos exigidos do TIPO DE
+            // FINANCIAMENTO deste processo. A página pedia consentimento para um
+            // conjunto de documentos que nunca mostrava — só dizia «Ex.: cartão de
+            // cidadão, comprovativos de rendimento…». Mesma fonte e mesma lista
+            // que os emails do fluxo e a prova de consentimento.
+            'scopeDocuments' => ConsentDocumentScope::forProposal($consent->proposal),
+            // A resposta que o titular deu à caixa de marketing, para a página de
+            // confirmação lha poder devolver: até aqui o cliente nunca via, em
+            // lado nenhum, o que tinha respondido.
+            'marketingConsent' => $consent->marketing_consent,
         ]);
     }
 
@@ -71,6 +87,21 @@ class RgpdConsentController extends Controller
                 'email' => ['required', 'email', 'max:255'],
                 'nif'   => ['required', 'digits:9'],
                 'phone' => ['required', 'string', 'max:30'],
+                // The mandatory acceptance of the CGU + Política de Privacidade
+                // and of the sharing with the partner banks (XD «Fluxo 1 — RGPD
+                // SEGUIMENTO»). Enforced on the SERVER, not only by disabling the
+                // button: §4 of the consent proof declares that the titular "leu
+                // e aceitou expressamente" both documents, and until now nothing
+                // recorded that he was ever asked. 'accepted' takes the literal
+                // "on" a plain HTML checkbox submits.
+                'terms_accepted' => ['accepted'],
+                // NOTE: marketing_consent is intentionally NOT validated here. It
+                // is optional and must never block "Autorizar e avançar" — and a
+                // plain HTML checkbox submits the literal "on", which a
+                // ['nullable','boolean'] rule would reject with a 422 that takes
+                // the whole mandatory form down. It is read below via
+                // $request->boolean(), which coerces "on"/1/true and a missing
+                // field without ever failing.
             ], [
                 'name.required'  => 'Indica o teu nome.',
                 'email.required' => 'Indica o teu email.',
@@ -78,16 +109,28 @@ class RgpdConsentController extends Controller
                 'nif.required'   => 'Indica o teu NIF.',
                 'nif.digits'     => 'O NIF deve ter 9 dígitos.',
                 'phone.required' => 'Indica o teu contacto telefónico.',
+                'terms_accepted.accepted' => 'Tens de aceitar as Condições Gerais de Utilização e a Política de Privacidade para avançar.',
             ]);
 
+            // Record the real answer (true/false) as a first-class Art. 7 fact,
+            // stamped at signing time with the same ip/user-agent already
+            // captured for the intermediação consent below. $request->boolean()
+            // coerces a missing checkbox — and the literal "on" a plain HTML
+            // checkbox submits — to a clean bool, so a stray "on" can never block
+            // the mandatory flow. A stored `false` ("asked, declined") is
+            // distinct from the pre-feature `null` ("never asked").
+            $marketingConsent = $request->boolean('marketing_consent');
+
             $consent->update([
-                'client_name'       => $validated['name'],
-                'client_email'      => $validated['email'],
-                'client_nif'        => $validated['nif'],
-                'client_phone'      => $validated['phone'],
-                'signed_at'         => now(),
-                'signed_ip'         => $request->ip(),
-                'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
+                'client_name'          => $validated['name'],
+                'client_email'         => $validated['email'],
+                'client_nif'           => $validated['nif'],
+                'client_phone'         => $validated['phone'],
+                'signed_at'            => now(),
+                'signed_ip'            => $request->ip(),
+                'signed_user_agent'    => substr((string) $request->userAgent(), 0, 255),
+                'marketing_consent'    => $marketingConsent,
+                'marketing_consent_at' => now(),
             ]);
 
             // Propagate the holder-confirmed data back to the account holder so
@@ -100,6 +143,66 @@ class RgpdConsentController extends Controller
                 $holder->phone_number = $validated['phone'];
                 $holder->nif          = $validated['nif'];
                 $holder->save();
+            }
+
+            // The marketing answer reaches the OPERATIONAL register too (LF-100128).
+            // The column above stays as the Art. 7 evidence and is never rewritten;
+            // this row is what gives the person a confirmation token, an
+            // unsubscribe page and a line in Admin → Consentimentos de Marketing.
+            // Without it, someone who ticked the box on this page was invisible to
+            // every one of those and had no way out at all, while the proof kept
+            // printing "Autorizado".
+            //
+            // Only an opt-in creates a row: a decline is already recorded as
+            // `false` on the consent, and writing a declined row here would put a
+            // person who said no into the register.
+            //
+            // Deliberately AFTER the consent and holder writes, and wrapped: the
+            // model's created hook sends the double opt-in email, and a failure in
+            // the marketing register must never take down the mandatory consent the
+            // client just gave. record() already logs and returns null on error;
+            // the catch covers the notifier the hook fires.
+            $marketingRow = null;
+            if ($marketingConsent) {
+                try {
+                    $marketingRow = MarketingConsent::record(
+                        MarketingConsent::SOURCE_CREDIT_PROCESS,
+                        $validated['email'],
+                        true,
+                        $consent,
+                        $validated['name'],
+                    );
+
+                    // Ativa já, sem segunda camada de confirmação.
+                    //
+                    // O duplo opt-in do #209 existe para provar que a caixa de
+                    // correio é da pessoa — indispensável num formulário público,
+                    // onde qualquer um escreve o endereço de outro. Aqui isso já
+                    // está provado, e melhor: o titular só chegou à página de
+                    // assinatura através de um token de 64 caracteres que enviámos
+                    // para aquele endereço, e assinou com data, IP e user-agent
+                    // guardados. Um clique de confirmação provaria exatamente o
+                    // mesmo e menos do que a assinatura.
+                    //
+                    // Manter a camada custava consentimentos verdadeiros: quem não
+                    // clicasse ficava com «Autorizado» na prova assinada e uma
+                    // subscrição que nunca ativava — a contradição entre as duas
+                    // fontes que a LF-100128 existe para eliminar, reintroduzida de
+                    // propósito e em silêncio.
+                    //
+                    // A saída fica a um clique: o email de confirmação do RGPD leva
+                    // a ligação de anulação, o que também fecha o caso de alguém ter
+                    // escrito na página o endereço de outra pessoa.
+                    //
+                    // saveQuietly: o carimbo não é um novo consentimento, é o mesmo
+                    // ato registado noutra tabela; não deve acordar observadores.
+                    $marketingRow?->forceFill(['confirmed_at' => now()])->saveQuietly();
+                } catch (\Throwable $e) {
+                    Log::warning('RGPD marketing opt-in not mirrored to marketing_consents', [
+                        'consent_id' => $consent->id,
+                        'error'      => $e->getMessage(),
+                    ]);
+                }
             }
 
             // Send the individual confirmation email to the holder that just signed,
@@ -130,6 +233,20 @@ class RgpdConsentController extends Controller
                         // last signature, we hint the docs request is coming.
                         'remaining_signatures'  => $pendingCount,
                         'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                        // O âmbito consentido, agora preenchido, e a resposta que
+                        // o cliente deu à caixa de marketing — até aqui só o
+                        // gestor a via, na prova (LF-225).
+                        'marketing_consent'     => $consent->fresh()->marketing_consent,
+                        // A saída, a um clique, para quem autorizou as comunicações
+                        // de marketing — e a rede de segurança para o caso de alguém
+                        // ter escrito na página o endereço de outra pessoa.
+                        'marketing_unsubscribe_url' => ($marketingRow && !empty($marketingRow->unsubscribe_token))
+                            ? $marketingRow->unsubscribeUrl()
+                            : null,
+                        'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                        // Este email sai DEPOIS da assinatura: «depois de autorizares»
+                        // já não se aplica.
+                        'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
                     ],
                     $proposal,
                     $consent->client_email
@@ -141,18 +258,16 @@ class RgpdConsentController extends Controller
                 ]);
             }
 
-            // Only advance the funnel when EVERY active (non-superseded) consent
-            // for the proposal is signed. With multiple holders, the slowest one
-            // gates the transition.
+            // Only advance the funnel when EVERY titular has a signed, live
+            // consent. With multiple holders, the slowest one gates the
+            // transition. Counting pending ROWS here instead let a process with
+            // a titular who never got a row (LF-100147) advance and email a
+            // docs-request link its own upload page then refuses — the same
+            // holder-counting the stage gate and the public docs page use, so
+            // the three cannot disagree.
             $proposal = $consent->proposal;
             if ($proposal && in_array($proposal->stage, ['Novo', 'RGPD enviado'], true)) {
-                $pendingCount = $proposal->proposalRgpdConsents()
-                    ->whereNull('signed_at')
-                    ->whereNull('rejected_at')
-                    ->whereNull('superseded_at')
-                    ->count();
-
-                if ($pendingCount === 0) {
+                if ($proposal->pendingRgpdHolderNames() === []) {
                     // All holders signed. We deliberately skip an intermediate
                     // "RGPD Submetido" stage write — it would be overwritten in
                     // the next call. The acceptance milestone is captured by the
@@ -233,7 +348,18 @@ class RgpdConsentController extends Controller
         if ($consent->isPending()) {
             $rejectedStatusId = ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id');
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId) {
+            // A titular added to a process already under way (LF-100084) must
+            // not be able to close it with a single click. Behind him can sit
+            // months of work — the 1st titular's consent, his documents, an
+            // approved documentation — and "Recusado RGPD" is terminal: it
+            // locks editing and no stage endpoint accepts it as a target, so
+            // the gestor(a) could not undo it from the UI. His refusal is
+            // recorded and parked instead: the process stays where it is,
+            // held by the ordinary consent gate, and the gestor(a) decides
+            // (normally by removing the titular again).
+            $isLateAddition = $consent->isLateAddition();
+
+            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition) {
                 $consent->update([
                     'rejected_at'         => now(),
                     'rejected_ip'         => $request->ip(),
@@ -241,7 +367,24 @@ class RgpdConsentController extends Controller
                 ]);
 
                 $proposal = $consent->proposal;
-                if ($proposal && $rejectedStatusId) {
+                if (!$proposal) {
+                    return;
+                }
+
+                if ($isLateAddition) {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => $consent->consultant_id,
+                        'description'        => 'O titular acrescentado a meio do processo (' . $consent->client_name
+                            . ') recusou o RGPD. O processo NÃO foi encerrado — remove o titular para retomar,'
+                            . ' ou corrige os dados dele e envia um novo pedido.',
+                    ]);
+
+                    return;
+                }
+
+                if ($rejectedStatusId) {
                     $proposal->proposal_status_id = $rejectedStatusId;
                     $proposal->stage = 'Recusado RGPD';
                     $proposal->save();
@@ -263,7 +406,9 @@ class RgpdConsentController extends Controller
                         'client_name'     => $consent->client_name,
                         'proposal_id'     => $consent->proposal_id,
                         'proposal_number' => $consent->proposal?->number,
-                        'reason'          => 'client_explicit',
+                        // A refusal by a titular added mid-process refuses HIM,
+                        // not the process — the template says so.
+                        'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -288,7 +433,7 @@ class RgpdConsentController extends Controller
                         'proposal_number' => $consent->proposal?->number,
                         'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
-                        'reason'          => 'client_explicit',
+                        'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
                     ],
                     $consent->proposal
                 );
@@ -301,7 +446,11 @@ class RgpdConsentController extends Controller
 
             // Warn co-holders who already signed that the process was closed.
             // The refusing consent is unsigned, so it's naturally excluded.
-            if ($consent->proposal) {
+            //
+            // Skipped for a titular added mid-process: the process was NOT
+            // closed, so telling the 1st titular it was would be false — and
+            // he would read it as losing work he has already done.
+            if ($consent->proposal && !$isLateAddition) {
                 $signed = $consent->proposal->proposalRgpdConsents()
                     ->whereNotNull('signed_at')
                     ->whereNull('rejected_at')

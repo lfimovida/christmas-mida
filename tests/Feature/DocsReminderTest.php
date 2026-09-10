@@ -111,6 +111,10 @@ class DocsReminderTest extends TestCase
         foreach ($details->accountHolders()->get() as $holder) {
             (new ProposalRgpdConsent())->forceFill([
                 'proposal_id'  => $proposal->id,
+                // "Um consentimento assinado por titular" só é verdade com o
+                // titular preenchido: o portão conta titulares, não linhas
+                // (LF-100147).
+                'account_holder_id' => $holder->id,
                 'client_email' => $holder->email,
                 'client_name'  => $holder->name,
                 'token'        => 'rgpd' . uniqid(),
@@ -173,14 +177,14 @@ class DocsReminderTest extends TestCase
         $this->assertSame(1, $this->runReminders($proposal));
     }
 
-    public function test_weekly_tail_fires_after_day_30_for_a_partial_submission(): void
+    /**
+     * The weekly tail that used to carry partial submissions to day 90 died with
+     * the exemption behind it (LF-100081): there is no reminding to do past day
+     * 30 because docs:check-expired cancels the process on the day-31 run.
+     */
+    public function test_no_reminder_survives_the_thirty_day_window(): void
     {
-        foreach ([37, 44, 86] as $day) {
-            $proposal = $this->makeProcess(day: $day, filledSlots: 4);
-            $this->assertSame(1, $this->runReminders($proposal), "dia {$day} devia enviar");
-        }
-
-        foreach ([35, 40, 91, 97] as $day) {
+        foreach ([31, 35, 37, 44, 86] as $day) {
             $proposal = $this->makeProcess(day: $day, filledSlots: 4);
             $this->assertSame(0, $this->runReminders($proposal), "dia {$day} não devia enviar");
         }
@@ -220,25 +224,33 @@ class DocsReminderTest extends TestCase
         $this->assertSame(1, $this->runReminders($proposal));
     }
 
-    /** Decision C: a partial submission is never cancelled behind the team's back. */
-    public function test_partial_submission_is_not_auto_cancelled_after_the_window(): void
+    /**
+     * Decision C was overridden by the L&F on 20/08 (LF-100081): the 30 days run
+     * from the document request whatever the client managed to send, so a
+     * partial submission is cancelled like any other incomplete one.
+     */
+    public function test_partial_submission_is_auto_cancelled_after_the_window(): void
     {
         $proposal = $this->makeProcess(day: 37, filledSlots: 4);
 
         Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
 
-        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
     }
 
-    /** Decision E: no deadline threat once there is nothing left to expire. */
-    public function test_partial_reminder_never_threatens_cancellation(): void
+    /**
+     * The other half of that override: a partial submission is now on the
+     * cancelling track, so the day-30 email has to carry the ultimatum. Staying
+     * silent about the deadline would be the lie it was written to avoid.
+     */
+    public function test_partial_reminder_carries_the_deadline(): void
     {
         $proposal = $this->makeProcess(day: 30, filledSlots: 4);
         $this->runReminders($proposal);
 
         $log = ProposalEmailLog::where('proposal_id', $proposal->id)->latest('id')->first();
-        $this->assertFalse((bool) ($log->context['is_final_day'] ?? false));
-        $this->assertStringNotContainsString('Último dia', (string) $log->subject);
+        $this->assertTrue((bool) ($log->context['can_expire'] ?? false));
+        $this->assertTrue((bool) ($log->context['is_final_day'] ?? false));
     }
 
     /** The list in the email and the X/Y counter come from the same enumeration. */
@@ -342,7 +354,10 @@ class DocsReminderTest extends TestCase
 
         $this->assertTrue($payload['can_expire']);
         $this->assertTrue($payload['is_final_day']);
-        $this->assertStringContainsString('Descontinuado', $body);
+        // "Cancelado" é a etapa para onde o processo vai e a palavra que o corpo
+        // do email usa; o cabeçalho dizia "Descontinuado", que é outra etapa.
+        $this->assertStringContainsString('Cancelado', $body);
+        $this->assertStringNotContainsString('Descontinuado', $body);
         $this->assertStringContainsString('Os ficheiros estão ilegíveis.', $body);
     }
 
