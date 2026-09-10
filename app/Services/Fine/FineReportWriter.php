@@ -264,7 +264,16 @@ class FineReportWriter
                 continue;
             }
             $n = $this->mapNumber($raw);
-            if ($n === null || abs($n) >= 0.005) {
+            if ($n === null) {
+                // Revisão L-12: «-» ou «n/d» numa célula de número não é uma
+                // oferta; texto só conta na estrutura da taxa, ou quando tem
+                // algarismos («35 anos (420 meses)»).
+                if ($field === 'estrutura_taxa' || preg_match('/\d/', (string) $raw)) {
+                    return true;
+                }
+                continue;
+            }
+            if (abs($n) >= 0.005) {
                 return true;
             }
         }
@@ -926,7 +935,11 @@ PROMPT;
                 . 'o pagamento da Certidão Permanente, no valor de ' . self::CUSTO_CERTIDAO_PERMANENTE
                 . ', e o levantamento da hipoteca junto do banco atual, com um custo aproximado de '
                 . self::CUSTO_LEVANTAMENTO_HIPOTECA . '.';
-            $paragraphs[] = 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
+            // Revisão L-11: com mais do que um banco o enquadramento já fala em
+            // «FINEs» — o fecho concorda em número.
+            $paragraphs[] = $bankCount > 1
+                ? 'Em anexo seguem as FINEs com as simulações, para que possa verificar todos os pormenores.'
+                : 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
         } else {
             $paragraphs[] = ($bankCount > 1
                     ? 'Em anexo seguem as FINEs das simulações, para que possa verificar todos os pormenores'

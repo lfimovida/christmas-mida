@@ -1190,6 +1190,38 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected(fn () => $p, 'O Imposto do Selo de 0,6% não se aplica.', '0,6%');
     }
 
+    /** Revisão L-10/L-12: só a TAN é oferta; «-»/«n/d» não; estrutura sem algarismos é. */
+    public function test_offer_detection_tan_only_digitless_text_and_structure(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59']);
+        $this->bank($p, ['bank_name' => 'BPI', 'loan_amount' => '200.000,00', 'prestacao' => '-', 'spread' => 'n/d']);
+        $this->bank($p, ['bank_name' => 'UCI', 'euribor' => '3,2']);
+        $this->bank($p, ['bank_name' => 'SANTANDER', 'estrutura_taxa' => 'Taxa variável indexada à Euribor']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('O Banco CGD tem uma prestação mensal de 951,59€.', $captured)))->writeFor($p, 0);
+
+        $this->assertStringNotContainsString('- Banco: BPI', $captured->user);
+        $this->assertStringContainsString('- Banco: UCI', $captured->user, 'uma coluna só com a TAN é uma oferta');
+        $this->assertStringContainsString('- Banco: SANTANDER', $captured->user);
+    }
+
+    /** Revisão L-11: transferência com dois bancos — abertura e fecho no plural. */
+    public function test_a_transfer_with_several_banks_closes_in_the_plural(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '990,00']);
+
+        $draft = (new FineReportWriter($this->fakeProvider('Resumo da transferência.')))->writeFor($p, 0)['draft'];
+
+        $this->assertStringContainsString('pelos Bancos: CGD e BPI.', $draft);
+        $this->assertStringContainsString('Em anexo seguem as FINEs com as simulações', $draft);
+        $this->assertStringNotContainsString('Em anexo segue a FINE com a simulação', $draft);
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
