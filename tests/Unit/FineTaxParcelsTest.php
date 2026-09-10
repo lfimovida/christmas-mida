@@ -27,14 +27,34 @@ class FineTaxParcelsTest extends TestCase
         $this->assertSame(0.9, $result['confidence']['impostos_escritura']);
     }
 
-    public function test_the_php_sum_wins_over_a_drifting_model_total_and_flags_it(): void
+    /**
+     * Revisão L-14: um total que o documento indica e que não bate com a soma
+     * das parcelas fica (era substituído pela soma); a diferença vai para rever.
+     */
+    public function test_a_document_total_that_disagrees_with_the_parcels_is_kept_and_flagged(): void
     {
         $result = (new FineFieldMapper())->normalize([
             'impostos_escritura' => ['value' => 6180.5, 'confidence' => 1, 'parcelas' => [3542.02, 1600, 1080]],
         ]);
 
-        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertSame(6180.5, $result['extracted']['impostos_escritura']['value']);
         $this->assertLessThan(0.7, $result['confidence']['impostos_escritura'], 'um total que não bate com as parcelas vai para revisão');
+    }
+
+    /** Revisão L-14: parcelas como objetos ({descricao, valor}) somam-se. */
+    public function test_parcels_sent_as_objects_are_summed(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'impostos_escritura' => ['value' => null, 'confidence' => 0.9, 'parcelas' => [
+                ['descricao' => 'IMT', 'valor' => 3542.02],
+                ['descricao' => 'Imposto do Selo (aquisição)', 'valor' => '1.600,00'],
+                ['descricao' => 'Imposto do Selo (crédito)', 'valor' => 1080],
+            ]],
+        ]);
+
+        $this->assertSame(6222.02, $result['extracted']['impostos_escritura']['value']);
+        $this->assertSame(0.9, $result['confidence']['impostos_escritura']);
+        $this->assertSame([3542.02, '1.600,00', 1080], $result['extracted']['impostos_escritura']['parcelas']);
     }
 
     public function test_a_matching_document_total_keeps_its_confidence(): void

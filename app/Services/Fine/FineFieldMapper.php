@@ -265,12 +265,12 @@ class FineFieldMapper
                     // Uma parcela ilegível ou em percentagem: fica o total do
                     // documento, se o houver (senão vazio), e vai para rever.
                     $conf = min($conf ?? 0.0, 0.5);
-                } else {
-                    if ($value !== null && abs((float) $value - $summedParcels) > 0.01) {
-                        // O total do documento não bate com as parcelas.
-                        $conf = min($conf ?? 0.0, 0.5);
-                    }
+                } elseif ($value === null) {
                     $value = $summedParcels;
+                } elseif (abs((float) $value - $summedParcels) > 0.01) {
+                    // Revisão L-14: o total que o DOCUMENTO indica fica; uma soma
+                    // das parcelas que não bate só o assinala para rever.
+                    $conf = min($conf ?? 0.0, 0.5);
                 }
             }
 
@@ -279,7 +279,10 @@ class FineFieldMapper
                 'raw' => is_scalar($rawValue) ? (string) $rawValue : null,
             ];
             if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
-                $extracted[$field]['parcelas'] = array_values(array_filter($parcels, 'is_scalar'));
+                $extracted[$field]['parcelas'] = array_values(array_filter(
+                    array_map(fn ($parcel) => is_array($parcel) ? self::parcelAmount($parcel) : $parcel, $parcels),
+                    'is_scalar'
+                ));
             }
             $confidence[$field] = $conf !== null ? max(0.0, min(1.0, $conf)) : null;
         }
@@ -598,11 +601,15 @@ class FineFieldMapper
             return null;
         }
 
+        // Revisão L-8: o sinal «−» (U+2212, e os traços que os PDFs usam) e um
+        // sinal separado do número («- 5») são negativos — «-5», não «5».
+        $text = preg_replace(['/[\x{2212}\x{2012}\x{2013}]/u', '/-\s+(?=\d)/u'], ['-', '-'], (string) $v);
+
         // Grupos numéricos: milhares separados por espaço ("350 000,00") são
         // UM grupo; tudo o resto que não é dígito/separador separa grupos.
         preg_match_all(
             '/-?\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|-?\d[\d.,]*/u',
-            (string) $v,
+            (string) $text,
             $m
         );
         $groups = $m[0];
@@ -638,6 +645,12 @@ class FineFieldMapper
         return $negative ? -(float) $s : (float) $s;
     }
 
+    /** O montante de uma parcela-objeto: `valor`, `value` ou `montante`. */
+    private static function parcelAmount(array $parcel)
+    {
+        return $parcel['valor'] ?? $parcel['value'] ?? $parcel['montante'] ?? null;
+    }
+
     /**
      * LF-100211 (N2) — the sum of a list of money parcels, to the cent; null
      * when any parcel is not exactly one readable amount.
@@ -646,6 +659,10 @@ class FineFieldMapper
     {
         $total = 0.0;
         foreach ($parcels as $parcel) {
+            // Revisão L-14: parcelas enviadas como objetos ({descricao, valor}).
+            if (is_array($parcel)) {
+                $parcel = self::parcelAmount($parcel);
+            }
             // Revisão L-13: uma parcela copiada como TAXA («0,8%») não é
             // dinheiro — somá-la dava 3542,82€ com confiança 1,0 e o valor do
             // Selo perdia-se. Não se soma; a GC preenche.
@@ -739,11 +756,15 @@ class FineFieldMapper
         if ($v === null || $v === '') {
             return null;
         }
+        // Revisão L-8: um prazo é sempre positivo — «-12» ou «0» não são prazos.
         if (is_int($v) || is_float($v)) {
-            return (int) round($v);
+            return $v > 0 ? (int) round($v) : null;
         }
 
         $s = mb_strtolower((string) $v);
+        if (preg_match('/[-\x{2212}]\s*\d/u', $s)) {
+            return null;
+        }
         $unit = fn (string $pattern) => preg_match_all('/(\d+(?:[.,]\d+)?)\s*' . $pattern . '/u', $s, $m)
             ? array_map(fn ($n) => (float) str_replace(',', '.', $n), $m[1])
             : [];
@@ -758,15 +779,15 @@ class FineFieldMapper
                 return null;
             }
 
-            return (int) round($months[0]);
+            return $months[0] > 0 ? (int) round($months[0]) : null;
         }
         if (count($years) === 1) {
-            return (int) round($years[0] * 12);
+            return $years[0] > 0 ? (int) round($years[0] * 12) : null;
         }
 
         $n = self::parseNumber($s);
 
-        return $n === null ? null : (int) round($n);
+        return $n === null || $n <= 0 ? null : (int) round($n);
     }
 
     /** Mirror of simFmtMoney: "150000,00€" (no thousands separator). */

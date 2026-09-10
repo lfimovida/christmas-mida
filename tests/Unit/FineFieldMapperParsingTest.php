@@ -97,6 +97,20 @@ class FineFieldMapperParsingTest extends TestCase
         $this->assertSame($expected, FineFieldMapper::parseMonths($input));
     }
 
+    /** Revisão L-8: sinais e prazos não positivos. */
+    public function test_signs_and_non_positive_terms(): void
+    {
+        $this->assertSame(-150.0, FineFieldMapper::parseNumber("\u{2212}150"));
+        $this->assertSame(-5.0, FineFieldMapper::parseNumber('- 5'));
+        $this->assertNull(FineFieldMapper::parseNumber('3542.02 - 2000'));
+        $this->assertNull(FineFieldMapper::parseMonths('-12'));
+        $this->assertNull(FineFieldMapper::parseMonths('0'));
+        $this->assertNull(FineFieldMapper::parseMonths(0));
+        $this->assertNull(FineFieldMapper::parseMonths('-2 anos'));
+        $this->assertNull(FineFieldMapper::parseMonths('0 meses'));
+        $this->assertSame(360, FineFieldMapper::parseMonths('360'));
+    }
+
     public function test_a_term_said_twice_reaches_the_map_as_30_years_not_30360_months(): void
     {
         $result = (new FineFieldMapper())->normalize([
