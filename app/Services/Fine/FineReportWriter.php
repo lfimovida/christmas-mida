@@ -223,20 +223,26 @@ class FineReportWriter
     }
 
     /**
-     * Map cells that make a column a bank OFFER. The process seeds
-     * (loan_amount, valor_aquisicao), the legacy valor_credito and per-column
-     * metadata do not — the same rule as simColumnIsFilled on the editor side.
+     * Map cells that make a column a bank OFFER: only cells that come from THIS
+     * bank's offer. The process seeds (loan_amount, valor_aquisicao), the
+     * legacy valor_credito and per-column metadata do not.
+     *
+     * Revisão M-3: IMT/Imposto do Selo não dependem do banco e o editor tem a
+     * ação «copiar para as outras colunas» nessa célula (e os mapas LF-1150
+     * materializam o valor comum em todas as linhas); o seguro de vida é o
+     * nosso, o multirriscos e o total não identificam uma oferta. Uma coluna só
+     * com esses valores voltava a entrar no relatório como banco proposto. Por
+     * isso é mais estrita do que o simColumnIsFilled do editor, que responde a
+     * outra pergunta («esta coluna tem valores que a FINE vai substituir?»).
      */
     private const OFFER_FIELDS = [
         'prestacao', 'duracao', 'spread', 'euribor', 'estrutura_taxa',
-        'seguro_vida', 'multirriscos', 'outras_obrigacoes', 'custos_operacao',
-        'impostos_escritura', 'despesas_totais',
+        'outras_obrigacoes', 'custos_operacao',
     ];
 
     /**
      * LF-100211 (B1) — a column is an offer when at least one offer cell holds
-     * something other than blank or zero. Zero counts as empty: the editor
-     * saves `despesas_totais` as 0 for a column with nothing in it.
+     * something other than blank or zero (the editor saves empty totals as 0).
      */
     private function hasOffer(array $bank): bool
     {

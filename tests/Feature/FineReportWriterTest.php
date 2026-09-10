@@ -186,8 +186,8 @@ class FineReportWriterTest extends TestCase
         $p = $this->makeProposal();
         // Scenario 0: CGD 700. Scenario 1: BPI 500 (globally cheaper). The report
         // for scenario 0 must recommend CGD, never the cheaper bank in scenario 1.
-        $this->bank($p, ['scenario_index' => 0, 'scenario_name' => 'Taxa fixa', 'bank_name' => 'CGD', 'despesas_totais' => '700,00']);
-        $this->bank($p, ['scenario_index' => 1, 'scenario_name' => 'Taxa variável', 'bank_name' => 'BPI', 'despesas_totais' => '500,00']);
+        $this->bank($p, ['scenario_index' => 0, 'scenario_name' => 'Taxa fixa', 'bank_name' => 'CGD', 'prestacao' => '700,00', 'despesas_totais' => '700,00']);
+        $this->bank($p, ['scenario_index' => 1, 'scenario_name' => 'Taxa variável', 'bank_name' => 'BPI', 'prestacao' => '500,00', 'despesas_totais' => '500,00']);
 
         $writer = new FineReportWriter($this->fakeProvider('x'));
 
@@ -203,8 +203,8 @@ class FineReportWriterTest extends TestCase
     public function test_model_recommending_any_bank_is_rejected(): void
     {
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
-        $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '750,00', 'despesas_totais' => '750,00']);
 
         // Calibration 28/08: the real reports never recommend a bank. A model
         // recommending the NON-cheapest bank is rejected…
@@ -248,8 +248,8 @@ class FineReportWriterTest extends TestCase
 
         foreach ($bypasses as $sentence) {
             $p = $this->makeProposal();
-            $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
-            $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+            $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
+            $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '750,00', 'despesas_totais' => '750,00']);
 
             $writer = new FineReportWriter($this->fakeProvider("Resumo factual.\n{$sentence}\nMais um parágrafo."));
             try {
@@ -334,8 +334,8 @@ class FineReportWriterTest extends TestCase
         $p = $this->makeProposal();
         // O seguro calculado pelo NOSSO simulador é o que faz o fecho prometer
         // a simulação do Seguro de Vida em anexo (LF-1099).
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '30,34', 'seguro_vida_fonte' => 'simulador_lf']);
-        $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '570,00', 'despesas_totais' => '600,00', 'seguro_vida' => '30,34', 'seguro_vida_fonte' => 'simulador_lf']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '750,00', 'despesas_totais' => '750,00']);
 
         $writer = new FineReportWriter($this->fakeProvider('Resumo factual por banco.'));
         $result = $writer->writeFor($p, 0);
@@ -362,7 +362,7 @@ class FineReportWriterTest extends TestCase
     {
         // Sem seguro nosso: a frase não entra (o resto do fecho mantém-se).
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
         $result = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p, 0);
         $this->assertStringNotContainsString('simulação do Seguro de Vida', $result['draft']);
         $this->assertStringContainsString('validade de 30 dias', $result['draft']);
@@ -370,13 +370,13 @@ class FineReportWriterTest extends TestCase
         // Um seguro com valor mas SEM proveniência do nosso simulador (valor à
         // mão / legado) também não promete o anexo.
         $p2 = $this->makeProposal();
-        $this->bank($p2, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00']);
+        $this->bank($p2, ['bank_name' => 'CGD', 'prestacao' => '570,00', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00']);
         $result2 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p2, 0);
         $this->assertStringNotContainsString('simulação do Seguro de Vida', $result2['draft']);
 
         // Com o nosso simulador: a frase entra.
         $p3 = $this->makeProposal();
-        $this->bank($p3, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00', 'seguro_vida_fonte' => 'simulador_lf']);
+        $this->bank($p3, ['bank_name' => 'CGD', 'prestacao' => '570,00', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00', 'seguro_vida_fonte' => 'simulador_lf']);
         $result3 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p3, 0);
         $this->assertStringContainsString('Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.', $result3['draft']);
     }
@@ -445,7 +445,7 @@ class FineReportWriterTest extends TestCase
         // Verbatim proposal-131 CGD row (mensalidade = the misfiled instalment).
         $this->bank($p, ['bank_name' => 'CGD', 'mensalidade' => '495.09€', 'duracao' => '37 anos', 'seguro_vida' => '9.43€', 'multirriscos' => '9.44€', 'custos_operacao' => '915€']);
         // …and a sibling row where the SAME column holds the loan amount.
-        $this->bank($p, ['bank_name' => 'BPI', 'mensalidade' => '140000.00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '500,00', 'mensalidade' => '140000.00']);
 
         $captured = new \stdClass();
         $writer = new FineReportWriter($this->fakeProvider('Resumo sem montantes.', $captured));
@@ -772,7 +772,7 @@ class FineReportWriterTest extends TestCase
     public function test_lf1126_escritura_subtotal_omits_explicit_zero(): void
     {
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '0,00€', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'outras_obrigacoes' => '0,00€', 'despesas_totais' => '600,00']);
 
         $captured = new \stdClass();
         (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
@@ -1071,6 +1071,32 @@ class FineReportWriterTest extends TestCase
         (new FineReportWriter($this->fakeProvider('No seguimento da sua solicitação de simulação para o financiamento, enviamos a FINE, que demonstra a análise efetuada pelo Banco CGD.')))->writeFor($p, 0);
     }
 
+    /**
+     * Revisão M-3 — o BPI só com o que o processo semeia e o IMT/Selo copiado
+     * com «copiar para as outras colunas» (ou o multirriscos, o nosso seguro de
+     * vida, o total) não é uma oferta do BPI.
+     */
+    public function test_a_column_with_only_copied_taxes_insurance_or_totals_is_not_an_offer(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'impostos_escritura' => '6.800,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'impostos_escritura' => '6.800,00']);
+        $this->bank($p, ['bank_name' => 'SANTANDER', 'loan_amount' => '200.000,00', 'multirriscos' => '15,00', 'seguro_vida' => '22,40', 'seguro_vida_fonte' => 'simulador_lf', 'despesas_totais' => '37,40']);
+        // Uma célula que É do banco basta (custos contratuais).
+        $this->bank($p, ['bank_name' => 'UCI', 'loan_amount' => '200.000,00', 'impostos_escritura' => '6.800,00', 'outras_obrigacoes' => '350,00']);
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('O montante de empréstimo simulado pelo Banco CGD tem uma prestação mensal de 951,59€.', $captured)))->writeFor($p, 0);
+
+        $this->assertStringNotContainsString('- Banco: BPI', $captured->user);
+        $this->assertStringNotContainsString('- Banco: SANTANDER', $captured->user);
+        $this->assertStringContainsString('- Banco: UCI', $captured->user);
+        $this->assertStringStartsWith(
+            'No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: CGD e UCI.',
+            $result['draft']
+        );
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
@@ -1087,7 +1113,7 @@ class FineReportWriterTest extends TestCase
         // On main the provenance column is absent, so the seguro line must be
         // labelled unconfirmed — never "nosso — Real Vida".
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'seguro_vida' => '25,00', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '570,00', 'seguro_vida' => '25,00', 'despesas_totais' => '600,00']);
 
         $captured = new \stdClass();
         $writer = new FineReportWriter($this->fakeProvider('x', $captured));
@@ -1115,7 +1141,7 @@ class FineReportWriterTest extends TestCase
         $p = $this->makeProposal();
         // The GC must be within the process scope (same guard as saveClientReport).
         $p->forceFill(['credit_manager_id' => $gc->id])->save();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
 
         ProposalClientReport::create([
             'proposal_id' => $p->id,
@@ -1151,7 +1177,7 @@ class FineReportWriterTest extends TestCase
 
         $gc = $this->userWithRole('CEO');
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
 
         $this->assertDatabaseMissing('proposal_client_reports', ['proposal_id' => $p->id]);
 
@@ -1175,7 +1201,7 @@ class FineReportWriterTest extends TestCase
     {
         config(['services.fine.enabled' => true]);
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
         // LF-100211: o FineReportWriter tem binding contextual do provider (espera
         // longa em 429), que ganha a um instance() de MidaProvider — o fake entra
         // pelo próprio writer.
