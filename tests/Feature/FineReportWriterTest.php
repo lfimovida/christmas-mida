@@ -277,7 +277,10 @@ class FineReportWriterTest extends TestCase
             'Caros Clientes, no seguimento da sua solicitação, de simulação para transferência de CH, enviamos em anexo a FINE, que demonstra a análise efetuada pela CGD. '
             . 'Na CGD, na FINE com taxa fixa, na transferência do Montante 254.588,58€ simulou com um valor de 951,59€, com uma taxa mista, fixa durante 2 anos, de 2,80% e depois passa a taxa variável de 3,246%, com a Euribor a 6 meses, mais o SPRED de 0.65%. '
             . 'A referir que no Millennium BCP, tem taxa variável a 12 meses TAN 3.504%, ficou atualmente a pagar um valor de 1.051,51€. '
-            . 'Em relação à prestação mensal, fica a poupar, passando de 1.051,51€ no Millennium BCP, para uma prestação de 951,59€ na CGD, que faz uma poupança mensal de 99.92€. '
+            // Revisão M-5: o original dizia «fica a poupar… uma poupança mensal
+            // de 99.92€» — a palavra que a decisão da T1 proíbe (a diferença não
+            // inclui os seguros atuais) e que a guarda passou a rejeitar.
+            . 'Em relação à prestação mensal, passa de 1.051,51€ no Millennium BCP para uma prestação de 951,59€ na CGD, uma prestação inferior em 99.92€. '
             . 'Em relação ao Seguro de Vida Habitação, na Real Vida Seguros, ficaria 30.34€/mês. '
             . 'A nível da transferência do CH, a única despesa que vai ter com o processo é o pagamento da Certidão Permanente no valor de 15,00€ e o levantamento da hipoteca do outro banco, que tem um custo de mais ou menos 50,00€. '
             . 'Enviamos o presente e-mail para a sua melhor análise e aguardamos uma resposta da sua parte.',
@@ -1095,6 +1098,41 @@ class FineReportWriterTest extends TestCase
             'No seguimento da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: CGD e UCI.',
             $result['draft']
         );
+    }
+
+    /**
+     * Revisão M-5 — ATUAL 1.051,51, CGD 1.100,00: a diferença (48,49€) está no
+     * prompt com «SUPERIOR», e a guarda de números aceitava «uma poupança de
+     * 48,49€ face à atual». Nem «poupança», nem «inferior»/«menos» quando
+     * nenhuma prestação é mais baixa.
+     */
+    public function test_a_saving_or_lower_claim_on_a_higher_prestacao_is_rejected(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeTransferProposal();
+            $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+            $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '1.100,00', 'spread' => '0,65']);
+            return $p;
+        };
+
+        $rejected = [
+            'Na CGD a prestação mensal seria de 1.100,00€, uma poupança de 48,49€ face à atual.' => 'poupança',
+            'Na CGD o cliente fica a poupar 48,49€ por mês.' => 'poupança',
+            'Na CGD a prestação mensal seria de 1.100,00€, uma prestação inferior em 48,49€.' => 'mais baixa',
+            'Na CGD paga menos 48,49€ por mês.' => 'mais baixa',
+        ];
+        foreach ($rejected as $draft => $reason) {
+            try {
+                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
+                $this->fail("tem de rejeitar: {$draft}");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString($reason, $e->getMessage(), $draft);
+            }
+        }
+
+        $accepted = 'Na CGD a prestação mensal seria de 1.100,00€, uma prestação superior em 48,49€; pelo menos o spread é de 0,65%.';
+        $result = (new FineReportWriter($this->fakeProvider($accepted)))->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('superior em 48,49€', $result['draft']);
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

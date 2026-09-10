@@ -167,6 +167,13 @@ class FineReportWriter
 
         $isTransfer = $this->isTransfer($proposal, $current !== null);
 
+        // Revisão M-5: o sentido de cada comparação que o prompt vai levar, para
+        // a guarda do texto (assertNoSavingsClaim) saber o que o modelo PODE dizer.
+        $currentPrestacao = $current ? $this->mapNumber($current['prestacao'] ?? null) : null;
+        $directions = $isTransfer
+            ? array_map(fn (array $bank) => $this->prestacaoDirection($currentPrestacao, $this->mapNumber($bank['prestacao'] ?? null)), $banks)
+            : [];
+
         // Deterministic lowest-recurring-monthly-cost pick, computed WITHIN this
         // scenario over the PROPOSED banks only. Audit metadata — NEVER in the
         // draft (calibration 28/08: real reports never recommend a bank).
@@ -200,6 +207,11 @@ class FineReportWriter
         // Reject a draft with ANY recommendation/ranking phrasing — the real
         // reports are strictly factual; the choice is the client's.
         $this->assertNoRecommendation($modelDraft);
+
+        // Revisão M-5: desde a T1 o valor absoluto da diferença também vai para
+        // uma prestação SUPERIOR — a guarda de números aceitava «uma poupança
+        // de 48,49€» sobre uma prestação mais alta. As palavras também contam.
+        $this->assertNoSavingsClaim($modelDraft, $directions);
 
         // Staging bug 28/08 (proposal 131): every €-amount in the draft must be
         // a number we actually sent the model — a draft quoting any other value
@@ -616,6 +628,22 @@ PROMPT;
         return implode("\n", $lines);
     }
 
+    /** INFERIOR / SUPERIOR / IGUAL da prestação proposta face à atual; null sem as duas. */
+    private function prestacaoDirection(?float $current, ?float $proposed): ?string
+    {
+        if ($current === null || $proposed === null) {
+            return null;
+        }
+
+        $diff = round($current - $proposed, 2);
+
+        return match (true) {
+            abs($diff) < 0.005 => 'IGUAL',
+            $diff > 0 => 'INFERIOR',
+            default => 'SUPERIOR',
+        };
+    }
+
     /**
      * LF-100211 (T1) — a comparação de UM banco com a prestação atual, sempre
      * calculada aqui: diferença em valor absoluto + sentido (INFERIOR, SUPERIOR
@@ -628,11 +656,7 @@ PROMPT;
         }
 
         $diff = round($current - $proposed, 2);
-        $direction = match (true) {
-            abs($diff) < 0.005 => 'IGUAL',
-            $diff > 0 => 'INFERIOR',
-            default => 'SUPERIOR',
-        };
+        $direction = $this->prestacaoDirection($current, $proposed);
 
         return self::DIFERENCA_PRESTACAO_LABEL . ': '
             . $this->money(abs($diff))
@@ -978,6 +1002,31 @@ PROMPT;
             if (preg_match($pattern . 'u', $flat)) {
                 throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
             }
+        }
+    }
+
+    /**
+     * Revisão M-5 — a diferença de prestação nunca é uma «poupança» (os seguros
+     * que o cliente paga hoje não constam do mapa; regra 5 do prompt), e quando
+     * NENHUM banco tem prestação inferior à atual o rascunho não pode dizer que
+     * alguma é mais baixa. Com sentidos misturados (um INFERIOR e outro
+     * SUPERIOR) as palavras não se atribuem a um banco sem ler as frases, por
+     * isso aí só vale a regra da «poupança».
+     *
+     * @param  list<?string>  $directions  one per proposed bank (transfer only)
+     */
+    private function assertNoSavingsClaim(string $draft, array $directions): void
+    {
+        $flat = $this->norm($draft);
+
+        if (preg_match('/poupan|\bpoupa(?:r|m|mos|ra)?\b/u', $flat)) {
+            throw new RuntimeException('A Mida chamou «poupança» à diferença de prestação — o relatório compara só prestações (os seguros atuais não constam do mapa). Gera o rascunho de novo.');
+        }
+
+        $known = array_values(array_filter($directions));
+        if ($known !== [] && ! in_array('INFERIOR', $known, true)
+            && preg_match('/\binferior|(?<!pelo )\bmenos\b|\bmais\s+barat/u', $flat)) {
+            throw new RuntimeException('A Mida escreveu que a prestação proposta é mais baixa, mas nenhuma é inferior à atual — o rascunho foi rejeitado. Gera o rascunho de novo.');
         }
     }
 
