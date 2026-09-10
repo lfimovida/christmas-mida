@@ -81,7 +81,8 @@ class DocsAvisosCountersSyncTest extends TestCase
             'requested_capital' => 100000,
         ]);
 
-        (new AccountHolder())->forceFill([
+        $holder = new AccountHolder();
+        $holder->forceFill([
             'funding_proposal_id' => $details->id,
             'name'                => 'João Silva',
             'email'               => 'joao@teste.pt',
@@ -89,8 +90,12 @@ class DocsAvisosCountersSyncTest extends TestCase
             'first_holder'        => true,
         ])->save();
 
+        // Since LF-100147 rgpdFullyAccepted() counts TITULARES, not consent
+        // rows: a consent without account_holder_id leaves the holder
+        // "pending" and resendDocsForTypeChange bails before the relink.
         (new ProposalRgpdConsent())->forceFill([
-            'proposal_id'  => $proposal->id,
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
             'client_email' => 'joao@teste.pt',
             'client_name'  => 'João Silva',
             'token'        => 'rgpd' . uniqid(),
