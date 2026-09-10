@@ -43,6 +43,10 @@ class AzureOpenAIProvider implements MidaProvider
      *   um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
      *   de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
      * @param int $rateLimitMaxAttempts Pedidos HTTP no máximo quando há 429.
+     * @param array|null $responseFormat LF-100211 (M1/O1) — `response_format`
+     *   do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
+     *   em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
+     *   recuse com 400 leva UMA nova tentativa sem ele, registada no log.
      * @param Closure(float): void|null $sleeper Espera em segundos; os testes
      *   injetam um que só regista, para não dormirem de verdade.
      */
@@ -50,6 +54,7 @@ class AzureOpenAIProvider implements MidaProvider
         private readonly ?int $maxTokens = null,
         private readonly ?int $rateLimitBudgetSeconds = null,
         private readonly int $rateLimitMaxAttempts = self::MAX_ATTEMPTS,
+        private readonly ?array $responseFormat = null,
         ?Closure $sleeper = null,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
@@ -83,6 +88,10 @@ class AzureOpenAIProvider implements MidaProvider
             'temperature' => (float) $cfg['temperature'],
         ];
 
+        if ($this->responseFormat !== null) {
+            $payload['response_format'] = $this->responseFormat;
+        }
+
         if (! empty($tools)) {
             $payload['tools'] = $tools;
             $payload['tool_choice'] = 'auto';
@@ -100,6 +109,15 @@ class AzureOpenAIProvider implements MidaProvider
                 Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage()]);
 
                 throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
+            }
+
+            if ($response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
+                Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
+                    'deployment' => $deployment,
+                    'body' => mb_substr($response->body(), 0, 500),
+                ]);
+                unset($payload['response_format']);
+                continue;
             }
 
             if ($response->status() === 429) {
@@ -165,6 +183,14 @@ class AzureOpenAIProvider implements MidaProvider
         $base = $hints === [] ? $attempt * 10.0 : max($hints);
 
         return $base + random_int(0, 1000) / 1000;
+    }
+
+    /** O 400 é sobre o `response_format` (modelo/versão sem JSON mode), não outro erro qualquer. */
+    private static function rejectsResponseFormat(Response $response): bool
+    {
+        $body = mb_strtolower($response->body());
+
+        return str_contains($body, 'response_format') || str_contains($body, 'json_object');
     }
 
     /**
