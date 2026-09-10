@@ -6,6 +6,13 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
+/**
+ * A confirmação de password vive em /confirmar-password (routes/auth.php:
+ * password.confirm). O scaffold batia em /confirm-password — 404 nos três
+ * casos, incluindo o que garante que uma password errada NÃO confirma.
+ *
+ * Corrigidos os URLs; nenhuma asserção foi enfraquecida. (LF-100136)
+ */
 class PasswordConfirmationTest extends TestCase
 {
     use RefreshDatabase;
@@ -14,7 +21,7 @@ class PasswordConfirmationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->get('/confirm-password');
+        $response = $this->actingAs($user)->get('/confirmar-password');
 
         $response->assertStatus(200);
     }
@@ -23,7 +30,7 @@ class PasswordConfirmationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->post('/confirm-password', [
+        $response = $this->actingAs($user)->post('/confirmar-password', [
             'password' => 'password',
         ]);
 
@@ -35,7 +42,7 @@ class PasswordConfirmationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->post('/confirm-password', [
+        $response = $this->actingAs($user)->post('/confirmar-password', [
             'password' => 'wrong-password',
         ]);
 

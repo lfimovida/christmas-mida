@@ -60,6 +60,18 @@ class FineExtractionService
         ]);
 
         $raw = (string) ($response['content'] ?? '');
+
+        // LF-1165 — o modelo parou por ter esgotado o limite de resposta: o
+        // JSON chega sem o fim e o erro genérico «não devolveu um resultado
+        // válido» escondia a causa (Liliana, prod, 09/09, três tentativas).
+        if (($response['finish_reason'] ?? 'stop') === 'length') {
+            Log::error('FINE extraction truncated by the model output limit', [
+                'completion_tokens' => $response['completion_tokens'] ?? null,
+                'raw_chars' => strlen($raw),
+            ]);
+            throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
+        }
+
         $fields = $this->decodeStrictJson($raw);
 
         $normalized = $this->mapper->normalize($fields);
@@ -109,7 +121,14 @@ class FineExtractionService
 
         $decoded = json_decode(trim($json), true);
         if (! is_array($decoded)) {
-            Log::error('FINE extraction returned non-JSON', ['snippet' => mb_substr($raw, 0, 500)]);
+            // Início E fim: um JSON que começa bem e não descodifica está quase
+            // sempre cortado — só o fim o mostra.
+            Log::error('FINE extraction returned non-JSON', [
+                'chars' => strlen($raw),
+                'json_error' => json_last_error_msg(),
+                'head' => mb_substr($raw, 0, 300),
+                'tail' => mb_substr($raw, -300),
+            ]);
             throw new RuntimeException('O serviço de IA não devolveu um resultado válido para a FINE.');
         }
 

@@ -142,6 +142,15 @@ class BusinessPartnerTest extends TestCase
     {
         Mail::fake();
 
+        // Desde 6b99ff0d3 (16/08) o envio directo do alerta de nota passa pelo
+        // interruptor central de Definições de Email — sem o tipo
+        // "process_note_added" activo e ligado, isEnabled() devolve false e o
+        // email nunca sai. Este teste é de 15/08 e ficou sem esta pré-condição:
+        // desde então falhava ANTES de exercer a resolução do destinatário
+        // "parceiro" que é o objecto do caso. Mesma preparação que o
+        // CreditProcessFinishersPackageMTest já fazia. (LF-100136)
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+
         $ceo = $this->makeUser('CEO');
         $consultant = $this->makeUser('Consultant');
         $proposal = $this->makeCreditProposal($consultant);

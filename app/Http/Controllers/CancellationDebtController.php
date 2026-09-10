@@ -14,6 +14,61 @@ use Inertia\Inertia;
 class CancellationDebtController extends Controller
 {
     /**
+     * Slugs of the commission statuses that still owe the agent money. A
+     * commission sits in `pending-receipt` from generation until the agent
+     * uploads the recibo, then in `pending-payment` until finance transfers —
+     * both are money the company still has to pay out. `paid` is settled and
+     * `cancelled` is written off, so neither counts as outstanding.
+     */
+    private const OUTSTANDING_STATUS_SLUGS = ['pending-receipt', 'pending-payment'];
+
+    /**
+     * Month-by-month commission history for one agent (LF-274): what they were
+     * owed, what the cancellations took off it, and whether it has been paid.
+     *
+     * Returns [history rows (newest first), total still owed by the company].
+     */
+    private function commissionHistoryFor(User $user): array
+    {
+        $commissions = Commission::where('user_id', $user->id)
+            ->with(['commissionStatus:id,name,slug', 'adjustments'])
+            ->orderByDesc('year')
+            ->orderByDesc('month')
+            ->get();
+
+        $history = $commissions->map(function (Commission $c) {
+            // "Total Líquido" is the stored net plus the manual acertos, the
+            // same definition the receipt, the PDF and ComissoesController use.
+            // Reading net_amount alone understates what the agent is owed
+            // wherever finance booked an adjustment.
+            $adjustments = (float) $c->adjustments->sum('amount');
+
+            return [
+                'commission_id' => $c->id,
+                'month' => $c->month,
+                'year' => $c->year,
+                'gross_commission' => round((float) $c->gross_commission, 2),
+                'retention_fund' => round((float) $c->retention_fund, 2),
+                'commission_refund_total' => round((float) $c->commission_refund_total, 2),
+                'cancellation_debt_created' => round((float) $c->cancellation_debt_created, 2),
+                'cancellation_debt_deducted' => round((float) $c->cancellation_debt_deducted, 2),
+                'adjustments_total' => round($adjustments, 2),
+                // What the agent actually has to receive for that month, after
+                // the retention fund, any cancelled-policy debt amortization
+                // and the manual acertos.
+                'net_amount' => round((float) $c->net_amount + $adjustments, 2),
+                'status_slug' => $c->commissionStatus?->slug,
+                'status_name' => $c->commissionStatus?->name ?? 'Desconhecido',
+                'is_outstanding' => in_array($c->commissionStatus?->slug, self::OUTSTANDING_STATUS_SLUGS, true),
+            ];
+        })->values();
+
+        $totalReceivable = round((float) $history->where('is_outstanding', true)->sum('net_amount'), 2);
+
+        return [$history, $totalReceivable];
+    }
+
+    /**
      * Return the current debt and retention fund summary for an agent.
      */
     public function summary(User $user)
@@ -33,6 +88,8 @@ class CancellationDebtController extends Controller
             ->orderByDesc('id')
             ->value('amount') ?? 0);
 
+        [$commissionHistory, $totalReceivable] = $this->commissionHistoryFor($user);
+
         return response()->json([
             'user_id' => $user->id,
             'user_name' => $user->name,
@@ -40,6 +97,8 @@ class CancellationDebtController extends Controller
             'retention_fund' => round((float) $retentionFund, 2),
             'opening_debt' => round($openingDebt, 2),
             'opening_retention_fund' => round($openingRetention, 2),
+            'total_receivable' => $totalReceivable,
+            'commission_history' => $commissionHistory,
             'ledger' => $ledger,
         ]);
     }
@@ -219,12 +278,16 @@ class CancellationDebtController extends Controller
             ->orderByDesc('id')
             ->value('amount') ?? 0);
 
+        [$commissionHistory, $totalReceivable] = $this->commissionHistoryFor($user);
+
         return Inertia::render('Comissoes/CancellationDebt', [
             'agent' => ['id' => $user->id, 'name' => $user->name],
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund' => round((float) $retentionFund, 2),
             'opening_debt' => round($openingDebt, 2),
             'opening_retention_fund' => round($openingRetention, 2),
+            'total_receivable' => $totalReceivable,
+            'commission_history' => $commissionHistory,
             'ledger' => $ledger,
         ]);
     }

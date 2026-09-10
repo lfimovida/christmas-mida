@@ -14,6 +14,8 @@ import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
+import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -42,6 +44,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         risks: [],
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const handleInputChange = (e) => {
@@ -52,86 +56,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         }));
     };
 
-    // Helper function to get payment period label
-    const getPaymentPeriodLabel = (paymentCode) => {
-        const periodMap = {
-            "65": "/anual",
-            "77": "/mensal",
-            "83": "/semestral",
-            "84": "/trimestral"
-        };
-        return periodMap[paymentCode] || "";
-    };
-
-    // Helper function to get splitting factor
-    const getSplittingFactor = (paymentCode) => {
-        const factorMap = {
-            "65": 1,   // Anual
-            "77": 12,  // Mensal
-            "83": 2,   // Semestral
-            "84": 4    // Trimestral
-        };
-        return factorMap[paymentCode] || 12;
-    };
-
-    // Calculate fractioned premium from annual
-    const calculateFractionedPremium = (annualPremium, paymentCode) => {
-        if (!annualPremium || annualPremium === 0) return 0;
-        const factor = getSplittingFactor(paymentCode);
-        return parseFloat(annualPremium) / factor;
-    };
-
-    // Validate and adjust fracionamento if premium is too low
-    const validateAndAdjustFracionamento = (annualPremium, currentPaymentCode, paymentSplittings) => {
-        const MINIMUM_PREMIUM = 10.00;
-        
-        // Order of fracionamentos to try: Mensal (77) → Trimestral (84) → Semestral (83) → Anual (65)
-        const fracionamentoOrder = ["77", "84", "83", "65"];
-        
-        // Find current index
-        const currentIndex = fracionamentoOrder.indexOf(String(currentPaymentCode));
-        if (currentIndex === -1) {
-            // If current code not found, start from beginning
-            return { isValid: true, adjustedPaymentCode: currentPaymentCode, adjustedPremium: calculateFractionedPremium(annualPremium, currentPaymentCode), warning: null };
-        }
-        
-        // Check current premium
-        const currentPremium = calculateFractionedPremium(annualPremium, currentPaymentCode);
-        if (currentPremium >= MINIMUM_PREMIUM) {
-            return { isValid: true, adjustedPaymentCode: currentPaymentCode, adjustedPremium: currentPremium, warning: null };
-        }
-        
-        // Try next fracionamentos
-        for (let i = currentIndex + 1; i < fracionamentoOrder.length; i++) {
-            const nextCode = fracionamentoOrder[i];
-            const nextPremium = calculateFractionedPremium(annualPremium, nextCode);
-            if (nextPremium >= MINIMUM_PREMIUM) {
-                // Find the name of the fracionamento
-                const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === nextCode);
-                const fracionamentoName = fracionamento ? fracionamento.name : nextCode;
-                
-                return {
-                    isValid: false,
-                    adjustedPaymentCode: nextCode,
-                    adjustedPremium: nextPremium,
-                    warning: `O valor do prémio fraccionado não pode ser inferior a 10,00 €. O fracionamento foi alterado para ${fracionamentoName}.`
-                };
-            }
-        }
-        
-        // If no valid fracionamento found, use the last one (Anual) and show warning
-        const lastCode = fracionamentoOrder[fracionamentoOrder.length - 1];
-        const lastPremium = calculateFractionedPremium(annualPremium, lastCode);
-        const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === lastCode);
-        const fracionamentoName = fracionamento ? fracionamento.name : lastCode;
-        
-        return {
-            isValid: false,
-            adjustedPaymentCode: lastCode,
-            adjustedPremium: lastPremium,
-            warning: `O valor do prémio fraccionado não pode ser inferior a 10,00 €. O fracionamento foi alterado para ${fracionamentoName}.`
-        };
-    };
+    // Fracionamento (LF-1145): lógica pura em @/lib/lifePremium.js, testada
+    // com os números reais da API. Estes nomes mantêm o resto do componente igual.
+    const getPaymentPeriodLabel = lifePeriodLabel;
+    const calculateFractionedPremium = lifeFractionedPremium;
+    const validateAndAdjustFracionamento = lifeAdjustFractionation;
 
     // Pre-select mandatory coverages
     useEffect(() => {
@@ -199,6 +128,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     />
                                 </div>
                             </div>
+                            <MarketingConsentCheckbox
+                                checked={formData.marketing_consent}
+                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                            />
                         </section>
                     )}
                     {!isPublic && (
@@ -668,10 +601,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
 
-                                    // Store result data with simulation_id
+                                    // Store result data with simulation_id + public token (LF-100143: the
+                                    // contact-preference call authenticates with the token, not the id).
                                     const resultDataWithId = {
                                         ...result.data,
-                                        simulation_id: result.simulation_id || null
+                                        simulation_id: result.simulation_id || null,
+                                        simulation_token: result.simulation_token || null
                                     };
                                     
                                     // Validate and adjust fracionamento if needed
@@ -1057,8 +992,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\BankFine;
+use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\SimulationMapService;
+use App\Support\BankEligibility;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -44,32 +46,81 @@ class BankChoiceController extends Controller
         $holders = $details?->accountHolders;
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
 
-        $scenarios = SimulationMapService::scenariosFor($proposal);
-        $scenario = $this->scenario($proposal, $scenarios);
+        // Every FILLED scenario reaches the client now, not only the one the GC
+        // had active when it sent (LF-100112). Each carries its own FINE-per-bank
+        // map and a display label; `defaultPosition` is the tab shown first (the
+        // one the GC sent — bank_choice_scenario_index). LF-1090: labels are set
+        // only when there is more than one filled scenario.
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
+        $client = SimulationMapService::clientScenarios(
+            $proposal,
+            $sentIndex,
+            $proposal->bank_choice_scenario_fingerprint
+        );
+        $clientScenarios = $client['scenarios'];
 
-        // FINEs matched to the scenario's bank COLUMNS. The two sides spell the
-        // bank differently ("Caixa Geral de Depósitos" vs the "CGD" column), so
-        // the match is canonical — the old upper-case compare silently dropped
-        // FINEs and the client saw an incomplete comparison (LF-1092).
-        $fines = SimulationMapService::finesForScenario($proposal, $scenario);
+        // M2 — FAIL CLOSED. scenario_index is an ARRAY POSITION and the map is
+        // delete-and-recreate on every autosave, so deleting a tab renumbers
+        // everything below it: the index the link was sent with can be gone, or
+        // can now hold a DIFFERENT rate scenario. Falling back to another tab
+        // showed a client sent "Taxa fixa" someone else's numbers, and the
+        // choice validated against the substituted scenario, so it went
+        // through. When the sent scenario cannot be resolved we show nothing
+        // and say so.
+        $scenarioUnavailable = ! $client['sentResolved'];
+        if ($scenarioUnavailable) {
+            $clientScenarios = [];
+        }
+
+        // Quando o mapa foi gravado pela última vez — é a data a que os números
+        // desta página dizem respeito (M1). As linhas são apagadas e recriadas a
+        // cada gravação, por isso o máximo de updated_at é a última edição.
+        $mapUpdatedAt = FundingSimulationMap::where('proposal_id', $proposal->id)->max('updated_at');
+        $mapUpdatedAt = $mapUpdatedAt ? \Illuminate\Support\Carbon::parse($mapUpdatedAt) : null;
+
+        // Legacy single-scenario props kept alongside the list so nothing that
+        // still reads them breaks: the default (sent) scenario and its fines.
+        // NOTE: when the scenario the GC sent is not publishable (empty), it is
+        // not in the list, defaultPosition falls back to 0, and this compat prop
+        // therefore points at the FIRST publishable scenario — a deliberate
+        // fallback, not the sent one. The client page reads `scenarios` +
+        // `defaultScenarioIndex`, not this prop, so it is unaffected.
+        $default = $clientScenarios[$client['defaultPosition']] ?? null;
 
         return Inertia::render('Public/BankChoice', [
-            'token'             => $token,
-            'processNumber'     => $proposal->number ?: ('GC ' . $proposal->id),
-            'clientName'        => $firstHolder?->name,
-            'financingType'     => $details?->financing_type,
-            'analysisDate'      => $proposal->bank_choice_sent_at?->format('d-m-Y'),
-            'scenario'          => $scenario,
-            // Rótulo do cenário — só quando o processo tem mais do que um
-            // cenário preenchido (LF-1090: um cenário único não é um "cenário").
-            'scenarioLabel'     => SimulationMapService::filledScenarioCount($scenarios) > 1
-                ? ($scenario['type_label'] ?? $scenario['name'] ?? null)
-                : null,
-            'finesByBank'       => $fines,
-            'selectedBankName'  => $proposal->selected_bank_name,
-            'selectedAt'        => $proposal->bank_selected_at?->format('d-m-Y H:i'),
-            'isClosed'          => in_array($proposal->stage, self::TERMINAL_STAGES, true),
-            'pseudoBank'        => self::PSEUDO_BANK,
+            'token'                 => $token,
+            'processNumber'         => $proposal->number ?: ('GC ' . $proposal->id),
+            'clientName'            => $firstHolder?->name,
+            'financingType'         => $details?->financing_type,
+            // M1 — a página lê o mapa AO VIVO, e o mapa é apagado-e-recriado a
+            // cada gravação automática da GC; o link não expira. Rotular esses
+            // números com a data de ENVIO ("Data de Análise") afirmava que eram
+            // os do PDF que seguiu no email, e podiam já não ser.
+            //
+            // Decisão: continuar a mostrar os valores ATUAIS (é contra eles que
+            // a escolha é validada do lado do servidor, e é a versão que a GC já
+            // corrigiu), mas dizer isso — a data de envio como data de envio, a
+            // data dos números como data dos números, e um aviso quando as duas
+            // divergem.
+            'sentAt'                => $proposal->bank_choice_sent_at?->format('d-m-Y'),
+            'figuresAsOf'           => $mapUpdatedAt?->format('d-m-Y H:i'),
+            'figuresChangedSinceSent' => $mapUpdatedAt !== null
+                && $proposal->bank_choice_sent_at !== null
+                && $mapUpdatedAt->greaterThan($proposal->bank_choice_sent_at),
+            // Todos os cenários preenchidos (LF-100112). O cliente alterna entre eles.
+            'scenarios'             => $clientScenarios,
+            'defaultScenarioIndex'  => $client['defaultPosition'],
+            // Compat: o cenário enviado por defeito + as suas FINEs / rótulo.
+            'scenario'              => $default,
+            'scenarioLabel'         => $default['label'] ?? null,
+            'finesByBank'           => $default['finesByBank'] ?? [],
+            'selectedBankName'      => $proposal->selected_bank_name,
+            'selectedAt'            => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+            'isClosed'              => in_array($proposal->stage, self::TERMINAL_STAGES, true),
+            'pseudoBank'            => self::PSEUDO_BANK,
+            // A simulação que o link identifica já não existe (ou já não é a
+            // mesma). A página diz isso por extenso em vez de mostrar outra.
+            'scenarioUnavailable'   => $scenarioUnavailable,
         ]);
     }
 
@@ -78,7 +129,10 @@ class BankChoiceController extends Controller
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
 
         $data = $request->validate([
-            'bank_name' => ['required', 'string', 'max:255'],
+            'bank_name'      => ['required', 'string', 'max:255'],
+            // A aba em que o cliente estava — o mesmo banco pode aparecer em dois
+            // cenários com valores diferentes, por isso guardamos qual foi.
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
         $bankName = trim($data['bank_name']);
 
@@ -89,16 +143,77 @@ class BankChoiceController extends Controller
             return back()->withErrors(['bank_name' => 'Este processo já foi concluído — a escolha já não está disponível.']);
         }
 
-        $scenario = $this->scenario($proposal);
-        $bankNames = collect($scenario['banks'] ?? [])->pluck('bank_name')->map(fn ($b) => mb_strtoupper(trim($b)));
-        if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !$bankNames->contains(mb_strtoupper($bankName))) {
+        // The client tells us WHICH scenario it chose from (LF-100112). The
+        // choice is validated against THAT scenario's own selectable banks — the
+        // same bank in a different tab carries different money, so the tab is
+        // part of the choice. Only when the page could not name a scenario (an
+        // old cached page) do we fall back to the union of all surfaced
+        // scenarios. The pseudo-bank ("ATUAL") is never a valid choice.
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
+        $client = SimulationMapService::clientScenarios(
+            $proposal,
+            $sentIndex,
+            $proposal->bank_choice_scenario_fingerprint
+        );
+
+        // M2 — the same fail-closed rule as show(). If the scenario this link
+        // was sent with no longer resolves, the page is showing the unavailable
+        // state, so nothing legitimate can be confirmed from it — and a stale
+        // tab that posts anyway must not slip a substituted scenario through.
+        if (! $client['sentResolved']) {
+            return back()->withErrors([
+                'bank_name' => 'Esta simulação já não está disponível — contacta a tua Gestora de Crédito.',
+            ]);
+        }
+
+        $chosenIndex = $data['scenario_index'] ?? null;
+        $chosenIndex = $chosenIndex === null ? null : (int) $chosenIndex;
+
+        $chosenScenario = null;
+        if ($chosenIndex !== null) {
+            foreach ($client['scenarios'] as $sc) {
+                if ((int) $sc['index'] === $chosenIndex) {
+                    $chosenScenario = $sc;
+                    break;
+                }
+            }
+            // A scenario_index the client cannot legitimately be on (not surfaced).
+            if (! $chosenScenario) {
+                return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
+            }
+            $selectable = SimulationMapService::selectableBanksInScenario($chosenScenario);
+        } else {
+            $selectable = SimulationMapService::selectableBankNames($proposal);
+        }
+
+        if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !in_array(mb_strtoupper($bankName), $selectable, true)) {
             return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
         }
 
-        DB::transaction(function () use ($proposal, $bankName, $request) {
+        // Defence in depth for a product sold through a single lender (LF-267).
+        // The scenario columns are free text typed by the GC into the Mapa de
+        // Simulações, so the check above only proves the client picked one of
+        // the columns — not that the column was a bank this product may use.
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+        if (!BankEligibility::allows($financingType, $bankName)) {
+            return back()->withErrors(['bank_name' => BankEligibility::refusalMessage($financingType)]);
+        }
+
+        // The scenario label recorded in the history line so staff know which
+        // offer the client accepted (internal record — not gated by LF-1090,
+        // which only governs what the client sees).
+        $scenarioLabel = $chosenScenario
+            ? ($chosenScenario['type_label'] ?? $chosenScenario['name'] ?? null)
+            : null;
+
+        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $scenarioLabel) {
             $proposal->selected_bank_name = $bankName;
             $proposal->bank_selected_at = now();
             $proposal->bank_selected_confirmed_ip = $request->ip();
+            // Which scenario the client actually chose (may differ from the tab
+            // the GC sent — bank_choice_scenario_index keeps that meaning).
+            $proposal->bank_selected_scenario_index = $chosenIndex;
             // The client's own confirmation is the platform event that moves the
             // process to "Banco Selecionado" — only forward, never a regression.
             $advanced = in_array($proposal->stage, self::ADVANCE_FROM, true);
@@ -113,7 +228,8 @@ class BankChoiceController extends Controller
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $proposal->creator_id,
-                'description'        => "Cliente escolheu o banco {$bankName}."
+                'description'        => "Cliente escolheu o banco {$bankName}"
+                    . ($scenarioLabel ? " (cenário: {$scenarioLabel})" : '') . '.'
                     . ($advanced ? ' Processo avançou para Banco Selecionado.' : ''),
             ]);
         });
@@ -162,21 +278,5 @@ class BankChoiceController extends Controller
         // what authorizes this read. Streaming (not a redirect to /storage) is
         // what keeps the bytes behind that check.
         return ProcessManagementController::streamFine($fine);
-    }
-
-    /** The scenario the GC sent (bank_choice_scenario_index, falling back to the first). */
-    private function scenario(Proposal $proposal, ?array $scenarios = null): ?array
-    {
-        $scenarios ??= SimulationMapService::scenariosFor($proposal);
-        if (empty($scenarios)) {
-            return null;
-        }
-        $wanted = (int) ($proposal->bank_choice_scenario_index ?? 0);
-        foreach ($scenarios as $sc) {
-            if ($sc['index'] === $wanted) {
-                return $sc;
-            }
-        }
-        return $scenarios[0];
     }
 }

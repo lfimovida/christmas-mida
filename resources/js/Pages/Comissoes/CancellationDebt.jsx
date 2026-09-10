@@ -4,7 +4,20 @@ import ComissoesLayout from '@/Layouts/ComissoesLayout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/Components/ui/card';
 import { Button } from '@/Components/ui/button';
 import { formatarCurrency } from '@/lib/format-currency';
-import { ArrowLeft, TrendingDown, AlertCircle, Pencil } from 'lucide-react';
+import { ArrowLeft, TrendingDown, AlertCircle, Pencil, Wallet } from 'lucide-react';
+
+const MONTH_NAMES = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+
+// The four commission statuses, coloured by whether the company still owes.
+const STATUS_STYLES = {
+    'paid': 'bg-green-100 text-green-700',
+    'pending-receipt': 'bg-amber-100 text-amber-700',
+    'pending-payment': 'bg-orange-100 text-orange-700',
+    'cancelled': 'bg-gray-100 text-gray-600',
+};
 
 const translateEntryType = (type) => {
     switch (type) {
@@ -19,7 +32,17 @@ const translateEntryType = (type) => {
 
 const isDebitType = (type) => type === 'debt_created' || type === 'imported';
 
-export default function CancellationDebt({ auth, agent, debt_balance, retention_fund, opening_debt = 0, opening_retention_fund = 0, ledger }) {
+export default function CancellationDebt({
+    auth,
+    agent,
+    debt_balance,
+    retention_fund,
+    opening_debt = 0,
+    opening_retention_fund = 0,
+    total_receivable = 0,
+    commission_history = [],
+    ledger,
+}) {
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -102,7 +125,7 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                 </div>
 
                 {/* Summary Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <Card className="border-2 shadow-xl rounded-3xl bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
                         <CardContent className="p-6">
                             <div className="flex items-center gap-2 mb-1">
@@ -133,7 +156,90 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                             </p>
                         </CardContent>
                     </Card>
+                    <Card className="border-2 shadow-xl rounded-3xl bg-gradient-to-br from-sky-50 to-blue-50 border-sky-200">
+                        <CardContent className="p-6">
+                            <div className="flex items-center gap-2 mb-1">
+                                <Wallet size={18} className="text-sky-600" />
+                                <p className="text-sm font-medium text-sky-700">Total a Receber</p>
+                            </div>
+                            <p className="text-3xl font-bold mt-1 text-sky-900">
+                                {formatarCurrency(total_receivable)}
+                            </p>
+                            <p className="text-xs text-sky-600 mt-2">
+                                Comissões já geradas que ainda estão por pagar a este agente — à espera
+                                de recibo ou de pagamento. Os meses já pagos não contam.
+                            </p>
+                        </CardContent>
+                    </Card>
                 </div>
+
+                {/* Monthly commission history (LF-274) */}
+                <Card className="border-0 shadow-xl rounded-3xl">
+                    <CardHeader>
+                        <CardTitle>Comissões por Mês</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        {commission_history.length === 0 ? (
+                            <p className="text-gray-500 text-sm">Sem comissões geradas para este agente.</p>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm">
+                                    <thead>
+                                        <tr className="border-b">
+                                            <th className="text-left py-2 px-3 font-medium text-gray-600">Mês</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">A receber</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">Comissão a devolver</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">Dívida gerada</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">Descontado</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">Acertos</th>
+                                            <th className="text-left py-2 px-3 font-medium text-gray-600">Estado</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {commission_history.map((row) => (
+                                            <tr key={row.commission_id} className="border-b last:border-0 hover:bg-gray-50">
+                                                <td className="py-2 px-3 whitespace-nowrap font-medium text-gray-700">
+                                                    {MONTH_NAMES[row.month - 1]} {row.year}
+                                                </td>
+                                                <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${row.is_outstanding ? 'text-sky-700' : 'text-gray-700'}`}>
+                                                    {formatarCurrency(row.net_amount)}
+                                                </td>
+                                                <td className="py-2 px-3 text-right whitespace-nowrap text-red-600">
+                                                    {row.commission_refund_total > 0 ? formatarCurrency(row.commission_refund_total) : '—'}
+                                                </td>
+                                                <td className="py-2 px-3 text-right whitespace-nowrap text-red-600">
+                                                    {row.cancellation_debt_created > 0 ? formatarCurrency(row.cancellation_debt_created) : '—'}
+                                                </td>
+                                                <td className="py-2 px-3 text-right whitespace-nowrap text-green-600">
+                                                    {row.cancellation_debt_deducted > 0 ? formatarCurrency(row.cancellation_debt_deducted) : '—'}
+                                                </td>
+                                                <td className={`py-2 px-3 text-right whitespace-nowrap ${row.adjustments_total < 0 ? 'text-red-600' : 'text-gray-700'}`}>
+                                                    {row.adjustments_total !== 0 ? formatarCurrency(row.adjustments_total) : '—'}
+                                                </td>
+                                                <td className="py-2 px-3">
+                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[row.status_slug] || 'bg-gray-100 text-gray-600'}`}>
+                                                        {row.status_name}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                    <tfoot>
+                                        <tr className="border-t-2">
+                                            <td className="py-2 px-3 font-semibold text-gray-700">Total por pagar</td>
+                                            <td className="py-2 px-3 text-right font-bold text-sky-700 whitespace-nowrap">
+                                                {formatarCurrency(total_receivable)}
+                                            </td>
+                                            <td colSpan={5} className="py-2 px-3 text-xs text-gray-500">
+                                                Soma dos meses pendentes de recibo ou de pagamento.
+                                            </td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
 
                 {/* Editable opening balances (CEO/FD only, endpoint already enforces) */}
                 <Card className="border border-slate-200 shadow-sm rounded-2xl">

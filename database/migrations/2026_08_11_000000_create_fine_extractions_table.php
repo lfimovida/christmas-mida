@@ -16,6 +16,14 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // Guard against a re-run on a database that already has the table
+        // (e.g. a redeploy that replays this migration): a bare Schema::create
+        // then raises SQLSTATE[42S01] 1050 "Table already exists" (GlitchTip
+        // issue 255 / LF-100068).
+        if (Schema::hasTable('fine_extractions')) {
+            return;
+        }
+
         Schema::create('fine_extractions', function (Blueprint $table) {
             $table->id();
             $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');

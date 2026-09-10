@@ -6,6 +6,15 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
+/**
+ * O perfil do utilizador vive em /perfil (routes/web.php: profile.edit /
+ * profile.update / profile.destroy). Este ficheiro chegou do scaffold do Breeze
+ * a bater em /profile — a rota inglesa nunca existiu nesta aplicação (regra da
+ * casa: nomes de rota em inglês, segmentos de URL em português), por isso os
+ * cinco casos devolviam 404 antes de chegarem às asserções.
+ *
+ * Os URLs foram corrigidos; nenhuma asserção foi enfraquecida. (LF-100136)
+ */
 class ProfileTest extends TestCase
 {
     use RefreshDatabase;
@@ -16,7 +25,7 @@ class ProfileTest extends TestCase
 
         $response = $this
             ->actingAs($user)
-            ->get('/profile');
+            ->get('/perfil');
 
         $response->assertOk();
     }
@@ -27,14 +36,14 @@ class ProfileTest extends TestCase
 
         $response = $this
             ->actingAs($user)
-            ->patch('/profile', [
+            ->patch('/perfil', [
                 'name' => 'Test User',
                 'email' => 'test@example.com',
             ]);
 
         $response
             ->assertSessionHasNoErrors()
-            ->assertRedirect('/profile');
+            ->assertRedirect('/perfil');
 
         $user->refresh();
 
@@ -49,14 +58,14 @@ class ProfileTest extends TestCase
 
         $response = $this
             ->actingAs($user)
-            ->patch('/profile', [
+            ->patch('/perfil', [
                 'name' => 'Test User',
                 'email' => $user->email,
             ]);
 
         $response
             ->assertSessionHasNoErrors()
-            ->assertRedirect('/profile');
+            ->assertRedirect('/perfil');
 
         $this->assertNotNull($user->refresh()->email_verified_at);
     }
@@ -67,7 +76,7 @@ class ProfileTest extends TestCase
 
         $response = $this
             ->actingAs($user)
-            ->delete('/profile', [
+            ->delete('/perfil', [
                 'password' => 'password',
             ]);
 
@@ -85,14 +94,14 @@ class ProfileTest extends TestCase
 
         $response = $this
             ->actingAs($user)
-            ->from('/profile')
-            ->delete('/profile', [
+            ->from('/perfil')
+            ->delete('/perfil', [
                 'password' => 'wrong-password',
             ]);
 
         $response
             ->assertSessionHasErrors('password')
-            ->assertRedirect('/profile');
+            ->assertRedirect('/perfil');
 
         $this->assertNotNull($user->fresh());
     }

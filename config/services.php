@@ -28,6 +28,30 @@ return [
         'key' => env('RESEND_KEY'),
     ],
 
+    /*
+     * Real Vida — credenciais do simulador SOAP (Vida Habitação / Vida
+     * Protecção). Aqui, e NÃO com env() dentro de um serviço: `config:cache`
+     * salta o LoadEnvironmentVariables, e nesse dia as credenciais lidas fora
+     * de config/ passariam a vir VAZIAS. O simulador do seguro de vida é
+     * chamado a partir do Mapa de Simulações e uma cotação falhada deixa a
+     * célula do Seguro de Vida em branco — a origem exata do total
+     * incomparável que este PR corrige (H1), mas em todos os processos ao mesmo
+     * tempo. É uma mina, não uma questão de estilo.
+     *
+     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem,
+     * exatamente como sempre fizeram.
+     */
+    'real_vida' => [
+        'vh' => [
+            'username' => env('RV_USERNAME_VH', env('RV_USERNAME')),
+            'password' => env('RV_PASSWORD_VH', env('RV_PASSWORD')),
+        ],
+        'vp' => [
+            'username' => env('RV_USERNAME_VP', env('RV_USERNAME')),
+            'password' => env('RV_PASSWORD_VP', env('RV_PASSWORD')),
+        ],
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
@@ -103,6 +127,11 @@ return [
         // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
         // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
         'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
+        // LF-1165 — limite de tokens da RESPOSTA do modelo na extração da FINE,
+        // separado do da Mida (MIDA_MAX_TOKENS, 2048). Uma FINE com vários
+        // cenários produz um JSON bem maior; o gpt-4.1 aceita até 32k de saída.
+        // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
+        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 16000),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`

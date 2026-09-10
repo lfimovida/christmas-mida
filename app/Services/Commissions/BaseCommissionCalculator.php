@@ -255,6 +255,17 @@ abstract class BaseCommissionCalculator implements CommissionInterface
     private static ?string $receiptCoverageStart = null;
     private static bool $receiptCoverageResolved = false;
 
+    /**
+     * Drop the memoised coverage boundary. Memoising is right for one
+     * generation run but wrong across tests, which each build their own
+     * receipt fixtures inside the same PHP process.
+     */
+    public static function forgetReceiptCoverage(): void
+    {
+        self::$receiptCoverageStart = null;
+        self::$receiptCoverageResolved = false;
+    }
+
     public static function monthsPaidFromReceipts($policy): ?int
     {
         // Receipt data is only authoritative for policies whose WHOLE life is
@@ -297,6 +308,39 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         return min(12, max(1, $months));
     }
 
+    /**
+     * Months of the first year the client actually completed on a cancelled
+     * policy — the single definition every clawback path shares (consultant,
+     * team director and the hierarchy roles above them). Real RVS receipts win;
+     * date arithmetic is the fallback for policies predating the imports.
+     *
+     * The clawback is then `annual_commission × (12 - months) / 12`, so every
+     * level of the cascade devolves the same FRACTION of what it received.
+     * Hardcoding 12 here (as the hierarchy path used to) makes a manager return
+     * a full year of commission for a policy the client paid 10 months of.
+     */
+    public static function monthsCompletedForCancellation($policy, ?Carbon $fallbackDate = null): int
+    {
+        $fromReceipts = self::monthsPaidFromReceipts($policy);
+        if ($fromReceipts !== null) {
+            return $fromReceipts;
+        }
+
+        // RVS imports can leave start_date NULL. The pre-existing arithmetic
+        // floored at one collected month for those, and changing that here
+        // would silently turn an 11/12 clawback into a full 12/12.
+        if (! $policy->start_date) {
+            return 1;
+        }
+
+        $startDate = Carbon::parse($policy->start_date);
+        $cancelDate = $policy->cancel_date
+            ? Carbon::parse($policy->cancel_date)
+            : ($fallbackDate ?? Carbon::now());
+
+        return min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
+    }
+
     protected function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
         // For cancellation refunds, callers pass $policy->start_date so the
@@ -337,8 +381,22 @@ abstract class BaseCommissionCalculator implements CommissionInterface
                 $commissionRates = $this->getCommissionRatesForPolicy($policy, $rateDate);
                 $apiAt = $policy->apiAt($policyDate);
 
+                // A cancellation claws back only the months the client never
+                // paid. The producer below already resolved that number (real
+                // RVS receipts, date arithmetic as fallback) and carries it on
+                // the row, so reuse it: the hierarchy must devolve the SAME
+                // fraction its subordinate does, at its own rate.
+                $monthsCompleted = $isCancelled
+                    ? (int) ($policyObj['months_paid'] ?? 0)
+                    : 0;
+                if ($isCancelled && $monthsCompleted <= 0) {
+                    $monthsCompleted = self::monthsCompletedForCancellation($policy, $this->date);
+                }
+                $monthsRemaining = $isCancelled ? max(0, 12 - $monthsCompleted) : 0;
+                $proportionalFactor = $isCancelled ? $monthsRemaining / 12 : 1.0;
+
                 $commission = $isCancelled
-                    ? $policy->getTotalCommissionToReturnAt($policyDate, $commissionRates['base'], $commissionRates['complementary'], 12)
+                    ? $policy->getTotalCommissionToReturnAt($policyDate, $commissionRates['base'], $commissionRates['complementary'], $monthsRemaining)
                     : $policy->getTotalCommissionAt($policyDate, $commissionRates['base'], $commissionRates['complementary']);
 
                 $policySummary = [
@@ -348,11 +406,12 @@ abstract class BaseCommissionCalculator implements CommissionInterface
                     'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyDate),
                     'base_api' => $apiAt['base_api'],
                     'base_rate' => $commissionRates['base'],
-                    'base_commission' => $policy->getBaseCommissionAt($policyDate, $commissionRates['base']),
+                    'base_commission' => round($policy->getBaseCommissionAt($policyDate, $commissionRates['base']) * $proportionalFactor, 2),
                     'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyDate),
                     'complementary_api' => $apiAt['complementary_api'],
                     'complementary_rate' => $commissionRates['complementary'],
-                    'complementary_commission' => $policy->getComplementaryCommissionAt($policyDate, $commissionRates['complementary']),
+                    'complementary_commission' => round($policy->getComplementaryCommissionAt($policyDate, $commissionRates['complementary']) * $proportionalFactor, 2),
+                    'months_paid' => $monthsCompleted,
                 ];
 
                 if ($isCancelled) {

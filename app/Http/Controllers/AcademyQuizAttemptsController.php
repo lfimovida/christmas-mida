@@ -61,6 +61,17 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
 
+        // LF-271 — o teste do módulo só desbloqueia quando o formando concluiu
+        // TODOS os vídeos do módulo. Validado no servidor (não contornável pela
+        // UI). Integra com a atribuição de teste do #210: o #210 decide QUANDO
+        // o teste é atribuído/enviado; este gate garante o pré-requisito dos
+        // vídeos. Um teste sem módulo, ou de um módulo sem vídeos, não bloqueia.
+        $module = $quiz->module;
+        if ($module && !$module->videosCompletedBy($user->id)) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
+        }
+
         // Get any active enrollment (optional — trainee may have direct assignment without class)
         $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
@@ -192,6 +203,32 @@ class AcademyQuizAttemptsController extends Controller
         // Determine the correct route based on user role
         $user = Auth::user();
         $isTrainee = AcademyTrainee::where('user_id', $user->id)->exists();
+
+        // LF-306 — notify the DA (Diretor de Academia) that a trainee submitted the
+        // test, and LF-258 — issue the day's document to the trainee. Both fire only
+        // when a trainee submits, and are best-effort (never block the submission).
+        if ($isTrainee) {
+            try {
+                $attempt->loadMissing(['quiz.module', 'trainee.user']);
+                \App\Services\EmailNotificationService::send('test_submitted', [
+                    'trainee_name' => $attempt->trainee->user->name ?? 'Um formando',
+                    'quiz_title' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste de avaliação',
+                    'module_name' => $attempt->quiz->module?->nome ?? 'N/A',
+                    // The management "show" URI is shadowed by the trainee route of the
+                    // same path; the DA reaches the attempt through the formador route.
+                    'attempt_url' => route('academy.trainer.quiz-attempts.show', $attempt->id),
+                    'date' => now()->format('d/m/Y'),
+                ], $attempt);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Falha ao notificar DA da submissão do teste: ' . $e->getMessage());
+            }
+
+            try {
+                app(\App\Services\Academy\AcademyTestAutomationService::class)->issueDayDocument($attempt);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Falha ao emitir documento do dia: ' . $e->getMessage());
+            }
+        }
 
         if ($isTrainee) {
             return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
