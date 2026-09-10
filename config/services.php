@@ -144,6 +144,10 @@ return [
         // máximo este número de pedidos. Cabe no pedido web (Apache Timeout 300).
         'rate_limit_budget_seconds' => (int) (env('FINE_RATE_LIMIT_BUDGET_SECONDS') ?: 120),
         'rate_limit_max_attempts' => (int) (env('FINE_RATE_LIMIT_MAX_ATTEMPTS') ?: 5),
+        // LF-100211 (N1) — extração determinística: com a temperatura da Mida
+        // (0.4) a mesma FINE mudava de spread/TAN entre execuções (2 de 8 FINEs
+        // reais no stress test de 10/09). Vazio → 0.
+        'temperature' => (float) (env('FINE_TEMPERATURE') ?: 0),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`

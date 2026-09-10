@@ -547,15 +547,25 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - prazo_meses: duração do empréstimo em MESES (converte anos para meses)
 - tipo_taxa: "fixa", "variável" ou "mista" tal como o documento a designa
 - taxa_fixa_meses: duração EM MESES do período de taxa fixa (só em taxa fixa/mista)
-- taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem
-- spread: spread em percentagem (Secção 4)
+- taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem (a CONTRATADA —
+  ver "Base e contratado")
+- spread: spread em percentagem (Secção 4) — o CONTRATADO; em taxa mista, o do
+  período de taxa VARIÁVEL
 - indexante: identificação do indexante (ex.: "Euribor a 6 meses")
-- tan: TAN do período INICIAL em percentagem (Secção 4)
+- tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
 - seguro_multirriscos: valor MENSAL do seguro multirriscos exigido (Secção 8)
 - despesas_escritura: despesas da escritura/registo suportadas pelo cliente
 - impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
 - comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
+
+Base e contratado: muitas FINEs indicam cada taxa DUAS vezes — um «spread base»
+(ou TAN base, sem produtos associados) e um «spread contratado» (ou TAN
+contratada, depois da «redução do spread base» por domiciliação de ordenado,
+seguros, cartões ou outros produtos). Usa SEMPRE o valor CONTRATADO em spread,
+tan e taxa_fixa_taxa, e usa-o de forma coerente em todos os campos do mesmo
+cenário (nunca a TAN contratada com o spread base). Se o documento só tiver um
+valor, usa esse.
 
 Para cada campo, "confidence" reflete a tua certeza de que o valor está correto e
 foi encontrado explicitamente no documento (1 = certeza absoluta, 0 = não

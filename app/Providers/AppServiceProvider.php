@@ -42,6 +42,8 @@ class AppServiceProvider extends ServiceProvider
                     // LF-100211 (R1) — espera longa em 429 só na FINE.
                     rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
                     rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
+                    // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
+                    temperature: (float) config('services.fine.temperature'),
                     // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
                     responseFormat: ['type' => 'json_object'],
                 ),

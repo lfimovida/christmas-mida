@@ -43,6 +43,9 @@ class AzureOpenAIProvider implements MidaProvider
      *   um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
      *   de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
      * @param int $rateLimitMaxAttempts Pedidos HTTP no máximo quando há 429.
+     * @param float|null $temperature LF-100211 (N1) — temperatura desta
+     *   instância; null = a da Mida (MIDA_TEMPERATURE, 0.4). A FINE usa 0: com
+     *   0.4 a mesma FINE devolvia spread/TAN diferentes entre execuções.
      * @param array|null $responseFormat LF-100211 (M1/O1) — `response_format`
      *   do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
      *   em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
@@ -54,6 +57,7 @@ class AzureOpenAIProvider implements MidaProvider
         private readonly ?int $maxTokens = null,
         private readonly ?int $rateLimitBudgetSeconds = null,
         private readonly int $rateLimitMaxAttempts = self::MAX_ATTEMPTS,
+        private readonly ?float $temperature = null,
         private readonly ?array $responseFormat = null,
         ?Closure $sleeper = null,
     ) {
@@ -85,7 +89,7 @@ class AzureOpenAIProvider implements MidaProvider
         $payload = [
             'messages' => $messages,
             'max_tokens' => $this->maxTokens ?? (int) $cfg['max_tokens'],
-            'temperature' => (float) $cfg['temperature'],
+            'temperature' => $this->temperature ?? (float) $cfg['temperature'],
         ];
 
         if ($this->responseFormat !== null) {
