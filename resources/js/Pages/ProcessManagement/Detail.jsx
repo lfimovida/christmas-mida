@@ -62,6 +62,7 @@ import {
     simBankMatches,
     simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
+import { fineGroupTargets } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -2620,15 +2621,26 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             });
         };
 
-        return rawGroups.map((group) => {
-            const existing = group.type ? scenariosRef.current.find(s => s.type === group.type) : (scenariosRef.current[activeIdx] || scenariosRef.current[0]);
+        // Revisão O-1: o separador de cada bloco é o MESMO que applyFineReview
+        // usa (fineGroupTargets). O 2.º bloco «Taxa mista» era comparado com o
+        // separador mista existente — «(atual: …)», checks desse separador, sem
+        // «novo cenário» — mas aplicado num separador novo, e ficava por aplicar
+        // sem aviso. Os blocos sem campos saem ANTES, para os destinos serem
+        // calculados sobre a mesma lista nos dois sítios.
+        const groups = rawGroups.filter(group => Object.keys(group.mapped || {}).length > 0);
+        const targets = fineGroupTargets(scenariosRef.current, groups, activeIdx);
+        return groups.map((group, gi) => {
+            const target = targets[gi];
+            const existing = target.idx >= 0
+                ? (scenariosRef.current[target.idx] || (group.type ? null : scenariosRef.current[0]))
+                : null;
             return {
                 type: group.type || null,
                 label: group.label || (group.type ? simScenarioLabel({ type: group.type }, 0) : (activeScenario.name || 'Cenário atual')),
-                isNew: !!group.type && !existing,
+                isNew: !!group.type && target.kind !== 'existing',
                 fields: buildFields(group.mapped, existing),
             };
-        }).filter(g => g.fields.length > 0);
+        });
     };
 
     // Banco escolhido no dropdown da revisão mudou: recalcular grupos + contacto.
@@ -2791,46 +2803,34 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
         // para um separador distinto — senão o segundo escrevia por cima do
         // primeiro e a segunda oferta do banco desaparecia.
-        const usedIdx = new Set();
+        // Revisão O-1: os destinos são os da pré-visualização (fineGroupTargets
+        // sobre a mesma lista de blocos); um bloco desmarcado não cria nada.
+        const targets = fineGroupTargets(next, groups || [], activeIdx);
         // LF-1127: quando um separador de destino JÁ tinha valores antes desta
         // aplicação, avisa-se depois — só informativo, nada é bloqueado.
         let targetHadValues = false;
         // LF-1099: cada coluna preenchida pela FINE dispara a simulação
         // automática do NOSSO seguro de vida (Real Vida) para essa coluna.
         const autoQuoteTargets = [];
-        for (const group of (groups || [])) {
+        for (const [gi, group] of (groups || []).entries()) {
             if (!group.fields.some(f => f.checked)) continue;
 
-            let idx = group.type
-                ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
-                : activeIdx;
-            if (idx < 0) {
-                // The FINE's scenario type has no tab yet. Before creating one,
-                // adopt an untyped tab that is still empty — every process starts
-                // with exactly such a tab ("Cenário 1"), and appending beside it
-                // left it behind for good: a permanently empty FIRST tab. Clicking
-                // it showed a blank map, which reads as "it deleted everything",
-                // and applying the next FINE jumped back and made the data
-                // "reappear". Nothing was ever lost; the GC was just looking at a
-                // phantom tab. Prefer the tab she is on, then any other.
-                const canAdopt = (s, i) => !usedIdx.has(i) && !s.type && !simScenarioIsFilled(s);
-                const adoptIdx = canAdopt(next[activeIdx] ?? {}, activeIdx)
-                    ? activeIdx
-                    : next.findIndex(canAdopt);
-                if (adoptIdx >= 0) {
-                    // Clearing the name lets simScenarioLabel name it after the
-                    // type, so the tab stops reading "Cenário 1" once it holds a
-                    // typed offer.
-                    next[adoptIdx] = { ...next[adoptIdx], type: group.type, name: '' };
-                    idx = adoptIdx;
-                } else {
-                    // Cenário novo: só a coluna ATUAL (LF-100211 B1, ver simScenarioLike).
-                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))];
-                    idx = next.length - 1;
-                    created += 1;
-                }
+            const target = targets[gi];
+            let idx = target.idx;
+            if (target.kind === 'adopt') {
+                // The FINE's scenario type has no tab yet and an untyped tab is
+                // still empty: adopt it instead of appending beside it. Every
+                // process starts with exactly such a tab ("Cenário 1"), and
+                // appending left it behind for good — a permanently empty FIRST
+                // tab that read as "it deleted everything". Clearing the name
+                // lets simScenarioLabel name it after the type.
+                next[idx] = { ...next[idx], type: group.type, name: '' };
+            } else if (target.kind === 'new') {
+                // Cenário novo: só a coluna ATUAL (LF-100211 B1, ver simScenarioLike).
+                next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))];
+                idx = next.length - 1;
+                created += 1;
             }
-            usedIdx.add(idx);
 
             // LF-1127: o aviso mede o destino ANTES desta aplicação.
             // LF-100211 (U2): a COLUNA deste banco, não o separador — uma FINE
