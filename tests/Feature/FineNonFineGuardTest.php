@@ -90,6 +90,18 @@ class FineNonFineGuardTest extends TestCase
                 'cenarios' => [['despesas_escritura' => ['value' => 450, 'confidence' => 0.5]]],
             ]],
             'empty object' => [[]],
+            // Revisão P-5: marcadores nos campos-chave não são números de uma FINE.
+            'placeholders in the key fields' => [[
+                'mutuante_nome' => ['value' => 'Banco BPI, S.A.', 'confidence' => 0.9],
+                'cenarios' => [[
+                    'montante_credito' => ['value' => 'n/d', 'confidence' => 0.5],
+                    'prazo_meses' => ['value' => '-', 'confidence' => 0.5],
+                    'tan' => ['value' => 'não aplicável', 'confidence' => 0.5],
+                    'taxa_fixa_taxa' => ['value' => 0, 'confidence' => 0.5],
+                    'spread' => ['value' => '0,00 %', 'confidence' => 0.5],
+                    'prestacao' => ['value' => '0', 'confidence' => 0.5],
+                ]],
+            ]],
         ];
     }
 

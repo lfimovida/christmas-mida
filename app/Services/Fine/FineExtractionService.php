@@ -123,7 +123,10 @@ class FineExtractionService
         foreach ($views as $extracted) {
             foreach (self::KEY_FIELDS as $field) {
                 $raw = $extracted[$field]['raw'] ?? null;
-                if ($raw !== null && trim((string) $raw) !== '') {
+                // Revisão P-5: «n/d», «-», «não aplicável» ou 0 nos campos-chave
+                // não são números de uma FINE — só conta um valor com um
+                // algarismo diferente de zero.
+                if ($raw !== null && preg_match('/[1-9]/', (string) $raw)) {
                     return true;
                 }
             }
