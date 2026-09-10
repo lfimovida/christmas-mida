@@ -102,13 +102,22 @@ class FineExtractionService
         return $normalized;
     }
 
-    /** Some scenario (or the flat view) has at least one KEY_FIELDS value. */
+    /**
+     * Some scenario (or the flat view) has at least one KEY_FIELDS value as
+     * the MODEL returned it (raw, non-empty).
+     *
+     * Revisão L-15: decidia sobre os valores já normalizados, por isso uma FINE
+     * verdadeira cujos números o mapper estrito recusa («200,000», «30 anos
+     * (300 meses)») era dada como «não parece uma FINE». O que conta é o modelo
+     * ter encontrado os campos; os que não se leem ficam vazios para a GC.
+     */
     private static function hasKeyFineField(array $normalized): bool
     {
         $views = array_merge([$normalized['extracted'] ?? []], array_column($normalized['scenarios'] ?? [], 'extracted'));
         foreach ($views as $extracted) {
             foreach (self::KEY_FIELDS as $field) {
-                if (($extracted[$field]['value'] ?? null) !== null) {
+                $raw = $extracted[$field]['raw'] ?? null;
+                if ($raw !== null && trim((string) $raw) !== '') {
                     return true;
                 }
             }

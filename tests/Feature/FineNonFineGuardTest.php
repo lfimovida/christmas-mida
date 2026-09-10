@@ -118,6 +118,27 @@ class FineNonFineGuardTest extends TestCase
         $this->assertCount(2, $result['scenarios']);
     }
 
+    /**
+     * Revisão L-15: uma FINE verdadeira cujos números o mapper recusa não é
+     * «não parece uma FINE» — os campos ficam vazios para a GC.
+     */
+    public function test_a_fine_whose_key_values_do_not_parse_is_still_a_fine(): void
+    {
+        $result = $this->service([
+            'mutuante_nome' => ['value' => 'Banco BPI, S.A.', 'confidence' => 1],
+            'cenarios' => [[
+                'tipo_cenario' => ['value' => 'mista', 'confidence' => 1],
+                'montante_credito' => ['value' => '200,000', 'confidence' => 1],
+                'prazo_meses' => ['value' => '30 anos (300 meses)', 'confidence' => 1],
+            ]],
+        ])->extractFromPdf($this->pdf());
+
+        $extracted = $result['scenarios'][0]['extracted'];
+        $this->assertNull($extracted['montante_credito']['value']);
+        $this->assertSame('200,000', $extracted['montante_credito']['raw']);
+        $this->assertNull($extracted['prazo_meses']['value']);
+    }
+
     public function test_the_analyze_endpoint_returns_the_message_and_keeps_nothing(): void
     {
         foreach (['CreditTeamManager', 'Consultant'] as $role) {
