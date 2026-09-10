@@ -334,9 +334,16 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         <strong>Sem nenhum cargo escolhido, ninguém vê a Mida</strong> — é assim que
                                         se desliga. Com todos escolhidos, vê-a toda a gente.
                                         <br />
-                                        Independentemente desta lista, abrir qualquer página com
+                                        Independentemente desta lista, um CEO ou SuperAdmin que abra qualquer
+                                        página com
                                         <code className="mx-1 px-1 bg-gray-100 rounded">?mode=god</code>
-                                        continua a dar acesso à Mida, para testes.
+                                        continua a ter acesso à Mida, para testes — mais ninguém.
+                                        <br />
+                                        O avatar 3D e a voz são capacidades à parte, definidas por ambiente
+                                        (<code className="mx-1 px-1 bg-gray-100 rounded">MIDA_AVATAR_ROLES</code>
+                                        e
+                                        <code className="mx-1 px-1 bg-gray-100 rounded">MIDA_VOICE_ROLES</code>,
+                                        por omissão CEO e Diretor(a) de Marketing) e só contam para quem já a vê.
                                     </p>
 
                                     <div className="flex items-center justify-between mb-2">

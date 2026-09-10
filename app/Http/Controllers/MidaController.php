@@ -40,6 +40,12 @@ class MidaController extends Controller
      */
     public function speechToken(): JsonResponse
     {
+        // The voice is a per-role capability (MIDA_VOICE_ROLES) on top of
+        // seeing her; the widget hides the controls, this is the real gate.
+        if (! MidaAccess::voiceForUser(request()->user(), request())) {
+            abort(404);
+        }
+
         $key = config('services.mida.speech.key');
         $region = config('services.mida.speech.region');
         if (! $key || ! $region) {
