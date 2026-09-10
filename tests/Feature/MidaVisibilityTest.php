@@ -121,23 +121,46 @@ class MidaVisibilityTest extends TestCase
 
     // --------------------------------------------------------------- GOD MODE --
 
-    public function test_god_mode_gives_mida_to_a_user_the_list_excludes(): void
+    public function test_god_mode_gives_mida_to_a_ceo_the_list_excludes(): void
     {
+        // The list has been emptied — she is switched off for the company.
         $this->seedSettings([]);
 
-        // A plain page load: excluded.
-        $this->actingAs($this->consultant)->get('/painel');
-        $this->assertFalse(MidaAccess::forUser($this->consultant, request()));
+        // A plain page load: excluded, like everyone else.
+        $this->actingAs($this->ceo)->get('/painel');
+        $this->assertFalse(MidaAccess::forUser($this->ceo, request()));
 
         // The same page with ?mode=god: in, and it sticks for the session so the
         // widget's own API calls (which carry no query string) keep working.
-        $this->actingAs($this->consultant)->get('/painel?mode=god');
+        $this->actingAs($this->ceo)->get('/painel?mode=god');
         $this->assertTrue(session(MidaAccess::GOD_SESSION_KEY));
 
-        $this->actingAs($this->consultant)
+        $this->actingAs($this->ceo)
             ->withSession([MidaAccess::GOD_SESSION_KEY => true])
             ->getJson('/web-api/mida/conversations')
             ->assertOk();
+    }
+
+    public function test_god_mode_is_only_for_ceo_and_superadmin(): void
+    {
+        // ?mode=god used to open her for ANY logged-in user, which let a
+        // Consultant on production hand themselves the assistant with a query
+        // string. The hatch is now for the two "god mode" roles only.
+        $this->actingAs($this->consultant)->get('/painel?mode=god')->assertOk();
+        $this->assertNull(session(MidaAccess::GOD_SESSION_KEY));
+        $this->assertFalse(MidaAccess::forUser($this->consultant, request()));
+
+        // A session flag that somehow exists (older build, role removed since)
+        // is ignored for a user who no longer holds one of the roles.
+        $this->actingAs($this->consultant)
+            ->withSession([MidaAccess::GOD_SESSION_KEY => true])
+            ->getJson('/web-api/mida/conversations')
+            ->assertNotFound();
+
+        $this->actingAs($this->consultant)
+            ->withSession([MidaAccess::GOD_SESSION_KEY => true])
+            ->get('/painel')
+            ->assertInertia(fn ($page) => $page->where('midaEnabled', false));
     }
 
     public function test_god_mode_cannot_resurrect_an_unconfigured_environment(): void
@@ -204,7 +227,11 @@ class MidaVisibilityTest extends TestCase
     {
         $this->actingAs($this->consultant)
             ->get('/painel')
-            ->assertInertia(fn ($page) => $page->where('midaEnabled', false)->where('midaSpeech', false));
+            ->assertInertia(fn ($page) => $page
+                ->where('midaEnabled', false)
+                ->where('midaAvatar', false)
+                ->where('midaVoice', false)
+                ->where('midaSpeech', false));
 
         $this->actingAs($this->ceo)
             ->get('/painel')

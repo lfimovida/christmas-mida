@@ -55,6 +55,8 @@ createInertiaApp({
                 <Toaster />
                 <MidaWidget
                     enabled={!!props?.initialPage?.props?.midaEnabled}
+                    avatar={!!props?.initialPage?.props?.midaAvatar}
+                    voice={!!props?.initialPage?.props?.midaVoice}
                     speech={!!props?.initialPage?.props?.midaSpeech}
                 />
                 <CookieConsentBanner />

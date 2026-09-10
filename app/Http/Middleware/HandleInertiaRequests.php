@@ -37,6 +37,11 @@ class HandleInertiaRequests extends Middleware
         // escape hatch kept for testing on production. Exactly the answer the
         // web-api/mida/* routes give, so the UI and the API can never diverge.
         $midaEnabled = MidaAccess::forUser($user, $request);
+        // On top of seeing her: the 3D avatar and the voice are per-role
+        // capabilities from the environment (MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES).
+        // Both are false whenever $midaEnabled is — a capability never opens the door.
+        $midaAvatar = $midaEnabled && MidaAccess::avatarForUser($user, $request);
+        $midaVoice = $midaEnabled && MidaAccess::voiceForUser($user, $request);
 
         return [
             ...parent::share($request),
@@ -52,8 +57,14 @@ class HandleInertiaRequests extends Middleware
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // Mida AI agent — see $midaEnabled above.
             'midaEnabled' => $midaEnabled,
-            // Azure Speech tier available (key configured) → widget uses the neural voice + lip-sync.
-            'midaSpeech' => $midaEnabled && (bool) config('services.mida.speech.key'),
+            // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
+            // and never fetches the three.js chunk).
+            'midaAvatar' => $midaAvatar,
+            // This user's role gets the voice: microphone + read-aloud controls.
+            'midaVoice' => $midaVoice,
+            // Azure Speech tier available (key configured) → the voice, where the role has one,
+            // uses the neural pt-PT voice + lip-sync instead of the browser APIs.
+            'midaSpeech' => $midaVoice && (bool) config('services.mida.speech.key'),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),

@@ -76,6 +76,18 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
+        // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
+        // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por
+        // ambiente. Só contam para quem já passa a lista de visibilidade: um
+        // cargo aqui que não vê a Mida continua sem a ver.
+        // `?:` e não o default do env(): a Coolify passa uma variável não
+        // definida como "", e o default do env() só vale para chave AUSENTE —
+        // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
+        // Valor literal `none` = ninguém (a única forma de desligar de todo).
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
+
         // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
         // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
         // Enabled implicitly when a key is present; the browser only ever gets a

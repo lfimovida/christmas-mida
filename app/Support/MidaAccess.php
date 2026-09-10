@@ -34,6 +34,21 @@ use Illuminate\Http\Request;
  * request, because the widget's own calls (web-api/mida/*) never carry the
  * query string: without the session the escape hatch would open the UI and then
  * have every API call answer 404.
+ *
+ * The hatch only opens for a user who holds one of DEFAULT_ROLES (CEO or
+ * SuperAdmin — "god mode" in the team's own vocabulary). It used to open for
+ * ANY logged-in user, which meant a Consultant on production could give
+ * themselves Mida by typing a query string; that made the setting above a
+ * suggestion rather than a gate. Its purpose survives: when the list has been
+ * emptied to switch her off for the company, a CEO can still test her.
+ *
+ * ── Avatar and voice ────────────────────────────────────────────────────────
+ * Two further role lists, this time from the ENVIRONMENT (MIDA_AVATAR_ROLES,
+ * MIDA_VOICE_ROLES — set in Coolify, default CEO + MarketingDirector), decide
+ * who, among the people who already see her, also gets the 3D avatar and the
+ * voice (microphone + read-aloud). They are capabilities on top of visibility,
+ * never a way in: a role listed here that is not on `mida_visible_roles`
+ * still sees nothing, and the shared props say so (both false).
  */
 class MidaAccess
 {
@@ -42,6 +57,12 @@ class MidaAccess
 
     /** Session key holding the god-mode escape hatch, once ?mode=god was seen. */
     public const GOD_SESSION_KEY = 'mida.god_mode';
+
+    /** Who gets the avatar and the voice when the env says nothing usable. */
+    public const DEFAULT_CAPABILITY_ROLES = ['CEO', 'MarketingDirector'];
+
+    /** Env value meaning "nobody" — the only way to switch a capability off. */
+    public const NOBODY = 'none';
 
     /** Is the agent configured at all in this environment? */
     public static function configured(): bool
@@ -97,7 +118,14 @@ class MidaAccess
             return false;
         }
 
-        if ($request->query('mode') === 'god' && $request->user()) {
+        // Checked on every read, not only when stamping: a session flagged
+        // before a role change (or by an older build) must not outlive the role.
+        $user = $request->user();
+        if (! $user || ! $user->hasAnyRole(self::DEFAULT_ROLES)) {
+            return false;
+        }
+
+        if ($request->query('mode') === 'god') {
             $request->session()->put(self::GOD_SESSION_KEY, true);
 
             return true;
@@ -117,5 +145,62 @@ class MidaAccess
         }
 
         return self::allowsUser($user) || self::godMode($request);
+    }
+
+    // ------------------------------------------------------------ CAPABILITIES --
+
+    /**
+     * The roles that get the 3D avatar (MIDA_AVATAR_ROLES).
+     *
+     * @return string[]
+     */
+    public static function avatarRoles(): array
+    {
+        return self::roleList(config('services.mida.avatar_roles'));
+    }
+
+    /**
+     * The roles that get the voice — microphone and read-aloud (MIDA_VOICE_ROLES).
+     *
+     * @return string[]
+     */
+    public static function voiceRoles(): array
+    {
+        return self::roleList(config('services.mida.voice_roles'));
+    }
+
+    /** Sees her AND is on the avatar list. */
+    public static function avatarForUser(?User $user, ?Request $request = null): bool
+    {
+        return self::forUser($user, $request) && $user->hasAnyRole(self::avatarRoles());
+    }
+
+    /** Sees her AND is on the voice list. */
+    public static function voiceForUser(?User $user, ?Request $request = null): bool
+    {
+        return self::forUser($user, $request) && $user->hasAnyRole(self::voiceRoles());
+    }
+
+    /**
+     * Parse one comma-separated env list. Anything that does not amount to a
+     * single role name (unset, "", stray commas) falls back to the default —
+     * a mistyped variable must not silently take the avatar away from the two
+     * people who asked for it. The literal `none` is the explicit "nobody".
+     *
+     * @return string[]
+     */
+    public static function roleList(mixed $value): array
+    {
+        $roles = array_values(array_filter(array_map('trim', explode(',', (string) $value))));
+
+        if ($roles === []) {
+            return self::DEFAULT_CAPABILITY_ROLES;
+        }
+
+        if (count($roles) === 1 && strcasecmp($roles[0], self::NOBODY) === 0) {
+            return [];
+        }
+
+        return $roles;
     }
 }
