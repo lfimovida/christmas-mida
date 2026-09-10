@@ -62,7 +62,7 @@ import {
     simBankMatches,
     simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
-import { fineGroupTargets } from '@/lib/fineReview';
+import { fineBankOptions, fineGroupTargets } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -2677,8 +2677,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             fd.append('scenario_index', String(activeIdx));
             // As colunas do mapa seguem no pedido: a resposta traz a MAIS
             // PROVÁVEL (mutuante da FINE × BankNameMatcher) para pré-selecionar.
-            for (const b of banks) {
-                if (b) fd.append('bank_options[]', b);
+            // Revisão O-2: as colunas de TODOS os separadores, não só as do
+            // separador aberto (fineBankOptions; o pedido aceita até 50).
+            const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);
+            for (const b of mapBanks.slice(0, 50)) {
+                fd.append('bank_options[]', b);
             }
 
             // ANALYSE ONLY — this does NOT submit the FINE (no BankFine is created,
@@ -2704,7 +2707,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // opção de criar essa coluna (o código curto do mutuante).
             // applyFineReview já cria a coluna quando ela não existe no
             // separador de destino.
-            const columnOptions = banks
+            const columnOptions = mapBanks
                 .filter(b => b && !simBankIsCurrentLoan(b))
                 .map(b => ({ value: b, label: b, isNew: false }));
             let newColumnOption = null;

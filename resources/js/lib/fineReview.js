@@ -1,5 +1,5 @@
 // LF-100211 — a revisão de uma FINE no Mapa de Simulações, sem React.
-import { simScenarioIsFilled } from "./simulationMap.js";
+import { simScenarioIsFilled, simBankCanonical, simBankIsCurrentLoan } from "./simulationMap.js";
 
 /**
  * Revisão O-1 — o separador de destino de cada bloco (cenário) de uma FINE,
@@ -39,4 +39,28 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0) {
         }
         return { kind: "new", idx: -1 };
     });
+}
+
+/**
+ * Revisão O-2 — as colunas de banco de TODOS os separadores, sem repetidos, as
+ * do separador ativo primeiro. A revisão só via as colunas do separador aberto:
+ * com «Cenário 1» aberto, a FINE de um banco que só tinha coluna noutro
+ * separador não era reconhecida e aparecia como «(nova coluna)». Repetido = o
+ * mesmo nome canónico E o mesmo lado da coluna ATUAL («BCP ATUAL» não é «BCP»).
+ * A coluna de destino continua a ser resolvida por nome em cada separador.
+ */
+export function fineBankOptions(scenarios = [], activeIdx = 0) {
+    const ordered = [scenarios[activeIdx], ...scenarios.filter((_, i) => i !== activeIdx)];
+    const seen = new Set();
+    const names = [];
+    for (const scenario of ordered) {
+        for (const name of (scenario?.banks || [])) {
+            const code = simBankCanonical(name);
+            const key = `${code}|${simBankIsCurrentLoan(name)}`;
+            if (code === "" || seen.has(key)) continue;
+            seen.add(key);
+            names.push(name);
+        }
+    }
+    return names;
 }

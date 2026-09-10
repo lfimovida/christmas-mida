@@ -107,6 +107,18 @@ class SimMapFinePrefillTest extends TestCase
      * separador de cada bloco com o MESMO helper — antes a pré-visualização usava
      * o primeiro separador do tipo e a aplicação um separador novo.
      */
+    public function test_the_review_bank_options_come_from_every_tab(): void
+    {
+        // Revisão O-2: com «Cenário 1» aberto, um banco com coluna só noutro
+        // separador não era reconhecido. fineBankOptions: tests/js/fineBankOptions.test.mjs.
+        $analyze = $this->slice('const analyzeFineFile = async', 4000);
+
+        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);', $analyze);
+        $this->assertStringContainsString("for (const b of mapBanks.slice(0, 50)) {", $analyze);
+        $this->assertStringContainsString('const columnOptions = mapBanks', $analyze);
+        $this->assertStringNotContainsString('for (const b of banks)', $analyze);
+    }
+
     public function test_the_review_preview_and_the_apply_resolve_the_same_target_tab(): void
     {
         $src = $this->detailSource();
