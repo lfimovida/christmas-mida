@@ -147,7 +147,9 @@ class FineExtractionOutputLimitTest extends TestCase
         $pdf = $dir . '/input.pdf';
         file_put_contents($pdf, '%PDF-1.4 dummy');
 
-        $reply = "{\n  \"fields\": {\n    \"mutuante_nome\": { \"value\": \"Caixa Geral de Depósitos, S.A.\", \"confidence\": 1 },\n    \"cenarios\": [\n      {\n        \"tipo_cenario\": { \"value\": \"mista\", \"confidence\": 1 },\n        \"despesas_escritura\": { \"value\": 457.5, \"confidence\": 1 },\n        \"impostos_escritura\": { \"value\": 3542.02 + 1600 + 1080, \"confidence\": 1 },\n        \"comissoes_iniciais\": { \"value\": 202.8, \"confidence\": 1 }\n      }\n    ]\n  }\n}";
+        // Excerto da resposta real (o montante, que a resposta também trazia,
+        // fica para a guarda de não-FINE da LF-100211 não a recusar).
+        $reply = "{\n  \"fields\": {\n    \"mutuante_nome\": { \"value\": \"Caixa Geral de Depósitos, S.A.\", \"confidence\": 1 },\n    \"cenarios\": [\n      {\n        \"tipo_cenario\": { \"value\": \"mista\", \"confidence\": 1 },\n        \"montante_credito\": { \"value\": 210000, \"confidence\": 1 },\n        \"despesas_escritura\": { \"value\": 457.5, \"confidence\": 1 },\n        \"impostos_escritura\": { \"value\": 3542.02 + 1600 + 1080, \"confidence\": 1 },\n        \"comissoes_iniciais\": { \"value\": 202.8, \"confidence\": 1 }\n      }\n    ]\n  }\n}";
         $provider = new class($reply) implements MidaProvider {
             public function __construct(private string $reply) {}
             public function chat(array $messages, array $tools = []): array

@@ -22,6 +22,15 @@ class FineExtractionService
     /** LF-100211 (M1) — um PDF com FINEs de bancos diferentes. */
     public const MULTIPLE_BANKS_MESSAGE = 'Este PDF tem FINEs de mais do que um banco — carrega uma FINE por banco.';
 
+    /** LF-100211 (S1) — a extração não encontrou nenhum dos números de uma FINE. */
+    public const NOT_A_FINE_MESSAGE = 'Este PDF não parece uma FINE — não foi encontrado montante, prazo, taxa nem prestação. Confirma o ficheiro.';
+
+    /**
+     * Os campos sem os quais nenhuma FINE existe: montante, prazo, as taxas
+     * (TAN, taxa fixa, spread — o esquema não tem TAEG) e a prestação.
+     */
+    public const KEY_FIELDS = ['montante_credito', 'prazo_meses', 'tan', 'taxa_fixa_taxa', 'spread', 'prestacao'];
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -79,9 +88,33 @@ class FineExtractionService
         $fields = $this->decodeStrictJson($raw);
 
         $normalized = $this->mapper->normalize($fields);
+
+        // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
+        // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo
+        // oferecia «Aplicar e submeter FINE» sobre nada.
+        if (! self::hasKeyFineField($normalized)) {
+            Log::warning('FINE extraction: no key FINE field found — not a FINE?', ['text_chars' => strlen($text)]);
+            throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
+        }
+
         $normalized['raw_response'] = $raw;
 
         return $normalized;
+    }
+
+    /** Some scenario (or the flat view) has at least one KEY_FIELDS value. */
+    private static function hasKeyFineField(array $normalized): bool
+    {
+        $views = array_merge([$normalized['extracted'] ?? []], array_column($normalized['scenarios'] ?? [], 'extracted'));
+        foreach ($views as $extracted) {
+            foreach (self::KEY_FIELDS as $field) {
+                if (($extracted[$field]['value'] ?? null) !== null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** Run pdftotext -layout on the PDF and return the plain text. */
