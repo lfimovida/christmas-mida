@@ -200,6 +200,29 @@ class FineAzureRateLimitTest extends TestCase
         $this->assertLessThanOrEqual(120.0, array_sum($waits));
     }
 
+    /**
+     * Revisão P-7: quando a janela de tokens não cabe no orçamento e se espera a
+     * indicação curta, o mínimo de 5 s × tentativa também vale — o mínimo só
+     * estava fixado no caminho em que a maior indicação cabe.
+     */
+    public function test_the_capped_fallback_wait_keeps_the_minimum(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '0', 'x-ratelimit-reset-tokens' => '200'])
+            ->push(['error' => []], 429, ['Retry-After' => '0', 'x-ratelimit-reset-tokens' => '200'])
+            ->pushResponse($this->ok('{"fields":{"ok":5}}'));
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+        $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $waits = $sleeps->getArrayCopy();
+        $this->assertCount(2, $waits);
+        $this->assertGreaterThanOrEqual(5.0, $waits[0], '1.ª espera: mínimo de 5 s');
+        $this->assertLessThanOrEqual(6.0, $waits[0], 'a janela de 200 s não cabe: é a espera curta');
+        $this->assertGreaterThanOrEqual(10.0, $waits[1], '2.ª espera: mínimo de 10 s');
+        $this->assertLessThanOrEqual(11.0, $waits[1]);
+    }
+
     /** O jitter fica entre 0 e 1 s acima da indicação do Azure (antes sem teste). */
     public function test_every_wait_is_the_hint_plus_at_most_one_second_of_jitter(): void
     {

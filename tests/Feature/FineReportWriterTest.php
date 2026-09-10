@@ -586,14 +586,11 @@ class FineReportWriterTest extends TestCase
             'com uma TAN de 3,10%.' => '3,10%',
             'pelo prazo de 35 anos.' => '35 anos',
         ];
+        // Revisão P-6: com fail() dentro do try, um rascunho aceite só era
+        // apanhado pela asserção de «rejeitado» — assertDraftRejected exige a
+        // rejeição fora do try.
         foreach ($invented as $draft => $quoted) {
-            try {
-                (new FineReportWriter($this->fakeProvider($draft)))->writeFor($makeMap(), 0);
-                $this->fail("tem de rejeitar: {$draft}");
-            } catch (\RuntimeException $e) {
-                $this->assertStringContainsString($quoted, $e->getMessage(), $draft);
-                $this->assertStringContainsString('rejeitado', $e->getMessage(), $draft);
-            }
+            $this->assertDraftRejected($makeMap, $draft, $quoted);
         }
     }
 
@@ -1270,6 +1267,25 @@ class FineReportWriterTest extends TestCase
         $this->assertStringNotContainsString('- Banco: BPI', $captured->user);
         $this->assertStringContainsString('- Banco: UCI', $captured->user, 'uma coluna só com a TAN é uma oferta');
         $this->assertStringContainsString('- Banco: SANTANDER', $captured->user);
+    }
+
+    /**
+     * Revisão P-8: uma célula de número com texto E algarismos que não se lê
+     * como um só número («35 anos (420 meses)») é uma oferta — a coluna fica no
+     * relatório; «n/d» sem algarismos não conta.
+     */
+    public function test_a_numeric_cell_with_text_and_digits_keeps_the_column(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59']);
+        $this->bank($p, ['bank_name' => 'BPI', 'duracao' => '35 anos (420 meses)']);
+        $this->bank($p, ['bank_name' => 'UCI', 'duracao' => 'n/d']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('O Banco CGD tem uma prestação mensal de 951,59€.', $captured)))->writeFor($p, 0);
+
+        $this->assertStringContainsString('- Banco: BPI', $captured->user, 'texto com algarismos numa célula de número é uma oferta');
+        $this->assertStringNotContainsString('- Banco: UCI', $captured->user);
     }
 
     /** Revisão L-11: transferência com dois bancos — abertura e fecho no plural. */
