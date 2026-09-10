@@ -94,7 +94,7 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('blankScenarioLike', $branch);
+        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds })', $branch);
         $this->assertMatchesRegularExpression(
             "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,

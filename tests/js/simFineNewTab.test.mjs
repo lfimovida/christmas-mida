@@ -10,6 +10,7 @@
 //    column made the report of that scenario name banks with no offer.
 
 import { simColumnIsFilled, simScenarioLike, simScenarioIsFilled, simBankIsCurrentLoan, simAppendBankColumn } from "../../resources/js/lib/simulationMap.js";
+import { fineNewScenario } from "../../resources/js/lib/fineReview.js";
 
 let failures = 0;
 function assert(cond, msg) {
@@ -70,6 +71,32 @@ assert(seeded.expenses.prestacao[1] === "" && seeded.rates.spread[1] === "", "of
 const unseeded = simScenarioLike(tab, null);
 simAppendBankColumn(unseeded, "UCI");
 assert(unseeded.expenses.valorEmprestimo[3] === "", "without seeds a new column is still blank");
+
+// --- fineNewScenario: a Transferência mantém a ATUAL ---------------------------
+const seeds = { valorAquisicao: "350000,00€", valorEmprestimo: "200000,00€" };
+const transfer = fineNewScenario(tab, "variavel_6m", { isTransfer: true, seeds });
+assert(eq(transfer.banks, ["ATUAL"]), "a transfer FINE tab keeps the source's ATUAL column");
+assert(eq(transfer.expenses.valorEmprestimo, ["200000,00€"]), "…with the source's ATUAL loan value");
+const transferCol = simAppendBankColumn(transfer, "BPI", seeds);
+assert(transferCol === 1 && eq(transfer.banks, ["ATUAL", "BPI"]), "the FINE bank column comes after ATUAL");
+assert(transfer.expenses.valorAquisicao[1] === "350000,00€" && transfer.expenses.valorEmprestimo[1] === "200000,00€",
+    "the FINE bank column carries the process valor de aquisição / empréstimo");
+
+const noAtualSource = { ...tab, banks: ["CGD", "BPI", "UCI"] };
+const rebuilt = fineNewScenario(noAtualSource, "mista", { isTransfer: true, seeds });
+assert(eq(rebuilt.banks, ["ATUAL"]), "a transfer source tab without ATUAL still yields a tab with ATUAL");
+assert(rebuilt.expenses.valorAquisicao[0] === "350000,00€" && rebuilt.expenses.valorEmprestimo[0] === "200000,00€",
+    "the rebuilt ATUAL column carries the process seeds");
+assert(Object.values(rebuilt.expenses).every(v => v.length === 1) && Object.values(rebuilt.rates).every(v => v.length === 1),
+    "every row of the rebuilt tab is aligned to its one column");
+simAppendBankColumn(rebuilt, "BPI", seeds);
+assert(eq(rebuilt.banks, ["ATUAL", "BPI"]) && rebuilt.expenses.prestacao.length === 2, "…and the FINE bank column appends aligned");
+
+const renamed = fineNewScenario({ ...tab, banks: ["BCP ATUAL", "CGD", "BPI"] }, "fixa", { isTransfer: true, seeds });
+assert(eq(renamed.banks, ["BCP ATUAL"]), "a renamed current-loan column («BCP ATUAL») counts — no second ATUAL");
+
+const aquisicaoTab = fineNewScenario(noAtualSource, "fixa", { isTransfer: false, seeds });
+assert(eq(aquisicaoTab.banks, []), "outside a transfer no ATUAL column is invented");
 
 if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed`);

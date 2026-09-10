@@ -286,11 +286,15 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString("{aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}", $this->detailSource());
     }
 
-    /** LF-100211 (B1): um separador criado por uma FINE não copia as colunas vazias. */
+    /**
+     * LF-100211 (B1): um separador criado por uma FINE não copia as colunas
+     * vazias; numa Transferência mantém sempre a ATUAL. A regra está em
+     * fineNewScenario (tests/js/simFineNewTab.test.mjs).
+     */
     public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
     {
         $this->assertStringContainsString(
-            'blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))',
+            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds })',
             $this->detailSource()
         );
     }

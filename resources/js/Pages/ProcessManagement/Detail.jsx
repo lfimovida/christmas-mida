@@ -62,7 +62,7 @@ import {
     simBankMatches,
     simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
-import { fineBankOptions, fineGroupTargets } from '@/lib/fineReview';
+import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -2829,8 +2829,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 // lets simScenarioLabel name it after the type.
                 next[idx] = { ...next[idx], type: group.type, name: '' };
             } else if (target.kind === 'new') {
-                // Cenário novo: só a coluna ATUAL (LF-100211 B1, ver simScenarioLike).
-                next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type, (name) => simBankIsCurrentLoan(name))];
+                // Cenário novo: só a coluna ATUAL (LF-100211 B1) — e numa
+                // Transferência a ATUAL existe sempre (fineNewScenario).
+                next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds })];
                 idx = next.length - 1;
                 created += 1;
             }

@@ -1,5 +1,5 @@
 // LF-100211 — a revisão de uma FINE no Mapa de Simulações, sem React.
-import { simScenarioIsFilled, simBankCanonical, simBankIsCurrentLoan } from "./simulationMap.js";
+import { simScenarioIsFilled, simBankCanonical, simBankIsCurrentLoan, simScenarioLike } from "./simulationMap.js";
 
 /**
  * Revisão O-1 — o separador de destino de cada bloco (cenário) de uma FINE,
@@ -63,4 +63,22 @@ export function fineBankOptions(scenarios = [], activeIdx = 0) {
         }
     }
     return names;
+}
+
+/**
+ * O separador que uma FINE cria: só as colunas do empréstimo ATUAL da origem
+ * (LF-100211 B1). Numa Transferência a coluna ATUAL existe SEMPRE — quando o
+ * separador de origem não a tem (a GC removeu-a ou renomeou-a), nasce uma com
+ * os valores do processo (`seeds`: valorAquisicao / valorEmprestimo); sem ela o
+ * relatório desse cenário não tem com que comparar. A coluna do banco da FINE
+ * junta-se depois, com simAppendBankColumn.
+ */
+export function fineNewScenario(source, type, { isTransfer = false, seeds = null } = {}) {
+    const tab = simScenarioLike(source, type, (name) => simBankIsCurrentLoan(name));
+    if (isTransfer && !tab.banks.some(name => simBankIsCurrentLoan(name))) {
+        tab.banks.unshift("ATUAL");
+        for (const key of Object.keys(tab.expenses)) tab.expenses[key].unshift((seeds && seeds[key]) || "");
+        for (const key of Object.keys(tab.rates)) tab.rates[key].unshift("");
+    }
+    return tab;
 }
