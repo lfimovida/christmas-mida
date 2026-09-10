@@ -1,0 +1,251 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Fine\FineExtractionService;
+use App\Services\Mida\AzureOpenAIProvider;
+use App\Services\Mida\Contracts\MidaProvider;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100211 (R1 + S3) — stress test de 10/09 em dev: com FINEs seguidas, 9 de
+ * 36 pedidos levaram 429. O Azure mandava `Retry-After: 30` mas a janela de
+ * tokens só repunha aos 87 s (`x-ratelimit-reset-tokens`), por isso as 3
+ * tentativas × 30 s da Mida caíam todas dentro da janela esgotada.
+ *
+ * Fixa: (a) a FINE espera pela MAIOR indicação do Azure, dentro de um orçamento
+ * total e de um número máximo de pedidos; (b) a Mida continua com 3 ×
+ * Retry-After; (c) 429 esgotado e falha de ligação chegam à GC como mensagens
+ * claras — nunca o texto do cURL. Nenhum teste dorme: o sleeper só regista.
+ */
+class FineAzureRateLimitTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const URL = 'example.openai.azure.com/*';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'services.mida.azure.endpoint' => 'https://example.openai.azure.com',
+            'services.mida.azure.api_key' => 'test-key',
+            'services.mida.azure.deployment' => 'gpt-test',
+            'services.mida.azure.api_version' => '2024-10-21',
+            'services.mida.max_tokens' => 2048,
+            'services.mida.temperature' => 0.4,
+        ]);
+    }
+
+    private function ok(string $content = '{"fields":{}}')
+    {
+        return Http::response([
+            'choices' => [['message' => ['role' => 'assistant', 'content' => $content], 'finish_reason' => 'stop']],
+            'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2],
+        ]);
+    }
+
+    private function tooMany(array $headers)
+    {
+        return Http::response(['error' => ['code' => '429', 'message' => 'Rate limit']], 429, $headers);
+    }
+
+    /** @return array{0: AzureOpenAIProvider, 1: \ArrayObject} */
+    private function fineProvider(int $budget = 120, int $attempts = 5): array
+    {
+        $sleeps = new \ArrayObject();
+        $provider = new AzureOpenAIProvider(
+            maxTokens: 4000,
+            rateLimitBudgetSeconds: $budget,
+            rateLimitMaxAttempts: $attempts,
+            sleeper: function (float $s) use ($sleeps) { $sleeps[] = $s; },
+        );
+
+        return [$provider, $sleeps];
+    }
+
+    public function test_a_fine_429_waits_for_the_token_window_not_just_retry_after(): void
+    {
+        Http::fakeSequence(self::URL)
+            ->push(['error' => []], 429, ['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '87'])
+            ->pushResponse($this->ok('{"fields":{"ok":1}}'));
+
+        [$provider, $sleeps] = $this->fineProvider();
+        $result = $provider->chat([['role' => 'user', 'content' => 'x']]);
+
+        $this->assertSame('{"fields":{"ok":1}}', $result['content']);
+        $this->assertCount(1, $sleeps);
+        // A maior indicação (87 s) + jitter até 1 s — não os 30 s do Retry-After.
+        $this->assertGreaterThanOrEqual(87.0, $sleeps[0]);
+        $this->assertLessThanOrEqual(88.0, $sleeps[0]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_retry_after_ms_and_duration_formats_are_understood(): void
+    {
+        $this->assertSame(87.0, AzureOpenAIProvider::parseDuration('87'));
+        $this->assertSame(87.0, AzureOpenAIProvider::parseDuration('1m27s'));
+        $this->assertSame(360.0, AzureOpenAIProvider::parseDuration('6m0s'));
+        $this->assertSame(0.5, AzureOpenAIProvider::parseDuration('500ms'));
+        $this->assertSame(1.5, AzureOpenAIProvider::parseDuration('1500', millis: true));
+        $this->assertNull(AzureOpenAIProvider::parseDuration('Wed, 10 Sep 2026 18:00:00 GMT'));
+        $this->assertNull(AzureOpenAIProvider::parseDuration(''));
+        $this->assertNull(AzureOpenAIProvider::parseDuration(null));
+    }
+
+    public function test_the_wait_budget_is_never_exceeded_and_ends_in_a_clear_message(): void
+    {
+        // Cada 429 pede 50 s: 50 + 50 cabem em 120, a 3.ª espera já não.
+        Http::fake([self::URL => $this->tooMany(['x-ratelimit-reset-tokens' => '50'])]);
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+
+        try {
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('um 429 que não passa dentro do orçamento tem de falhar');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIProvider::RATE_LIMITED_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertCount(2, $sleeps);
+        $this->assertLessThanOrEqual(120.0, array_sum($sleeps->getArrayCopy()));
+        Http::assertSentCount(3);
+    }
+
+    public function test_the_fine_stops_at_the_maximum_number_of_attempts(): void
+    {
+        Http::fake([self::URL => $this->tooMany(['Retry-After' => '1'])]);
+
+        [$provider, $sleeps] = $this->fineProvider(budget: 120, attempts: 5);
+
+        try {
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('429 em todas as tentativas tem de falhar');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIProvider::RATE_LIMITED_MESSAGE, $e->getMessage());
+        }
+
+        Http::assertSentCount(5);
+        $this->assertCount(4, $sleeps);
+    }
+
+    public function test_mida_chat_keeps_three_attempts_on_retry_after(): void
+    {
+        Http::fake([self::URL => $this->tooMany(['Retry-After' => '30', 'x-ratelimit-reset-tokens' => '87'])]);
+
+        $sleeps = new \ArrayObject();
+        $mida = new AzureOpenAIProvider(sleeper: function (float $s) use ($sleeps) { $sleeps[] = $s; });
+
+        try {
+            $mida->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('a Mida continua a desistir ao 3.º 429');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('sobrecarregado', $e->getMessage());
+        }
+
+        Http::assertSentCount(3);
+        $this->assertSame([30.0, 30.0], $sleeps->getArrayCopy());
+    }
+
+    public function test_only_the_fine_binding_carries_the_long_budget(): void
+    {
+        config(['services.fine.rate_limit_budget_seconds' => 120, 'services.fine.rate_limit_max_attempts' => 5]);
+
+        $service = app(FineExtractionService::class);
+        $fine = (new \ReflectionProperty($service, 'provider'))->getValue($service);
+        $mida = app(MidaProvider::class);
+
+        $budget = fn ($p) => (new \ReflectionProperty(AzureOpenAIProvider::class, 'rateLimitBudgetSeconds'))->getValue($p);
+        $attempts = fn ($p) => (new \ReflectionProperty(AzureOpenAIProvider::class, 'rateLimitMaxAttempts'))->getValue($p);
+
+        $this->assertSame(120, $budget($fine));
+        $this->assertSame(5, $attempts($fine));
+        $this->assertNull($budget($mida));
+        $this->assertSame(3, $attempts($mida));
+    }
+
+    public function test_a_connection_failure_becomes_a_clear_message_without_the_endpoint(): void
+    {
+        Http::fake(function () {
+            throw new ConnectionException('cURL error 28: Operation timed out after 60001 milliseconds for https://example.openai.azure.com/openai/deployments/gpt-test/chat/completions');
+        });
+
+        [$provider] = $this->fineProvider();
+
+        try {
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('uma ligação falhada tem de falhar');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIProvider::UNREACHABLE_MESSAGE, $e->getMessage());
+            $this->assertStringNotContainsString('azure.com', $e->getMessage());
+        }
+    }
+
+    /** O caminho completo: o que a GC lê no 422 do «Adiciona mais FINES». */
+    public function test_the_analyze_endpoint_surfaces_the_rate_limit_and_timeout_messages(): void
+    {
+        foreach (['CreditTeamManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        config([
+            'services.fine.enabled' => true,
+            // Orçamento 0: o primeiro 429 já não pode esperar — o teste não dorme.
+            'services.fine.rate_limit_budget_seconds' => 0,
+        ]);
+        Storage::fake('private');
+
+        $dir = sys_get_temp_dir() . '/fine-429-' . uniqid();
+        mkdir($dir, 0700, true);
+        $stub = $dir . '/pdftotext';
+        file_put_contents($stub, "#!/bin/bash\necho 'FINE Banco Exemplo — Montante do empréstimo 150 000,00 EUR'\n");
+        chmod($stub, 0755);
+        config(['services.fine.pdftotext_bin' => $stub]);
+
+        $status = new ProposalStatus();
+        $status->forceFill(['slug' => 'funding-pending-validation-429', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditTeamManager');
+        $creator = User::factory()->create();
+        $creator->assignRole('Consultant');
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $creator->id,
+            'credit_manager_id' => $gc->id,
+            'stage' => 'Novo',
+            'priority' => 'media',
+        ]);
+
+        try {
+            Http::fake([self::URL => $this->tooMany(['Retry-After' => '30'])]);
+            $this->actingAs($gc)
+                ->post(route('process.analyze-fine', $proposal->id), ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')])
+                ->assertStatus(422)
+                ->assertJson(['success' => false, 'message' => AzureOpenAIProvider::RATE_LIMITED_MESSAGE]);
+
+            Http::fake(function () {
+                throw new ConnectionException('cURL error 28: timed out for https://example.openai.azure.com/x');
+            });
+            $this->actingAs($gc)
+                ->post(route('process.analyze-fine', $proposal->id), ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')])
+                ->assertStatus(422)
+                ->assertJson(['success' => false, 'message' => AzureOpenAIProvider::UNREACHABLE_MESSAGE]);
+        } finally {
+            @unlink($stub);
+            @rmdir($dir);
+        }
+    }
+}

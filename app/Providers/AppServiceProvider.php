@@ -39,6 +39,9 @@ class AppServiceProvider extends ServiceProvider
             ->give(fn () => match (config('services.mida.provider', 'azure')) {
                 default => new \App\Services\Mida\AzureOpenAIProvider(
                     maxTokens: (int) config('services.fine.max_tokens'),
+                    // LF-100211 (R1) — espera longa em 429 só na FINE.
+                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
+                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
                 ),
             });
     }

@@ -3,6 +3,9 @@
 namespace App\Services\Mida;
 
 use App\Services\Mida\Contracts\MidaProvider;
+use Closure;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -18,15 +21,40 @@ class AzureOpenAIProvider implements MidaProvider
 {
     private const MAX_ATTEMPTS = 3;
 
+    /** LF-100211 (S3) — quota por minuto esgotada mesmo depois de esperar. */
+    public const RATE_LIMITED_MESSAGE = 'O serviço de IA está no limite de utilização neste momento — tenta novamente dentro de um minuto.';
+
+    /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
+    public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
+
+    /** @var Closure(float): void */
+    private readonly Closure $sleeper;
+
     /**
      * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
      *   null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
      *   A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
      *   vários cenários, devolvida com {value, confidence} por campo, não cabe
      *   em 2048 tokens — chegava cortada e o JSON não descodificava.
+     * @param int|null $rateLimitBudgetSeconds LF-100211 (R1) — espera TOTAL
+     *   máxima em 429. null = a política da Mida (3 tentativas × Retry-After).
+     *   Com orçamento, cada espera é a MAIOR das indicações do Azure
+     *   (retry-after-ms, Retry-After, x-ratelimit-reset-tokens/-requests) mais
+     *   um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
+     *   de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
+     * @param int $rateLimitMaxAttempts Pedidos HTTP no máximo quando há 429.
+     * @param Closure(float): void|null $sleeper Espera em segundos; os testes
+     *   injetam um que só regista, para não dormirem de verdade.
      */
-    public function __construct(private readonly ?int $maxTokens = null)
-    {
+    public function __construct(
+        private readonly ?int $maxTokens = null,
+        private readonly ?int $rateLimitBudgetSeconds = null,
+        private readonly int $rateLimitMaxAttempts = self::MAX_ATTEMPTS,
+        ?Closure $sleeper = null,
+    ) {
+        $this->sleeper = $sleeper ?? static function (float $seconds): void {
+            usleep((int) round(max(0.0, $seconds) * 1_000_000));
+        };
     }
 
     public function name(): string
@@ -60,29 +88,51 @@ class AzureOpenAIProvider implements MidaProvider
             $payload['tool_choice'] = 'auto';
         }
 
-        $attempt = 0;
+        $rateLimitedAttempts = 0;
+        $waited = 0.0;
         while (true) {
-            $attempt++;
+            try {
+                $response = Http::withHeaders([
+                    'api-key' => $azure['api_key'],
+                    'Content-Type' => 'application/json',
+                ])->timeout(60)->post($url, $payload);
+            } catch (ConnectionException $e) {
+                Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage()]);
 
-            $response = Http::withHeaders([
-                'api-key' => $azure['api_key'],
-                'Content-Type' => 'application/json',
-            ])->timeout(60)->post($url, $payload);
+                throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
+            }
 
-            if ($response->status() === 429 && $attempt < self::MAX_ATTEMPTS) {
-                $retryAfter = (int) ($response->header('Retry-After') ?: ($attempt * 5));
-                usleep(max(1, $retryAfter) * 1_000_000);
-                continue;
+            if ($response->status() === 429) {
+                $rateLimitedAttempts++;
+                if ($rateLimitedAttempts < $this->rateLimitMaxAttempts) {
+                    $wait = $this->rateLimitWait($response, $rateLimitedAttempts);
+                    if ($this->rateLimitBudgetSeconds === null || $waited + $wait <= $this->rateLimitBudgetSeconds) {
+                        if ($this->rateLimitBudgetSeconds !== null) {
+                            Log::warning('Azure OpenAI 429 — a aguardar capacidade', [
+                                'attempt' => $rateLimitedAttempts,
+                                'wait_s' => round($wait, 1),
+                                'waited_s' => round($waited, 1),
+                            ]);
+                        }
+                        ($this->sleeper)($wait);
+                        $waited += $wait;
+                        continue;
+                    }
+                }
             }
 
             if (! $response->successful()) {
                 Log::error('Mida Azure OpenAI error', [
                     'status' => $response->status(),
                     'body' => mb_substr($response->body(), 0, 1000),
+                    'rate_limited_attempts' => $rateLimitedAttempts,
+                    'waited_s' => round($waited, 1),
                 ]);
 
                 if ($response->status() === 429) {
-                    throw new RuntimeException('O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.');
+                    throw new RuntimeException($this->rateLimitBudgetSeconds !== null
+                        ? self::RATE_LIMITED_MESSAGE
+                        : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.');
                 }
 
                 throw new RuntimeException('Falha ao contactar o serviço de IA (HTTP ' . $response->status() . ').');
@@ -90,6 +140,61 @@ class AzureOpenAIProvider implements MidaProvider
 
             return $this->parse($response->json());
         }
+    }
+
+    /**
+     * Segundos a esperar antes de repetir um 429.
+     *
+     * Mida (sem orçamento): o comportamento de sempre — Retry-After, ou 5 s por
+     * tentativa. FINE (com orçamento): a MAIOR indicação do Azure + jitter até
+     * 1 s, para duas análises paradas no mesmo 429 não voltarem juntas.
+     */
+    private function rateLimitWait(Response $response, int $attempt): float
+    {
+        if ($this->rateLimitBudgetSeconds === null) {
+            return (float) max(1, (int) ($response->header('Retry-After') ?: ($attempt * 5)));
+        }
+
+        $hints = array_filter([
+            self::parseDuration($response->header('retry-after-ms'), millis: true),
+            self::parseDuration($response->header('Retry-After')),
+            self::parseDuration($response->header('x-ratelimit-reset-tokens')),
+            self::parseDuration($response->header('x-ratelimit-reset-requests')),
+        ], fn (?float $s) => $s !== null);
+
+        $base = $hints === [] ? $attempt * 10.0 : max($hints);
+
+        return $base + random_int(0, 1000) / 1000;
+    }
+
+    /**
+     * Uma duração de cabeçalho em segundos: "87", "87.5", "1m27s", "500ms",
+     * "6m0s". Com $millis, um número simples está em milissegundos
+     * (retry-after-ms). Datas HTTP e lixo dão null (a pista é ignorada).
+     */
+    public static function parseDuration(?string $value, bool $millis = false): ?float
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+
+        if (is_numeric($value)) {
+            $n = (float) $value;
+
+            return $n < 0 ? null : ($millis ? $n / 1000 : $n);
+        }
+
+        if (! preg_match('/^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/i', $value, $m)) {
+            return null;
+        }
+
+        $seconds = (float) ($m[1] ?? 0) * 3600
+            + (float) ($m[2] ?? 0) * 60
+            + (float) ($m[3] ?? 0)
+            + (float) ($m[4] ?? 0) / 1000;
+
+        return $seconds > 0 ? $seconds : null;
     }
 
     private function parse(array $body): array
