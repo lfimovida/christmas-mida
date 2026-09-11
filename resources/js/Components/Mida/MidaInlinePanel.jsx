@@ -50,7 +50,7 @@ export default function MidaInlinePanel({ context = null }) {
         // Contexto da formação só na primeira mensagem da conversa.
         let payload = text;
         if (context && !sentContextRef.current) {
-            payload = `[Contexto: o formando está na página "${context}" da Academia L&F] ${text}`;
+            payload = `[Contexto: o formando está na Academia L&F — ${context}] ${text}`;
             sentContextRef.current = true;
         }
 
