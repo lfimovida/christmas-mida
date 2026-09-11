@@ -216,7 +216,7 @@ class CommissionTeamHierarchyTest extends TestCase
         // both sit under the district director in Supervision, while the
         // consultant's FK still points at the team director.
         $director = $this->makeUser('JuniorDistrictDirector');
-        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2026-01-01']);
+        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-01-01']);
         $consultant = $this->makeUser('Consultant', ['supervisor_id' => $teamDirector->id, 'unlock_start_date' => '2026-01-01']);
 
         $this->supervise($director, $teamDirector);
@@ -289,7 +289,7 @@ class CommissionTeamHierarchyTest extends TestCase
         Log::spy();
 
         $director = $this->makeUser('JuniorDistrictDirector');
-        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2026-01-01']);
+        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-01-01']);
         $consultant = $this->makeUser('Consultant', ['unlock_start_date' => '2026-01-01']);
 
         $this->supervise($director, $teamDirector);
