@@ -306,12 +306,12 @@ class SimulateController extends Controller
         // Use different credentials based on API type
         if ($apiType === 'vh') {
             // VH uses different credentials
-            $username = env("RV_USERNAME_VH", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VH", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vh.username');
+            $password = config('services.real_vida.vh.password');
         } else {
             // VP, Saúde, Acidentes Pessoais use the same credentials
-            $username = env("RV_USERNAME_VP", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VP", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vp.username');
+            $password = config('services.real_vida.vp.password');
         }
 
         $credentials = [
