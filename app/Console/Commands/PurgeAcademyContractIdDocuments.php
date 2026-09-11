@@ -8,44 +8,64 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
- * LF-100185 — retenção da cópia do BI/CC entregue com o contrato de consultor.
+ * Retenção dos ficheiros do contrato de consultor da Academia.
  *
- * O documento de identificação só existe para conferir a assinatura. Quando a
- * Academia decide (validar ou rejeitar), o ficheiro é apagado nesse momento
- * pelo AcademyConsultantContractService. Este comando é a rede para o resto:
- * entregas que ninguém decidiu e que ficariam com o BI no disco para sempre.
+ *  - LF-100185, cópia do BI/CC: só existe para conferir a assinatura. Quando a
+ *    Academia decide (validar ou rejeitar), o ficheiro é apagado nesse momento
+ *    pelo AcademyConsultantContractService. Esta varredura é a rede para o
+ *    resto: entregas que ninguém decidiu e que ficariam com o BI no disco para
+ *    sempre. Janela contada a partir da entrega (submitted_at).
  *
- * Janela: config('academy.contract_id_document_retention_days') dias contados a
- * partir da entrega (submitted_at). O contrato assinado NÃO é tocado.
+ *  - LF-1159, contrato de quem nunca foi convertido: a minuta e o PDF assinado
+ *    guardam nome, NIF, CC, morada e IBAN. De um consultor têm finalidade
+ *    contratual e ficam; de quem nunca chegou a consultor, não. Janela contada
+ *    a partir da última coisa que aconteceu no contrato.
+ *
+ * O contrato de quem FOI convertido nunca é tocado por nenhuma das duas.
  */
 class PurgeAcademyContractIdDocuments extends Command
 {
     protected $signature = 'academy:purge-contract-id-documents {--dry-run : Mostra o que seria apagado sem apagar nada}';
 
-    protected $description = 'Apaga a cópia do BI/CC de contratos de consultor entregues há mais de N dias e nunca decididos (LF-100185).';
+    protected $description = 'Retenção da Academia: apaga a cópia do BI/CC de entregas nunca decididas (LF-100185) e o contrato de quem nunca foi convertido (LF-1159).';
 
     public function handle(AcademyConsultantContractService $service): int
     {
-        // Uma janela inválida (ACADEMY_CONTRACT_ID_RETENTION_DAYS a 0, negativo,
-        // ou texto que o cast a int reduz a 0 — "noventa", "n/a", vazio) NÃO pode
-        // significar "corre na mesma com os 30 dias do defeito": quem pediu 90
-        // ficaria com uma purga três vezes mais agressiva do que julga ter
-        // configurado, sem um único aviso, e a apagar documentos de identificação.
-        // O comando recusa-se a correr e não apaga nada.
-        $configured = (int) config('academy.contract_id_document_retention_days', 30);
+        // Uma janela inválida (env a 0, negativo, ou texto que o cast a int
+        // reduz a 0 — "noventa", "n/a", vazio) NÃO pode significar "corre na
+        // mesma com o defeito": quem pediu 90 ficaria com uma purga três vezes
+        // mais agressiva do que julga ter configurado, sem um único aviso, e a
+        // apagar documentos de identificação. O comando recusa-se a correr e não
+        // apaga nada — nem numa varredura nem na outra, por isso as duas janelas
+        // são validadas ANTES de qualquer apagamento.
+        $windows = [
+            'academy.contract_id_document_retention_days' => 'ACADEMY_CONTRACT_ID_RETENTION_DAYS',
+            'academy.unconverted_contract_retention_days' => 'ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS',
+        ];
 
-        if ($configured <= 0) {
-            $this->error(
-                'Janela de retenção inválida (ACADEMY_CONTRACT_ID_RETENTION_DAYS = '
-                . var_export(config('academy.contract_id_document_retention_days'), true)
-                . '). Corrija a configuração — nada foi apagado.'
-            );
+        foreach ($windows as $key => $env) {
+            if ((int) config($key) <= 0) {
+                $this->error(
+                    "Janela de retenção inválida ({$env} = " . var_export(config($key), true)
+                    . '). Corrija a configuração — nada foi apagado.'
+                );
 
-            return self::FAILURE;
+                return self::FAILURE;
+            }
         }
 
-        $days = $service->idDocumentRetentionDays();
         $dryRun = (bool) $this->option('dry-run');
+
+        $this->purgeIdDocuments($service, $dryRun);
+        $this->purgeUnconvertedContracts($service, $dryRun);
+
+        return self::SUCCESS;
+    }
+
+    /** LF-100185 — a cópia do BI/CC de entregas que ninguém decidiu. */
+    private function purgeIdDocuments(AcademyConsultantContractService $service, bool $dryRun): void
+    {
+        $days = $service->idDocumentRetentionDays();
 
         // The trainee's status decides the purge reason (reasonFor) — load it up
         // front: lazy loading is disabled outside production.
@@ -54,7 +74,7 @@ class PurgeAcademyContractIdDocuments extends Command
         if ($contracts->isEmpty()) {
             $this->info("Nada a apagar: nenhuma cópia do BI/CC com mais de {$days} dias sem decisão.");
 
-            return self::SUCCESS;
+            return;
         }
 
         $purged = 0;
@@ -83,7 +103,7 @@ class PurgeAcademyContractIdDocuments extends Command
         if ($dryRun) {
             $this->info("[dry-run] {$contracts->count()} cópia(s) do BI/CC fora da janela de {$days} dias.");
 
-            return self::SUCCESS;
+            return;
         }
 
         Log::info('LF-100185 — purga de cópias do BI/CC da Academia', [
@@ -92,8 +112,56 @@ class PurgeAcademyContractIdDocuments extends Command
         ]);
 
         $this->info("{$purged} cópia(s) do BI/CC apagada(s) (janela de {$days} dias).");
+    }
 
-        return self::SUCCESS;
+    /** LF-1159 — a minuta e o contrato assinado de quem nunca foi convertido. */
+    private function purgeUnconvertedContracts(AcademyConsultantContractService $service, bool $dryRun): void
+    {
+        $days = $service->unconvertedContractRetentionDays();
+
+        $contracts = $service->contractsWithExpiredUnconvertedContract()->with('trainee:id,status')->get();
+
+        if ($contracts->isEmpty()) {
+            $this->info("Nada a apagar: nenhum contrato por converter com mais de {$days} dias.");
+
+            return;
+        }
+
+        $purged = 0;
+
+        foreach ($contracts as $contract) {
+            $line = sprintf(
+                'contrato #%d (formando %d, estado %s, última ação em %s)',
+                $contract->id,
+                $contract->trainee_id,
+                $contract->status,
+                ($contract->rejected_at ?? $contract->submitted_at ?? $contract->generated_at)?->format('d/m/Y') ?? '—'
+            );
+
+            if ($dryRun) {
+                $this->line("[dry-run] apagaria os ficheiros do {$line}");
+
+                continue;
+            }
+
+            if ($service->purgeContractFiles($contract, AcademyConsultantContract::PURGE_UNCONVERTED)) {
+                $purged++;
+                $this->line("Contrato apagado do disco: {$line}");
+            }
+        }
+
+        if ($dryRun) {
+            $this->info("[dry-run] {$contracts->count()} contrato(s) por converter fora da janela de {$days} dias.");
+
+            return;
+        }
+
+        Log::info('LF-1159 — purga de contratos de formandos não convertidos', [
+            'retention_days' => $days,
+            'purged' => $purged,
+        ]);
+
+        $this->info("{$purged} contrato(s) apagado(s) do disco (janela de {$days} dias).");
     }
 
     /**

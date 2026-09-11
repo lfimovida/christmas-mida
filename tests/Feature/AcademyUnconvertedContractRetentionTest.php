@@ -1,0 +1,375 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AcademyCandidate;
+use App\Models\AcademyClass;
+use App\Models\AcademyConsultantContract;
+use App\Models\AcademyTrainee;
+use App\Models\User;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1159 — o contrato de consultor de quem NUNCA chegou a ser consultor.
+ *
+ * O #289 (LF-100185) passou a apagar a cópia do BI/CC assim que a assinatura é
+ * conferida, e deixou de pé o contrato em si: nome, NIF, número de CC, morada e
+ * IBAN, guardados sem prazo — a minuta pré-preenchida e o PDF assinado.
+ *
+ * Num contrato que produziu efeitos há uma finalidade clara (relação
+ * contratual, obrigações fiscais) e ele fica para sempre. Num que nunca
+ * produziu — o formando não foi convertido — não há: é um documento de
+ * identificação completo guardado indefinidamente sem base. Esses ficheiros
+ * saem do disco passada a janela de retenção, pelo MESMO comando agendado e com
+ * a mesma marca na linha que o BI/CC já usa.
+ */
+class AcademyUnconvertedContractRetentionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('private');
+        Notification::fake();
+
+        foreach (['AcademyDirector', 'Trainee', 'Consultant', 'CEO'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $this->seed(EmailNotificationTypesSeeder::class);
+
+        config([
+            'academy.unconverted_contract_retention_days' => 90,
+            'academy.contract_id_document_retention_days' => 30,
+        ]);
+    }
+
+    public function test_the_contract_of_a_trainee_who_never_converted_is_purged_after_the_window(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(120));
+        [$minuta, $signed] = [$contract->contract_path, $contract->signed_contract_path];
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        // Os dois ficheiros saem: a minuta é pré-preenchida com os mesmos NIF,
+        // CC, morada e IBAN que o assinado.
+        Storage::disk('private')->assertMissing($minuta);
+        Storage::disk('private')->assertMissing($signed);
+
+        $contract->refresh();
+        $this->assertNull($contract->contract_path);
+        $this->assertNull($contract->signed_contract_path);
+        $this->assertNotNull($contract->contract_purged_at);
+        $this->assertSame(AcademyConsultantContract::PURGE_UNCONVERTED, $contract->contract_purge_reason);
+
+        // A linha fica: que houve contrato, que foi entregue, quando.
+        $this->assertSame(AcademyConsultantContract::STATUS_SUBMITTED, $contract->status);
+        $this->assertNotNull($contract->submitted_at);
+    }
+
+    /**
+     * Quem foi convertido tem finalidade contratual: o contrato não tem prazo.
+     *
+     * Dois caminhos, porque são duas guardas diferentes: o contrato validado
+     * (validar é converter) e o formando convertido pela via manual de /equipa,
+     * cujo contrato pode ter ficado em «submitted» para sempre.
+     */
+    public function test_the_contract_of_a_converted_trainee_is_never_purged(): void
+    {
+        $validated = $this->makeTrainee('completed');
+        $validatedContract = $this->makeContract($validated, submittedAt: now()->subDays(400), status: AcademyConsultantContract::STATUS_VALIDATED);
+
+        $byRoleChange = $this->makeTrainee('completed');
+        $roleChangeContract = $this->makeContract($byRoleChange, submittedAt: now()->subDays(400));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        foreach ([$validatedContract, $roleChangeContract] as $contract) {
+            Storage::disk('private')->assertExists($contract->contract_path);
+            Storage::disk('private')->assertExists($contract->signed_contract_path);
+            $this->assertNull($contract->fresh()->contract_purged_at);
+        }
+    }
+
+    /**
+     * Não há estado de desistência na Academia (o cartão diz-lo), por isso a
+     * janela conta-se da ÚLTIMA coisa que aconteceu no contrato: a rejeição,
+     * senão a entrega, senão a geração da minuta.
+     */
+    public function test_the_window_counts_from_the_last_thing_that_happened_on_the_contract(): void
+    {
+        $old = $this->makeTrainee();
+        $oldContract = $this->makeContract($old, submittedAt: now()->subDays(300), status: AcademyConsultantContract::STATUS_REJECTED, rejectedAt: now()->subDays(120));
+
+        // Entregue há muito, mas rejeitada ONTEM: o processo ainda está vivo.
+        $fresh = $this->makeTrainee();
+        $freshContract = $this->makeContract($fresh, submittedAt: now()->subDays(300), status: AcademyConsultantContract::STATUS_REJECTED, rejectedAt: now()->subDay());
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertMissing($oldContract->signed_contract_path);
+        $this->assertNotNull($oldContract->fresh()->contract_purged_at);
+
+        Storage::disk('private')->assertExists($freshContract->signed_contract_path);
+        $this->assertNull($freshContract->fresh()->contract_purged_at);
+    }
+
+    /** A minuta gerada e nunca devolvida também caduca — traz os mesmos dados. */
+    public function test_a_generated_draft_that_was_never_returned_is_purged_too(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: null, status: AcademyConsultantContract::STATUS_GENERATED, generatedAt: now()->subDays(200));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertMissing($contract->contract_path);
+        $this->assertNotNull($contract->fresh()->contract_purged_at);
+    }
+
+    public function test_a_recent_contract_is_left_alone_and_dry_run_deletes_nothing(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(30));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+
+        // Fora da janela, mas --dry-run só relata.
+        config(['academy.unconverted_contract_retention_days' => 10]);
+        $this->artisan('academy:purge-contract-id-documents', ['--dry-run' => true])->assertExitCode(0);
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+        $this->assertNull($contract->fresh()->contract_purged_at);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        Storage::disk('private')->assertMissing($contract->signed_contract_path);
+    }
+
+    /**
+     * Mesma regra do #289: uma janela inválida (env vazio, texto, 0, negativo)
+     * não pode significar «corre com o defeito» — são documentos de
+     * identificação.
+     */
+    public function test_an_invalid_window_stops_the_command_instead_of_purging_on_the_default(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+
+        foreach ([0, -1, (int) 'noventa', (int) ''] as $bad) {
+            config(['academy.unconverted_contract_retention_days' => $bad]);
+
+            $this->artisan('academy:purge-contract-id-documents')->assertExitCode(1);
+
+            Storage::disk('private')->assertExists($contract->signed_contract_path);
+            $this->assertNull($contract->fresh()->contract_purged_at);
+        }
+
+        config(['academy.unconverted_contract_retention_days' => 90]);
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        Storage::disk('private')->assertMissing($contract->signed_contract_path);
+    }
+
+    /**
+     * A armadilha do #289, aplicada aqui: marcar a linha sem o ficheiro ter
+     * saído do disco é o pior dos dois mundos — o ponteiro desaparece, a varredura
+     * nunca mais lhe toca, e o PDF com o NIF e o IBAN fica lá.
+     */
+    public function test_a_disk_that_refuses_to_delete_never_marks_the_contract_as_purged(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $signed = $contract->signed_contract_path;
+
+        $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $refuses->shouldReceive('delete')->andReturn(false);
+        $refuses->shouldReceive('exists')->andReturn(true);
+        Storage::set('private', $refuses);
+        Log::spy();
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $contract->refresh();
+        $this->assertSame($signed, $contract->signed_contract_path, 'o ponteiro não pode desaparecer com o ficheiro no disco');
+        $this->assertNull($contract->contract_purged_at);
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'contrato')
+                && ($context['contract_id'] ?? null) === $contract->id)
+            ->atLeast()->once();
+    }
+
+    /** O comando continua a fazer o que já fazia: as duas varreduras numa só corrida. */
+    public function test_the_id_document_sweep_still_runs_in_the_same_command(): void
+    {
+        $trainee = $this->makeTrainee();
+        // Entregue há 45 dias: fora da janela dos 30 do BI/CC, dentro da dos 90 do contrato.
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(45));
+        $idPath = $contract->id_document_path;
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $contract->refresh();
+        Storage::disk('private')->assertMissing($idPath);
+        $this->assertSame(AcademyConsultantContract::PURGE_EXPIRED, $contract->id_document_purge_reason);
+        // O contrato ainda está dentro do prazo dele.
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+        $this->assertNull($contract->contract_purged_at);
+    }
+
+    /** Uma segunda corrida não volta a carimbar nem a tropeçar numa linha já expurgada. */
+    public function test_a_second_run_leaves_the_already_purged_row_alone(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        $stamp = $contract->fresh()->contract_purged_at;
+        $this->assertNotNull($stamp);
+
+        $this->travel(2)->days();
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $this->assertTrue($stamp->equalTo($contract->fresh()->contract_purged_at));
+    }
+
+    /**
+     * A varredura carrega a lista toda de uma vez. Se, entretanto, o formando
+     * entregar de novo, a linha já aponta para OUTRO ficheiro: escrever por cima
+     * apagava o ponteiro da entrega nova e deixava-a órfã no disco. Mesma
+     * precaução que o #289 pôs no purgeIdDocument().
+     */
+    public function test_a_purge_over_a_stale_copy_of_the_contract_never_overwrites_a_newer_delivery(): void
+    {
+        $trainee = $this->makeTrainee();
+        $stale = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+
+        // A entrega nova, depois de a varredura ter carregado $stale.
+        $newPath = "academy/contracts/{$trainee->id}/assinado-novo.pdf";
+        Storage::disk('private')->put($newPath, '%PDF-1.4 entrega nova');
+        AcademyConsultantContract::whereKey($stale->id)->update(['signed_contract_path' => $newPath]);
+
+        $purged = app(\App\Services\Academy\AcademyConsultantContractService::class)
+            ->purgeContractFiles($stale, AcademyConsultantContract::PURGE_UNCONVERTED);
+
+        $this->assertFalse($purged);
+
+        $fresh = $stale->fresh();
+        $this->assertSame($newPath, $fresh->signed_contract_path, 'a entrega nova não pode ficar órfã');
+        $this->assertNull($fresh->contract_purged_at);
+        Storage::disk('private')->assertExists($newPath);
+    }
+
+    /** O que a Academia e o formando leem: a marca vai nos props, sem caminhos. */
+    public function test_the_purge_reaches_the_pages_without_any_path(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $payload = json_encode($contract->fresh()->toArray());
+        $this->assertStringContainsString('contract_purged_at', $payload);
+        $this->assertStringContainsString(AcademyConsultantContract::PURGE_UNCONVERTED, $payload);
+        $this->assertStringNotContainsString('academy/contracts', $payload, 'nenhum caminho do disco pode ir para o frontend');
+        $this->assertFalse($contract->fresh()->has_signed_contract);
+    }
+
+    /**
+     * O beco sem saída do #289, na versão deste cartão: sem contrato no disco
+     * não há minuta para assinar. O backend recusa a entrega — e não pode dizer
+     * ao formando que o contrato "já foi validado", porque não foi.
+     */
+    public function test_a_purged_contract_no_longer_accepts_a_new_delivery(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $this->assertFalse($contract->fresh()->acceptsSubmission());
+
+        $response = $this->actingAs($trainee->user)
+            ->from(route('academy.trainee.contract'))
+            ->post(route('academy.trainee.contract.submit'), [
+                'signed_contract' => \Illuminate\Http\UploadedFile::fake()->createWithContent('contrato.pdf', "%PDF-1.4\ntrailer\n%%EOF\n"),
+                'id_document' => \Illuminate\Http\UploadedFile::fake()->createWithContent('bi.png', 'png'),
+            ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors('error');
+        $this->assertStringContainsString(
+            'minuta nova',
+            (string) session('errors')->first('error'),
+        );
+
+        $contract->refresh();
+        $this->assertNull($contract->signed_contract_path, 'nenhum ficheiro novo pode entrar num contrato expurgado');
+        $this->assertNull($contract->contract_path);
+    }
+
+    // ------------------------------------------------------------------
+
+    private function makeTrainee(string $status = 'in_training'): AcademyTrainee
+    {
+        $user = User::factory()->create();
+        $user->assignRole('Trainee');
+
+        $candidate = AcademyCandidate::create([
+            'nome_completo' => $user->name,
+            'email' => $user->email,
+            'contacto' => '910000000',
+            'cargo_pretendido' => 'Consultor',
+            'status' => $status === 'completed' ? 'completed' : 'registered',
+        ]);
+
+        $class = AcademyClass::create(['nome' => 'Turma A', 'tipo' => 'consultor', 'status' => 'in_progress']);
+
+        return AcademyTrainee::create([
+            'candidate_id' => $candidate->id,
+            'user_id' => $user->id,
+            'class_id' => $class->id,
+            'registration_date' => now()->subMonths(6)->toDateString(),
+            'status' => $status,
+        ]);
+    }
+
+    private function makeContract(
+        AcademyTrainee $trainee,
+        ?\Illuminate\Support\Carbon $submittedAt = null,
+        string $status = AcademyConsultantContract::STATUS_SUBMITTED,
+        ?\Illuminate\Support\Carbon $rejectedAt = null,
+        ?\Illuminate\Support\Carbon $generatedAt = null,
+    ): AcademyConsultantContract {
+        $dir = "academy/contracts/{$trainee->id}";
+
+        Storage::disk('private')->put("{$dir}/minuta.pdf", '%PDF-1.4 minuta — NIF 245678913, CC 12345678 9 ZZ0, IBAN PT50…');
+        $attributes = [
+            'trainee_id' => $trainee->id,
+            'status' => $status,
+            'contract_path' => "{$dir}/minuta.pdf",
+            'generated_at' => $generatedAt ?? $submittedAt ?? now(),
+        ];
+
+        if ($submittedAt || $status !== AcademyConsultantContract::STATUS_GENERATED) {
+            Storage::disk('private')->put("{$dir}/assinado.pdf", '%PDF-1.4 assinado');
+            Storage::disk('private')->put("{$dir}/bi.png", 'png-do-bi');
+            $attributes += [
+                'signed_contract_path' => "{$dir}/assinado.pdf",
+                'signed_contract_mime' => 'application/pdf',
+                'id_document_path' => "{$dir}/bi.png",
+                'id_document_mime' => 'image/png',
+                'submitted_at' => $submittedAt,
+            ];
+        }
+
+        if ($rejectedAt) {
+            $attributes += ['rejected_at' => $rejectedAt, 'rejection_reason' => 'Assinatura ilegível.'];
+        }
+
+        return AcademyConsultantContract::create($attributes);
+    }
+}

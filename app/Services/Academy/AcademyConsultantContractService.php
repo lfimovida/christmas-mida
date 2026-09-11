@@ -519,6 +519,115 @@ class AcademyConsultantContractService
     }
 
     // ------------------------------------------------------------------
+    // 5. Retenção do contrato de quem nunca foi convertido (LF-1159)
+    // ------------------------------------------------------------------
+
+    /**
+     * Janela de retenção, em dias, do contrato de um formando que nunca chegou
+     * a consultor. Mesma regra do BI/CC: um valor inválido cai no defeito aqui,
+     * mas o comando agendado recusa-se a correr com ele.
+     */
+    public function unconvertedContractRetentionDays(): int
+    {
+        $days = (int) config('academy.unconverted_contract_retention_days', 90);
+
+        return $days > 0 ? $days : 90;
+    }
+
+    /**
+     * Contratos cujos ficheiros já não têm finalidade: o formando não foi
+     * convertido e passou a janela sobre a ÚLTIMA coisa que aconteceu no
+     * contrato — a rejeição, senão a entrega, senão a geração da minuta. A
+     * Academia não tem estado de desistência (LF-1159), por isso é este o
+     * "fim do processo de recrutamento" que o sistema sabe reconhecer.
+     *
+     * Um contrato validado nunca entra: validar é converter. Um contrato sem
+     * formando (linha órfã de uma conta apagada) entra — os ficheiros ficariam
+     * no disco sem ninguém.
+     */
+    public function contractsWithExpiredUnconvertedContract(?Carbon $now = null)
+    {
+        $cutoff = ($now ?? now())->copy()->subDays($this->unconvertedContractRetentionDays());
+
+        return AcademyConsultantContract::whereNull('contract_purged_at')
+            ->where(fn ($q) => $q->whereNotNull('contract_path')->orWhereNotNull('signed_contract_path'))
+            ->whereIn('status', [
+                AcademyConsultantContract::STATUS_GENERATED,
+                AcademyConsultantContract::STATUS_SUBMITTED,
+                AcademyConsultantContract::STATUS_REJECTED,
+            ])
+            ->whereDoesntHave('trainee', fn ($q) => $q->where('status', 'completed'))
+            ->whereRaw('COALESCE(rejected_at, submitted_at, generated_at) <= ?', [$cutoff])
+            ->orderBy('id');
+    }
+
+    /**
+     * Apaga do disco a minuta e o contrato assinado e deixa na linha a marca de
+     * que existiram. A minuta vai com o assinado: é gerada pré-preenchida com
+     * os mesmos nome, NIF, CC, morada e IBAN.
+     *
+     * Mesmas duas precauções do purgeIdDocument(): só se dá por purgado o que
+     * SAIU MESMO do disco (senão o ponteiro desaparecia e a varredura nunca
+     * mais lhe tocava), e só se escreve enquanto a linha ainda aponta para o
+     * ficheiro que acabou de ser apagado — uma entrega nova que tenha chegado
+     * entretanto não pode ficar órfã.
+     */
+    public function purgeContractFiles(AcademyConsultantContract $contract, string $reason): bool
+    {
+        $paths = array_values(array_filter([$contract->contract_path, $contract->signed_contract_path]));
+
+        if ($paths === []) {
+            return false;
+        }
+
+        foreach ($paths as $path) {
+            $this->deletePrivate($path);
+        }
+
+        $left = array_values(array_filter($paths, fn ($p) => Storage::disk(self::DISK)->exists($p)));
+
+        if ($left !== []) {
+            Log::error('LF-1159 — os ficheiros do contrato não saíram do disco privado; a linha fica por purgar.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+                'paths' => $left,
+            ]);
+
+            return false;
+        }
+
+        $values = [
+            'contract_path' => null,
+            'signed_contract_path' => null,
+            'signed_contract_mime' => null,
+            'contract_purged_at' => now(),
+            'contract_purge_reason' => $reason,
+        ];
+
+        $query = AcademyConsultantContract::whereKey($contract->id);
+        foreach (['signed_contract_path', 'contract_path'] as $column) {
+            if ($contract->{$column}) {
+                $query->where($column, $contract->{$column});
+            }
+        }
+
+        if ($query->update($values) === 0) {
+            Log::warning('LF-1159 — the contract changed after it was loaded; contract purge skipped.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
+
+        $contract->forceFill($values)->syncOriginal();
+
+        return true;
+    }
+
+    // ------------------------------------------------------------------
     // Ficheiros
     // ------------------------------------------------------------------
 

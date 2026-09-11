@@ -78,7 +78,12 @@ class AcademyConsultantContractController extends Controller
         }
 
         if (!$contract->acceptsSubmission()) {
-            return redirect()->back()->withErrors(['error' => 'Este contrato já foi validado.']);
+            // Um contrato expurgado (LF-1159) não foi validado — foi eliminado por
+            // ter passado o prazo sem conversão. Dizer-lhe "já foi validado" era
+            // mandar o formando esperar por um acesso que ninguém lhe vai dar.
+            return redirect()->back()->withErrors(['error' => $contract->contractPurged()
+                ? 'O contrato foi eliminado ao abrigo do prazo de retenção: peça à Academia uma minuta nova.'
+                : 'Este contrato já foi validado.']);
         }
 
         $messages = [

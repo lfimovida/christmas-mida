@@ -80,4 +80,30 @@ return [
 
     'contract_id_document_retention_days' => (int) env('ACADEMY_CONTRACT_ID_RETENTION_DAYS', 30),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Academia → Consultor — retenção do contrato de quem não foi convertido (LF-1159)
+    |--------------------------------------------------------------------------
+    |
+    | O contrato de consultor — a minuta pré-preenchida e o PDF assinado que o
+    | formando devolve — guarda nome, NIF, número de CC, morada e IBAN.
+    |
+    | De quem FOI convertido, fica: há uma relação contratual e obrigações
+    | fiscais que lhe dão finalidade. De quem nunca chegou a consultor, não há
+    | finalidade nenhuma — é um documento de identificação completo guardado sem
+    | prazo. Passados N dias sobre a última coisa que aconteceu no contrato
+    | (rejeição, entrega ou geração da minuta — a Academia não tem estado de
+    | desistência), o mesmo comando agendado que trata do BI/CC apaga os
+    | ficheiros e deixa a marca na linha.
+    |
+    | Por defeito 90 dias — o cartão LF-1159 pede «um prazo curto, meses e não
+    | anos». ⚠️ Decisão da L&F em aberto, tal como no LF-100185: muda-se por
+    | ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS, sem tocar em código. Um valor
+    | <= 0 é inválido e o comando recusa-se a correr (não apaga nada), em vez de
+    | cair no defeito sem ninguém dar por isso.
+    |
+    */
+
+    'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 90),
+
 ];

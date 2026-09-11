@@ -23,6 +23,9 @@ class AcademyConsultantContract extends Model
     public const PURGE_CONVERTED = 'converted';
     public const PURGE_USER_DELETED = 'user_deleted';
 
+    /** Motivo de eliminação do CONTRATO (minuta + assinado) — LF-1159. */
+    public const PURGE_UNCONVERTED = 'unconverted';
+
     protected $fillable = [
         'trainee_id',
         'triggered_by_attempt_id',
@@ -35,6 +38,8 @@ class AcademyConsultantContract extends Model
         'id_document_mime',
         'id_document_purged_at',
         'id_document_purge_reason',
+        'contract_purged_at',
+        'contract_purge_reason',
         'submitted_at',
         'validated_by',
         'validated_at',
@@ -47,6 +52,7 @@ class AcademyConsultantContract extends Model
     protected $casts = [
         'generated_at' => 'datetime',
         'id_document_purged_at' => 'datetime',
+        'contract_purged_at' => 'datetime',
         'submitted_at' => 'datetime',
         'validated_at' => 'datetime',
         'rejected_at' => 'datetime',
@@ -130,16 +136,29 @@ class AcademyConsultantContract extends Model
         return (bool) $this->id_document_path;
     }
 
+    /** Os ficheiros do contrato já saíram do disco ao abrigo da retenção (LF-1159). */
+    public function contractPurged(): bool
+    {
+        return $this->contract_purged_at !== null;
+    }
+
     /** A cópia do BI/CC já foi eliminada ao abrigo da regra de retenção (LF-100185). */
     public function idDocumentPurged(): bool
     {
         return $this->id_document_purged_at !== null;
     }
 
-    /** O formando pode (re)entregar enquanto ninguém validou. */
+    /**
+     * O formando pode (re)entregar enquanto ninguém validou — e enquanto o
+     * contrato ainda existir. Passada a janela de retenção (LF-1159) a minuta
+     * já não está no disco: aceitar uma entrega aqui era voltar a guardar NIF,
+     * CC, morada e IBAN contra um processo que tinha terminado, e sem minuta
+     * para conferir. Retomar exige uma minuta nova.
+     */
     public function acceptsSubmission(): bool
     {
-        return in_array($this->status, [self::STATUS_GENERATED, self::STATUS_SUBMITTED, self::STATUS_REJECTED], true);
+        return ! $this->contractPurged()
+            && in_array($this->status, [self::STATUS_GENERATED, self::STATUS_SUBMITTED, self::STATUS_REJECTED], true);
     }
 
     /** Só uma entrega completa (contrato + BI) pode ser validada ou rejeitada. */
