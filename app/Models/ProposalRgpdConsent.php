@@ -12,11 +12,31 @@ class ProposalRgpdConsent extends Model
 
     protected $guarded = [];
 
+    /**
+     * Atributos ocultos na serialização (toArray/toJson, payloads Inertia, respostas API).
+     *
+     * O IP e o user-agent com que o titular assinou ou recusou o consentimento são prova
+     * de auditoria: ficam na base de dados, mas não têm de sair para browser nenhum. Hoje
+     * todos os leitores (RgpdConsentController, ProcessManagementController) mapeiam campo
+     * a campo e apenas testam `rejected_ip !== null`, pelo que isto é defesa em profundidade
+     * contra uma futura regressão que passe o modelo inteiro para uma prop.
+     */
+    protected $hidden = [
+        'signed_ip',
+        'signed_user_agent',
+        'rejected_ip',
+        'rejected_user_agent',
+    ];
+
     protected $casts = [
         'sent_at' => 'datetime',
         'signed_at' => 'datetime',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
+        // Nullable on purpose: null = "not collected" (consent predates the
+        // granular-marketing feature). Laravel's boolean cast preserves null.
+        'marketing_consent' => 'boolean',
+        'marketing_consent_at' => 'datetime',
     ];
 
     protected static function boot(): void
@@ -219,6 +239,13 @@ class ProposalRgpdConsent extends Model
                 'signing_url'        => $signingUrl,
                 'rgpd_withdraw_url'  => $signingUrl,
                 'proposal_id'        => $proposal->id,
+                // Âmbito do consentimento (LF-225), o mesmo bloco que a página de
+                // assinatura mostra. O NIF e o telefone ainda não existem neste
+                // ponto — é o cliente que os preenche — e saem como «—».
+                'client_email'       => $consent->client_email,
+                'client_nif'         => $consent->client_nif,
+                'client_phone'       => $consent->client_phone,
+                'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
             ],
             $proposal,
             $consent->client_email
@@ -245,18 +272,26 @@ class ProposalRgpdConsent extends Model
      * Centralised here (instead of being duplicated across the public and
      * staff creation flows) so the two entry points stay in lockstep.
      *
-     * Returns true if at least one consent email was dispatched.
+     * Returns true if at least one consent email was dispatched. A false
+     * return is logged HERE, with the reason — this is the only place that
+     * knows which of the three no-send paths applied (no details, no holders,
+     * or every holder email failing). `$context` labels the entry point in
+     * the log line; callers must still not discard the return silently.
      */
-    public static function dispatchForProposal(\App\Models\Proposal $proposal): bool
+    public static function dispatchForProposal(\App\Models\Proposal $proposal, ?string $context = null): bool
     {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         if (!$details) {
+            self::logDispatchNoop($proposal, $context, 'proposal has no proposalDetails');
+
             return false;
         }
 
         $holders = $details->accountHolders()->get();
         if ($holders->isEmpty()) {
+            self::logDispatchNoop($proposal, $context, 'proposal has no account holders');
+
             return false;
         }
 
@@ -298,6 +333,26 @@ class ProposalRgpdConsent extends Model
             }
         }
 
+        if (!$anyEmailSent) {
+            // Consent rows exist (dispatchForHolder created them) but not one
+            // email left — different failure from the two above, and the rows
+            // keep the RGPD gate closed, so the fix is a resend, not a create.
+            self::logDispatchNoop($proposal, $context, 'consents created but no email was sent to any holder');
+        }
+
         return $anyEmailSent;
+    }
+
+    /**
+     * A no-op dispatch leaves a funding process without a single consent (or
+     * without a single email out) — a state the RGPD gates now block, so it
+     * must never pass silently (LF-100141).
+     */
+    private static function logDispatchNoop(\App\Models\Proposal $proposal, ?string $context, string $reason): void
+    {
+        \Illuminate\Support\Facades\Log::error('RGPD consent dispatch sent NOTHING — ' . $reason, [
+            'proposal_id' => $proposal->id,
+            'context'     => $context,
+        ]);
     }
 }

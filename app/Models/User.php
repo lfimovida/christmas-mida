@@ -17,7 +17,10 @@ use App\Models\Supervision;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable, HasRoles;
+    use HasFactory, Notifiable, HasRoles {
+        HasRoles::assignRole as protected spatieAssignRole;
+        HasRoles::syncRoles as protected spatieSyncRoles;
+    }
 
     /**
      * The attributes that are mass assignable.
@@ -25,6 +28,119 @@ class User extends Authenticatable
      * @var array<int, string>
      */
     protected $guarded = [];
+
+    /**
+     * Roles whose holders get a public lead-generation microsite
+     * (/consultor/{slug}) — the commercial structure that actually sells
+     * (Leads Fase 2, LF-100053). Kept deliberately narrower than
+     * LeadController::ASSIGNABLE_STAFF_ROLES: back-office/support roles can
+     * still be assigned leads but do not need a personal public page.
+     */
+    public const MICROSITE_ROLES = [
+        'Consultant',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'Coordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'NationalCoordinator',
+        'CEO',
+    ];
+
+    /**
+     * Slug for /consultor/{slug} derived from a name: "João Silva" →
+     * "joao-silva"; a taken slug gets a numeric suffix ("joao-silva-2").
+     * $ignoreId lets a user keep their own slug on regeneration.
+     *
+     * Names that slugify to nothing usable — empty (emoji/symbol-only) or
+     * digits-only (a user literally named "298" produced slug "298", which
+     * collides with the numeric-suffix dedupe space and reads like an id) —
+     * fall back to "consultor-{id}" so every agent still gets a stable,
+     * human-shareable link.
+     */
+    public static function generateUniqueMicrositeSlug(string $name, ?int $ignoreId = null): string
+    {
+        $base = \Illuminate\Support\Str::slug($name);
+
+        if ($base === '' || ctype_digit($base)) {
+            $base = $ignoreId !== null ? 'consultor-' . $ignoreId : 'consultor';
+        }
+
+        $slug = $base;
+        $suffix = 2;
+
+        while (static::query()
+            ->where('microsite_slug', $slug)
+            ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->exists()) {
+            $slug = $base . '-' . $suffix++;
+        }
+
+        return $slug;
+    }
+
+    /**
+     * Spatie's assignRole/syncRoles, wrapped so that the moment a user gains a
+     * commercial role (registration, promotion, academy graduation — every
+     * call site in the codebase goes through these two methods) they are
+     * guaranteed a microsite slug. Existing slugs are never touched: they are
+     * shared publicly, regenerating would break live links.
+     */
+    public function assignRole(...$roles)
+    {
+        $result = $this->spatieAssignRole(...$roles);
+        $this->ensureMicrositeSlug();
+
+        return $result;
+    }
+
+    public function syncRoles(...$roles)
+    {
+        $result = $this->spatieSyncRoles(...$roles);
+        $this->ensureMicrositeSlug();
+
+        return $result;
+    }
+
+    /**
+     * Give this user a microsite slug if they belong to the selling structure
+     * and do not have one yet. Idempotent and safe to call from anywhere.
+     * Writes the column directly (no model events) so it cannot interfere
+     * with whatever save cycle triggered it.
+     */
+    public function ensureMicrositeSlug(): void
+    {
+        if (! $this->exists || $this->microsite_slug !== null) {
+            return;
+        }
+
+        // Legacy migrations/seeders may assign roles before the
+        // microsite_slug column exists — don't blow up mid-migrate.
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('users', 'microsite_slug')) {
+            return;
+        }
+
+        if (! $this->hasAnyRole(self::MICROSITE_ROLES)) {
+            return;
+        }
+
+        $slug = static::generateUniqueMicrositeSlug((string) $this->name, $this->id);
+
+        try {
+            static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // generateUniqueMicrositeSlug is SELECT-then-write: two same-named
+            // users gaining a commercial role concurrently can both resolve the
+            // same free slug, and the second write then trips the unique index.
+            // Re-resolve a fresh slug once and retry so a race becomes a
+            // dedupe suffix instead of an uncaught 500 during user creation.
+            $slug = static::generateUniqueMicrositeSlug((string) $this->name, $this->id);
+            static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+        }
+
+        $this->microsite_slug = $slug;
+        $this->syncOriginalAttribute('microsite_slug');
+    }
 
     /**
      * The attributes that should be hidden for serialization.

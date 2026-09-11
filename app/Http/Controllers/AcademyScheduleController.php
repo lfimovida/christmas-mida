@@ -12,6 +12,9 @@ use App\Models\AcademyQuiz;
 use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyScheduleAttendance;
 use App\Models\AcademyScheduleSession;
+use App\Models\Document;
+use App\Services\Academy\AcademyAbsenceService;
+use App\Services\Academy\AcademyTestAutomationService;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -44,6 +47,18 @@ class AcademyScheduleController extends Controller
         ]);
     }
 
+    /**
+     * Academy "library" documents selectable as a day's document (LF-258).
+     * academy-specific and not tied to a specific candidate.
+     */
+    protected function academyDocumentOptions()
+    {
+        return Document::where('academy_specific', true)
+            ->whereNull('candidate_id')
+            ->orderBy('name')
+            ->get(['id', 'name']);
+    }
+
     public function create()
     {
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -56,6 +71,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
         ]);
     }
 
@@ -65,6 +81,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
+            'document_id' => 'nullable|exists:documents,id',
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -84,9 +101,10 @@ class AcademyScheduleController extends Controller
             // Default the day's responsible formador to the turma's main formador.
             $responsibleTrainerId = AcademyClass::find($validated['class_id'])?->formador_id;
         } else {
-            // For 'other' type, clear class and module
+            // For 'other' type, clear class, module and the day's document
             $validated['class_id'] = null;
             $validated['module_id'] = null;
+            $validated['document_id'] = null;
         }
 
         $this->validateSameDaySessions($validated['sessions']);
@@ -99,6 +117,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => $validated['schedule_type'],
             'class_id' => $validated['class_id'] ?? null,
             'module_id' => $validated['module_id'] ?? null,
+            'document_id' => $validated['document_id'] ?? null,
             'formador_id' => $validated['formador_id'] ?? null,
             'trainee_id' => $validated['trainee_id'] ?? null,
             'title' => $validated['title'],
@@ -230,6 +249,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
             'enrollments' => $enrollments,
             'isAcademyDirector' => $isAcademyDirector,
             'isTrainer' => $isTrainer,
@@ -346,6 +366,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
+            'document_id' => 'nullable|exists:documents,id',
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -362,16 +383,17 @@ class AcademyScheduleController extends Controller
             $validated['formador_id'] = null;
             $validated['trainee_id'] = null;
         } else {
-            // For 'other' type, clear class and module
+            // For 'other' type, clear class, module and the day's document
             $validated['class_id'] = null;
             $validated['module_id'] = null;
+            $validated['document_id'] = null;
         }
 
         $this->validateSameDaySessions($validated['sessions']);
 
         [$summaryStart, $summaryEnd] = $this->summarizeSessions($validated['sessions']);
 
-        $schedule->update([
+        $updatePayload = [
             'schedule_type' => $validated['schedule_type'],
             'class_id' => $validated['class_id'] ?? null,
             'module_id' => $validated['module_id'] ?? null,
@@ -382,7 +404,19 @@ class AcademyScheduleController extends Controller
             'location' => $validated['location'] ?? null,
             'start_time' => $summaryStart,
             'end_time' => $summaryEnd,
-        ]);
+        ];
+
+        // document_id (LF-258): only overwrite when the field is actually present
+        // in the request. An edit form that doesn't send document_id must NOT
+        // silently null an existing "documento referente ao dia" (data loss).
+        // An 'other'-type schedule always clears it.
+        if ($validated['schedule_type'] !== 'aula') {
+            $updatePayload['document_id'] = null;
+        } elseif ($request->has('document_id')) {
+            $updatePayload['document_id'] = $validated['document_id'] ?? null;
+        }
+
+        $schedule->update($updatePayload);
 
         $this->syncSessions($schedule, $validated['sessions']);
 
@@ -514,6 +548,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => collect([$trainer->load('user')]),
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
             'isTrainer' => true,
             'defaultTrainerId' => $trainer->id,
         ]);
@@ -588,6 +623,9 @@ class AcademyScheduleController extends Controller
             'attendances' => 'nullable|array',
             'attendances.*.trainee_id' => 'required_with:attendances|exists:academy_trainees,id',
             'attendances.*.status' => 'required_with:attendances|in:present,absent',
+            // LF-261 — a justified absence auto-moves the trainee to the next training.
+            'attendances.*.justified' => 'nullable|boolean',
+            'attendances.*.justification' => 'nullable|string|max:1000',
             'responsible_trainer_id' => 'nullable|exists:academy_trainers,id',
         ]);
 
@@ -624,13 +662,23 @@ class AcademyScheduleController extends Controller
             }
         }
 
+        // Attendance rows that ended up as a justified absence — advanced after the
+        // rollup below (LF-261). Rows that were previously advanced but are no
+        // longer a justified absence are reversed (LF-261/M2 correction path).
+        $justifiedAbsences = [];
+        $reversals = [];
+
         foreach ($validated['attendances'] ?? [] as $record) {
             // Only allow attendance for enrolled trainees
             if (!in_array($record['trainee_id'], $enrolledTraineeIds)) {
                 continue;
             }
 
-            AcademyScheduleAttendance::updateOrCreate(
+            // "justified" only applies to an absence; a present trainee is never justified.
+            $isAbsent = $record['status'] === 'absent';
+            $justified = $isAbsent && !empty($record['justified']);
+
+            $attendance = AcademyScheduleAttendance::updateOrCreate(
                 [
                     'session_id' => $session->id,
                     'trainee_id' => $record['trainee_id'],
@@ -638,8 +686,17 @@ class AcademyScheduleController extends Controller
                 [
                     'schedule_id' => $schedule->id,
                     'status' => $record['status'],
+                    'justified' => $justified,
+                    'justification' => $justified ? ($record['justification'] ?? null) : null,
                 ]
             );
+
+            if ($justified) {
+                $justifiedAbsences[] = $attendance;
+            } elseif ($attendance->advanced_at) {
+                // A previously-advanced absence has been corrected to present/unjustified.
+                $reversals[] = $attendance;
+            }
         }
 
         // Recalculate attendance_count and absences_count for each enrolled trainee
@@ -673,6 +730,31 @@ class AcademyScheduleController extends Controller
             }
         }
 
+        // LF-261 — move each justified-absent trainee to the next training. Runs
+        // after the rollup so counts are settled; the service is idempotent
+        // (advanced_at marker) so re-saving the same attendance never re-enrolls.
+        if (!empty($justifiedAbsences) || !empty($reversals)) {
+            $absenceService = app(AcademyAbsenceService::class);
+            foreach ($justifiedAbsences as $attendance) {
+                try {
+                    $absenceService->advanceJustifiedAbsentee($attendance->fresh());
+                } catch (\Throwable $e) {
+                    Log::warning('Falha ao mover formando para a próxima formação: ' . $e->getMessage(), [
+                        'attendance_id' => $attendance->id,
+                    ]);
+                }
+            }
+            foreach ($reversals as $attendance) {
+                try {
+                    $absenceService->reverseAdvance($attendance->fresh());
+                } catch (\Throwable $e) {
+                    Log::warning('Falha ao reverter movimento do formando: ' . $e->getMessage(), [
+                        'attendance_id' => $attendance->id,
+                    ]);
+                }
+            }
+        }
+
         // Message reflects what was actually saved (the responsible formador and the
         // attendance are saved through this same endpoint, but from separate buttons).
         $savedAttendances = !empty($validated['attendances']);
@@ -685,77 +767,15 @@ class AcademyScheduleController extends Controller
     }
 
     /**
-     * Auto-assign all quizzes for a module to trainees in a class
+     * Auto-assign all quizzes for a module to trainees in a class.
+     *
+     * Delegates to AcademyTestAutomationService so the exact same logic (and the
+     * quiz-available notifications) is shared with the scheduled auto-send command
+     * that fires when a training session ends (LF-258).
      */
     protected function autoAssignQuizzesForModule(AcademySchedule $schedule)
     {
-        $user = Auth::user();
-
-        // Find all active quizzes for this module
-        $quizzes = AcademyQuiz::where('module_id', $schedule->module_id)
-            ->where('is_active', true)
-            ->get();
-
-        if ($quizzes->isEmpty()) {
-            Log::info('No quizzes found for module', ['module_id' => $schedule->module_id]);
-            return 0;
-        }
-
-        // Get all trainees enrolled in this class
-        $enrollments = AcademyClassEnrollment::where('class_id', $schedule->class_id)
-            ->where('status', 'enrolled')
-            ->with('trainee.user')
-            ->get();
-
-        $assignmentsCreated = 0;
-
-        foreach ($quizzes as $quiz) {
-            // Check if quiz is already assigned to this class
-            $existingClassAssignment = AcademyQuizAssignment::where('quiz_id', $quiz->id)
-                ->where('class_id', $schedule->class_id)
-                ->exists();
-
-            if (!$existingClassAssignment) {
-                // Create assignment for the class
-                AcademyQuizAssignment::create([
-                    'quiz_id' => $quiz->id,
-                    'class_id' => $schedule->class_id,
-                    'trainee_id' => null,
-                    'assigned_by' => $user->id,
-                    'available_from' => now(),
-                    'available_until' => null,
-                ]);
-                $assignmentsCreated++;
-
-                // Send notifications to trainees
-                foreach ($enrollments as $enrollment) {
-                    if ($enrollment->trainee && $enrollment->trainee->user) {
-                        try {
-                            $data = [
-                                'trainee_name' => $enrollment->trainee->user->name,
-                                'quiz_title' => $quiz->titulo,
-                                'quiz_description' => $quiz->descricao,
-                                'module_name' => $schedule->module?->nome ?? 'N/A',
-                                'available_from' => now()->format('d/m/Y'),
-                                'available_until' => 'Sem prazo',
-                                'quiz_url' => route('academy.trainee.quizzes'),
-                            ];
-
-                            EmailNotificationService::send('quiz_available', $data, null, $enrollment->trainee->user->email);
-
-                            Log::info('Quiz auto-assigned notification sent', [
-                                'trainee_id' => $enrollment->trainee->id,
-                                'quiz_id' => $quiz->id,
-                                'schedule_id' => $schedule->id,
-                            ]);
-                        } catch (\Exception $e) {
-                            Log::warning('Failed to send quiz notification: ' . $e->getMessage());
-                        }
-                    }
-                }
-            }
-        }
-
-        return $assignmentsCreated;
+        return app(AcademyTestAutomationService::class)
+            ->assignModuleQuizzes($schedule, Auth::id());
     }
 }

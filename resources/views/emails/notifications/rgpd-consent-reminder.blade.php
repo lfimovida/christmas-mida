@@ -85,7 +85,9 @@
                     </td>
                 </tr>
             </table>
-            <p style="margin: 12px 0 0; color: #888888; font-size: 11px;">*Este consentimento poderá ser revogado a qualquer momento</p>
+            {{-- A nota da revogação saiu daqui: o bloco do âmbito, mais abaixo, já a
+                 dá — e dava-a duas vezes, uma delas com um asterisco sem nota a que
+                 pertencer e em «você», quando o resto do email trata por «tu». --}}
         </td>
     </tr>
 
@@ -107,6 +109,11 @@
             </table>
         </td>
     </tr>
+
+    {{-- ============ ÂMBITO DO CONSENTIMENTO (dados + documentos) ============ --}}
+    {{-- O mesmo bloco do email de pedido: quem recebe o lembrete tem de voltar a
+         ver a que está a consentir, não só que falta assinar. --}}
+    @include('emails.partials.consent-scope')
 
     {{-- ============ CONTACTOS ============ --}}
     @include('emails.partials.help-contacts', ['helpIntro' => 'Caso tenhas alguma dúvida, a nossa equipa poderá ajudar.'])

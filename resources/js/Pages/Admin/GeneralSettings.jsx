@@ -7,20 +7,47 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [] }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         cc_upload_mandatory_funding: settings?.cc_upload_mandatory_funding?.value ?? false,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
+        // LF-1145 — coberturas do seguro de vida cotado pelo Mapa de Simulações.
+        life_quote_itp60: settings?.life_quote_itp60?.value ?? true,
+        life_quote_doencas_graves: settings?.life_quote_doencas_graves?.value ?? true,
+        life_quote_update_capital: settings?.life_quote_update_capital?.value ?? true,
         homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
         homepage_simulate_url_god: settings?.homepage_simulate_url_god?.value ?? 'simulate',
         credit_intermediation_civil_liability_policy_number: settings?.credit_intermediation_civil_liability_policy_number?.value ?? '',
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
+        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
+        mida_speech_style: settings?.mida_speech_style?.value ?? '',
+        mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
+        // Quem vê a Mida: só a lista de cargos. Vazia = ninguém. O default do
+        // lado do servidor (MidaAccess::DEFAULT_ROLES) é CEO + SuperAdmin +
+        // Diretor(a) de Marketing, para que uma instalação nova não a mostre a
+        // toda a gente.
+        mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
+            ? settings.mida_visible_roles.value
+            : ['CEO', 'SuperAdmin', 'MarketingDirector'],
     });
+
+    // Emotions are per-voice: most voices accept none, so the picker only appears when the
+    // chosen voice actually supports them (and the stored style is cleared when it cannot).
+    const voiceStyles = midaVoices?.[data.mida_speech_voice]?.styles ?? [];
+
+    const toggleMidaRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            mida_visible_roles: prev.mida_visible_roles.includes(name)
+                ? prev.mida_visible_roles.filter((r) => r !== name)
+                : [...prev.mida_visible_roles, name],
+        }));
+    };
 
     useEffect(() => {
         if (flash?.success) {
@@ -153,6 +180,41 @@ export default function GeneralSettings({ auth, settings }) {
                                     </div>
                                 </div>
 
+                                {/* LF-1145 — Seguro de vida cotado pelo Mapa de Simulações */}
+                                <div className="border-b border-gray-200 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Seguro de Vida no Mapa de Simulações</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        O que o mapa pede ao simulador da Real Vida quando calcula o nosso seguro de vida
+                                        (prémio do 1.º ano, mensal). A base Morte + Invalidez Absoluta e Definitiva vai sempre;
+                                        estas opções reproduzem a «Solução Recomendada com Doenças Graves» do simulador da Real
+                                        Vida, que é o que as GCs enviavam à mão aos clientes. Alterar aqui não precisa de deploy.
+                                    </p>
+
+                                    <div className="flex flex-col space-y-4">
+                                        {[
+                                            ['life_quote_itp60', 'Invalidez Total e Permanente 60%', 'Cobertura opcional da Real Vida. Desligada, o prémio baixa para cerca de metade e deixa de coincidir com as simulações manuais.'],
+                                            ['life_quote_doencas_graves', 'Doenças Graves', 'Cobertura opcional da Real Vida (10% do capital, máx. 10.000 €).'],
+                                            ['life_quote_update_capital', 'Capital atualizado com o empréstimo', 'O capital seguro desce todos os anos com o capital em dívida (usa o spread e a Euribor da coluna). Desligado, fica fixo no montante inicial.'],
+                                        ].map(([key, title, help]) => (
+                                            <div key={key} className="flex items-start gap-4">
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-3">
+                                                        <CheckboxInput
+                                                            name={key}
+                                                            checked={!!data[key]}
+                                                            onChange={(e) => setData(key, e.target.checked)}
+                                                        />
+                                                        <div>
+                                                            <span className="text-primary font-bold text-sm uppercase">{title}</span>
+                                                            <p className="text-sm text-gray-600 mt-1">{settings?.[key]?.description || help}</p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
                                 {/* Homepage Simulate Redirect Section */}
                                 <div className="border-b border-gray-200 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Botão "Simular" na Página Inicial</h3>
@@ -257,6 +319,159 @@ export default function GeneralSettings({ auth, settings }) {
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_validity_period?.description}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Quem vê a Mida */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Quem vê a Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        Escolha os cargos que têm a assistente disponível. Vale para o botão
+                                        flutuante e também para a API que lhe responde — quem não a vê não a
+                                        consegue usar por outro caminho.
+                                        <br />
+                                        <strong>Sem nenhum cargo escolhido, ninguém vê a Mida</strong> — é assim que
+                                        se desliga. Com todos escolhidos, vê-a toda a gente.
+                                        <br />
+                                        Independentemente desta lista, um CEO ou SuperAdmin que abra qualquer
+                                        página com
+                                        <code className="mx-1 px-1 bg-gray-100 rounded">?mode=god</code>
+                                        continua a ter acesso à Mida, para testes — mais ninguém.
+                                        <br />
+                                        O avatar 3D e a voz são capacidades à parte, definidas por ambiente
+                                        (<code className="mx-1 px-1 bg-gray-100 rounded">MIDA_AVATAR_ROLES</code>
+                                        e
+                                        <code className="mx-1 px-1 bg-gray-100 rounded">MIDA_VOICE_ROLES</code>,
+                                        por omissão CEO e Diretor(a) de Marketing) e só contam para quem já a vê.
+                                    </p>
+
+                                    <div className="flex items-center justify-between mb-2">
+                                        <p className="text-sm font-medium text-primary">Cargos</p>
+                                        <div className="flex gap-3 text-xs">
+                                            <button
+                                                type="button"
+                                                className="text-primary hover:underline"
+                                                onClick={() => setData('mida_visible_roles', roles.map((r) => r.name))}
+                                            >
+                                                Selecionar todos
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="text-primary hover:underline"
+                                                onClick={() => setData('mida_visible_roles', [])}
+                                            >
+                                                Limpar
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                        {roles.map((role) => (
+                                            <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={data.mida_visible_roles.includes(role.name)}
+                                                    onChange={() => toggleMidaRole(role.name)}
+                                                />
+                                                {role.label}
+                                            </label>
+                                        ))}
+                                    </div>
+
+                                    {data.mida_visible_roles.length === 0 && (
+                                        <p className="text-xs text-amber-600 mt-3">
+                                            Nenhum cargo escolhido: a Mida está escondida de todos os utilizadores.
+                                        </p>
+                                    )}
+                                    {errors?.mida_visible_roles && (
+                                        <p className="text-xs text-red-600 mt-1">{errors.mida_visible_roles}</p>
+                                    )}
+                                </div>
+
+                                {/* Voz da Mida */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        Só vozes nativas de português europeu. As vozes de geração nova da Microsoft
+                                        soam mais vivas mas falam português do Brasil, por isso ficaram de fora. As
+                                        opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
+                                        aguda, o que lhe tira algum ar mecânico.
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div>
+                                            <label htmlFor="mida_speech_voice" className="block text-sm font-medium text-primary mb-1">
+                                                Voz
+                                            </label>
+                                            <select
+                                                id="mida_speech_voice"
+                                                name="mida_speech_voice"
+                                                value={data.mida_speech_voice}
+                                                onChange={(e) => {
+                                                    const voice = e.target.value;
+                                                    setData((prev) => ({
+                                                        ...prev,
+                                                        mida_speech_voice: voice,
+                                                        mida_speech_style: (midaVoices?.[voice]?.styles ?? []).includes(prev.mida_speech_style)
+                                                            ? prev.mida_speech_style
+                                                            : '',
+                                                    }));
+                                                }}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                            >
+                                                {Object.entries(midaVoices).map(([value, meta]) => (
+                                                    <option key={value} value={value}>{meta.label}</option>
+                                                ))}
+                                            </select>
+                                            {errors?.mida_speech_voice && (
+                                                <p className="text-xs text-red-600 mt-1">{errors.mida_speech_voice}</p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label htmlFor="mida_speech_rate" className="block text-sm font-medium text-primary mb-1">
+                                                Velocidade
+                                            </label>
+                                            <select
+                                                id="mida_speech_rate"
+                                                name="mida_speech_rate"
+                                                value={data.mida_speech_rate}
+                                                onChange={(e) => setData("mida_speech_rate", e.target.value)}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                            >
+                                                <option value="">Predefinição da voz</option>
+                                                <option value="-10%">Muito lenta</option>
+                                                <option value="-5%">Lenta</option>
+                                                <option value="0%">Normal</option>
+                                                <option value="+10%">Rápida</option>
+                                                <option value="+20%">Mais rápida</option>
+                                                <option value="+30%">Muito rápida</option>
+                                            </select>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Aplica-se a todas as respostas faladas.
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <label htmlFor="mida_speech_style" className="block text-sm font-medium text-primary mb-1">
+                                                Emoção
+                                            </label>
+                                            <select
+                                                id="mida_speech_style"
+                                                name="mida_speech_style"
+                                                value={data.mida_speech_style}
+                                                disabled={voiceStyles.length === 0}
+                                                onChange={(e) => setData("mida_speech_style", e.target.value)}
+                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md disabled:bg-gray-100 disabled:text-gray-400"
+                                            >
+                                                <option value="">Neutra</option>
+                                                {voiceStyles.map((st) => (
+                                                    <option key={st} value={st}>{st}</option>
+                                                ))}
+                                            </select>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {voiceStyles.length === 0
+                                                    ? 'Esta voz não aceita emoções.'
+                                                    : 'Aplica-se a todas as respostas faladas.'}
                                             </p>
                                         </div>
                                     </div>

@@ -38,7 +38,15 @@ class BankNameMatcher
         'BPI' => ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
         'SANTANDER' => ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
         'UCI' => ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
-        'CA' => ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+        // "caixa agricola" é como as FINEs (e as GCs) tratam o Crédito Agrícola
+        // no dia a dia (LF-100132/LF-1108). Não é ambíguo: a CGD é "caixa
+        // geral…" e o Montepio "caixa economica…" — nenhum outro banco começa assim.
+        // A última forma é o nome legal registado, tal como consta da divulgação
+        // ao consumidor (config/credit_intermediary.php) — repete "Caixa
+        // Central" e por isso não batia com nenhum dos aliases do dia a dia nem
+        // com o prefixo "caixa central de credito agricola mutuo". Era o único
+        // dos sete mutuantes que o matcher não reconhecia pelo nome registado.
+        'CA' => ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo', 'caixa central caixa central de credito agricola mutuo'],
         'BANKINTER' => ['bankinter', 'banco bankinter', 'bankinter portugal'],
         'NOVOBANCO' => ['novobanco', 'novo banco', 'nb'],
         'MILLENNIUM' => ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
@@ -61,11 +69,15 @@ class BankNameMatcher
             return '';
         }
 
-        // Strip accents — iconv keeps the base letters ("agrícola" -> "agricola").
-        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
-        if ($ascii !== false) {
-            $s = $ascii;
-        }
+        // Strip accents — Str::ascii keeps the base letters ("agrícola" ->
+        // "agricola") and, unlike iconv//TRANSLIT, does NOT depend on LC_CTYPE:
+        // sob LC_CTYPE=C (qualquer CLI/cron/queue worker sem locale) o iconv
+        // transliterava "í" para "?" ou falhava, "agrícola" deixava de bater
+        // com "agricola" e o matcher inteiro ficava ao sabor do ambiente
+        // (resíduo da LF-100132). Str::ascii (voku/portable-ascii) é uma tabela
+        // multibyte pura, igual em todos os ambientes — o espelho do
+        // normalize('NFD') + strip de diacríticos do lado JS.
+        $s = \Illuminate\Support\Str::ascii($s);
         $s = preg_replace('/[^a-z0-9]+/i', ' ', $s);
         $s = preg_replace('/\b(banco|bank|s\.?a\.?|sa|lda|portugal)\b/i', ' ', $s);
 
@@ -181,5 +193,29 @@ class BankNameMatcher
     public static function short(?string $name): string
     {
         return self::canonical($name);
+    }
+
+    /**
+     * Whether a Mapa de Simulações column header denotes the client's CURRENT
+     * loan (the «ATUAL» baseline of a Transferência) rather than a bank offer.
+     *
+     * Exact «ATUAL» resolves via the canonical pseudo-bank; additionally, ANY
+     * header whose normalized form contains the token "atual" (review 28/08:
+     * a GC renames the column to "BCP ATUAL" to note which bank holds the
+     * loan) counts as the baseline. Without the token rule, "BCP ATUAL"
+     * canonicalizes to MILLENNIUM and a BCP FINE gets confidently suggested
+     * onto the client's current loan — the savings baseline is lost.
+     *
+     * Shared rule: FineReportWriter::isCurrentLoanColumn() delegates here and
+     * simBankIsCurrentLoan (resources/js/lib/simulationMap.js) mirrors it;
+     * SimBankMatchParityTest pins the token on both sides.
+     */
+    public static function isCurrentLoan(?string $name): bool
+    {
+        if (self::canonical($name) === self::PSEUDO_BANK) {
+            return true;
+        }
+
+        return (bool) preg_match('/\batual\b/u', self::normalize($name));
     }
 }
