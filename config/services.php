@@ -62,7 +62,13 @@ return [
     ],
 
     'pdf_compression' => [
-        'enabled' => EnvDefault::get('PDF_COMPRESSION_ENABLED', true),
+        // LF-100120 (revisão HIGH-3) — env() de propósito: vazia continua DESLIGADA,
+        // como hoje. O serviço reescreve o PDF carregado NO SÍTIO (8 chamadores,
+        // incluindo documentos de clientes): o /ebook reamostra digitalizações a
+        // 150 dpi e o pdfwrite invalida assinaturas digitais. Ligar a compressão é
+        // uma decisão própria — define-se PDF_COMPRESSION_ENABLED explicitamente.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
+        'enabled' => env('PDF_COMPRESSION_ENABLED', true),
         'gs_binary' => EnvDefault::get('GS_BINARY', '/bin/gs'),
         'gs_preset' => env('GS_PRESET', '/ebook'),
     ],
