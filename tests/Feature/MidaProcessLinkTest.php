@@ -1,0 +1,166 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\MidaConversation;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaChatService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100199 — a Mida guarda a pergunta e a resposta, e a resposta repete o que a
+ * ferramenta leu do processo (as notas, que são texto sobre o cliente). Nada
+ * ligava essas mensagens ao processo, pelo que a retirada de consentimento não
+ * tinha por onde as encontrar. Cada turno que lê ou escreve um processo passa a
+ * ficar ligado a ele em `mida_message_proposals`.
+ */
+class MidaProcessLinkTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Role::findOrCreate('CEO', 'web');
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+    }
+
+    public function test_a_turn_that_reads_a_process_is_linked_to_it(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+        $other = $this->makeProcess();
+
+        $this->fakeProvider([
+            $this->toolCall('get_process', ['id' => $proposal->id]),
+            $this->finalAnswer('O processo tem a nota: a Joana está desempregada.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $assistant = app(MidaChatService::class)->send($conversation, $user, 'O que se passa no processo?');
+
+        $question = $conversation->messages()->where('role', 'user')->first();
+
+        $links = DB::table('mida_message_proposals')->orderBy('mida_message_id')->get(['mida_message_id', 'proposal_id']);
+        $this->assertEquals(
+            [
+                (object) ['mida_message_id' => $question->id, 'proposal_id' => $proposal->id],
+                (object) ['mida_message_id' => $assistant->id, 'proposal_id' => $proposal->id],
+            ],
+            $links->all(),
+        );
+        $this->assertFalse(DB::table('mida_message_proposals')->where('proposal_id', $other->id)->exists());
+    }
+
+    public function test_the_process_argument_of_a_write_tool_links_the_turn_too(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+
+        $this->fakeProvider([
+            $this->toolCall('add_process_note', ['process_id' => $proposal->id, 'note' => 'Joana pediu para ligar amanhã', 'dry_run' => true]),
+            $this->finalAnswer('Confirma que quer adicionar a nota?'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Adiciona uma nota');
+
+        $this->assertSame(2, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Uma ferramenta que falhou (processo inexistente ou fora do âmbito) não leu nada. */
+    public function test_a_failed_lookup_links_nothing(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+
+        $this->fakeProvider([
+            $this->toolCall('get_process', ['id' => 999999]),
+            $this->finalAnswer('Não encontrei esse processo.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Processo 999999?');
+
+        $this->assertSame(0, DB::table('mida_message_proposals')->count());
+    }
+
+    public function test_a_turn_with_no_tools_links_nothing(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+
+        $this->fakeProvider([$this->finalAnswer('Olá!')]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Olá');
+
+        $this->assertSame(0, DB::table('mida_message_proposals')->count());
+    }
+
+    /** @param array<int, array<string, mixed>> $responses */
+    private function fakeProvider(array $responses): void
+    {
+        $this->app->instance(MidaProvider::class, new class($responses) implements MidaProvider {
+            public function __construct(private array $responses)
+            {
+            }
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                return array_shift($this->responses) ?? [
+                    'content' => 'fim', 'tool_calls' => [], 'finish_reason' => 'stop', 'total_tokens' => 1,
+                ];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        });
+    }
+
+    private function toolCall(string $name, array $args): array
+    {
+        return [
+            'content'       => '',
+            'tool_calls'    => [['id' => 'call_' . $name, 'name' => $name, 'arguments' => json_encode($args)]],
+            'finish_reason' => 'tool_calls',
+            'total_tokens'  => 10,
+        ];
+    }
+
+    private function finalAnswer(string $content): array
+    {
+        return ['content' => $content, 'tool_calls' => [], 'finish_reason' => 'stop', 'total_tokens' => 10];
+    }
+
+    private function makeProcess(): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'stage'              => 'Simulação banco',
+            'priority'           => 'media',
+        ]);
+    }
+}

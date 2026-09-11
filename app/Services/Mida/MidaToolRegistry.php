@@ -51,6 +51,23 @@ class MidaToolRegistry
     /** Roles that can cancel / reactivate a policy (mirrors PolicyController). */
     private const POLICY_ADMIN_ROLES = ['AdministrativeCoordinator', 'CEO'];
 
+    /**
+     * Ferramentas que leem ou escrevem UM processo => o argumento com o id.
+     *
+     * A resposta da Mida repete o que estas ferramentas devolvem (as notas do
+     * processo são texto sobre o cliente), por isso o MidaChatService liga o
+     * turno ao processo em `mida_message_proposals` e a retirada de
+     * consentimento sabe que mensagens expurgar (LF-100199). `list_processes`
+     * fica de fora: devolve número, etapa e nomes da equipa, nada do cliente.
+     */
+    public const PROCESS_ARGUMENT = [
+        'get_process' => 'id',
+        'add_process_note' => 'process_id',
+        'update_process_priority' => 'process_id',
+        'update_process_stage' => 'process_id',
+        'assign_process' => 'process_id',
+    ];
+
     private const WRITE_TOOLS = [
         'add_process_note', 'update_process_priority', 'update_process_stage',
         'assign_process', 'cancel_policy', 'reactivate_policy',
