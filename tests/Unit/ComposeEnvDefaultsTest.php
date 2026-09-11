@@ -41,6 +41,10 @@ class ComposeEnvDefaultsTest extends TestCase
         // mandavam email de `hello@example.com` com o nome `Example`.
         'mail.from.address' => 'MAIL_FROM_ADDRESS',
         'mail.from.name' => 'MAIL_FROM_NAME',
+        // A compressão de PDF reescreve o ficheiro carregado no sítio (assinaturas
+        // digitais e digitalizações a 150 dpi): ligá-la é uma decisão própria, não um
+        // efeito lateral desta varredura. O GS_BINARY continua corrigido.
+        'services.pdf_compression.enabled' => 'PDF_COMPRESSION_ENABLED',
         // Vazio fecha os painéis a quem não é CEO/CreditManager/FinancialDirector,
         // como hoje. O default `true` abria-os a toda a gente num ambiente onde a
         // variável tenha ficado vazia — decisão de produto, não desta varredura.
@@ -66,9 +70,9 @@ class ComposeEnvDefaultsTest extends TestCase
             // Laravel (config/app.php)
             'APP_NAME' => ['app.name', 'Grupo L&F'],
             'APP_ENV' => ['app.env', 'production'],
-            'APP_TIMEZONE' => ['app.timezone', 'UTC'],
-            'APP_LOCALE' => ['app.locale', 'en'],
-            'APP_FALLBACK_LOCALE' => ['app.fallback_locale', 'en'],
+            'APP_TIMEZONE' => ['app.timezone', 'Europe/Lisbon'],
+            'APP_LOCALE' => ['app.locale', 'pt'],
+            'APP_FALLBACK_LOCALE' => ['app.fallback_locale', 'pt'],
             'APP_FAKER_LOCALE' => ['app.faker_locale', 'en_US'],
             'APP_MAINTENANCE_DRIVER' => ['app.maintenance.driver', 'file'],
             'APP_MAINTENANCE_STORE' => ['app.maintenance.store', 'database'],
@@ -99,7 +103,7 @@ class ComposeEnvDefaultsTest extends TestCase
             'MAIL_ENCRYPTION' => ['mail.mailers.smtp.encryption', 'tls'],
             'MAIL_OVERRIDE_SUBJECT_PREFIX' => ['mail.override.subject_prefix', '[TESTE] '],
             // Serviços
-            'PDF_COMPRESSION_ENABLED' => ['services.pdf_compression.enabled', true],
+            'PDF_COMPRESSION_ENABLED (mantido)' => ['services.pdf_compression.enabled', ''],
             'GS_BINARY' => ['services.pdf_compression.gs_binary', '/bin/gs'],
             'MIDA_ENABLED' => ['services.mida.enabled', false],
             'MIDA_PROVIDER' => ['services.mida.provider', 'azure'],
@@ -114,6 +118,26 @@ class ComposeEnvDefaultsTest extends TestCase
             'MAIL_FROM_NAME (mantido)' => ['mail.from.name', ''],
             'DASHBOARDS_AVAILABLE (mantido)' => ['lf.dashboards_available', false],
         ];
+    }
+
+    /**
+     * LF-100120 (revisão HIGH-1/HIGH-2) — dois defaults que NÃO são os de fábrica do
+     * Laravel, fixados aqui de propósito: são o relógio e a língua desta aplicação, e
+     * repor o 'UTC'/'en' do Laravel mudava o comportamento de produção em silêncio
+     * (timestamps uma hora atrás no verão; ecrã de login e emails em inglês).
+     */
+    public function test_the_clock_and_the_language_are_this_applications_own(): void
+    {
+        $config = self::bootConfig(array_fill_keys(self::composeVariables(), ''));
+
+        $this->assertSame('Europe/Lisbon', $config['app.timezone'], 'O relógio da aplicação é o de Lisboa, não UTC.');
+        $this->assertSame('pt', $config['app.locale'], 'A aplicação é pt-PT.');
+        $this->assertSame('pt', $config['app.fallback_locale'], 'O recuo também é português.');
+
+        // E com a variável definida continua a mandar quem a define.
+        $explicit = self::bootConfig(['APP_TIMEZONE' => 'UTC', 'APP_LOCALE' => 'en'] + array_fill_keys(self::composeVariables(), ''));
+        $this->assertSame('UTC', $explicit['app.timezone']);
+        $this->assertSame('en', $explicit['app.locale']);
     }
 
     /**

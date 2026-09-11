@@ -69,7 +69,14 @@ return [
     |
     */
 
-    'timezone' => EnvDefault::get('APP_TIMEZONE', 'UTC'),
+    // LF-100120 (revisão HIGH-1) — 'Europe/Lisbon', não o 'UTC' de fábrica: é o
+    // valor que os ambientes reais definem, e é o que já está em vigor quando a
+    // variável chega vazia (o date_default_timezone_set('') falha e fica a valer o
+    // date.timezone=Europe/Lisbon do php.ini da imagem). Com o 'UTC' escrito, uma
+    // APP_TIMEZONE vazia passava o relógio da aplicação para UTC: −1 h no verão em
+    // todos os created_at novos, nas datas mostradas e nas janelas dos lembretes,
+    // deixando o histórico misturado e irrecuperável sem saber a data do deploy.
+    'timezone' => EnvDefault::get('APP_TIMEZONE', 'Europe/Lisbon'),
 
     /*
     |--------------------------------------------------------------------------
@@ -82,9 +89,15 @@ return [
     |
     */
 
-    'locale' => EnvDefault::get('APP_LOCALE', 'en'),
+    // LF-100120 (revisão HIGH-2) — 'pt', não o 'en' de fábrica do Laravel: esta
+    // aplicação é pt-PT, o lang/pt está completo e os ambientes reais definem
+    // APP_LOCALE=pt. Com o 'en' escrito, uma APP_LOCALE vazia (e uma
+    // APP_FALLBACK_LOCALE definida a pt, combinação normal no Coolify) trocava o
+    // ecrã de login, as mensagens de validação e os emails de recuperação de
+    // password de português para inglês.
+    'locale' => EnvDefault::get('APP_LOCALE', 'pt'),
 
-    'fallback_locale' => EnvDefault::get('APP_FALLBACK_LOCALE', 'en'),
+    'fallback_locale' => EnvDefault::get('APP_FALLBACK_LOCALE', 'pt'),
 
     'faker_locale' => EnvDefault::get('APP_FAKER_LOCALE', 'en_US'),
 
