@@ -40,6 +40,24 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * A mesma guarda dentro da escrita, debaixo do bloqueio da linha do
+     * processo — o withdraw() bloqueia a mesma linha à entrada. Sem isto, um
+     * carregamento que leu o processo antes do commit da retirada guardava o
+     * documento depois da varredura, sem expurgo nenhum à frente.
+     */
+    private static function underRgpdLock(Proposal $proposal, callable $write): mixed
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $write) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            if (! $locked || $locked->rgpdWithdrawn()) {
+                abort(404);
+            }
+
+            return $write();
+        });
+    }
+
+    /**
      * Public page where the client uploads requested documents.
      * Authenticated by the unique token in the URL.
      */
@@ -354,26 +372,28 @@ class DocumentUploadController extends Controller
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
-        try {
-            FundingDocumentRequestService::storeUploadedDocument(
-                $request->file('file'),
-                $proposal,
-                $requiredDoc,
-                $validated['account_holder_id'] ?? null,
-                $validated['cc_side'] ?? null
-            );
-        } catch (\Throwable $e) {
-            Log::error('Failed to store funding document upload', [
-                'proposal_id'  => $proposal->id,
-                'required_doc' => $requiredDoc->id,
-                'error'        => $e->getMessage(),
-            ]);
-            return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
-        }
+        return self::underRgpdLock($proposal, function () use ($request, $proposal, $requiredDoc, $validated) {
+            try {
+                FundingDocumentRequestService::storeUploadedDocument(
+                    $request->file('file'),
+                    $proposal,
+                    $requiredDoc,
+                    $validated['account_holder_id'] ?? null,
+                    $validated['cc_side'] ?? null
+                );
+            } catch (\Throwable $e) {
+                Log::error('Failed to store funding document upload', [
+                    'proposal_id'  => $proposal->id,
+                    'required_doc' => $requiredDoc->id,
+                    'error'        => $e->getMessage(),
+                ]);
+                return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+            }
 
-        // Note: no auto-submit. The client must explicitly click "Submeter
-        // documentos" via submit() below — that's what triggers staff review.
-        return back();
+            // Note: no auto-submit. The client must explicitly click "Submeter
+            // documentos" via submit() below — that's what triggers staff review.
+            return back();
+        });
     }
 
     /**
@@ -479,8 +499,10 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
         }
 
-        FundingDocumentRequestService::submitForReview($proposal);
+        return self::underRgpdLock($proposal, function () use ($proposal) {
+            FundingDocumentRequestService::submitForReview($proposal);
 
-        return back();
+            return back();
+        });
     }
 }

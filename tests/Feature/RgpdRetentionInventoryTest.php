@@ -602,6 +602,34 @@ class RgpdRetentionInventoryTest extends TestCase
     }
 
     /**
+     * A retirada bloqueia a linha do processo ANTES do primeiro passo de expurgo
+     * (revisão de 11/09). Os endpoints que escrevem dados do cliente bloqueiam a
+     * mesma linha e relêem a etapa; sem o bloqueio à entrada do withdraw(), uma
+     * linha criada entre a varredura e a mudança de etapa (que acontece no fim)
+     * escapava às duas guardas. A concorrência em si não se reproduz num teste de
+     * um só processo PHP — o que aqui se prende é a ordem.
+     */
+    public function test_the_withdrawal_locks_the_process_before_its_first_purge_step(): void
+    {
+        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+
+        $start = strpos($source, 'DB::transaction(');
+        $this->assertNotFalse($start);
+        $body = substr($source, $start, strpos($source, "\n        });", $start) - $start);
+
+        $lock = strpos($body, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
+        $this->assertNotFalse($lock, 'o withdraw() tem de bloquear a linha do processo dentro da transação');
+
+        foreach (self::WITHDRAWAL_STEPS as $step) {
+            $this->assertLessThan(
+                strpos($body, "self::{$step}("),
+                $lock,
+                "O bloqueio do processo tem de vir antes de `{$step}()`.",
+            );
+        }
+    }
+
+    /**
      * Cada gaveta com um motivo escrito — uma entrada vazia é uma classificação
      * que ninguém pensou.
      */

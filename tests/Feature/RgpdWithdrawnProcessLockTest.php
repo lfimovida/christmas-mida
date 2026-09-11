@@ -510,6 +510,156 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         return [$proposal, $report];
     }
 
+    // ------------------------------------------------------------------
+    // A corrida (revisão de 11/09): o pedido lê o processo VIVO, a guarda do
+    // início passa, e a retirada termina antes de o pedido escrever. O
+    // withdraw() é uma transação que expurga primeiro e só no fim põe a etapa
+    // em «Recusado RGPD»: uma linha escrita depois disso nasce sem purged_at,
+    // num processo erradicado. A escrita tem de reler a etapa debaixo do
+    // bloqueio da linha do processo.
+    // ------------------------------------------------------------------
+
+    public function test_a_withdrawal_that_lands_between_the_read_and_the_fine_upload_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE Joana Martins.pdf', 50, 'application/pdf'),
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'o PDF não pode entrar no disco');
+    }
+
+    public function test_a_withdrawal_that_lands_before_the_fine_analysis_row_is_created_writes_nothing(): void
+    {
+        $this->mock(FineExtractionService::class, fn ($mock) => $mock->shouldReceive('extractFromPdf')->never());
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.analyze-fine', $proposal->id), [
+                'fine'      => UploadedFile::fake()->create('FINE Joana Martins.pdf', 50, 'application/pdf'),
+                'bank_name' => 'BPI',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, FineExtraction::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    /**
+     * O cenário exato da revisão: a linha da análise nasceu antes da retirada,
+     * a retirada termina ENQUANTO o modelo lê o PDF, e a linha não tem purged_at
+     * (a varredura nunca a viu). A verificação de purged_at do #291 passa; só a
+     * etapa relida debaixo do bloqueio do processo trava a escrita do nome, do
+     * NIF e das taxas.
+     */
+    public function test_a_withdrawal_that_lands_during_the_fine_analysis_never_writes_the_result(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $this->mock(FineExtractionService::class, function ($mock) use ($proposal) {
+            $mock->shouldReceive('extractFromPdf')->andReturnUsing(function () use ($proposal) {
+                \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+                return [
+                    'extracted'    => ['client_name' => 'Joana Martins', 'client_nif' => '245678913'],
+                    'confidence'   => ['client_name' => 0.99],
+                    'mapped'       => ['mensalidade' => '712,45 €'],
+                    'scenarios'    => [],
+                    'raw_response' => '{"nome":"Joana Martins","nif":"245678913"}',
+                ];
+            });
+        });
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.analyze-fine', $proposal->id), [
+                'fine'      => UploadedFile::fake()->create('FINE Joana Martins.pdf', 50, 'application/pdf'),
+                'bank_name' => 'BPI',
+            ])
+            ->assertStatus(422);
+
+        $extraction = FineExtraction::where('proposal_id', $proposal->id)->first();
+        $this->assertNotNull($extraction, 'a linha nasceu antes da retirada');
+        $this->assertNull($extraction->purged_at, 'e a varredura nunca a viu — é esse o buraco');
+        $this->assertNull($extraction->extracted, 'o que o modelo leu não pode ser gravado');
+        $this->assertNull($extraction->raw_response);
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'o PDF analisado sai do disco');
+    }
+
+    public function test_a_withdrawal_that_lands_before_the_draft_is_saved_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-send-draft', $proposal->id), [
+                'note'       => 'A Joana Martins está desempregada desde março.',
+                'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_a_withdrawal_that_lands_before_a_public_upload_is_stored_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Documentos requisitados');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'docs_request_token'       => 'tok-corrida-1',
+            'rgpd_consent_flow_exempt' => true,
+        ]);
+        $required = \App\Models\FundingRequiredDocument::create([
+            'financing_type' => 'Crédito Habitação',
+            'title'          => 'Recibos de vencimento',
+            'order'          => 1,
+            'is_required'    => true,
+        ]);
+        $this->withdrawRightAfterTheControllerReads($proposal, \App\Http\Controllers\DocumentUploadController::class);
+
+        $this->post(route('public.docs.upload', 'tok-corrida-1'), [
+            'required_document_id' => $required->id,
+            'file'                 => UploadedFile::fake()->create('Recibo Joana Martins.pdf', 40, 'application/pdf'),
+        ])->assertNotFound();
+
+        $this->assertSame(0, \App\Models\Document::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    /**
+     * O processo é lido vivo pelo controlador — a guarda do início passa — e,
+     * logo a seguir a essa leitura, a retirada termina: a etapa na base de
+     * dados passa a «Recusado RGPD» enquanto o modelo em memória continua a
+     * dizer que o processo está vivo.
+     */
+    private function withdrawRightAfterTheControllerReads(Proposal $proposal, string $controller = ProcessManagementController::class): void
+    {
+        $done = false;
+
+        Proposal::retrieved(function (Proposal $read) use (&$done, $proposal, $controller) {
+            if ($done || $read->id !== $proposal->id) {
+                return;
+            }
+
+            $fromController = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 80))
+                ->contains(fn ($frame) => ($frame['class'] ?? null) === $controller);
+
+            if (! $fromController) {
+                return;
+            }
+
+            $done = true;
+            \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+        });
+    }
+
     private function refusingPrivateDisk(): void
     {
         $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();

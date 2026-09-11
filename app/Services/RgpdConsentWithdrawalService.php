@@ -92,6 +92,17 @@ class RgpdConsentWithdrawalService
         ];
 
         DB::transaction(function () use ($consent, $request, $proposal) {
+            // A linha do processo fica bloqueada durante toda a retirada. Os
+            // endpoints que escrevem dados do cliente bloqueiam a mesma linha
+            // antes de escrever e relêem a etapa: assim, ou a escrita termina
+            // antes e a varredura abaixo apanha a linha nova, ou a retirada
+            // termina antes e a escrita é recusada. Sem este bloqueio à entrada,
+            // uma linha criada entre a varredura e a mudança de etapa (que só
+            // acontece no fim) escapava às duas.
+            if ($proposal) {
+                Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            }
+
             self::markConsentRejected($consent, $request);
             // First, while the emails are still readable: the two steps below
             // replace them with placeholders, and marketing_consents is keyed

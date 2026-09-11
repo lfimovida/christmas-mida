@@ -5329,7 +5329,14 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
-        $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
+        // Os anexos só entram no disco debaixo do bloqueio do processo. O envio
+        // que se segue já não fica dentro dele (não se prende uma linha durante
+        // uma conversa SMTP): uma retirada que termine a meio do envio deixa sair
+        // esse email, como deixaria um já enviado.
+        $attachments = $this->writeUnlessRgpdWithdrawn(
+            $proposal,
+            fn () => $this->storeBankEmailAttachments($proposal, $request->file('attachments', []))
+        );
 
         try {
             [$sent, $failed, $noDocs, $blocked, $failureReasons] = $this->dispatchBankDocuments(
@@ -6047,16 +6054,18 @@ class ProcessManagementController extends Controller
         $this->assertBankManagerProcessScope($proposal);
         $this->assertNotRgpdWithdrawn($proposal);
 
-        \App\Models\BankSendDraft::updateOrCreate(
-            ['proposal_id' => $proposal->id],
-            [
-                'note' => $data['note'] ?? null,
-                'recipients' => $data['recipients'] ?? [],
-                'document_ids' => $data['document_ids'] ?? [],
-                'scheduled_at' => $data['scheduled_at'] ?? null,
-                'updated_by' => Auth::id(),
-            ]
-        );
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data) {
+            \App\Models\BankSendDraft::updateOrCreate(
+                ['proposal_id' => $proposal->id],
+                [
+                    'note' => $data['note'] ?? null,
+                    'recipients' => $data['recipients'] ?? [],
+                    'document_ids' => $data['document_ids'] ?? [],
+                    'scheduled_at' => $data['scheduled_at'] ?? null,
+                    'updated_by' => Auth::id(),
+                ]
+            );
+        });
 
         return redirect()->back()->with('success', 'Rascunho guardado.');
     }
@@ -6114,22 +6123,24 @@ class ProcessManagementController extends Controller
             );
         }
 
-        \App\Models\ScheduledBankSend::create([
-            'proposal_id' => $proposal->id,
-            'note' => $data['note'],
-            // The GC's subject has to survive the wait. It used to be dropped
-            // by validate() and forgotten, so a scheduled custom email went out
-            // hours later under the generic subject she had replaced.
-            'subject' => $data['subject'] ?? null,
-            'recipients' => $data['recipients'],
-            'document_ids' => $data['document_ids'] ?? [],
-            // Parked on the private disk now so they are still there when the
-            // scheduled hour arrives (LF-356).
-            'attachments' => $this->storeBankEmailAttachments($proposal, $request->file('attachments', [])),
-            'scheduled_at' => $data['scheduled_at'],
-            'status' => 'pending',
-            'created_by' => Auth::id(),
-        ]);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data, $request) {
+            \App\Models\ScheduledBankSend::create([
+                'proposal_id' => $proposal->id,
+                'note' => $data['note'],
+                // The GC's subject has to survive the wait. It used to be dropped
+                // by validate() and forgotten, so a scheduled custom email went out
+                // hours later under the generic subject she had replaced.
+                'subject' => $data['subject'] ?? null,
+                'recipients' => $data['recipients'],
+                'document_ids' => $data['document_ids'] ?? [],
+                // Parked on the private disk now so they are still there when the
+                // scheduled hour arrives (LF-356).
+                'attachments' => $this->storeBankEmailAttachments($proposal, $request->file('attachments', [])),
+                'scheduled_at' => $data['scheduled_at'],
+                'status' => 'pending',
+                'created_by' => Auth::id(),
+            ]);
+        });
 
         // Limpa o rascunho depois de agendado.
         \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
@@ -6502,6 +6513,34 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * A mesma guarda, mas DENTRO da escrita e debaixo do bloqueio da linha do
+     * processo (revisão de 11/09).
+     *
+     * O assertNotRgpdWithdrawn() lê o processo no início do pedido. O withdraw()
+     * é uma transação: expurga as FINEs, os relatórios, os rascunhos… e só no fim
+     * põe a etapa em «Recusado RGPD». Um pedido que leu o processo antes desse
+     * commit passava a guarda e escrevia DEPOIS — uma FineExtraction nascida já
+     * depois da varredura não tem purged_at, e o nome, o NIF e as taxas ficavam
+     * gravados num processo erradicado, sem expurgo nenhum à frente.
+     *
+     * O withdraw() bloqueia a linha do processo logo à entrada; aqui bloqueia-se
+     * a mesma linha antes de escrever e relê-se a etapa. Leitura e escrita ficam
+     * ordenadas pelo mesmo bloqueio, e não pela sorte do relógio: ou a escrita
+     * acaba antes e o expurgo apanha a linha, ou a retirada acaba antes e a
+     * escrita é recusada.
+     */
+    private function writeUnlessRgpdWithdrawn(Proposal $proposal, callable $write): mixed
+    {
+        return DB::transaction(function () use ($proposal, $write) {
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+            }
+
+            return $write();
+        });
+    }
+
+    /**
      * Per-process scope guard for the bank-manager / FINE endpoints. The role
      * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
      * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
@@ -6763,21 +6802,23 @@ class ProcessManagementController extends Controller
         // and rates. On the public disk it was reachable by anyone who knew (or
         // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
         // Reads go through the authenticated stream routes instead.
-        $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $bank, $data) {
+            $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
-        \App\Models\BankFine::create([
-            'proposal_id' => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
-            // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
-            // guardar o cenário é o que torna as duas FINEs do mesmo banco
-            // distinguíveis no mapa e na página do cliente (LF-100181).
-            'scenario_type' => $data['scenario_type'] ?? null,
-            'path' => $path,
-            'original_name' => $file->getClientOriginalName(),
-            'size' => $file->getSize(),
-            'uploaded_by' => Auth::id(),
-        ]);
+            \App\Models\BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_contact_id' => $bank?->id,
+                'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
+                // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
+                // guardar o cenário é o que torna as duas FINEs do mesmo banco
+                // distinguíveis no mapa e na página do cliente (LF-100181).
+                'scenario_type' => $data['scenario_type'] ?? null,
+                'path' => $path,
+                'original_name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'uploaded_by' => Auth::id(),
+            ]);
+        });
 
         return redirect()->back()->with('success', 'FINE submetida.');
     }
@@ -7072,34 +7113,42 @@ class ProcessManagementController extends Controller
         $this->assertNotRgpdWithdrawn($proposal);
 
         $file = $request->file('file');
-        $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
-        if (! $path) {
+        $stored = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal) {
+            $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
+            if (! $path) {
+                return null;
+            }
+
+            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+            $previous = $report->insurance_pdf_path;
+
+            $report->fill([
+                // basename(): o nome é escolhido pelo browser e é usado como nome do
+                // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
+                // caracteres para caber na coluna (o anexo recebe sempre .pdf em
+                // insuranceAttachmentName, por isso o corte não perde a extensão útil).
+                'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
+                    basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
+                    200,
+                    ''
+                ),
+                'insurance_pdf_path'        => $path,
+                'insurance_pdf_size'        => $file->getSize(),
+                'insurance_pdf_uploaded_by' => Auth::id(),
+                'insurance_pdf_uploaded_at' => now(),
+            ]);
+            if (! $report->exists) {
+                $report->status = 'draft';
+                $report->updated_by = Auth::id();
+            }
+            $report->save();
+
+            return [$path, $previous, $report];
+        });
+        if ($stored === null) {
             return redirect()->back()->withErrors(['file' => 'Não foi possível guardar a simulação de seguro. Tenta novamente.']);
         }
-
-        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
-        $previous = $report->insurance_pdf_path;
-
-        $report->fill([
-            // basename(): o nome é escolhido pelo browser e é usado como nome do
-            // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
-            // caracteres para caber na coluna (o anexo recebe sempre .pdf em
-            // insuranceAttachmentName, por isso o corte não perde a extensão útil).
-            'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
-                basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
-                200,
-                ''
-            ),
-            'insurance_pdf_path'        => $path,
-            'insurance_pdf_size'        => $file->getSize(),
-            'insurance_pdf_uploaded_by' => Auth::id(),
-            'insurance_pdf_uploaded_at' => now(),
-        ]);
-        if (! $report->exists) {
-            $report->status = 'draft';
-            $report->updated_by = Auth::id();
-        }
-        $report->save();
+        [$path, $previous, $report] = $stored;
 
         // Uma por processo: o ficheiro anterior deixa de ter dono, e é papelada
         // do cliente — não fica a acumular no disco.
@@ -7261,7 +7310,7 @@ class ProcessManagementController extends Controller
             if (!$report->status) {
                 $report->status = 'draft';
             }
-            $report->save();
+            $this->writeUnlessRgpdWithdrawn($proposal, fn () => $report->save());
             return redirect()->back()->with('success', 'Rascunho guardado.');
         }
 
@@ -7535,9 +7584,14 @@ class ProcessManagementController extends Controller
             Storage::disk('local')->delete($tempInsurancePath);
         }
 
-        $report->status = 'sent';
-        $report->sent_at = now();
-        $report->save();
+        // Os emails já saíram; o que ainda se pode impedir é gravar o texto do
+        // relatório por cima de um processo retirado entretanto (o modelo foi
+        // lido antes da retirada e o save() reescrevia o «Removido»).
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($report) {
+            $report->status = 'sent';
+            $report->sent_at = now();
+            $report->save();
+        });
 
         try {
             \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
@@ -7631,16 +7685,20 @@ class ProcessManagementController extends Controller
             // Write ONLY the separate ai_draft column — the human `body` is never
             // touched here. firstOrNew keeps any existing draft/body intact. Kept
             // inside the try/catch so an oversized draft is a 422, not a 500.
-            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
-            if (! $report->status) {
-                $report->status = 'draft';
-            }
-            $report->ai_draft = $result['draft'];
-            $report->ai_draft_generated_at = now();
-            $report->ai_draft_model = $result['model'] ?? null;
-            $report->ai_draft_recommendation = $result['recommendation'] ?? null;
-            $report->updated_by = Auth::id();
-            $report->save();
+            $report = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $result) {
+                $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+                if (! $report->status) {
+                    $report->status = 'draft';
+                }
+                $report->ai_draft = $result['draft'];
+                $report->ai_draft_generated_at = now();
+                $report->ai_draft_model = $result['model'] ?? null;
+                $report->ai_draft_recommendation = $result['recommendation'] ?? null;
+                $report->updated_by = Auth::id();
+                $report->save();
+
+                return $report;
+            });
         } catch (\RuntimeException $e) {
             // Domain errors carry a message meant for the GC (empty map, model
             // recommended a different bank, etc.).
@@ -8262,17 +8320,21 @@ class ProcessManagementController extends Controller
         // — the exact place a submitted FINE lives — so that submitAnalysedFine can
         // promote it into a BankFine with no second copy. Until that promotion the
         // file is unreferenced by any BankFine, so no route can stream it.
-        $storedPath = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
+        [$storedPath, $extraction] = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $validated) {
+            $storedPath = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
-        $extraction = FineExtraction::create([
-            'proposal_id' => $proposal->id,
-            'scenario_index' => $validated['scenario_index'] ?? 0,
-            'bank_name' => $validated['bank_name'] ?? null,
-            'original_filename' => $file->getClientOriginalName(),
-            'stored_path' => $storedPath,
-            'status' => 'processing',
-            'created_by' => Auth::id(),
-        ]);
+            $extraction = FineExtraction::create([
+                'proposal_id' => $proposal->id,
+                'scenario_index' => $validated['scenario_index'] ?? 0,
+                'bank_name' => $validated['bank_name'] ?? null,
+                'original_filename' => $file->getClientOriginalName(),
+                'stored_path' => $storedPath,
+                'status' => 'processing',
+                'created_by' => Auth::id(),
+            ]);
+
+            return [$storedPath, $extraction];
+        });
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
@@ -8284,7 +8346,14 @@ class ProcessManagementController extends Controller
             // the result blindly would put the client's name, NIF and rates back
             // for good. The row lock orders this write against the purge's
             // update: whichever commits second sees the other's result.
-            $written = \Illuminate\Support\Facades\DB::transaction(function () use ($extraction, $result) {
+            $written = \Illuminate\Support\Facades\DB::transaction(function () use ($extraction, $result, $proposal) {
+                // Primeiro o processo, na mesma ordem do withdraw(): uma linha
+                // criada depois da varredura não tem purged_at, e só a etapa
+                // relida debaixo deste bloqueio diz que o processo foi retirado.
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    return false;
+                }
+
                 $row = FineExtraction::whereKey($extraction->id)->lockForUpdate()->first();
                 if (! $row || $row->purged_at) {
                     return false;
@@ -8649,36 +8718,40 @@ class ProcessManagementController extends Controller
         // replaces it — and dropping its file (private + any legacy public copy)
         // leaves no orphan and no stale client link — but the SAME bank's other
         // scenarios are a different offer and are left alone.
-        \App\Models\BankFine::where('proposal_id', $proposal->id)
-            ->forBankAndScenario($bank, $bankName, $scenarioType)
-            // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
-            // que já foi apagada por RGPD, e fica (LF-100200).
-            ->whereNull('purged_at')
-            ->get()
-            ->each(function ($old) {
-                foreach ([self::FINE_DISK, 'public'] as $disk) {
-                    if ($old->path && Storage::disk($disk)->exists($old->path)) {
-                        Storage::disk($disk)->delete($old->path);
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction) {
+            \App\Models\BankFine::where('proposal_id', $proposal->id)
+                ->forBankAndScenario($bank, $bankName, $scenarioType)
+                // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
+                // que já foi apagada por RGPD, e fica (LF-100200).
+                ->whereNull('purged_at')
+                ->get()
+                ->each(function ($old) {
+                    foreach ([self::FINE_DISK, 'public'] as $disk) {
+                        if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                            Storage::disk($disk)->delete($old->path);
+                        }
                     }
-                }
-                // Same as deleteFine: the extraction that produced the replaced
-                // FINE must not keep pointing at a file that no longer exists.
-                if ($old->path) {
-                    FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
-                }
-                $old->delete();
-            });
+                    // Same as deleteFine: the extraction that produced the replaced
+                    // FINE must not keep pointing at a file that no longer exists.
+                    if ($old->path) {
+                        FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
+                    }
+                    $old->delete();
+                });
 
-        $bankFine = \App\Models\BankFine::create([
-            'proposal_id'     => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name'       => $bankName,
-            'scenario_type'   => $scenarioType,
-            'path'            => $storedPath,
-            'original_name'   => $extraction->original_filename,
-            'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
-            'uploaded_by'     => Auth::id(),
-        ]);
+            $bankFine = \App\Models\BankFine::create([
+                'proposal_id'     => $proposal->id,
+                'bank_contact_id' => $bank?->id,
+                'bank_name'       => $bankName,
+                'scenario_type'   => $scenarioType,
+                'path'            => $storedPath,
+                'original_name'   => $extraction->original_filename,
+                'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
+                'uploaded_by'     => Auth::id(),
+            ]);
+
+            return $bankFine;
+        });
 
         return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
     }
