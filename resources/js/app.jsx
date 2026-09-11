@@ -12,12 +12,7 @@ import MidaWidget from '@/Components/Mida/MidaWidget';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
 import { initTracking } from './lib/tracking';
 import { handleToast } from '@/Components/toast';
-import {
-    NETWORK_ERROR_DESCRIPTION,
-    NETWORK_ERROR_TITLE,
-    NETWORK_ERROR_TOAST_ID,
-    isNetworkError,
-} from './lib/networkError';
+import { makeInertiaExceptionHandler } from './lib/networkError';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -52,35 +47,28 @@ initTracking();
 // telemóvel caiu, ligação cortada a meio de um upload) não chama o onError de
 // ninguém: o Inertia dispara `exception` e volta a rejeitar uma promessa que
 // ninguém guarda — o «AxiosError: Network Error» por tratar do GlitchTip, sem
-// uma palavra para o utilizador. Aqui vira uma mensagem em pt-PT; devolver
-// false diz ao Inertia que foi tratado. Continua a contar no GlitchTip, como
-// aviso, para se ver se deixa de ser um caso isolado.
-router.on('exception', (event) => {
-    const exception = event.detail.exception;
-    if (!isNetworkError(exception)) {
-        return;
-    }
-
-    handleToast({
-        id: NETWORK_ERROR_TOAST_ID,
-        type: 'error',
-        message: NETWORK_ERROR_TITLE,
-        description: NETWORK_ERROR_DESCRIPTION,
-    });
-
-    let requestPath;
-    try {
-        requestPath = new URL(exception.config?.url ?? '', window.location.origin).pathname;
-    } catch {
-        requestPath = undefined;
-    }
-    Sentry.captureMessage('Pedido sem resposta (Network Error)', {
-        level: 'warning',
-        tags: { request_method: exception.config?.method, request_path: requestPath },
-    });
-
-    return false;
-});
+// uma palavra para o utilizador. O tratador vive na lib para poder ser testado;
+// devolver false é o que diz ao Inertia que foi tratado.
+router.on('exception', makeInertiaExceptionHandler({
+    toast: handleToast,
+    // Continua a contar no GlitchTip, como aviso, para se ver se o caso deixa de
+    // ser isolado. Sem `config.url` não se inventa caminho: um evento sem pedido
+    // conhecido não pode ficar rotulado como se fosse a raiz do site.
+    capture: (exception) => {
+        let requestPath;
+        if (exception.config?.url) {
+            try {
+                requestPath = new URL(exception.config.url, window.location.origin).pathname;
+            } catch {
+                requestPath = undefined;
+            }
+        }
+        Sentry.captureMessage('Pedido sem resposta (Network Error)', {
+            level: 'warning',
+            tags: { request_method: exception.config?.method, request_path: requestPath },
+        });
+    },
+}));
 
 const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 

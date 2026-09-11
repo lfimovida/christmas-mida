@@ -7,12 +7,14 @@ import { toast } from "sonner"
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
 // `action` é o botão do sonner ({ label, onClick }), p.ex. «Tentar novamente».
-export function handleToast({ message, type, description, position, iconNew, id, action }) {
+export function handleToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
   if (type === 'success') {
     return toast.success(message, {
       description: description,
       id: id,
       action: action,
+      duration: duration,
+      closeButton: closeButton,
       position: position || 'bottom-left',
       unstyled: true,
       style: {
@@ -40,6 +42,8 @@ export function handleToast({ message, type, description, position, iconNew, id,
       description: description,
       id: id,
       action: action,
+      duration: duration,
+      closeButton: closeButton,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
@@ -68,6 +72,8 @@ export function handleToast({ message, type, description, position, iconNew, id,
       description: description,
       id: id,
       action: action,
+      duration: duration,
+      closeButton: closeButton,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
@@ -95,6 +101,8 @@ export function handleToast({ message, type, description, position, iconNew, id,
       description: description,
       id: id,
       action: action,
+      duration: duration,
+      closeButton: closeButton,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
