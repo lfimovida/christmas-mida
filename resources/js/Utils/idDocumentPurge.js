@@ -76,3 +76,30 @@ export function traineePurgeNotice(reason) {
 
     return 'só era guardada para conferir a assinatura do contrato.';
 }
+
+// ---------------------------------------------------------------------------
+// LF-1159 — eliminação do CONTRATO (minuta + assinado) de quem nunca foi
+// convertido. Mesma razão de viver aqui: os dois lados têm de ler o mesmo.
+
+/** Porque é que já não há contrato para abrir. */
+export const CONTRACT_PURGE_REASONS = {
+    unconverted: 'por ter passado a janela de retenção sem o formando ter sido convertido',
+    user_deleted: 'por a conta do utilizador ter sido eliminada',
+};
+
+export function contractPurgeReasonLabel(reason) {
+    return CONTRACT_PURGE_REASONS[reason] || '';
+}
+
+/**
+ * O contrato saiu do disco: não há minuta para assinar nem entrega para
+ * conferir, e o backend (acceptsSubmission) recusa uma entrega nova. Retomar o
+ * processo é gerar uma minuta nova, não voltar a carregar ficheiros.
+ */
+export function contractPurgeNotice(reason) {
+    if (reason === 'user_deleted') {
+        return 'os ficheiros do contrato foram eliminados com a conta do utilizador.';
+    }
+
+    return 'o contrato só era guardado enquanto o processo de recrutamento estava a decorrer. Para retomar, a Academia tem de gerar uma minuta nova.';
+}

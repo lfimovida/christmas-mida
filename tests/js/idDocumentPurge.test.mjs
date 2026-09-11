@@ -19,6 +19,9 @@ import { dirname, join, resolve } from 'node:path';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const {
+    CONTRACT_PURGE_REASONS,
+    contractPurgeReasonLabel,
+    contractPurgeNotice,
     purgeReasonLabel,
     wasCheckedBeforePurge,
     needsNewDelivery,
@@ -43,11 +46,33 @@ test('as constantes PHP e as chaves do frontend não podem divergir', () => {
 
     assert.ok(reasons.length >= 5, 'não foram encontradas as constantes PURGE_* no modelo');
     for (const reason of reasons) {
+        // Um motivo do backend tem de ter texto num dos dois mapas: os do BI/CC
+        // (LF-100185) e os do contrato (LF-1159). Um motivo novo sem texto sai em
+        // branco na página, que foi o que este teste nasceu para impedir.
         assert.ok(
-            Object.prototype.hasOwnProperty.call(ID_DOCUMENT_PURGE_REASONS, reason),
+            Object.prototype.hasOwnProperty.call(ID_DOCUMENT_PURGE_REASONS, reason)
+                || Object.prototype.hasOwnProperty.call(CONTRACT_PURGE_REASONS, reason),
             `o motivo "${reason}" existe no PHP e não tem texto no frontend`,
         );
     }
+
+    // E o motivo do LF-1159 pertence ao mapa do contrato, não ao do BI/CC.
+    assert.ok(reasons.includes('unconverted'));
+    assert.ok(Object.prototype.hasOwnProperty.call(CONTRACT_PURGE_REASONS, 'unconverted'));
+});
+
+// LF-1159 — o que os dois lados leem quando o contrato já não existe. O texto
+// não pode sugerir uma entrega nova: o backend (acceptsSubmission) recusa-a, e
+// sem minuta não há o que assinar.
+test('o contrato eliminado explica-se e não pede ficheiros novos', () => {
+    assert.ok(contractPurgeReasonLabel('unconverted').length > 0);
+    assert.ok(contractPurgeReasonLabel('user_deleted').length > 0);
+    assert.equal(contractPurgeReasonLabel('inventado'), '');
+    assert.equal(contractPurgeReasonLabel(null), '');
+
+    assert.match(contractPurgeNotice('unconverted'), /minuta nova/);
+    assert.match(contractPurgeNotice('user_deleted'), /conta do utilizador/);
+    assert.doesNotMatch(contractPurgeNotice('unconverted'), /[Vv]olte a enviar/);
 });
 
 test('só uma decisão humana é que "foi conferida"', () => {

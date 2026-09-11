@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge } from '@/Utils/idDocumentPurge';
+import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge, contractPurgeReasonLabel } from '@/Utils/idDocumentPurge';
 
 /**
  * LF-100170 — secção "Contrato de Consultor" na página do formando (Academia / CEO).
@@ -134,7 +134,9 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                         <SecondaryButton type="button">Ver contrato assinado</SecondaryButton>
                     </a>
                 ) : (
-                    <span className="text-xs text-gray-500 self-center">Contrato assinado: ainda não entregue</span>
+                    <span className="text-xs text-gray-500 self-center">
+                        {contract.contract_purged_at ? 'Contrato assinado: eliminado (retenção)' : 'Contrato assinado: ainda não entregue'}
+                    </span>
                 )}
                 {contract.has_id_document && (
                     <a href={fileUrl('identificacao')} target="_blank" rel="noopener noreferrer">
@@ -145,6 +147,20 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     <span className="text-xs text-gray-500 self-center">BI/CC: ainda não entregue</span>
                 )}
             </div>
+
+            {/* LF-1159 — o contrato de quem nunca foi convertido não fica sem prazo. */}
+            {contract.contract_purged_at && (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
+                    <p className="font-medium text-gray-900">
+                        Contrato eliminado em {formatDay(contract.contract_purged_at)}
+                        {contractPurgeReasonLabel(contract.contract_purge_reason) ? ` — ${contractPurgeReasonLabel(contract.contract_purge_reason)}` : ''}.
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">
+                        A minuta e o contrato assinado guardam NIF, número de CC, morada e IBAN; sem conversão em consultor não há
+                        finalidade que justifique guardá-los (RGPD, LF-1159). Para retomar o processo é preciso gerar uma minuta nova.
+                    </p>
+                </div>
+            )}
 
             {contract.id_document_purged_at && (
                 <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">

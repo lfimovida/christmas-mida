@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { needsNewDelivery, traineePurgeNotice, traineePurgedDeliveryBadge } from '@/Utils/idDocumentPurge';
+import { needsNewDelivery, traineePurgeNotice, traineePurgedDeliveryBadge, contractPurgeNotice } from '@/Utils/idDocumentPurge';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -58,7 +58,9 @@ export default function Contract({ auth, trainee, contract, limits }) {
     });
 
     const status = contract?.status;
-    const acceptsSubmission = contract && ['generated', 'submitted', 'rejected'].includes(status);
+    // Espelha AcademyConsultantContract::acceptsSubmission(): um contrato cujos
+    // ficheiros já saíram do disco (LF-1159) não aceita entregas — não há minuta.
+    const acceptsSubmission = contract && !contract.contract_purged_at && ['generated', 'submitted', 'rejected'].includes(status);
     // LF-100185 — quando a cópia do BI/CC expirou sem decisão, a entrega deixou
     // de ser validável: o formulário abre já (não escondido atrás do "Enganei-me
     // — substituir a entrega"), porque a única saída é entregar de novo.
@@ -191,6 +193,13 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                     <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800">
                                         Assinatura validada em {formatDate(contract.validated_at)}{contract.validator?.name ? ` por ${contract.validator.name}` : ''}. Bem-vindo(a) à L&F.
                                     </div>
+                                )}
+
+                                {/* LF-1159 — o contrato de quem não foi convertido também tem prazo. */}
+                                {contract.contract_purged_at && (
+                                    <p className="mt-4 text-sm text-gray-600">
+                                        O contrato foi <strong>eliminado em {formatDay(contract.contract_purged_at)}</strong>: {contractPurgeNotice(contract.contract_purge_reason)}
+                                    </p>
                                 )}
 
                                 {/* LF-100185 — a cópia do BI/CC não fica guardada depois de conferida. */}
