@@ -1336,6 +1336,55 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected($makeMap, 'Na CGD a prestação mensal seria de 1.100,00€, uma poupança de 48,49€ face à atual.', 'poupança');
     }
 
+    /**
+     * Revisão Q-1 — com nenhuma prestação inferior à atual, «inferior/menor/mais
+     * barato» antes da prestação rejeitava factos sobre OUTRO atributo (a TAN, o
+     * spread, o prazo, a comissão, o custo da avaliação) e «paga menos de
+     * spread». Só a guarda da poupança (as outras guardas têm os seus testes).
+     */
+    public function test_lower_words_about_another_attribute_are_facts_not_a_lower_prestacao(): void
+    {
+        $guard = new \ReflectionMethod(FineReportWriter::class, 'assertNoSavingsClaim');
+        $writer = new FineReportWriter($this->fakeProvider('unused'));
+        $check = function (string $draft) use ($guard, $writer): ?string {
+            try {
+                $guard->invoke($writer, $draft, ['SUPERIOR']);
+            } catch (\RuntimeException $e) {
+                return $e->getMessage();
+            }
+
+            return null;
+        };
+
+        $facts = [
+            'Na CGD, TAN inferior à atual, com prestação de 1.100,00€.',
+            'Na CGD, com um spread inferior, prestação de 1.100,00€.',
+            'Na CGD, um prazo menor e prestação de 1.100,00€.',
+            'Na CGD, comissão de dossier inferior à atual; a prestação é de 1.100,00€.',
+            'O custo da avaliação é mais barato na CGD.',
+            'Na CGD paga menos de spread.',
+            'Na CGD a prestação com um spread inferior fica em 1.100,00€.',
+            'Na CGD o montante do empréstimo é inferior, com uma prestação de 1.100,00€.',
+        ];
+        foreach ($facts as $draft) {
+            $this->assertNull($check($draft), "tem de ser aceite: {$draft}");
+        }
+
+        $claims = [
+            'Na CGD a prestação é inferior à atual.',
+            'Na CGD a mensalidade fica mais baixa.',
+            'Na CGD o cliente passa a pagar menos 48,49€ por mês.',
+            'Na CGD tem uma menor prestação.',
+            'Na CGD a prestação, que é bastante inferior, fica em 1.100,00€.',
+            'Na CGD a prestação é mais barata.',
+        ];
+        foreach ($claims as $draft) {
+            $message = $check($draft);
+            $this->assertNotNull($message, "tem de ser rejeitado: {$draft}");
+            $this->assertStringContainsString('mais baixa', $message, $draft);
+        }
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();

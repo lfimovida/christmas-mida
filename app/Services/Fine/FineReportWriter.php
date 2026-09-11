@@ -1078,15 +1078,36 @@ PROMPT;
         // TAN, taxa, Euribor ou comissão.
         $known = array_values(array_filter($directions));
         if ($known !== [] && ! in_array('INFERIOR', $known, true)) {
-            $gap = '(?:(?!spread|tan\b|taxa|euribor|comiss)\w+\W+){0,3}?';
+            // Revisão Q-1: outro atributo como sujeito — «TAN inferior», «um
+            // prazo menor», «comissão de dossier inferior», «o custo da avaliação
+            // é mais barato», «paga menos de spread» — é um facto, não a prestação.
+            $other = '(?:spread|tan|taxas?|euribor|prazos?|comiss\w*|custos?|avalia\w*)\b';
+            // Dentro da oração: nunca por cima de `,` `;` `.` (a prestação só
+            // continua depois de uma vírgula num «, que …»).
+            $sep = '[^\w,;.]+';
+            $sepPrestacao = '(?:[^\w,;.]+|,\s*(?=que\b))+';
+            $gap = fn (string $separator) => "(?:(?!{$other})\\w+{$separator}){0,3}?";
             $lowerPrestacao = [
-                "/\\b(?:presta\\w*|mensalidade\\w*)\\W+{$gap}(?:inferior|mais\\s+baix|menor)/u",
-                "/\\b(?:inferior|mais\\s+baix\\w*|menor)\\W+{$gap}(?:presta|mensalidade)/u",
-                "/\\bpag\\w*\\s+(?:\\w+\\s+){0,2}?menos\\b/u",
-                "/\\b(?:presta\\w*|mensalidade\\w*|custo\\w*)\\W+{$gap}mais\\s+barat|\\bmais\\s+barat\\w*\\W+{$gap}(?:presta|mensalidade|custo)/u",
+                // a prestação … inferior / mais baixa / menor
+                "/\\b(?:presta\\w*|mensalidade\\w*){$sepPrestacao}{$gap($sepPrestacao)}(?:inferior|mais\\s+baix|menor)/u" => false,
+                // inferior / mais baixa / menor … prestação: o sujeito da oração conta
+                "/\\b(?:inferior|mais\\s+baix\\w*|menor){$sep}{$gap($sep)}(?:presta|mensalidade)/u" => true,
+                // pagar menos — mas não «paga menos de spread»
+                "/\\bpag\\w*\\s+(?:\\w+\\s+){0,2}?menos\\b(?!\\s+de\\s+{$other})/u" => false,
+                // prestação … mais barata, ou mais barata … prestação (sem «custo»)
+                "/\\b(?:presta\\w*|mensalidade\\w*){$sep}{$gap($sep)}mais\\s+barat|\\bmais\\s+barat\\w*{$sep}{$gap($sep)}(?:presta|mensalidade)/u" => false,
             ];
-            foreach ($lowerPrestacao as $pattern) {
-                if (preg_match($pattern, $flat)) {
+            foreach ($lowerPrestacao as $pattern => $subjectCounts) {
+                if (! preg_match_all($pattern, $flat, $matches, PREG_OFFSET_CAPTURE)) {
+                    continue;
+                }
+                foreach ($matches[0] as [, $offset]) {
+                    if ($subjectCounts) {
+                        $clauses = preg_split('/[,;.]/u', substr($flat, 0, $offset));
+                        if (preg_match("/\\b{$other}/u", (string) end($clauses))) {
+                            continue;
+                        }
+                    }
                     throw new RuntimeException('A Mida escreveu que a prestação proposta é mais baixa, mas nenhuma é inferior à atual — o rascunho foi rejeitado. Gera o rascunho de novo.');
                 }
             }
