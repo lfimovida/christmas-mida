@@ -115,6 +115,49 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     }
 
     /**
+     * A regra, ao nível da CLASSE e não de uma exceção em particular: uma recusa
+     * que NÃO adere continua a mostrar a genérica.
+     *
+     * É o teste que faltava. O do `spatie` abaixo prende um tipo de exceção; não
+     * prova nada sobre os 60 `abort(403, …)` da própria aplicação cuja mensagem
+     * ainda está em inglês (LF-100226) — e era por aí que o inglês chegava a um
+     * ecrã pt-PT. Aqui usa-se exatamente a forma que esses têm.
+     */
+    public function test_a_refusal_that_does_not_opt_in_keeps_the_generic_message(): void
+    {
+        \Illuminate\Support\Facades\Route::get('/__teste-403-sem-adesao', function () {
+            // A forma literal de 60 chamadas em app/ (LF-100226).
+            abort(403, 'Only financial role can mark commissions as paid');
+        })->middleware('web');
+
+        $response = $this->actingAs($this->makeUser('Consultant'))
+            ->withHeader('Accept', 'application/json')
+            ->get('/__teste-403-sem-adesao')
+            ->assertForbidden();
+
+        $response->assertJsonPath('message', 'Não tem permissão para aceder a este recurso.');
+        $this->assertStringNotContainsString(
+            'Only financial role',
+            $response->getContent(),
+            'uma mensagem em inglês não pode chegar a um ecrã pt-PT só por estar num abort(403, …)',
+        );
+    }
+
+    /** E a adesão é o que a deixa passar — a mesma recusa, agora marcada. */
+    public function test_a_refusal_that_opts_in_shows_its_own_message(): void
+    {
+        \Illuminate\Support\Facades\Route::get('/__teste-403-com-adesao', function () {
+            abort(403, 'Uma razão escrita para ser lida.', ['X-Refusal-Reason' => '1']);
+        })->middleware('web');
+
+        $this->actingAs($this->makeUser('Consultant'))
+            ->withHeader('Accept', 'application/json')
+            ->get('/__teste-403-com-adesao')
+            ->assertForbidden()
+            ->assertJsonPath('message', 'Uma razão escrita para ser lida.');
+    }
+
+    /**
      * Mas só as NOSSAS recusas. O handler apanha todos os 403, incluindo os das
      * bibliotecas: sem distinguir, a recusa do middleware `role:` do
      * spatie/laravel-permission passava a responder em INGLÊS numa página

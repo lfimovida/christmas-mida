@@ -269,15 +269,19 @@ return Application::configure(basePath: dirname(__DIR__))
                 // aplicação são todas texto pt-PT para o utilizador (papéis,
                 // âmbito, estado do processo); nenhuma interpola dados.
                 //
-                // Só as NOSSAS, porém: o `abort(403, …)` do Laravel lança um
-                // HttpException exatamente desta classe, ao passo que as
-                // bibliotecas lançam subclasses suas (a UnauthorizedException do
-                // spatie/laravel-permission, a AccessDeniedHttpException das
-                // políticas). Sem esta distinção, uma recusa do middleware
-                // `role:` respondia em INGLÊS numa página pt-PT. Essas mantêm a
-                // mensagem genérica, que é o que já faziam.
+                // Mas por ADESÃO, não por omissão: quem escreve a recusa marca-a
+                // com o cabeçalho `X-Refusal-Reason`. O handler apanha TODOS os
+                // 403 da aplicação, e 51 das 118 mensagens distintas de
+                // `abort(403, …)` ainda estão em inglês (LF-100226) — deixar
+                // passar qualquer uma punha inglês num ecrã pt-PT, que é o
+                // contrário do que esta mudança quer. A classe exata é o segundo
+                // cinto: o `abort()` do Laravel lança um HttpException
+                // exatamente desta classe, e as bibliotecas lançam subclasses
+                // suas (UnauthorizedException do spatie, AccessDeniedHttpException
+                // das políticas), que assim nunca passam a sua mensagem.
                 if ($status === 403
                     && $e::class === \Symfony\Component\HttpKernel\Exception\HttpException::class
+                    && ($e->getHeaders()['X-Refusal-Reason'] ?? null) === '1'
                     && trim((string) $e->getMessage()) !== '') {
                     $message = $e->getMessage();
                 }

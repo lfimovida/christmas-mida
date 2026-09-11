@@ -6568,10 +6568,25 @@ class ProcessManagementController extends Controller
      * expurgo apaga os rascunhos, mas um modal deixado aberto voltava a gravar
      * o texto da GC sobre o cliente por cima de um processo já erradicado.
      */
+    /**
+     * A recusa por retirada de consentimento, e o cabeçalho que a marca como
+     * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
+     *
+     * A passagem da mensagem é por ADESÃO e não por omissão: o handler apanha
+     * todos os 403 da aplicação, e 51 das 118 mensagens distintas de `abort(403,
+     * …)` ainda estão em inglês (LF-100226). Sem o cabeçalho, uma dessas
+     * chegava a um ecrã pt-PT — e era o contrário do que esta mudança quer.
+     * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
+     * decidiu.
+     */
+    private const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+
+    private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
+
     private function assertNotRgpdWithdrawn(Proposal $proposal): void
     {
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+            abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
         }
     }
 
@@ -6596,7 +6611,7 @@ class ProcessManagementController extends Controller
     {
         return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
             }
 
             return $write();
@@ -8249,7 +8264,7 @@ class ProcessManagementController extends Controller
             // mapa: o canEditProposal() acima é uma leitura feita no início do
             // pedido e a retirada pode ter terminado entretanto (LF-100200).
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
             }
 
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
