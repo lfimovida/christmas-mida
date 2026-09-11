@@ -134,10 +134,12 @@ test('com o contrato expurgado, nenhuma das páginas pede uma entrega nova', () 
     assert.match(traineePurgedDeliveryBadge('submitted', 'expired').label, /volte a entregar/);
     assert.match(academyPurgedDeliveryBadge('submitted', 'expired').label, /aguarda nova entrega/);
 
-    // Com a marca do contrato, nada disso se diz.
+    // Com a marca do contrato, nada disso se diz — e o selo NÃO pode ser `null`:
+    // devolver `null` aqui deixava a página cair no selo normal, que para
+    // 'submitted' diz «aguarda validação» sobre ficheiros que já não existem.
     assert.equal(needsNewDelivery('submitted', 'expired', true), false);
-    assert.equal(traineePurgedDeliveryBadge('submitted', 'expired', true), null);
-    assert.equal(academyPurgedDeliveryBadge('submitted', 'expired', true), null);
+    assert.match(traineePurgedDeliveryBadge('submitted', 'expired', true).label, /Contrato eliminado/);
+    assert.match(academyPurgedDeliveryBadge('submitted', 'expired', true).label, /Contrato eliminado/);
 
     const notice = traineePurgeNotice('expired', true);
     assert.doesNotMatch(notice, /[Vv]olte a enviar/);
