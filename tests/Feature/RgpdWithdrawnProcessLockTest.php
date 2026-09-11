@@ -34,6 +34,23 @@ class RgpdWithdrawnProcessLockTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * Endpoints de edição que NÃO escrevem debaixo do bloqueio, e porquê. Cada
+     * linha é uma decisão, não um esquecimento.
+     */
+    private const WRITES_WITHOUT_THE_LOCK = [
+        'addProcessNote'       => 'exceção deliberada do canEditProposal: uma nota depois da retirada é o que o produto permite («o cliente quer tentar daqui a 6 meses») — escrito no corpo do PR',
+        'deleteDocument'       => 'apaga; não traz dados novos do cliente',
+        'downloadSelectedDocs' => 'leitura',
+        'showDetail'           => 'leitura',
+        'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
+        'reopenBankChoice'     => 'limpa a escolha do cliente (inclusive o IP); não traz dados novos',
+        'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
+        'updateAssignment'     => 'quem é o responsável — dado da equipa, não do titular',
+        'updatePendingSide'    => 'de que lado está a pendência — dado do processo',
+        'updatePriority'       => 'prioridade — dado do processo',
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -772,6 +789,84 @@ class RgpdWithdrawnProcessLockTest extends TestCase
 
         $this->assertSame(0, \App\Models\Document::where('proposal_id', $proposal->id)->count());
         $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    /**
+     * A corrida provada pela revisão: o `updateFundingDetails` escrevia
+     * `funding_proposals.notes` — uma das três colunas que o LF-1158 fecha —
+     * depois de a retirada ter terminado, porque o `canEditProposal()` é uma
+     * leitura feita no início do pedido.
+     */
+    public function test_a_withdrawal_that_lands_before_the_funding_details_are_saved_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->patch(route('process.update-funding-details', $proposal->id), [
+                'financing_type' => 'Nova Aquisição',
+                'notes'          => 'Joana Martins: divórcio em curso, desempregada desde março.',
+            ])
+            ->assertForbidden();
+
+        $this->assertNull(
+            \Illuminate\Support\Facades\DB::table('funding_proposals')->where('proposal_id', $proposal->id)->value('notes'),
+            'a nota sobre a cliente não pode ficar gravada num processo já erradicado',
+        );
+    }
+
+    /**
+     * E a varredura, para não se fechar só as portas que a revisão nomeou: todo
+     * o endpoint de edição do processo (os que consultam o `canEditProposal()`,
+     * cuja verificação de etapa é uma leitura pré-bloqueio) tem de escrever
+     * debaixo do bloqueio — ou estar na lista abaixo, com um motivo escrito.
+     */
+    public function test_every_process_editing_endpoint_writes_under_the_lock(): void
+    {
+        $unlocked = [];
+
+        foreach ($this->controllerMethods() as $name => $body) {
+            if (! str_contains($body, 'canEditProposal(') || array_key_exists($name, self::WRITES_WITHOUT_THE_LOCK)) {
+                continue;
+            }
+
+            $locked = str_contains($body, 'writeUnlessRgpdWithdrawn(')
+                || str_contains($body, "lockForUpdate()->value('stage')");
+
+            if (! $locked) {
+                $unlocked[] = $name;
+            }
+        }
+
+        $this->assertSame([], $unlocked, "Endpoints de edição que escrevem sem reler a etapa debaixo do bloqueio: " . implode(', ', $unlocked));
+    }
+
+    /** E a lista de dispensas não pode apodrecer. */
+    public function test_the_lock_exemptions_still_exist_and_still_edit(): void
+    {
+        $methods = $this->controllerMethods();
+
+        foreach (self::WRITES_WITHOUT_THE_LOCK as $name => $reason) {
+            $this->assertArrayHasKey($name, $methods, "`{$name}` já não existe no controlador.");
+            $this->assertStringContainsString('canEditProposal(', $methods[$name], "`{$name}` já não é um endpoint de edição — tire-o da lista.");
+            $this->assertNotSame('', trim($reason), "`{$name}` está dispensado sem motivo.");
+        }
+    }
+
+    /** @return array<string, string> nome do método público => corpo */
+    private function controllerMethods(): array
+    {
+        $source = file_get_contents(app_path('Http/Controllers/ProcessManagementController.php'));
+        preg_match_all('/\n    public function (\w+)\(/', $source, $matches, PREG_OFFSET_CAPTURE);
+
+        $methods = [];
+        foreach ($matches[1] as $i => [$name, $_]) {
+            $start = $matches[0][$i][1];
+            $end = $matches[0][$i + 1][1] ?? strlen($source);
+            $methods[$name] = substr($source, $start, $end - $start);
+        }
+
+        return $methods;
     }
 
     /**

@@ -545,7 +545,9 @@ class ProcessManagementController extends Controller
         // at least one consent email has gone out.
         if ($proposal->stage === 'Novo') {
             $proposal->stage = 'RGPD enviado';
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
+        });
         }
 
         return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name . '.');
@@ -630,7 +632,9 @@ class ProcessManagementController extends Controller
         if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
             $proposal->docs_submitted_at = null;
             $proposal->docs_approved_at = null;
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
+        });
         }
 
         // The type changed: discard the documents uploaded for the PREVIOUS type.
@@ -4204,7 +4208,9 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->stage = $newStage;
-        $proposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $proposal->save();
+        });
 
         // Send email notification
         try {
@@ -4380,7 +4386,9 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->stage = $newStage;
-        $proposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $proposal->save();
+        });
 
         // Send email notification
         try {
@@ -4551,7 +4559,9 @@ class ProcessManagementController extends Controller
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
         $holder->birth_date = $birthDate;
-        $holder->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder) {
+            $holder->save();
+        });
 
         // If the email changed AND there's a pending consent for this holder,
         // invalidate it. The old token still resolves but the previous consent
@@ -4790,35 +4800,37 @@ class ProcessManagementController extends Controller
             $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
-            try {
-                $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
-                    $request->file('file'),
-                    $proposal,
-                    $requiredDoc,
-                    $holderId
-                );
-                // Upload feito pela staff → publica-o de imediato (submitted_at)
-                // para aparecer no painel "Documentos Submetidos pelo Cliente" e
-                // na página pública do cliente. Sem isto, o documento ficava
-                // invisível (o painel só mostra submitted_at). created_by marca-o
-                // como carregado pela staff (via "Outros Documentos"), para o
-                // distinguir dos submetidos pelo cliente — é também o que o
-                // exclui do botão "Submeter" do cliente e, fora da janela de
-                // validação, do contador de categorias validadas.
-                $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
-            } catch (\Throwable $e) {
-                Log::error('Failed to store staff slot document', [
-                    'proposal_id'  => $proposal->id,
-                    'required_doc' => $requiredDoc->id,
-                    'error'        => $e->getMessage(),
-                ]);
-                // ValidationException (not back()->withErrors): the card posts via
-                // axios with Accept: application/json — a 302 redirect would be
-                // followed silently and read as success (the §13.7 false-positive).
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'file' => 'Falha ao guardar o ficheiro. Tenta novamente.',
-                ]);
-            }
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($request, $proposal, $requiredDoc, $holderId) {
+                try {
+                    $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
+                        $request->file('file'),
+                        $proposal,
+                        $requiredDoc,
+                        $holderId
+                    );
+                    // Upload feito pela staff → publica-o de imediato (submitted_at)
+                    // para aparecer no painel "Documentos Submetidos pelo Cliente" e
+                    // na página pública do cliente. Sem isto, o documento ficava
+                    // invisível (o painel só mostra submitted_at). created_by marca-o
+                    // como carregado pela staff (via "Outros Documentos"), para o
+                    // distinguir dos submetidos pelo cliente — é também o que o
+                    // exclui do botão "Submeter" do cliente e, fora da janela de
+                    // validação, do contador de categorias validadas.
+                    $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
+                } catch (\Throwable $e) {
+                    Log::error('Failed to store staff slot document', [
+                        'proposal_id'  => $proposal->id,
+                        'required_doc' => $requiredDoc->id,
+                        'error'        => $e->getMessage(),
+                    ]);
+                    // ValidationException (not back()->withErrors): the card posts via
+                    // axios with Accept: application/json — a 302 redirect would be
+                    // followed silently and read as success (the §13.7 false-positive).
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'file' => 'Falha ao guardar o ficheiro. Tenta novamente.',
+                    ]);
+                }
+            });
 
             if ($request->header('X-Inertia')) {
                 return redirect()->back();
@@ -4853,19 +4865,23 @@ class ProcessManagementController extends Controller
         // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
         // both handed to the frontend and stored in the row. Reads go through
         // documents.view / documents.download, which authorize first.
-        $path = DocumentStorageService::storePersonalFile($file, 'documents');
+        $document = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $fileSize, $proposal, $validated) {
+            $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
-        $document = Document::create([
-            'name' => $file->getClientOriginalName(),
-            'path' => $path,
-            'size' => $fileSize,
-            // Not web-served any more; payloads emit the authenticated route.
-            'url' => null,
-            'proposal_id' => $proposal->id,
-            'account_holder_id' => $validated['holder_id'] ?? null,
-            'created_by' => Auth::id(),
-            'document_type' => $validated['document_type'] ?? 'other',
-        ]);
+            $document = Document::create([
+                'name' => $file->getClientOriginalName(),
+                'path' => $path,
+                'size' => $fileSize,
+                // Not web-served any more; payloads emit the authenticated route.
+                'url' => null,
+                'proposal_id' => $proposal->id,
+                'account_holder_id' => $validated['holder_id'] ?? null,
+                'created_by' => Auth::id(),
+                'document_type' => $validated['document_type'] ?? 'other',
+            ]);
+
+            return $document;
+        });
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -8047,48 +8063,51 @@ class ProcessManagementController extends Controller
             ? $validated['acquisition_value']
             : $fundingProposal->acquisition_value;
         $fundingProposal->acquisition_value = $newAcquisition;
-        $fundingProposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fundingProposal, $request, $oldType, $oldAcquisition, $newAcquisition) {
+            $fundingProposal->save();
 
-        // Log a Valor de Aquisição change to the process history.
-        if ((float) $oldAcquisition !== (float) $newAcquisition) {
-            try {
-                $fmt = fn ($v) => $v !== null && $v !== '' ? number_format((float) $v, 2, ',', '.') . ' €' : '—';
-                ProposalStatusHistory::create([
-                    'proposal_id'        => $proposal->id,
-                    'proposal_status_id' => $proposal->proposal_status_id,
-                    'user_id'            => Auth::id(),
-                    'description'        => 'Valor de Aquisição alterado de «' . $fmt($oldAcquisition) . '» para «' . $fmt($newAcquisition) . '».',
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Failed to write acquisition-value-change history', [
-                    'proposal_id' => $proposal->id,
-                    'error'       => $e->getMessage(),
-                ]);
+            // Log a Valor de Aquisição change to the process history.
+            if ((float) $oldAcquisition !== (float) $newAcquisition) {
+                try {
+                    $fmt = fn ($v) => $v !== null && $v !== '' ? number_format((float) $v, 2, ',', '.') . ' €' : '—';
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => Auth::id(),
+                        'description'        => 'Valor de Aquisição alterado de «' . $fmt($oldAcquisition) . '» para «' . $fmt($newAcquisition) . '».',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write acquisition-value-change history', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
-        }
 
-        // Log a final financing_type change to the process history (visible on the
-        // detail page). Skipped when the change will be followed by the resend flow
-        // (which logs its own entry) or when it's a cancel/revert — the frontend
-        // controls this via log_type_change.
-        if ($request->boolean('log_type_change') && $oldType !== $fundingProposal->financing_type) {
-            try {
-                ProposalStatusHistory::create([
-                    'proposal_id'        => $proposal->id,
-                    'proposal_status_id' => $proposal->proposal_status_id,
-                    'user_id'            => Auth::id(),
-                    'description'        => 'Tipo de financiamento alterado de «' . ($oldType ?: '—')
-                        . '» para «' . ($fundingProposal->financing_type ?: '—') . '».',
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Failed to write financing-type-change history', [
-                    'proposal_id' => $proposal->id,
-                    'error'       => $e->getMessage(),
-                ]);
+            // Log a final financing_type change to the process history (visible on the
+            // detail page). Skipped when the change will be followed by the resend flow
+            // (which logs its own entry) or when it's a cancel/revert — the frontend
+            // controls this via log_type_change.
+            if ($request->boolean('log_type_change') && $oldType !== $fundingProposal->financing_type) {
+                try {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => Auth::id(),
+                        'description'        => 'Tipo de financiamento alterado de «' . ($oldType ?: '—')
+                            . '» para «' . ($fundingProposal->financing_type ?: '—') . '».',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write financing-type-change history', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
-        }
 
-        // If this is an Inertia request, redirect back to reload the page
+            // If this is an Inertia request, redirect back to reload the page
+        });
+
         if ($request->header('X-Inertia')) {
             return redirect()->back();
         }
@@ -8175,6 +8194,13 @@ class ProcessManagementController extends Controller
         // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
         // auto-save that fails mid-way can never leave a half-destroyed map.
         $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+            // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
+            // mapa: o canEditProposal() acima é uma leitura feita no início do
+            // pedido e a retirada pode ter terminado entretanto (LF-100200).
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+            }
+
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
             foreach ($scenarios as $scenarioIndex => $scenario) {

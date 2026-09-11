@@ -507,7 +507,12 @@ class RgpdPurgeGapsTest extends TestCase
         ));
         // Um job por CANAL (mail + database): é assim que o Laravel enfileira.
         $this->assertSame(2, DB::table('jobs')->count(), 'a notificação tem de ir mesmo para a fila');
-        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+        // --memory alto de propósito: o worker compara com a memória do processo
+        // INTEIRO, e numa corrida da suite completa o PHPUnit já lá está com mais
+        // do que os 128 MB por defeito — o worker saía com o código 12 (limite de
+        // memória) sem processar nada, e o teste passava sozinho quando corria
+        // isolado.
+        $this->artisan('queue:work', ['--stop-when-empty' => true, '--memory' => 4096])->assertExitCode(0);
         $this->assertSame(1, $this->submittedNotifications(), 'com o processo vivo, o job escreve');
 
         DB::table('notifications')->delete();
@@ -521,7 +526,7 @@ class RgpdPurgeGapsTest extends TestCase
 
         $this->withdraw($consent);
 
-        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+        $this->artisan('queue:work', ['--stop-when-empty' => true, '--memory' => 4096])->assertExitCode(0);
 
         $this->assertSame(0, $this->submittedNotifications(), 'o job não pode reescrever o que o expurgo apagou');
         $this->assertSame(0, DB::table('failed_jobs')->count(), 'e não pode falhar — é uma recusa, não um erro');
@@ -551,7 +556,7 @@ class RgpdPurgeGapsTest extends TestCase
         ));
 
         $this->assertSame(0, DB::table('jobs')->count(), 'não pode sequer ser enfileirada');
-        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+        $this->artisan('queue:work', ['--stop-when-empty' => true, '--memory' => 4096])->assertExitCode(0);
         $this->assertSame(0, $this->submittedNotifications());
     }
 
