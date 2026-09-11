@@ -20,6 +20,15 @@ const TRACKER_COOKIE_PREFIXES = ['_ga', '_gid', '_gcl', '_gac', '_fbp', '_fbc'];
 let googleLoaded = false;
 let metaLoaded = false;
 
+/**
+ * LF-1135 — whether the page belongs to a signed-in session. The tags never
+ * load there: with enhanced conversions on, gtag reads form fields as they are
+ * typed and ships the emails to Google, and in the backoffice those are the
+ * CLIENTS' emails, typed by staff. A staff member's cookie consent cannot cover
+ * someone else's data.
+ */
+let authenticated = false;
+
 function config() {
     return (typeof window !== 'undefined' && window.__lfTracking) || {};
 }
@@ -137,24 +146,32 @@ function clearTrackerCookies() {
     });
 }
 
+function applyConsent() {
+    if (authenticated) {
+        return;
+    }
+
+    const { googleAdsId, metaPixelId } = config();
+
+    if (hasConsent('marketing')) {
+        loadGoogleAds(googleAdsId);
+        loadMetaPixel(metaPixelId);
+    }
+}
+
 /**
  * Wire the tags to the stored consent. Safe to call once, at boot.
+ *
+ * @param {{authenticated?: boolean}} options whether the first page is a signed-in session
  */
-export function initTracking() {
+export function initTracking({ authenticated: signedIn = false } = {}) {
     if (typeof window === 'undefined') {
         return;
     }
 
-    const apply = () => {
-        const { googleAdsId, metaPixelId } = config();
+    authenticated = signedIn;
 
-        if (hasConsent('marketing')) {
-            loadGoogleAds(googleAdsId);
-            loadMetaPixel(metaPixelId);
-        }
-    };
-
-    apply();
+    applyConsent();
 
     onConsentChange(({ consent, previous }) => {
         const wasGranted = previous?.marketing === true;
@@ -167,6 +184,25 @@ export function initTracking() {
             return;
         }
 
-        apply();
+        applyConsent();
     });
+}
+
+/**
+ * Follow the session across Inertia visits. Signing in is an XHR visit, so a
+ * tag loaded on a public page would otherwise stay loaded in the backoffice;
+ * a full reload is the only way to unload it (the server no longer publishes
+ * the IDs to a signed-in session).
+ */
+export function setTrackingAuthenticated(signedIn) {
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    const signedInNow = signedIn && !authenticated;
+    authenticated = signedIn;
+
+    if (signedInNow && (googleLoaded || metaLoaded)) {
+        window.location.reload();
+    }
 }

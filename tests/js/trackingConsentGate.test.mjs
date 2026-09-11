@@ -44,6 +44,7 @@ function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
     const jar = new Map(Object.entries(cookies));
     const injected = [];
     const events = new EventTarget();
+    let reloads = 0;
 
     const document = {
         get cookie() {
@@ -65,7 +66,7 @@ function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
 
     const window = {
         __lfTracking: { googleAdsId: GOOGLE_ADS_ID, googleAdsConversionLabel: 'rotulo', metaPixelId: '123', ...tracking },
-        location: { hostname: 'lf-staging-consent.outsmartis.dev', protocol: 'https:', reload() {} },
+        location: { hostname: 'lf-staging-consent.outsmartis.dev', protocol: 'https:', reload: () => { reloads += 1; } },
         addEventListener: events.addEventListener.bind(events),
         removeEventListener: events.removeEventListener.bind(events),
         dispatchEvent: events.dispatchEvent.bind(events),
@@ -76,7 +77,7 @@ function fakeBrowser({ cookies = {}, tracking = {} } = {}) {
 
     const sources = () => injected.map((el) => el.src).filter(Boolean);
 
-    return { window, document, sources };
+    return { window, document, sources, reloads: () => reloads };
 }
 
 /** Cada teste com o módulo acabado de carregar (o tracking.js guarda estado). */
@@ -146,4 +147,54 @@ test('aceitar no banner carrega as tags nesse momento, sem recarregar a página'
     saveConsent(ACCEPT_ALL);
 
     assert.equal(browser.sources().filter((src) => src.includes('googletagmanager.com')).length, 1);
+});
+
+// Sessão autenticada (backoffice): a staff escreve emails de CLIENTES nos
+// formulários, e o consentimento de cookies da staff não cobre dados de outros.
+
+const MARKETING_ONLY = storedConsent({ analytics: false, functionality: false, marketing: true });
+
+test('numa sessão autenticada nada carrega, mesmo com marketing aceite', async () => {
+    const browser = fakeBrowser({ cookies: { lf_cookie_consent: MARKETING_ONLY } });
+    const { initTracking } = await freshTracking();
+
+    initTracking({ authenticated: true });
+
+    assert.deepEqual(browser.sources(), []);
+    assert.equal(browser.window.gtag, undefined);
+    assert.equal(browser.window.fbq, undefined);
+});
+
+test('aceitar o banner já dentro do backoffice não carrega nada', async () => {
+    const browser = fakeBrowser();
+    const { initTracking, saveConsent, ACCEPT_ALL } = await freshTracking();
+
+    initTracking({ authenticated: true });
+    saveConsent(ACCEPT_ALL);
+
+    assert.deepEqual(browser.sources(), []);
+});
+
+test('entrar na conta com as tags carregadas recarrega a página para as tirar', async () => {
+    const browser = fakeBrowser({ cookies: { lf_cookie_consent: MARKETING_ONLY } });
+    const { initTracking, setTrackingAuthenticated } = await freshTracking();
+
+    initTracking();
+    assert.ok(browser.sources().length > 0);
+
+    setTrackingAuthenticated(true);
+
+    assert.equal(browser.reloads(), 1);
+});
+
+test('entrar na conta sem tags carregadas não recarrega e deixa de as poder carregar', async () => {
+    const browser = fakeBrowser();
+    const { initTracking, setTrackingAuthenticated, saveConsent, ACCEPT_ALL } = await freshTracking();
+
+    initTracking();
+    setTrackingAuthenticated(true);
+    saveConsent(ACCEPT_ALL);
+
+    assert.equal(browser.reloads(), 0);
+    assert.deepEqual(browser.sources(), []);
 });
