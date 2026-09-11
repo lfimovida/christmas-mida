@@ -1,10 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload } from 'react-icons/md';
-import { handleToast } from '@/Components/toast';
+import { handleToast, dismissToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
-import { unfinishedVisitReason } from '@/lib/networkError';
+import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
 
 // LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
@@ -205,6 +205,14 @@ export default function CCUploader({
             }
         });
     }, [titularType, titularIndex, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
+
+    // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
+    // da árvore React: sem isto, o aviso levantado na proposta A sobrevivia à
+    // navegação e o botão — que fecha sobre o uploadFile antigo — anexava o
+    // documento à proposta ERRADA.
+    useEffect(() => () => {
+        ['front', 'back', 'single'].forEach((side) => dismissToast(uploadToastId(side)));
+    }, []);
 
     // Revisão E1 — uma zona de upload = uma chamada ao fluxo partilhado. O aviso
     // de falha com «Tentar novamente» vive lá dentro (runUploadDrop), por isso

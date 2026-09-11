@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { runUploadDrop, SIZE_ERROR_MESSAGE } from "../../resources/js/lib/ccUploadDrop.js";
+import { runUploadDrop } from "../../resources/js/lib/ccUploadDrop.js";
 import { uploadToastId } from "../../resources/js/lib/networkError.js";
 
 const file = (over = {}) => ({ name: "cc.jpg", size: 1024, type: "image/jpeg", ...over });
@@ -101,7 +101,11 @@ test("um PDF acima de 16MB é recusado no browser, com mensagem de TAMANHO", asy
     const h = harness({ acceptedFiles: [file({ name: "cc.pdf", type: "application/pdf", size: 17 * 1024 * 1024 })] });
 
     assert.equal(await runUploadDrop(h.args), "too-large");
-    assert.equal(h.toasts[0].message, SIZE_ERROR_MESSAGE);
+    // Contra o TEXTO, não contra a constante do próprio módulo: comparar com
+    // SIZE_ERROR_MESSAGE deixava passar uma mutação que a esvaziasse — o cliente
+    // ficava com um aviso em branco.
+    assert.match(h.toasts[0].message, /16MB/);
+    assert.match(h.toasts[0].message, /não foi carregado corretamente/);
     assert.equal(h.uploads.length, 0, "nem chega a sair do browser");
 });
 
@@ -122,9 +126,23 @@ test("o CCUploader liga as três zonas ao fluxo partilhado, uma vez cada", async
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../../resources/js/Components/Proposals/CCUploader.jsx", import.meta.url), "utf8");
 
-    for (const side of ["front", "back", "single"]) {
-        const calls = src.match(new RegExp(`dropHandlerFor\\('${side}'`, "g")) ?? [];
-        assert.equal(calls.length, 1, `a zona ${side} tem de ser ligada exatamente uma vez`);
+    // O TRIPLO completo: só o lado deixava passar
+    // `dropHandlerFor('back', setIsUploadingFront, setFrontFile)` — a zona do
+    // verso a mexer no spinner e no cartão da frente.
+    const expected = {
+        front: "dropHandlerFor('front', setIsUploadingFront, setFrontFile)",
+        back: "dropHandlerFor('back', setIsUploadingBack, setBackFile)",
+        single: "dropHandlerFor('single', setIsUploadingSingle, setSingleFile)",
+    };
+    for (const [side, wiring] of Object.entries(expected)) {
+        const calls = src.split(wiring).length - 1;
+        assert.equal(calls, 1, `a zona ${side} tem de estar ligada exatamente uma vez, aos seus próprios setters: ${wiring}`);
     }
     assert.equal((src.match(/runUploadDrop\(/g) ?? []).length, 1, "um só fluxo, partilhado pelas três");
+
+    // Um aviso persistente vive fora da árvore React: se o componente sair sem o
+    // fechar, o botão «Tentar novamente» sobrevive à navegação e anexa o
+    // documento à proposta seguinte. Sem DOM, é o que se consegue verificar.
+    assert.match(src, /useEffect\(\(\) => \(\) =>/, "falta a limpeza ao desmontar");
+    assert.match(src, /dismissToast\(uploadToastId\(side\)\)/, "a limpeza tem de fechar os avisos das três zonas");
 });

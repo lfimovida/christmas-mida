@@ -7,6 +7,12 @@ import { toast } from "sonner"
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
 // `action` é o botão do sonner ({ label, onClick }), p.ex. «Tentar novamente».
+// Um aviso persistente (duration: Infinity) sobrevive à navegação, porque o
+// sonner vive fora da árvore React: quem o levantou tem de o fechar ao sair.
+export function dismissToast(id) {
+  return toast.dismiss(id);
+}
+
 export function handleToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
   if (type === 'success') {
     return toast.success(message, {
