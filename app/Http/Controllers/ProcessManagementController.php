@@ -6485,6 +6485,13 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
         }
 
+        // Limpar é inofensivo, mas isto não limpa apenas: escreve uma linha de
+        // histórico a NOMEAR o banco que o cliente escolheu, num processo que foi
+        // erradicado a pedido dele — um registo NOVO da escolha do cliente, feito
+        // depois do expurgo, da mesma família das linhas do histórico de emails.
+        // E reabre um fluxo virado ao cliente num processo morto.
+        $this->assertNotRgpdWithdrawn($proposal);
+
         $previous = $proposal->selected_bank_name;
         $proposal->selected_bank_name = null;
         $proposal->bank_selected_at = null;
@@ -6989,6 +6996,8 @@ class ProcessManagementController extends Controller
 
         $fine = \App\Models\BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)
+            // Uma FINE expurgada não se serve: a linha fica, os bytes não.
+            ->whereNull('purged_at')
             ->firstOrFail();
 
         return $this->streamFine($fine);

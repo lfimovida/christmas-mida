@@ -306,6 +306,11 @@ class BankChoiceController extends Controller
 
         $fine = BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)
+            // Uma FINE expurgada não se serve, mesmo com um token válido: a
+            // linha fica para a auditoria, os bytes não. Sem isto, uma purga que
+            // tenha falhado a apagar o ficheiro (ou uma linha marcada antes de o
+            // disco responder) continuava a servir o PDF — nome, NIF e taxas.
+            ->whereNull('purged_at')
             ->firstOrFail();
 
         // FINEs live on the private disk (LF-100074) — the token check above is

@@ -44,7 +44,6 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'downloadSelectedDocs' => 'leitura',
         'showDetail'           => 'leitura',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
-        'reopenBankChoice'     => 'limpa a escolha do cliente (inclusive o IP); não traz dados novos',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
         'updateAssignment'     => 'quem é o responsável — dado da equipa, não do titular',
         'updatePendingSide'    => 'de que lado está a pendência — dado do processo',
@@ -363,6 +362,67 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             'seguro_vida'    => '40,00€',
             'multirriscos'   => '20,00€',
         ]);
+    }
+
+    /**
+     * Uma FINE EXPURGADA não se serve pelo link público, mesmo num processo
+     * vivo e com um token válido — é aí que se vê que a guarda é a marca da
+     * linha e não a etapa. (Uma purga que falhe a apagar o ficheiro, ou uma
+     * linha marcada antes de o disco responder, deixava o PDF a sair.)
+     */
+    public function test_a_purged_fine_is_not_served_through_the_public_link(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-3']);
+        $fine = $this->plantFineWithClientData($proposal);
+        $fine->update(['purged_at' => now()]);
+
+        $pdf = $this->get(route('public.bank-choice.fine', ['token' => 'btok-vivo-3', 'fineId' => $fine->id]));
+
+        $pdf->assertNotFound();
+        $this->assertStringNotContainsString('245678913', $pdf->getContent(), 'o NIF não pode sair nos bytes');
+        $this->assertStringNotContainsString('%PDF', $pdf->getContent());
+    }
+
+    /** E o mesmo pela rota autenticada da equipa. */
+    public function test_a_purged_fine_is_not_served_to_staff_either(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $fine = $this->plantFineWithClientData($proposal);
+        $fine->update(['purged_at' => now()]);
+
+        $response = $this->actingAs($this->makeUser('CreditManager'))
+            ->get(route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]));
+
+        $response->assertNotFound();
+        $this->assertStringNotContainsString('245678913', $response->getContent());
+    }
+
+    /**
+     * O reopenBankChoice não limpa apenas: escreve uma linha de histórico a
+     * NOMEAR o banco que o cliente escolheu — um registo novo da escolha dele,
+     * criado depois de o processo ter sido erradicado a pedido do próprio.
+     */
+    public function test_a_withdrawn_process_refuses_to_reopen_the_bank_choice(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'selected_bank_name' => 'BPI',
+            'bank_selected_at'   => now()->subDay(),
+        ]);
+        $historyBefore = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-choice.reopen', $proposal->id))
+            ->assertForbidden();
+
+        $row = \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id);
+        $this->assertSame('BPI', $row->selected_bank_name);
+        $this->assertSame(
+            $historyBefore,
+            \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count(),
+            'nenhuma linha de histórico nova pode nomear o banco que o cliente escolheu',
+        );
     }
 
     /** Controlo: num processo vivo o mesmo link abre e serve a FINE — o 404 acima é do estado. */
