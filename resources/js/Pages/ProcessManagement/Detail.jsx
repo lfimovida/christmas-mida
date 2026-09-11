@@ -2831,7 +2831,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             } else if (target.kind === 'new') {
                 // Cenário novo: só a coluna ATUAL (LF-100211 B1) — e numa
                 // Transferência a ATUAL existe sempre (fineNewScenario).
-                next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds })];
+                next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })];
                 idx = next.length - 1;
                 created += 1;
             }

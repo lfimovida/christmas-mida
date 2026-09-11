@@ -95,6 +95,47 @@ assert(eq(rebuilt.banks, ["ATUAL", "BPI"]) && rebuilt.expenses.prestacao.length 
 const renamed = fineNewScenario({ ...tab, banks: ["BCP ATUAL", "CGD", "BPI"] }, "fixa", { isTransfer: true, seeds });
 assert(eq(renamed.banks, ["BCP ATUAL"]), "a renamed current-loan column («BCP ATUAL») counts — no second ATUAL");
 
+// --- revisão C-4: a coluna ATUAL vem inteira ------------------------------------
+const loanTab = (banks, atualCol, atual) => {
+    const n = banks.length;
+    const col = (value) => Array.from({ length: n }, (_, i) => (i === atualCol ? value : ""));
+    return {
+        name: "",
+        type: "mista",
+        banks,
+        expenses: {
+            valorAquisicao: Array(n).fill("300000,00€"),
+            valorEmprestimo: col(atual.emprestimo),
+            prestacao: col(atual.prestacao),
+            duracao: col(atual.duracao),
+            seguroVidaFonte: Array(n).fill(""),
+        },
+        rates: { spread: col(atual.spread), euribor: col(atual.tan), estruturaTaxa: col(atual.estrutura) },
+    };
+};
+const currentLoan = { emprestimo: "180000,00€", prestacao: "1051,51€", duracao: "25", spread: "1,10%", tan: "3,95%", estrutura: "Euribor a 12 meses + spread 1,10%" };
+const withAtual = loanTab(["ATUAL", "CGD", "BPI"], 0, currentLoan);
+const full = fineNewScenario(withAtual, "variavel_6m", { isTransfer: true, seeds });
+assert(eq(full.banks, ["ATUAL"]), "C-4: the tab has the ATUAL column");
+assert(full.expenses.prestacao[0] === "1051,51€" && full.expenses.duracao[0] === "25" && full.expenses.valorEmprestimo[0] === "180000,00€",
+    "C-4: the current loan's prestação, prazo and loan come with it");
+assert(full.rates.spread[0] === "1,10%" && full.rates.euribor[0] === "3,95%" && full.rates.estruturaTaxa[0] === "Euribor a 12 meses + spread 1,10%",
+    "C-4: …and its spread, TAN and rate structure");
+assert(withAtual.expenses.prestacao[0] === "1051,51€" && withAtual.expenses.prestacao[1] === "", "C-4: the source tab is not changed");
+
+const otherTab = loanTab(["BCP ATUAL", "UCI"], 0, currentLoan);
+const fromOther = fineNewScenario(noAtualSource, "mista", { isTransfer: true, seeds, scenarios: [noAtualSource, otherTab] });
+assert(eq(fromOther.banks, ["BCP ATUAL"]), "C-4: a source without ATUAL takes the filled current-loan column of another tab");
+assert(fromOther.expenses.prestacao[0] === "1051,51€" && fromOther.rates.spread[0] === "1,10%" && fromOther.expenses.valorAquisicao[0] === "300000,00€",
+    "C-4: …with all of its values");
+assert(Object.values(fromOther.expenses).every(v => v.length === 1) && Object.values(fromOther.rates).every(v => v.length === 1),
+    "C-4: …aligned to its one column");
+
+const seedOnlyAtual = { ...tab, banks: ["ATUAL", "CGD", "BPI"], expenses: { ...tab.expenses, prestacao: ["", "951,59€", ""] } };
+const refilled = fineNewScenario(seedOnlyAtual, "fixa", { isTransfer: true, seeds, scenarios: [seedOnlyAtual, otherTab] });
+assert(refilled.banks[0] === "ATUAL" && refilled.expenses.prestacao[0] === "1051,51€" && refilled.rates.estruturaTaxa[0] === "Euribor a 12 meses + spread 1,10%",
+    "C-4: a source whose ATUAL holds only the seeds takes the full column from a tab that has it");
+
 const aquisicaoTab = fineNewScenario(noAtualSource, "fixa", { isTransfer: false, seeds });
 assert(eq(aquisicaoTab.banks, []), "outside a transfer no ATUAL column is invented");
 
