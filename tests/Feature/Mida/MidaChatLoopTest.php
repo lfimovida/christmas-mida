@@ -80,7 +80,15 @@ class MidaChatLoopTest extends TestCase
 
     private function service(): MidaChatService
     {
-        return new MidaChatService($this->provider, app(MidaToolRegistry::class));
+        // A memória e o repórter de erros entraram no construtor depois deste
+        // teste ter sido escrito (recall + GlitchTip); vêm do container como em
+        // todo o lado, para o teste continuar a ser só sobre o ciclo de tools.
+        return new MidaChatService(
+            $this->provider,
+            app(MidaToolRegistry::class),
+            app(\App\Services\Mida\MidaMemoryService::class),
+            app(\App\Services\Mida\MidaErrorReporter::class),
+        );
     }
 
     private function conversation(): MidaConversation
