@@ -397,4 +397,118 @@ class DashboardPanelScopeTest extends TestCase
             $this->actingAs($user)->get(route($route))->assertStatus(403);
         }
     }
+
+    // ------------------------------------------------------------------
+    // Homepage cards (Ricardo's validation, 11/09)
+    // ------------------------------------------------------------------
+
+    /**
+     * The homepage of Coordinator, NationalCoordinator and OperationsDirector
+     * (ResponsibilitiesContainer), and SuperAdmin's (the CEO page), draws
+     * "Dashboard Administrativa", "Contratos", "Dashboard Comercial" and the
+     * credit "Dashboard" to every role. After the gate those cards led to
+     * "Acesso Negado". The homepage now shares which gated panels the user
+     * cannot open, and every panel listed must really answer 403.
+     */
+    public function test_a_homepage_lista_os_paineis_que_cada_papel_nao_pode_abrir(): void
+    {
+        $cases = [
+            'Coordinator' => [
+                'denied' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.team', 'dashboard.credit'],
+                'allowed' => ['dashboard.ddjs', 'dashboard.wallets', 'dashboard.production'],
+            ],
+            'OperationsDirector' => [
+                'denied' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.team', 'dashboard.credit', 'dashboard.production'],
+                'allowed' => [],
+            ],
+            'SuperAdmin' => [
+                'denied' => ['dashboard.team'],
+                'allowed' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.credit'],
+            ],
+            'CEO' => [
+                'denied' => [],
+                'allowed' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.team', 'dashboard.credit'],
+            ],
+        ];
+
+        foreach ($cases as $role => $case) {
+            $user = $this->makeUser($role, "Homepage {$role}");
+            $denied = null;
+
+            $this->actingAs($user)
+                ->get(route('homepage'))
+                ->assertOk()
+                ->assertInertia(function (AssertableInertia $page) use (&$denied) {
+                    $page->where('deniedDashboardPanels', function ($value) use (&$denied) {
+                        $denied = collect($value)->values()->all();
+
+                        return true;
+                    });
+                });
+
+            foreach ($case['denied'] as $route) {
+                $this->assertContains($route, $denied, "{$role}: {$route} devia estar em deniedDashboardPanels.");
+            }
+            foreach ($case['allowed'] as $route) {
+                $this->assertNotContains($route, $denied, "{$role}: {$route} não devia estar em deniedDashboardPanels.");
+            }
+            if ($role === 'CEO') {
+                $this->assertSame([], $denied);
+            }
+
+            // The prop must not lie: every panel it hides really refuses.
+            foreach ($denied as $route) {
+                $this->actingAs($user)->get(route($route))->assertStatus(403);
+            }
+        }
+    }
+
+    /** Only the homepage draws those cards, so no other page pays for the prop. */
+    public function test_a_prop_de_paineis_recusados_so_existe_na_homepage(): void
+    {
+        $consultor = $this->makeUser('Consultant', 'Fora da homepage');
+
+        $this->actingAs($consultor)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('deniedDashboardPanels', null)
+            );
+    }
+
+    /** Both cards must actually read the prop before drawing themselves. */
+    public function test_os_cartoes_da_homepage_consultam_a_prop_antes_de_se_desenharem(): void
+    {
+        $dashboard = file_get_contents(resource_path('js/Components/Homepage/ResponsibilityCards/Dashboard.jsx'));
+        $this->assertMatchesRegularExpression(
+            '/if \(props\.specificRoute && deniedPanels\.includes\(props\.specificRoute\)\) \{\s*return null;/',
+            $dashboard
+        );
+
+        $contracts = file_get_contents(resource_path('js/Components/Homepage/ResponsibilityCards/Contracts.jsx'));
+        $this->assertMatchesRegularExpression(
+            '/if \(!props\.onClick && deniedPanels\.includes\("dashboard\.contracts"\)\) \{\s*return null;/',
+            $contracts
+        );
+    }
+
+    /**
+     * The "Contratos" manual article (Mida) sends the reader to
+     * /painel/contratos, so it may only be served to roles that can open it.
+     */
+    public function test_o_artigo_contratos_so_e_servido_a_quem_pode_abrir_o_painel(): void
+    {
+        $this->seed(\Database\Seeders\ManualArticlesSeeder::class);
+
+        $roles = \App\Models\ManualArticle::where('slug', 'contratos')->firstOrFail()->roles->pluck('name')->all();
+
+        $this->assertNotEmpty($roles);
+        foreach ($roles as $role) {
+            $this->assertContains(
+                $role,
+                \App\Http\Middleware\DashboardAccess::ROUTE_ROLES['dashboard.contracts'],
+                "O artigo «Contratos» é servido a {$role}, que leva 403 em /painel/contratos."
+            );
+        }
+    }
 }

@@ -80,6 +80,18 @@ class HandleInertiaRequests extends Middleware
             'creditLeadsVisible' => $user && $request->routeIs('homepage')
                 ? \App\Http\Middleware\CreditLeadsManagementAccess::canAccess($user)
                 : false,
+            // LF-100124 — the gated /painel/* panels this user can NOT open,
+            // read from DashboardAccess's own route→roles map so a homepage
+            // card and the gate can never disagree. DashboardCard and
+            // ContractsCard render nothing for a denied target instead of
+            // leading to "Acesso Negado". Homepage only — the only page that
+            // draws those cards; null everywhere else.
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+                ? array_keys(array_filter(
+                    DashboardAccess::ROUTE_ROLES,
+                    fn (array $roles) => ! $user->hasAnyRole($roles)
+                ))
+                : null,
             // LF-100167: the credit-intermediation legal disclosure, from
             // config/credit_intermediary.php — the same source the email footer
             // reads. GuestFooter and CreditIntermediationDisclosure render it
