@@ -219,6 +219,8 @@ class FineReportWriter
         if ($modelDraft === '') {
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
         }
+        // Revisão C-3: resíduos de markdown que o prompt já proíbe.
+        $modelDraft = $this->withoutMarkdownResidue($modelDraft);
         // LF-100211 (B1): o enquadramento é do sistema; um que o modelo tenha
         // escrito à mesma sai, para não ficar duplicado.
         $modelDraft = $this->withoutModelEnquadramento($modelDraft);
@@ -334,6 +336,19 @@ class FineReportWriter
         }
 
         return $opening . 'enviamos a FINE, que demonstra a análise efetuada pelo Banco ' . ($list !== '' ? $list : 'proposto') . '.';
+    }
+
+    /**
+     * Revisão C-3 — os rascunhos de Nova Aquisição traziam markdown que o prompt
+     * proíbe: espaços no fim da linha (quebras de linha forçadas) e marcadores
+     * «- Banco X:» no início da linha. No email ficam linhas simples. Um hífen a
+     * meio da linha («Banco CGD - 135.000,00€») não é tocado.
+     */
+    private function withoutMarkdownResidue(string $draft): string
+    {
+        $draft = (string) preg_replace('/[ \t\x{00A0}]+$/mu', '', $draft);
+
+        return (string) preg_replace('/^[ \t]*[-*\x{2022}][ \t]+/mu', '', $draft);
     }
 
     /**
@@ -521,7 +536,7 @@ class FineReportWriter
 simulações que segue por email ao cliente de um processo de crédito à
 habitação. Português de Portugal, tom formal simples, PROSA CORRIDA de email —
 sem tabelas, sem markdown, sem títulos; a única lista permitida é a dos custos
-de escritura, com travessões. O texto é um RASCUNHO — a Gestora de Crédito
+de escritura, uma linha por banco, sem marcadores. O texto é um RASCUNHO — a Gestora de Crédito
 revê-o e edita-o antes de qualquer envio.
 
 FONTE DOS DADOS — REGRA ABSOLUTA:
@@ -601,7 +616,7 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um
    spread de 0,75%").
 4. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
-   aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
+   aproximado a pagar de Escritura é o seguinte:" seguido de uma linha por banco, "Banco X: N€", sem marcador),
    apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
    valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
    somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).

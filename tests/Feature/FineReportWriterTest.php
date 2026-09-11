@@ -1068,8 +1068,8 @@ class FineReportWriterTest extends TestCase
         // A resposta da revisão: enquadramento terminado em «:» e uma lista.
         $bullets = "No seguimento da sua solicitação de simulação para o financiamento, seguem os valores:\n\n- Banco CGD: montante de 200.000,00€ e prestação mensal de 951,59€;\n- spread de 0,75%.";
         $draft = (new FineReportWriter($this->fakeProvider($bullets)))->writeFor($makeMap(), 0)['draft'];
-        $this->assertStringContainsString('- Banco CGD: montante de 200.000,00€ e prestação mensal de 951,59€;', $draft);
-        $this->assertStringContainsString('- spread de 0,75%.', $draft);
+        // Revisão C-3: os marcadores «- » saem depois da geração; o conteúdo fica.
+        $this->assertStringContainsString("\nBanco CGD: montante de 200.000,00€ e prestação mensal de 951,59€;\nspread de 0,75%.", $draft);
         $this->assertSame(1, substr_count($draft, 'No seguimento da sua solicitação'));
 
         // Continuação em minúscula depois do ponto.
@@ -1139,6 +1139,36 @@ class FineReportWriterTest extends TestCase
         // Revisão Q-6: a fórmula com um número fica inteira.
         $withNumber = 'No seguimento da sua solicitação, enviamos a FINE da CGD, com uma prestação mensal de 951,59€.';
         $this->assertStringContainsString('enviamos a FINE da CGD, com uma prestação mensal de 951,59€.', $draftFor($withNumber));
+    }
+
+    /**
+     * Revisão C-3 — resíduos de markdown nos rascunhos de Nova Aquisição
+     * (Chrome parte B, processo 214): espaços no fim da linha e marcadores
+     * «- Banco X:». Ficam linhas simples; um hífen a meio da linha fica.
+     */
+    public function test_markdown_residue_is_normalised_after_generation(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '135.000,00', 'prestacao' => '951,59', 'outras_obrigacoes' => '915,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'loan_amount' => '135.000,00', 'prestacao' => '990,00', 'outras_obrigacoes' => '1.023,55']);
+
+        $reply = "O valor do montante de empréstimo simulado pelo Banco CGD - 135.000,00€, a prestação mensal é de 951,59€.  \n"
+            . "O valor aproximado a pagar de Escritura é o seguinte:  \n"
+            . "- Banco CGD: 915,00€  \n"
+            . "* Banco BPI: 1.023,55€\n"
+            . "  \u{2022} Banco BPI: 1.023,55€";
+        $draft = (new FineReportWriter($this->fakeProvider($reply)))->writeFor($p, 0)['draft'];
+
+        $this->assertStringContainsString(
+            "simulado pelo Banco CGD - 135.000,00€, a prestação mensal é de 951,59€.\n"
+            . "O valor aproximado a pagar de Escritura é o seguinte:\n"
+            . "Banco CGD: 915,00€\n"
+            . "Banco BPI: 1.023,55€\n"
+            . 'Banco BPI: 1.023,55€',
+            $draft
+        );
+        $this->assertDoesNotMatchRegularExpression('/[ \t]+$/m', $draft);
+        $this->assertDoesNotMatchRegularExpression('/^\s*[-*\x{2022}]\s/mu', $draft);
     }
 
     public function test_a_reply_that_is_only_the_enquadramento_is_rejected_as_empty(): void
