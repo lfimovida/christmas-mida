@@ -901,7 +901,7 @@ class CommissionController extends Controller
         }
 
         // A Trainee is always in mock mode (MockModeService::isMockModeEnabled()
-        // is just hasRole('Trainee')), so anything that is not a mock_commission_*
+        // is Trainee-and-nothing-else, LF-100204), so anything that is not a mock_commission_*
         // id would fall into the fail-safe below and throw — turning the "Recibo"
         // modal into a 500 instead of an error message. Answer with the same 404
         // the endpoint already uses for a commission the caller cannot see.
