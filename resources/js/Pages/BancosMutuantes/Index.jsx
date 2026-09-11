@@ -137,7 +137,10 @@ function BankLogoBox({ src, name }) {
 }
 
 function BankDetail({ bank, onBack }) {
-    const { data, setData, patch, processing } = useForm({
+    const { data, setData, post, processing, errors } = useForm({
+        // Sent as POST + _method: PHP does not parse multipart bodies on a real
+        // PATCH, so a picked logo would arrive as an empty request (LF-1103).
+        _method: "patch",
         bank_name: bank.bank_name || "",
         gestor_nome: bank.gestor_nome || "",
         gestor_contacto: bank.gestor_contacto || "",
@@ -175,7 +178,7 @@ function BankDetail({ bank, onBack }) {
 
     const submit = (e) => {
         e.preventDefault();
-        patch(route("bancos-mutuantes.update", bank.id), { preserveScroll: true });
+        post(route("bancos-mutuantes.update", bank.id), { forceFormData: true, preserveScroll: true });
     };
 
     const remove = () => {
@@ -208,6 +211,8 @@ function BankDetail({ bank, onBack }) {
                         {data.logo ? "Trocar foto" : "Alterar foto"}
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
                     </label>
+                    {errors.bank_name && <p className="mt-1 text-sm text-red-600">{errors.bank_name}</p>}
+                    {errors.logo && <p className="mt-1 text-sm text-red-600">{errors.logo}</p>}
                 </div>
             </div>
 
