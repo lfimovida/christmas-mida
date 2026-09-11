@@ -45,7 +45,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'showDetail'           => 'leitura',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
-        'sendDocsReminder'     => 'já recusa pelo rgpdFullyAccepted() (o consentimento retirado tem rejected_at), e não escreve nada — só envia',
+        'sendDocsReminder'     => 'sai no rgpdFullyAccepted() antes de qualquer escrita (o consentimento retirado tem rejected_at); se lá chegasse, ESCREVIA — o envio deixa uma linha em proposal_email_logs pelo listener do NotificationSent',
         'finalizeDocsValidation' => 'escreve e a seguir NOTIFICA o cliente: tem a guarda pré-bloqueio, mas não se prende a linha do processo durante o SMTP',
         'resendDocsRejection'  => 'só reenvia um email: tem a guarda pré-bloqueio, e não se prende a linha durante o SMTP',
         'updateAssignment'     => 'quem é o responsável — dado da equipa, não do titular',
