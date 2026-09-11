@@ -4837,6 +4837,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         return () => clearTimeout(timer);
     }, [aiBusy]);
     const [aiError, setAiError] = useState("");
+    // Revisão C-5: depois de um «Gerar de novo» rejeitado, o rascunho que fica
+    // à vista é o ANTERIOR — marcado, para a GC não o inserir a julgar que é novo.
+    const [aiDraftIsPrevious, setAiDraftIsPrevious] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
@@ -4990,8 +4993,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             );
             if (data?.success) {
                 setAiDraft(data.ai_draft || "");
+                setAiDraftIsPrevious(false);
                 handleToast({ message: 'Rascunho da Mida gerado.', type: 'success' });
             } else {
+                setAiDraftIsPrevious(true);
                 setAiError(data?.message || 'Não foi possível gerar o rascunho.');
             }
         } catch (e) {
@@ -4999,6 +5004,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             // Se HOUVE resposta do servidor (tipicamente o 422 com a mensagem de
             // domínio: mapa vazio, o modelo recomendou outro banco…) mostra-se essa
             // mensagem, com o mesmo fallback de antes. Sem resposta é falha de rede.
+            setAiDraftIsPrevious(true);
             if (e?.response) {
                 setAiError(e.response.data?.message || 'Não foi possível gerar o rascunho.');
             } else {
@@ -5391,12 +5397,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
                                 {aiDraft && (
                                     <>
+                                        {aiDraftIsPrevious && (
+                                            <p data-testid="ai-draft-previous" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                                Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
+                                            </p>
+                                        )}
                                         <textarea readOnly value={aiDraft} rows={6}
-                                            className="w-full rounded-lg border border-gray-200 bg-white text-sm p-3 text-gray-700 mb-2" />
+                                            className={`w-full rounded-lg border text-sm p-3 mb-2 ${aiDraftIsPrevious ? 'border-amber-200 bg-amber-50/40 text-gray-500' : 'border-gray-200 bg-white text-gray-700'}`} />
                                         <div className="flex justify-end">
                                             <button type="button" onClick={insertAiDraft}
                                                 className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
-                                                Inserir no relatório
+                                                {aiDraftIsPrevious ? 'Inserir o rascunho anterior' : 'Inserir no relatório'}
                                             </button>
                                         </div>
                                     </>
