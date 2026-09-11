@@ -160,6 +160,41 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $this->assertNull($report->fresh()->ai_draft);
     }
 
+    /**
+     * Achado da validação do #291: o expurgo apaga os rascunhos da nota aos
+     * bancos (deleteBankSendDrafts), mas nada impedia que um modal deixado
+     * aberto voltasse a gravar um — com o texto da GC sobre o cliente, num
+     * processo dado como erradicado, e desta vez sem expurgo nenhum à frente.
+     */
+    public function test_a_withdrawn_process_refuses_to_save_the_bank_send_draft(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-send-draft', $proposal->id), [
+                'note'       => 'A Joana Martins está desempregada desde março; seguem os recibos.',
+                'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Controlo: num processo vivo o mesmo rascunho grava-se. */
+    public function test_the_same_draft_on_a_live_process_is_still_saved(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-send-draft', $proposal->id), [
+                'note'       => 'Seguem os documentos.',
+                'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(1, \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->count());
+    }
+
     public function test_a_withdrawn_process_refuses_to_reassign_a_fines_bank(): void
     {
         $proposal = $this->makeProcess('Recusado RGPD');

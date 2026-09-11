@@ -6044,6 +6044,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         \App\Models\BankSendDraft::updateOrCreate(
             ['proposal_id' => $proposal->id],
@@ -6486,11 +6487,15 @@ class ProcessManagementController extends Controller
      * garante nas edições gerais; os endpoints dos Bancos Mutuantes têm o seu
      * próprio portão de papéis e passavam-lhe ao lado — dava para carregar uma
      * FINE nova, com nome, NIF e taxas, que nenhum expurgo voltava a apanhar.
+     *
+     * Vale também para o rascunho da nota aos bancos (validação do #291): o
+     * expurgo apaga os rascunhos, mas um modal deixado aberto voltava a gravar
+     * o texto da GC sobre o cliente por cima de um processo já erradicado.
      */
     private function assertNotRgpdWithdrawn(Proposal $proposal): void
     {
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita FINEs nem relatório ao cliente.');
+            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
         }
     }
 
