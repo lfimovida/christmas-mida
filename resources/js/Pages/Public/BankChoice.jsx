@@ -12,7 +12,7 @@ import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
-import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulationMap";
+import { SIM_VIEWS, simBuildView, simScenarioFromBackend, simBankMatches } from "@/lib/simulationMap";
 import { financingTypeLabel } from "@/lib/financingTypes";
 
 // Nomes de exibição — o mapa guarda os bancos em maiúsculas.
@@ -104,9 +104,16 @@ export default function BankChoice({
         () => (activeScenario ? simScenarioFromBackend(activeScenario, activeScenario.loan_amount || "") : null),
         [activeScenario]
     );
+    // A nota do "total incompleto" diz "ainda não enviou a FINE" aos bancos
+    // sem FINE associada, em vez de pedir à GC que complete campos que não
+    // tem (08/09).
     const table = useMemo(
-        () => (scenarioState ? simBuildView(scenarioState, view) : null),
-        [scenarioState, view]
+        () => (scenarioState
+            ? simBuildView(scenarioState, view, {
+                hasFine: (bank) => Object.keys(activeFines || {}).some((k) => simBankMatches(k, bank)),
+            })
+            : null),
+        [scenarioState, view, activeFines]
     );
 
     const banks = table?.banks || [];
