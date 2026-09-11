@@ -6599,6 +6599,12 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Where `fines:move-to-private` parks the public FINE files that had no
+     * `bank_fines` row: `fines-quarantine/{proposal_id}/…` on the private disk.
+     */
+    public const FINES_QUARANTINE_DIRECTORY = 'fines-quarantine';
+
+    /**
      * Every FINE PDF this process ever stored. Used by the RGPD purge, which
      * walks the `documents` table and would otherwise leave these behind — a
      * FINE carries the client's name, NIF, loan amount, term and rates
@@ -6610,13 +6616,27 @@ class ProcessManagementController extends Controller
      * `deleteFine` deletes from. Deleting the directory (rather than walking
      * the rows) also catches an analysed FINE whose extraction row was already
      * gone, and a file whose row was hard-deleted.
+     *
+     * Two other places hold this process's FINE bytes outside that directory,
+     * and both are reached too: the private quarantine folder
+     * `fines:move-to-private` fills with orphaned public copies, and any file a
+     * row still points at elsewhere — between 11/08 and 23/08 "Analisar FINE"
+     * stored under a flat `fine/` folder, and `submitAnalysedFine` promotes that
+     * same path into `bank_fines.path`. Callers must run this BEFORE clearing
+     * the rows: for those files the row is the only pointer.
      */
     public static function purgeFines(Proposal|int $proposal): void
     {
         $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
         $directory  = self::finesDirectory($proposal);
 
-        foreach ([self::FINE_DISK, 'public'] as $disk) {
+        $targets = [
+            [self::FINE_DISK, $directory],
+            ['public', $directory],
+            [self::FINE_DISK, self::FINES_QUARANTINE_DIRECTORY . '/' . $proposalId],
+        ];
+
+        foreach ($targets as [$disk, $directory]) {
             try {
                 // Os discos locais estão configurados com `throw => false`
                 // (config/filesystems.php), por isso um deleteDirectory que
@@ -6647,6 +6667,51 @@ class ProcessManagementController extends Controller
                     'directory'   => $directory,
                     'error'       => $e->getMessage(),
                 ]);
+            }
+        }
+
+        self::purgeFileFinesOutsideDirectory($proposalId, self::finesDirectory($proposal));
+    }
+
+    /**
+     * Deletes, one by one and on both disks, the FINE files this process's rows
+     * point at outside its own directory (the legacy flat `fine/{hash}.pdf`).
+     * Same failure handling as the directory delete: a file that stays on disk
+     * is logged as an error, never swallowed.
+     */
+    private static function purgeFileFinesOutsideDirectory(int $proposalId, string $directory): void
+    {
+        $paths = \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
+            ->merge(FineExtraction::where('proposal_id', $proposalId)->whereNotNull('stored_path')->pluck('stored_path'))
+            // Inside the directory they are already gone, and a path that
+            // climbs out of the disk root is never followed.
+            ->reject(fn (string $path) => str_starts_with($path, $directory . '/') || str_contains($path, '..'))
+            ->unique();
+
+        foreach ($paths as $path) {
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                try {
+                    if (Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    if (Storage::disk($disk)->delete($path) && Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    Log::error('Expurgo RGPD: uma FINE do processo NÃO saiu do disco', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('Falha ao expurgar uma FINE do processo', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
         }
     }
@@ -8199,15 +8264,43 @@ class ProcessManagementController extends Controller
             $service = app(\App\Services\Fine\FineExtractionService::class);
             $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
 
-            $extraction->update([
-                'status' => 'completed',
-                'extracted' => $result['extracted'],
-                'confidence' => $result['confidence'],
-                'mapped' => $result['mapped'],
-                // Um bloco por cenário descrito na FINE (LF-343).
-                'scenarios' => $result['scenarios'] ?? [],
-                'raw_response' => $result['raw_response'],
-            ]);
+            // The client can withdraw consent while the model is still reading
+            // the PDF (LF-100183). The purge then clears this row and stamps
+            // purged_at, and every later purge skips a stamped row — so writing
+            // the result blindly would put the client's name, NIF and rates back
+            // for good. The row lock orders this write against the purge's
+            // update: whichever commits second sees the other's result.
+            $written = \Illuminate\Support\Facades\DB::transaction(function () use ($extraction, $result) {
+                $row = FineExtraction::whereKey($extraction->id)->lockForUpdate()->first();
+                if (! $row || $row->purged_at) {
+                    return false;
+                }
+
+                $row->update([
+                    'status' => 'completed',
+                    'extracted' => $result['extracted'],
+                    'confidence' => $result['confidence'],
+                    'mapped' => $result['mapped'],
+                    // Um bloco por cenário descrito na FINE (LF-343).
+                    'scenarios' => $result['scenarios'] ?? [],
+                    'raw_response' => $result['raw_response'],
+                ]);
+
+                return true;
+            });
+
+            if (! $written) {
+                if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+                    Storage::disk(self::FINE_DISK)->delete($storedPath);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'O consentimento RGPD deste processo foi retirado: a FINE analisada foi apagada.',
+                ], 422);
+            }
+
+            $extraction->refresh();
 
             return response()->json([
                 'success' => true,
@@ -8238,11 +8331,15 @@ class ProcessManagementController extends Controller
             if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
                 Storage::disk(self::FINE_DISK)->delete($storedPath);
             }
-            $extraction->update([
-                'status' => 'failed',
-                'error_message' => $e->getMessage(),
-                'stored_path' => null,
-            ]);
+            // Guarded like the success path: the error message can cite the
+            // client's file name, and a purged row must stay empty.
+            FineExtraction::whereKey($extraction->id)
+                ->whereNull('purged_at')
+                ->update([
+                    'status' => 'failed',
+                    'error_message' => $e->getMessage(),
+                    'stored_path' => null,
+                ]);
 
             return response()->json([
                 'success' => false,

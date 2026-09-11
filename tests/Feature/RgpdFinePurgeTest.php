@@ -13,9 +13,11 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ScheduledBankSend;
 use App\Models\User;
+use App\Services\Fine\FineExtractionService;
 use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 use Tests\Concerns\SeedsAForeignTenant;
@@ -358,6 +360,114 @@ class RgpdFinePurgeTest extends TestCase
     }
 
     /**
+     * Between 11/08 and 23/08 "Analisar FINE" stored the PDF under a flat
+     * `fine/` folder, and submitAnalysedFine promotes that same path into
+     * `bank_fines.path`. The directory delete never sees those files, and the
+     * row update clears the only pointer to them — so they have to go first,
+     * one by one, and only the ones this process's rows point at.
+     */
+    public function test_withdrawal_deletes_fines_stored_outside_the_process_directory(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $analysed = $this->plantAnalysedFine($proposal);
+        $legacyAnalysed = 'fine/' . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($legacyAnalysed, '%PDF-1.4 FINE Joana Martins NIF 245678913');
+        $analysed->update(['stored_path' => $legacyAnalysed]);
+
+        $fine = $this->plantSubmittedFine($proposal);
+        $legacySubmitted = 'fine/' . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($legacySubmitted, '%PDF-1.4 FINE Joana Martins');
+        Storage::disk('public')->put($legacySubmitted, '%PDF-1.4 FINE Joana Martins');
+        $fine->update(['path' => $legacySubmitted]);
+
+        // Another client's FINE in the same flat folder, not referenced by
+        // any row of this process.
+        $otherClient = 'fine/' . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($otherClient, '%PDF-1.4 outro cliente');
+
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')),
+        );
+
+        Storage::disk('private')->assertMissing($legacyAnalysed);
+        Storage::disk('private')->assertMissing($legacySubmitted);
+        Storage::disk('public')->assertMissing($legacySubmitted);
+        Storage::disk('private')->assertExists($otherClient);
+        $this->assertNull($analysed->fresh()->stored_path);
+        $this->assertNull($fine->fresh()->path);
+    }
+
+    /**
+     * `fines:move-to-private` moves public FINE files that had no row into
+     * `fines-quarantine/{proposal_id}/` on the private disk. They are still
+     * this client's FINEs, so the withdrawal takes them — and only this
+     * process's folder, not one whose id merely starts with it.
+     */
+    public function test_withdrawal_deletes_this_processs_quarantined_fines_and_nothing_next_door(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $quarantined = "fines-quarantine/{$proposal->id}/orfa.pdf";
+        $neighbour   = "fines-quarantine/{$proposal->id}9/orfa-do-vizinho.pdf";
+        Storage::disk('private')->put($quarantined, '%PDF-1.4 FINE Joana Martins');
+        Storage::disk('private')->put($neighbour, '%PDF-1.4 outro processo');
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        Storage::disk('private')->assertMissing($quarantined);
+        $this->assertFalse(Storage::disk('private')->exists("fines-quarantine/{$proposal->id}"));
+        Storage::disk('private')->assertExists($neighbour);
+    }
+
+    /**
+     * The client withdraws consent while the model is still reading a FINE the
+     * GC just uploaded. The purge clears the extraction row and stamps it; the
+     * analysis must not then write the client's name, NIF and rates back onto
+     * a row every later purge skips.
+     */
+    public function test_an_analysis_that_finishes_after_the_withdrawal_writes_nothing_back(): void
+    {
+        config(['services.fine.enabled' => true]);
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $this->mock(FineExtractionService::class, function ($mock) use ($consent) {
+            $mock->shouldReceive('extractFromPdf')->once()->andReturnUsing(function () use ($consent) {
+                RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+                return [
+                    'extracted'    => ['client_name' => 'Joana Martins', 'client_nif' => '245678913'],
+                    'confidence'   => ['client_name' => 0.99],
+                    'mapped'       => ['mensalidade' => '712,45 €'],
+                    'scenarios'    => [],
+                    'raw_response' => '{"nome":"Joana Martins","nif":"245678913"}',
+                ];
+            });
+        });
+
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+
+        $this->actingAs($gc)->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('FINE Joana Martins.pdf', 10, 'application/pdf')],
+            ['Accept' => 'application/json'],
+        )->assertStatus(422);
+
+        $extraction = FineExtraction::where('proposal_id', $proposal->id)->sole();
+        $this->assertNotNull($extraction->purged_at);
+        $this->assertNull($extraction->extracted);
+        $this->assertNull($extraction->raw_response);
+        $this->assertNull($extraction->stored_path);
+
+        $raw = json_encode((array) \Illuminate\Support\Facades\DB::table('fine_extractions')->find($extraction->id));
+        $this->assertStringNotContainsString('Joana', $raw);
+        $this->assertStringNotContainsString('245678913', $raw);
+        $this->assertFalse(Storage::disk('private')->exists("fines/{$proposal->id}"));
+    }
+
+    /**
      * O Mapa de Simulações — e com ele a página de escolha do banco que o
      * cliente recebe por link — não pode continuar a oferecer uma FINE
      * expurgada: o ficheiro já não existe e o nome do documento é "Removido".
@@ -412,6 +522,7 @@ class RgpdFinePurgeTest extends TestCase
         \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
             ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'FINEs')
                 && ($context['disk'] ?? null) === 'private'
+                && ($context['directory'] ?? null) === "fines/{$proposal->id}"
                 && ($context['proposal_id'] ?? null) === $proposal->id)
             ->once();
     }
