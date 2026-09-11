@@ -5496,11 +5496,25 @@ class ProcessManagementController extends Controller
      */
     public static function purgeBankEmailAttachments(Proposal|int $proposal): void
     {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::bankAttachmentsDirectory($proposal);
+
         try {
-            Storage::disk('private')->deleteDirectory(self::bankAttachmentsDirectory($proposal));
+            // A mesma armadilha do purgeFines() (LF-100200): o disco tem
+            // `throw => false`, por isso um apagamento falhado devolve `false`
+            // em vez de lançar, e o expurgo seguia como se nada fosse.
+            $deleted = Storage::disk('private')->deleteDirectory($directory);
+
+            if (! $deleted || ! Storage::disk('private')->directoryMissing($directory)) {
+                Log::error('Expurgo RGPD: os anexos de email aos bancos NÃO saíram do disco', [
+                    'proposal_id' => $proposalId,
+                    'directory'   => $directory,
+                ]);
+            }
         } catch (\Throwable $e) {
-            Log::warning('Falha ao expurgar os anexos de email aos bancos', [
-                'proposal_id' => $proposal instanceof Proposal ? $proposal->id : $proposal,
+            Log::error('Falha ao expurgar os anexos de email aos bancos', [
+                'proposal_id' => $proposalId,
+                'directory'   => $directory,
                 'error'       => $e->getMessage(),
             ]);
         }
@@ -6467,6 +6481,20 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * «Recusado RGPD» é terminal e o processo já foi expurgado (LF-100200): nada
+     * pode voltar a trazer dados do cliente para lá. O canEditProposal() já o
+     * garante nas edições gerais; os endpoints dos Bancos Mutuantes têm o seu
+     * próprio portão de papéis e passavam-lhe ao lado — dava para carregar uma
+     * FINE nova, com nome, NIF e taxas, que nenhum expurgo voltava a apanhar.
+     */
+    private function assertNotRgpdWithdrawn(Proposal $proposal): void
+    {
+        if ($proposal->stage === 'Recusado RGPD') {
+            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita FINEs nem relatório ao cliente.');
+        }
+    }
+
+    /**
      * Per-process scope guard for the bank-manager / FINE endpoints. The role
      * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
      * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
@@ -6647,6 +6675,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         // Sem contacto escolhido mas com um nome de banco, procura o cadastro
@@ -6699,6 +6728,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         // Scoped to the process in the URL: a fine id from another process is a
         // 404, not a silent cross-process edit.
@@ -6757,7 +6787,9 @@ class ProcessManagementController extends Controller
     {
         $this->checkBankManagerAccess();
 
-        $fine = \App\Models\BankFine::findOrFail($fineId);
+        // Uma FINE expurgada é o rasto de que o banco apresentou uma oferta e
+        // de que ela foi apagada por RGPD (LF-100200): apagar a linha desfazia-o.
+        $fine = \App\Models\BankFine::whereNull('purged_at')->findOrFail($fineId);
         // firstOrFail (not find + if), so the scope guard fails CLOSED: an orphan
         // FINE whose process was hard-deleted (bank_fines.proposal_id has no FK)
         // 404s instead of skipping the check and letting an out-of-scope GC delete it.
@@ -6958,6 +6990,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $file = $request->file('file');
         $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
@@ -7087,9 +7120,21 @@ class ProcessManagementController extends Controller
     {
         $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
 
+        $directory = self::clientReportInsuranceDirectory($proposal);
+        $disk      = Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK);
+
         try {
-            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)
-                ->deleteDirectory(self::clientReportInsuranceDirectory($proposal));
+            // `throw => false` (LF-100200): sem olhar para o retorno, um
+            // apagamento falhado deixava o PDF no disco sem uma linha de log.
+            $deleted = $disk->deleteDirectory($directory);
+
+            if (! $deleted || ! $disk->directoryMissing($directory)) {
+                Log::error('Expurgo RGPD: a simulação de seguro do relatório NÃO saiu do disco', [
+                    'proposal_id' => $proposalId,
+                    'directory'   => $directory,
+                ]);
+            }
+
             // O ponteiro vai com os bytes: o nome do ficheiro é escolhido pela
             // GC e costuma trazer o nome do cliente.
             \App\Models\ProposalClientReport::where('proposal_id', $proposalId)
@@ -7101,7 +7146,7 @@ class ProcessManagementController extends Controller
                     'insurance_pdf_uploaded_at' => null,
                 ]);
         } catch (\Throwable $e) {
-            Log::warning('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
+            Log::error('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
                 'proposal_id' => $proposalId,
                 'error'       => $e->getMessage(),
             ]);
@@ -7127,6 +7172,7 @@ class ProcessManagementController extends Controller
         // the client report of any process in the system, including another
         // team's client.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
@@ -7497,6 +7543,7 @@ class ProcessManagementController extends Controller
         // Without it the role gate alone let any Gestora de Crédito generate
         // (and read back) the AI draft of ANY process in the system.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         try {
             $writer = app(\App\Services\Fine\FineReportWriter::class);
@@ -8099,6 +8146,7 @@ class ProcessManagementController extends Controller
         // ...but the role gate alone is not enough: a GC may only act on HER
         // processes (#185, LF-100071). Same per-process scope as uploadFine.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
@@ -8432,6 +8480,7 @@ class ProcessManagementController extends Controller
         // Publishing a FINE to the client is scoped to the GC's own processes,
         // exactly like uploadFine (#185).
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
             'extraction_id'   => ['required', 'integer'],
@@ -8491,6 +8540,9 @@ class ProcessManagementController extends Controller
         // scenarios are a different offer and are left alone.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
             ->forBankAndScenario($bank, $bankName, $scenarioType)
+            // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
+            // que já foi apagada por RGPD, e fica (LF-100200).
+            ->whereNull('purged_at')
             ->get()
             ->each(function ($old) {
                 foreach ([self::FINE_DISK, 'public'] as $disk) {

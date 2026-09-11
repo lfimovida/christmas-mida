@@ -1,0 +1,403 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\ProcessManagementController;
+use App\Models\BankFine;
+use App\Models\BusinessSector;
+use App\Models\FineExtraction;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalClientReport;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Fine\FineExtractionService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100200 — um processo em «Recusado RGPD» já foi expurgado. Nada pode voltar
+ * a meter lá dados do cliente, e o que o expurgo deixou (linhas com
+ * `purged_at`) não pode ser apagado em duro por outro caminho.
+ *
+ * Os endpoints dos Bancos Mutuantes usavam só checkBankManagerAccess() e o
+ * âmbito da GC, nunca o estado terminal que o canEditProposal() respeita: depois
+ * de o titular retirar o consentimento dava para carregar uma FINE nova — com
+ * nome, NIF e taxas — que já nenhum expurgo apanhava.
+ */
+class RgpdWithdrawnProcessLockTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        Storage::fake('private');
+        Storage::fake('public');
+        Mail::fake();
+        config(['services.fine.enabled' => true]);
+    }
+
+    public function test_a_withdrawn_process_refuses_a_new_fine_upload(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $proposal = $this->makeProcess('Recusado RGPD');
+
+        $this->actingAs($manager)
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE Joana Martins.pdf', 50, 'application/pdf'),
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'nenhum PDF pode entrar no disco');
+    }
+
+    /** O controlo: o mesmo pedido num processo vivo passa — o 403 acima é do estado, não do pedido. */
+    public function test_the_same_upload_on_a_live_process_still_works(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $this->actingAs($manager)
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_a_withdrawn_process_refuses_to_analyse_a_fine(): void
+    {
+        $this->mock(FineExtractionService::class, function ($mock) {
+            $mock->shouldReceive('extractFromPdf')->never();
+        });
+
+        $proposal = $this->makeProcess('Recusado RGPD');
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.analyze-fine', $proposal->id), [
+                'fine'      => UploadedFile::fake()->create('FINE Joana Martins.pdf', 50, 'application/pdf'),
+                'bank_name' => 'BPI',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, FineExtraction::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_a_withdrawn_process_refuses_to_submit_an_analysed_fine(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $extraction = $this->plantCompletedExtraction($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->postJson(route('process.fines.submit-analysed', $proposal->id), [
+                'extraction_id' => $extraction->id,
+                'bank_name'     => 'BPI',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+    }
+
+    /**
+     * O relatório ao cliente é o texto mais sensível do processo (LF-1158): o
+     * expurgo apaga-o, e reescrevê-lo — à mão, pela Mida, ou anexando outra
+     * simulação de seguro — voltava a pô-lo lá, fora de qualquer expurgo.
+     */
+    public function test_a_withdrawn_process_refuses_to_rewrite_the_client_report(): void
+    {
+        [$proposal, $report] = $this->makeWithdrawnProcessWithPurgedReport();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.client-report.save', $proposal->id), [
+                'body'   => 'A Joana Martins está desempregada desde março.',
+                'action' => 'draft',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame('Removido', $report->fresh()->body);
+    }
+
+    public function test_a_withdrawn_process_refuses_a_new_insurance_simulation_for_the_report(): void
+    {
+        [$proposal, $report] = $this->makeWithdrawnProcessWithPurgedReport();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.client-report.insurance.upload', $proposal->id), [
+                'file' => UploadedFile::fake()->create('Simulacao Joana.pdf', 50, 'application/pdf'),
+            ])
+            ->assertForbidden();
+
+        $this->assertNull($report->fresh()->insurance_pdf_path);
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_a_withdrawn_process_refuses_to_generate_the_ai_draft_of_the_report(): void
+    {
+        [$proposal, $report] = $this->makeWithdrawnProcessWithPurgedReport();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->postJson(route('process.client-report.ai-draft', $proposal->id), [])
+            ->assertForbidden();
+
+        $this->assertNull($report->fresh()->ai_draft);
+    }
+
+    public function test_a_withdrawn_process_refuses_to_reassign_a_fines_bank(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $fine = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'path'          => null,
+            'original_name' => 'Removido',
+            'purged_at'     => now(),
+        ]);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->patch(route('process.fines.assign-bank', [$proposal->id, $fine->id]), ['scenario_type' => 'fixa'])
+            ->assertForbidden();
+
+        $this->assertNull($fine->fresh()->scenario_type);
+    }
+
+    /**
+     * Uma FINE expurgada é o rasto de auditoria de que o banco apresentou uma
+     * oferta e que ela foi apagada por RGPD. Apagar a linha desfaz esse rasto.
+     */
+    public function test_a_purged_fine_row_cannot_be_hard_deleted(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $fine = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'path'          => null,
+            'original_name' => 'Removido',
+            'purged_at'     => now(),
+        ]);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->delete(route('process.fines.delete', $fine->id))
+            ->assertNotFound();
+
+        $this->assertNotNull(BankFine::find($fine->id), 'a linha expurgada tem de ficar');
+    }
+
+    /**
+     * ...mas uma FINE que entrou num processo já retirado ANTES desta correção
+     * (e que nenhum expurgo apanhou) tem de continuar a poder ser apagada.
+     */
+    public function test_a_fine_that_slipped_into_a_withdrawn_process_can_still_be_removed(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $path = "fines/{$proposal->id}/tardia.pdf";
+        Storage::disk('private')->put($path, '%PDF-1.4 FINE Joana Martins NIF 245678913');
+        $fine = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'path'          => $path,
+            'original_name' => 'FINE Joana Martins.pdf',
+        ]);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->delete(route('process.fines.delete', $fine->id))
+            ->assertRedirect();
+
+        $this->assertNull(BankFine::find($fine->id));
+        Storage::disk('private')->assertMissing($path);
+    }
+
+    /**
+     * submitAnalysedFine substitui a FINE anterior do mesmo banco e cenário,
+     * apagando-a em duro. Uma linha expurgada não é «a FINE anterior»: é o
+     * registo de uma que já foi apagada, e fica.
+     */
+    public function test_submitting_an_analysed_fine_leaves_purged_rows_of_the_same_bank_alone(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $purged = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'scenario_type' => 'variavel_6m',
+            'path'          => null,
+            'original_name' => 'Removido',
+            'purged_at'     => now()->subMonth(),
+        ]);
+        $extraction = $this->plantCompletedExtraction($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->postJson(route('process.fines.submit-analysed', $proposal->id), [
+                'extraction_id' => $extraction->id,
+                'bank_name'     => 'BPI',
+                'scenario_type' => 'variavel_6m',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertNotNull(BankFine::find($purged->id), 'a linha expurgada não pode ser apagada pela substituição');
+        $this->assertSame(2, BankFine::where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Controlo do teste acima: a FINE anterior VIVA do mesmo banco e cenário continua a ser substituída. */
+    public function test_submitting_an_analysed_fine_still_replaces_the_live_one(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $old = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'scenario_type' => 'variavel_6m',
+            'path'          => "fines/{$proposal->id}/antiga.pdf",
+            'original_name' => 'FINE antiga.pdf',
+        ]);
+        Storage::disk('private')->put($old->path, '%PDF-1.4');
+        $extraction = $this->plantCompletedExtraction($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->postJson(route('process.fines.submit-analysed', $proposal->id), [
+                'extraction_id' => $extraction->id,
+                'bank_name'     => 'BPI',
+                'scenario_type' => 'variavel_6m',
+            ])
+            ->assertOk();
+
+        $this->assertNull(BankFine::find($old->id));
+    }
+
+    /**
+     * Os discos locais têm `throw => false`: um deleteDirectory que falha
+     * devolve `false` sem lançar. O purgeFines() do #291 já olha para isso; os
+     * dois irmãos não olhavam, e um expurgo falhado era mudo.
+     */
+    public function test_a_failed_delete_of_the_bank_email_attachments_is_logged_as_an_error(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->refusingPrivateDisk();
+        Log::spy();
+
+        ProcessManagementController::purgeBankEmailAttachments($proposal);
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'anexos')
+                && ($context['proposal_id'] ?? null) === $proposal->id)
+            ->once();
+    }
+
+    public function test_a_failed_delete_of_the_client_report_insurance_is_logged_as_an_error(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $this->refusingPrivateDisk();
+        Log::spy();
+
+        ProcessManagementController::purgeClientReportInsurance($proposal);
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'simulação de seguro')
+                && ($context['proposal_id'] ?? null) === $proposal->id)
+            ->once();
+    }
+
+    /** Controlo: um apagamento bem-sucedido não grita. */
+    public function test_a_successful_sibling_purge_logs_no_error(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        Storage::disk('private')->put("bank-attachments/{$proposal->id}/cc.pdf", '%PDF');
+        Log::spy();
+
+        ProcessManagementController::purgeBankEmailAttachments($proposal);
+        ProcessManagementController::purgeClientReportInsurance($proposal);
+
+        Log::shouldNotHaveReceived('error');
+        Storage::disk('private')->assertMissing("bank-attachments/{$proposal->id}/cc.pdf");
+    }
+
+    /** @return array{0: Proposal, 1: ProposalClientReport} */
+    private function makeWithdrawnProcessWithPurgedReport(): array
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $report = ProposalClientReport::create([
+            'proposal_id' => $proposal->id,
+            'body'        => 'Removido',
+            'status'      => 'draft',
+            'purged_at'   => now(),
+        ]);
+
+        return [$proposal, $report];
+    }
+
+    private function refusingPrivateDisk(): void
+    {
+        $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $refuses->shouldReceive('deleteDirectory')->andReturn(false);
+        Storage::set('private', $refuses);
+    }
+
+    private function plantCompletedExtraction(Proposal $proposal): FineExtraction
+    {
+        $path = "fines/{$proposal->id}/" . bin2hex(random_bytes(8)) . '.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 FINE analisada');
+
+        return FineExtraction::create([
+            'proposal_id'       => $proposal->id,
+            'scenario_index'    => 0,
+            'bank_name'         => 'BPI',
+            'original_filename' => 'FINE BPI.pdf',
+            'stored_path'       => $path,
+            'status'            => 'completed',
+            'extracted'         => ['mutuante_nome' => 'BPI'],
+            'mapped'            => ['tipo_cenario' => 'variavel_6m'],
+        ]);
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function makeProcess(string $stage): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'stage'              => $stage,
+            'priority'           => 'media',
+        ]);
+
+        FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Habitação',
+            'requested_capital' => 150000,
+        ]);
+
+        return $proposal;
+    }
+}
