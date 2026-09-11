@@ -738,6 +738,29 @@ class Proposal extends Model
      * (Este docblock estava órfão no topo do bloco RGPD, colado a
      * isManagedByOnlineDocsFlow(); volta para o método que descreve.)
      */
+    /**
+     * O consentimento foi RETIRADO (ou recusado) neste processo.
+     *
+     * Distinto de `rgpdFullyAccepted()`: esse é false enquanto um titular ainda
+     * não assinou — estado normal, em que a página pública dos documentos ainda
+     * tem de abrir para explicar o que falta. Aqui a pergunta é outra: o titular
+     * já esteve dentro e saiu, o processo foi expurgado e o estado é terminal.
+     * Nada que venha do link público pode voltar a entrar (LF-100200): o
+     * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
+     * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
+     */
+    public function rgpdWithdrawn(): bool
+    {
+        if ($this->stage === 'Recusado RGPD') {
+            return true;
+        }
+
+        return $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+    }
+
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();

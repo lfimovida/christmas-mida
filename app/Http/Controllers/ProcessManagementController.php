@@ -5325,6 +5325,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
@@ -6097,6 +6098,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
 
@@ -6798,6 +6800,13 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // O portão de papéis sozinho deixava uma Gestora de Crédito corrigir o
+        // banco (ou o cenário) de uma FINE de QUALQUER processo: a FINE é
+        // procurada dentro do processo do URL, o que trava um id de FINE de
+        // outro processo mas não um id de PROCESSO de outra equipa. Mesma guarda
+        // dos endpoints irmãos, e antes da do estado terminal, para quem está
+        // fora do âmbito não ficar a saber que houve aqui uma retirada.
+        $this->assertBankManagerProcessScope($proposal);
         $this->assertNotRgpdWithdrawn($proposal);
 
         // Scoped to the process in the URL: a fine id from another process is a

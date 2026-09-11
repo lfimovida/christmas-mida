@@ -180,6 +180,83 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $this->assertSame(0, \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->count());
     }
 
+    /**
+     * A1-H2 — os dois irmãos do rascunho: o envio imediato e o agendado. Ambos
+     * exigem uma nota livre sobre o cliente (5000 caracteres), e o imediato
+     * ainda aceita anexos à mão, escritos na mesma pasta que o
+     * purgeBankEmailAttachments() existe para esvaziar.
+     */
+    public function test_a_withdrawn_process_refuses_to_send_documents_to_the_banks(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $payload = [
+            'note'       => 'A Joana Martins está desempregada desde março; seguem os recibos.',
+            'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+        ];
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.send-documents-to-banks', $proposal->id), $payload + [
+                'attachments' => [UploadedFile::fake()->create('Recibo Joana.pdf', 40, 'application/pdf')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.schedule-bank-send', $proposal->id), $payload + [
+                'scheduled_at' => now()->addDay()->toDateTimeString(),
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(0, \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'nenhum anexo pode entrar no disco');
+    }
+
+    /** Controlo: num processo vivo os mesmos pedidos não são recusados pelo estado. */
+    public function test_the_same_bank_sends_are_not_state_blocked_on_a_live_process(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $payload = [
+            'note'       => 'Seguem os documentos.',
+            'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+        ];
+
+        $scheduled = $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.schedule-bank-send', $proposal->id), $payload + [
+                'scheduled_at' => now()->addDay()->toDateTimeString(),
+            ]);
+
+        $this->assertNotSame(403, $scheduled->status(), 'o 403 do teste acima tem de vir do estado, não do pedido');
+        $this->assertSame(1, \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->count());
+    }
+
+    /**
+     * A1-L2 — a segunda metade da verificação («a pasta saiu MESMO do disco»)
+     * não estava presa por teste nenhum: trocá-la por `if (! $deleted)` deixava
+     * a suite verde, porque o mock só exercitava a primeira metade. Aqui o disco
+     * MENTE — diz que apagou e a pasta continua lá.
+     */
+    public function test_a_disk_that_claims_success_but_keeps_the_directory_is_logged_as_an_error(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $lying = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $lying->shouldReceive('deleteDirectory')->andReturn(true);
+        $lying->shouldReceive('directoryMissing')->andReturn(false);
+        Storage::set('private', $lying);
+        Log::spy();
+
+        ProcessManagementController::purgeBankEmailAttachments($proposal);
+        ProcessManagementController::purgeClientReportInsurance($proposal);
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'anexos')
+                && ($context['proposal_id'] ?? null) === $proposal->id)
+            ->once();
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'simulação de seguro')
+                && ($context['proposal_id'] ?? null) === $proposal->id)
+            ->once();
+    }
+
     /** Controlo: num processo vivo o mesmo rascunho grava-se. */
     public function test_the_same_draft_on_a_live_process_is_still_saved(): void
     {
@@ -207,6 +284,29 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         ]);
 
         $this->actingAs($this->makeUser('CreditManager'))
+            ->patch(route('process.fines.assign-bank', [$proposal->id, $fine->id]), ['scenario_type' => 'fixa'])
+            ->assertForbidden();
+
+        $this->assertNull($fine->fresh()->scenario_type);
+    }
+
+    /**
+     * A1-M4 — o assignFineBank só tinha o portão de papéis: a FINE era procurada
+     * dentro do processo do URL (o que trava um id de FINE de outro processo),
+     * mas nada travava um id de PROCESSO de outra equipa. Uma Gestora de Crédito
+     * fora do âmbito corrigia o banco de uma FINE de qualquer processo.
+     */
+    public function test_a_credit_team_manager_cannot_reassign_a_fine_outside_her_processes(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $fine = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'path'          => "fines/{$proposal->id}/x.pdf",
+            'original_name' => 'FINE.pdf',
+        ]);
+
+        $this->actingAs($this->makeUser('CreditTeamManager'))
             ->patch(route('process.fines.assign-bank', [$proposal->id, $fine->id]), ['scenario_type' => 'fixa'])
             ->assertForbidden();
 

@@ -53,16 +53,52 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * Notificações que PODEM sair de um processo já expurgado: são as da
+     * própria retirada de consentimento — a confirmação ao titular, o aviso à
+     * equipa e o aviso aos restantes titulares. Todas as outras deixam de ter
+     * destinatário e de ter base.
+     */
+    public const RGPD_WITHDRAWAL_KEYS = [
+        'rgpd_consent_rejected',
+        'rgpd_consent_expired',
+        'funding_cancelled_client',
+    ];
+
+    /**
      * Get the notification's delivery channels.
      */
     public function via($notifiable): array
     {
+        // Um trabalho que já estava na fila quando o titular retirou o
+        // consentimento (LF-100200). Com QUEUE_CONNECTION=database o job fica em
+        // `jobs` e corre DEPOIS do expurgo: o canal `database` voltava a
+        // escrever uma linha de notificação com o nome do cliente — que o
+        // deleteStaffNotifications() já tinha apagado dentro da transação — e o
+        // email seguia para um titular que pediu para ser esquecido.
+        //
+        // O SerializesModels vai buscar o processo à base de dados no momento em
+        // que o job corre, por isso a etapa aqui é a etapa REAL, não a de quando
+        // foi posto na fila.
+        if ($this->blockedByRgpdWithdrawal()) {
+            return [];
+        }
+
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
             return ['mail', 'database'];
         }
         return ['mail'];
+    }
+
+    /** O processo desta notificação foi expurgado e ela não é da própria retirada. */
+    protected function blockedByRgpdWithdrawal(): bool
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal
+            && $proposal->stage === 'Recusado RGPD'
+            && ! in_array($this->getTypeKey(), self::RGPD_WITHDRAWAL_KEYS, true);
     }
 
     /**

@@ -14,12 +14,39 @@ use Inertia\Inertia;
 class DocumentUploadController extends Controller
 {
     /**
+     * O link público morre com a retirada de consentimento (LF-100200).
+     *
+     * As guardas desta página são o `docs_approved_at` e o
+     * `documentsBlockedByPendingRgpd()`, e a segunda é FALSA depois de uma
+     * retirada: `pendingRgpdHolderNames()` pergunta se o consentimento foi
+     * ASSINADO, e um consentimento retirado foi — o `rejected_at` não entra
+     * nessa conta. O link que está no email do cliente continuava, por isso, a
+     * aceitar ficheiros para um processo já expurgado; e como o `withdraw()`
+     * responde `already_withdrawn` a uma segunda passagem, nada voltaria a
+     * apagá-los.
+     *
+     * Não se usa aqui o `rgpdFullyAccepted()`: esse também é falso ANTES de o
+     * titular assinar, e nesse caso a página tem mesmo de abrir para lhe dizer
+     * o que falta (é o que o `documentsBlockedByPendingRgpd()` trata). A
+     * pergunta desta guarda é outra — o titular esteve dentro e saiu.
+     *
+     * 404, e não uma mensagem: depois do expurgo não há processo para explicar.
+     */
+    private static function abortIfRgpdWithdrawn(Proposal $proposal): void
+    {
+        if ($proposal->rgpdWithdrawn()) {
+            abort(404);
+        }
+    }
+
+    /**
      * Public page where the client uploads requested documents.
      * Authenticated by the unique token in the URL.
      */
     public function show(string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
         $proposal->loadProposalDetails();
 
         $details = $proposal->proposalDetails;
@@ -244,6 +271,7 @@ class DocumentUploadController extends Controller
     public function viewDocument(string $token, int $documentId)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
         $proposal->loadProposalDetails();
         $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
 
@@ -282,6 +310,7 @@ class DocumentUploadController extends Controller
     public function upload(Request $request, string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         // The link stays editable until approval — partial submissions don't lock
         // it, so the client can keep adding documents across visits.
@@ -355,6 +384,7 @@ class DocumentUploadController extends Controller
     public function deleteUpload(Request $request, string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         // Editable until approval (partial submissions don't lock the link).
         if ($proposal->docs_approved_at !== null) {
@@ -420,6 +450,7 @@ class DocumentUploadController extends Controller
     public function submit(string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
