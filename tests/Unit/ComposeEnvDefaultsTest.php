@@ -121,23 +121,39 @@ class ComposeEnvDefaultsTest extends TestCase
     }
 
     /**
-     * LF-100120 (revisão HIGH-1/HIGH-2) — dois defaults que NÃO são os de fábrica do
-     * Laravel, fixados aqui de propósito: são o relógio e a língua desta aplicação, e
-     * repor o 'UTC'/'en' do Laravel mudava o comportamento de produção em silêncio
-     * (timestamps uma hora atrás no verão; ecrã de login e emails em inglês).
+     * LF-100120 (revisão HIGH-1) — com a variável vazia, o relógio da aplicação tem de
+     * ser o que a imagem JÁ impõe pelo `date.timezone` do php.ini (Dockerfile). Não se
+     * compara com um literal escrito aqui: o valor esperado é lido do Dockerfile, por
+     * isso o teste falha se qualquer um dos lados se afastar do outro — mudar o default
+     * do config/app.php e a expectativa ao mesmo tempo não passa despercebido.
      */
-    public function test_the_clock_and_the_language_are_this_applications_own(): void
+    public function test_an_empty_timezone_keeps_the_clock_the_image_already_imposes(): void
     {
-        $config = self::bootConfig(array_fill_keys(self::composeVariables(), ''));
+        $imageTimezone = self::dockerfileTimezone();
 
-        $this->assertSame('Europe/Lisbon', $config['app.timezone'], 'O relógio da aplicação é o de Lisboa, não UTC.');
-        $this->assertSame('pt', $config['app.locale'], 'A aplicação é pt-PT.');
-        $this->assertSame('pt', $config['app.fallback_locale'], 'O recuo também é português.');
+        $config = self::bootConfig(array_fill_keys(self::composeVariables(), ''), $imageTimezone);
 
-        // E com a variável definida continua a mandar quem a define.
-        $explicit = self::bootConfig(['APP_TIMEZONE' => 'UTC', 'APP_LOCALE' => 'en'] + array_fill_keys(self::composeVariables(), ''));
+        $this->assertSame($imageTimezone, $config['app.timezone'], 'O default escrito afastou-se do php.ini da imagem.');
+        $this->assertSame($imageTimezone, $config['__effective_timezone'], 'O relógio efetivo mudou com a variável vazia.');
+
+        // E quem define a variável continua a mandar.
+        $explicit = self::bootConfig(['APP_TIMEZONE' => 'UTC'] + array_fill_keys(self::composeVariables(), ''), $imageTimezone);
         $this->assertSame('UTC', $explicit['app.timezone']);
-        $this->assertSame('en', $explicit['app.locale']);
+        $this->assertSame('UTC', $explicit['__effective_timezone']);
+    }
+
+    /**
+     * LF-100120 (revisão HIGH-2) — o que interessa não é o nome do locale, é o texto que
+     * o utilizador lê. Com as variáveis vazias, o ecrã de login e as mensagens de
+     * validação têm de sair em português.
+     */
+    public function test_an_empty_locale_keeps_the_interface_in_portuguese(): void
+    {
+        $strings = self::bootTranslations(array_fill_keys(self::composeVariables(), ''));
+
+        $this->assertSame('Utilizador ou password errados.', $strings['auth.failed']);
+        $this->assertSame('O campo "nome" é obrigatório.', $strings['validation.required']);
+        $this->assertNotSame('These credentials do not match our records.', $strings['auth.failed']);
     }
 
     /**
@@ -224,10 +240,10 @@ class ComposeEnvDefaultsTest extends TestCase
      * @param  array<string, string>  $variables
      * @return array<string, mixed> configuração em notação de pontos
      */
-    private static function bootConfig(array $variables): array
+    private static function bootConfig(array $variables, ?string $iniTimezone = null): array
     {
         ksort($variables);
-        $cacheKey = md5(json_encode($variables));
+        $cacheKey = md5(json_encode($variables).'|'.$iniTimezone);
 
         if (isset(self::$boots[$cacheKey])) {
             return self::$boots[$cacheKey];
@@ -241,14 +257,22 @@ class ComposeEnvDefaultsTest extends TestCase
                 Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class,
                 Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
             ]);
-            echo json_encode($app['config']->all(), JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+            echo json_encode(
+                $app['config']->all() + ['__effective_timezone' => date_default_timezone_get()],
+                JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
+            );
             PHP;
 
         $command = ['/usr/bin/env', '-i', 'PATH='.getenv('PATH'), 'APP_CONFIG_CACHE=/nonexistent/compose-env-defaults-test.php'];
         foreach ($variables as $name => $value) {
             $command[] = $name.'='.$value;
         }
-        array_push($command, PHP_BINARY, '-d', 'error_reporting=0', '-r', $code);
+        array_push($command, PHP_BINARY, '-d', 'error_reporting=0');
+        if ($iniTimezone !== null) {
+            // O php.ini da imagem fixa o date.timezone; é debaixo dele que se mede.
+            array_push($command, '-d', 'date.timezone='.$iniTimezone);
+        }
+        array_push($command, '-r', $code);
 
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, self::basePath());
         $stdout = stream_get_contents($pipes[1]);
@@ -261,6 +285,58 @@ class ComposeEnvDefaultsTest extends TestCase
         }
 
         return self::$boots[$cacheKey] = Arr::dot($config);
+    }
+
+    /** O `date.timezone` que a imagem instala no php.ini — a fonte da verdade do relógio. */
+    private static function dockerfileTimezone(): string
+    {
+        preg_match('/date\.timezone=([^\'\s]+)/', file_get_contents(self::basePath().'/Dockerfile'), $matches);
+
+        self::assertNotEmpty($matches[1] ?? '', 'O Dockerfile deixou de fixar o date.timezone.');
+
+        return $matches[1];
+    }
+
+    /**
+     * Arranca a aplicação inteira (não só a config) e devolve texto traduzido.
+     *
+     * O APP_KEY vai definido de propósito — é o único valor de que o arranque completo
+     * precisa, e sem ele não se chegava ao tradutor.
+     *
+     * @param  array<string, string>  $variables
+     * @return array<string, string>
+     */
+    private static function bootTranslations(array $variables): array
+    {
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->loadEnvironmentFrom('.env.compose-env-defaults-test-none');
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            echo json_encode([
+                'locale' => $app->getLocale(),
+                'auth.failed' => __('auth.failed'),
+                'validation.required' => __('validation.required', ['attribute' => 'nome']),
+            ]);
+            PHP;
+
+        $command = ['/usr/bin/env', '-i', 'PATH='.getenv('PATH'), 'APP_CONFIG_CACHE=/nonexistent/compose-env-defaults-test.php'];
+        foreach ($variables + ['APP_KEY' => 'base64:'.base64_encode(str_repeat('0', 32))] as $name => $value) {
+            $command[] = $name.'='.$value;
+        }
+        array_push($command, PHP_BINARY, '-d', 'error_reporting=0', '-r', $code);
+
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, self::basePath());
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        proc_close($process);
+
+        $strings = json_decode($stdout, true);
+        if (! is_array($strings)) {
+            self::fail("A aplicação não arrancou:\n".$stderr.substr($stdout, 0, 2000));
+        }
+
+        return $strings;
     }
 
     private static function basePath(): string
