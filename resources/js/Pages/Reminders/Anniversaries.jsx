@@ -38,7 +38,8 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                             </p>
                             <p className="text-xs text-gray-500">
                                 Lembretes automáticos {leadDays} dia(s) antes e no próprio dia (fins de semana e
-                                feriados antecipados para o dia útil anterior).
+                                feriados antecipados para o dia útil anterior). Só aparecem clientes com apólice ativa e
+                                data de nascimento registada.
                                 {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                             </p>
                         </div>
@@ -95,8 +96,11 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             )}
                                         </td>
                                         {showOwner && (
-                                            <td className="p-2 border" title={c.owner_phone ? `Contacto: ${c.owner_phone}` : undefined}>
+                                            <td className="p-2 border">
                                                 {c.owner_name || "—"}
+                                                {c.owner_phone && (
+                                                    <div className="text-xs text-gray-500 font-mono">{c.owner_phone}</div>
+                                                )}
                                             </td>
                                         )}
                                         <td className="p-2 border">
