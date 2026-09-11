@@ -323,8 +323,29 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     {
         $proposal = $this->makeProcess('Recusado RGPD');
         \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-antigo-1']);
+        $this->plantPublishableScenario($proposal);
 
         return [$proposal, $this->plantFineWithClientData($proposal)];
+    }
+
+    /**
+     * Um cenário publicável com um banco escolhível. Sem isto o choose() recusa
+     * a escolha ANTES de chegar à escrita («escolhe um dos bancos apresentados»)
+     * e um teste de corrida passaria sem provar nada — foi o que uma mutação
+     * mostrou.
+     */
+    private function plantPublishableScenario(Proposal $proposal): void
+    {
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id'    => $proposal->id,
+            'scenario_index' => 0,
+            'scenario_name'  => 'Cenário 1',
+            'bank_name'      => 'BPI',
+            'prestacao'      => '750,00€',
+            'duracao'        => '30',
+            'seguro_vida'    => '40,00€',
+            'multirriscos'   => '20,00€',
+        ]);
     }
 
     /** Controlo: num processo vivo o mesmo link abre e serve a FINE — o 404 acima é do estado. */
@@ -344,15 +365,44 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     /** E a corrida: a retirada termina entre a leitura do processo e a gravação da escolha. */
     public function test_a_withdrawal_that_lands_before_the_bank_choice_is_written_writes_nothing(): void
     {
-        $proposal = $this->makeProcess('Simulação banco');
-        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-corrida-1']);
+        $proposal = $this->makeLiveProcessWithBankChoiceLink();
         $this->withdrawRightAfterTheControllerReads($proposal, \App\Http\Controllers\BankChoiceController::class);
 
-        $this->post(route('public.bank-choice.choose', 'btok-corrida-1'), ['bank_name' => 'BPI']);
+        $this->post(route('public.bank-choice.choose', 'btok-vivo-2'), ['bank_name' => 'BPI']);
 
         $row = \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id);
         $this->assertNull($row->selected_bank_name);
         $this->assertNull($row->bank_selected_confirmed_ip);
+        // A etapa é a que a retirada deixou; o que não pode é ter avançado.
+        $this->assertNotSame('Banco Selecionado', $row->stage);
+    }
+
+    /**
+     * Controlo do teste acima, e é ele que o torna verdadeiro: no mesmo processo
+     * vivo, sem retirada nenhuma, a escolha É gravada. Sem este controlo, um
+     * choose() recusado por qualquer outra razão faria o teste da corrida passar
+     * sozinho.
+     */
+    public function test_the_bank_choice_of_a_live_process_is_recorded(): void
+    {
+        $proposal = $this->makeLiveProcessWithBankChoiceLink();
+
+        $this->post(route('public.bank-choice.choose', 'btok-vivo-2'), ['bank_name' => 'BPI'])
+            ->assertSessionHasNoErrors();
+
+        $row = \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id);
+        $this->assertSame('BPI', $row->selected_bank_name);
+        $this->assertNotNull($row->bank_selected_confirmed_ip);
+        $this->assertSame('Banco Selecionado', $row->stage);
+    }
+
+    private function makeLiveProcessWithBankChoiceLink(): Proposal
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-2']);
+        $this->plantPublishableScenario($proposal);
+
+        return $proposal;
     }
 
     /** Uma FINE com os dados do cliente nos bytes, como as que ficaram em produção. */
