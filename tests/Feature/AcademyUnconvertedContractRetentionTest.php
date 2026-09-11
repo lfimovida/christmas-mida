@@ -436,6 +436,54 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
     }
 
     /**
+     * A2-H2 — o caminho que as duas páginas indicam depois da purga («peça à
+     * Academia uma minuta nova») tem de funcionar. A regeneração não limpava a
+     * marca: o formando continuava sem poder entregar, e a minuta nova — nome,
+     * NIF, CC, morada, IBAN — ficava para sempre, porque a varredura só olha
+     * para linhas sem marca.
+     */
+    public function test_a_new_minuta_after_the_purge_restarts_the_process_and_is_swept_again(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        $this->assertFalse($contract->fresh()->acceptsSubmission(), 'pré-condição: expurgado');
+
+        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+        $regenerated = $service->generateContract($trainee->fresh());
+
+        $regenerated->refresh();
+        Storage::disk('private')->assertExists($regenerated->contract_path);
+        $this->assertNull($regenerated->contract_purged_at, 'a marca do ciclo anterior tem de sair');
+        $this->assertNull($regenerated->contract_purge_reason);
+        $this->assertSame(AcademyConsultantContract::STATUS_GENERATED, $regenerated->status, 'o processo recomeça');
+        $this->assertNull($regenerated->submitted_at, 'não há entrega do ciclo novo');
+        $this->assertNull($regenerated->id_document_purged_at, 'o aviso do BI/CC era do ciclo anterior');
+        $this->assertTrue($regenerated->acceptsSubmission(), 'o formando tem de poder entregar a minuta nova');
+
+        // E a minuta nova não fica para sempre: passada a janela, volta a sair.
+        $this->travel(200)->days();
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        Storage::disk('private')->assertMissing($regenerated->contract_path);
+        $this->assertNotNull($regenerated->fresh()->contract_purged_at);
+    }
+
+    /** Controlo: regenerar um contrato NÃO expurgado não mexe na entrega que já existe. */
+    public function test_regenerating_a_live_contract_keeps_its_delivery(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(3));
+
+        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+        $service->generateContract($trainee->fresh());
+
+        $contract->refresh();
+        $this->assertSame(AcademyConsultantContract::STATUS_SUBMITTED, $contract->status);
+        $this->assertNotNull($contract->submitted_at);
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+    }
+
+    /**
      * O beco sem saída do #289, na versão deste cartão: sem contrato no disco
      * não há minuta para assinar. O backend recusa a entrega — e não pode dizer
      * ao formando que o contrato "já foi validado", porque não foi.

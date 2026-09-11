@@ -199,7 +199,34 @@ class AcademyConsultantContractService
             'status' => $contract->exists ? $contract->status : AcademyConsultantContract::STATUS_GENERATED,
             'contract_path' => $path,
             'generated_at' => now(),
-        ])->save();
+        ]);
+
+        // Uma minuta nova depois da retenção (LF-1159) é um processo de
+        // recrutamento que RECOMEÇA — é o caminho que as duas páginas indicam
+        // ("peça à Academia uma minuta nova"). Sem isto a marca de expurgo ficava
+        // na linha: o acceptsSubmission() continuava falso (o formando não podia
+        // entregar) e a varredura, que só olha para linhas sem marca, nunca mais
+        // tocava na minuta nova — o expurgo fabricava o estado em que os dados
+        // que apagava ficavam para sempre (revisão de 11/09). Mesma lição do
+        // submit(), que limpa as marcas do BI/CC ao receber uma entrega nova.
+        //
+        // E recomeça mesmo: os ficheiros da entrega anterior já não existem, por
+        // isso o estado e a data dessa entrega também saem — senão a página do
+        // formando dizia "entrega recebida em …, aguarda validação" sobre nada.
+        if ($contract->contract_purged_at) {
+            $contract->fill([
+                'status' => AcademyConsultantContract::STATUS_GENERATED,
+                'submitted_at' => null,
+                'signed_contract_path' => null,
+                'signed_contract_mime' => null,
+                'contract_purged_at' => null,
+                'contract_purge_reason' => null,
+                'id_document_purged_at' => null,
+                'id_document_purge_reason' => null,
+            ]);
+        }
+
+        $contract->save();
 
         $this->notify('academy_contract_ready', [
             'trainee_name' => $data['nome'],
