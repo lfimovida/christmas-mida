@@ -97,7 +97,10 @@ class FineReportWriterPromptTest extends TestCase
         // greeting the sending email template already renders).
         $this->assertStringNotContainsString('Saudação:', $prompt);
         $this->assertStringContainsString('NÃO escrevas saudação', $prompt);
-        $this->assertStringContainsString('começa DIRETAMENTE na frase de enquadramento', $prompt);
+        // LF-100211 (B1): o enquadramento (com a lista de bancos) é escrito
+        // pelo sistema; o modelo começa a seguir a ele.
+        $this->assertStringContainsString('começa DIRETAMENTE no ponto 2 da estrutura', $prompt);
+        $this->assertStringContainsString('Enquadramento: NÃO o escrevas', $prompt);
         $this->assertStringContainsString('No seguimento da sua solicitação', $prompt);
         $this->assertStringContainsString('Valor de Aquisição', $prompt);
         $this->assertStringContainsString('UM parágrafo por banco', $prompt);
@@ -134,6 +137,29 @@ class FineReportWriterPromptTest extends TestCase
         $this->assertStringContainsString('(em falta no mapa', $prompt);
         $this->assertStringContainsString('gramaticalmente completa', $prompt);
         $this->assertStringContainsString('preenchas o vazio com um número de outra linha', $prompt);
+    }
+
+    /**
+     * LF-1126 (Francisco 28/08): asked for one per-bank escritura number while
+     * holding only its two parts, the model summed them (202,80 + 915 =
+     * 1.117,80€) and the provenance guard rejected every regeneration — a loop.
+     * The prompt now forbids ALL arithmetic, shows that exact failure as the
+     * negative example, and points the escritura list at the system-computed
+     * subtotal line instead of the parts.
+     */
+    public function test_prompt_forbids_all_arithmetic_and_points_at_the_precomputed_escritura_total(): void
+    {
+        $prompt = $this->writer()->systemPrompt();
+
+        $this->assertStringContainsString('NADA DE ARITMÉTICA', $prompt);
+        $this->assertStringContainsString('cada número que escreves tem de ser um número que', $prompt);
+        // The exact real-world failure, spelled out as the negative example.
+        $this->assertStringContainsString('202,80€', $prompt);
+        $this->assertStringContainsString('915,00€', $prompt);
+        $this->assertStringContainsString('1.117,80€', $prompt);
+        // Structure item 4 uses the pre-computed line, never the parts.
+        $this->assertStringContainsString('Valor aproximado a pagar de Escritura', $prompt);
+        $this->assertStringContainsString('NUNCA o calcules tu a partir das parcelas', $prompt);
     }
 
     /**

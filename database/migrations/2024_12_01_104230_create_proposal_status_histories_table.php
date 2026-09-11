@@ -31,6 +31,11 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('proposal_status_notes');
+        // Wrong-name fix: up() creates `proposal_status_histories`, so down()
+        // must drop that table — not `proposal_status_notes` (which does not
+        // exist). The stale name left the real table behind, so a later
+        // migrate:rollback failed with 1451 when dropping proposals while this
+        // table's FK still referenced it (LF-100114).
+        Schema::dropIfExists('proposal_status_histories');
     }
 };

@@ -46,7 +46,7 @@ class SimMapFinePrefillTest extends TestCase
     /** The branch that decides which scenario tab a FINE group lands on. */
     private function scenarioTargetBranch(): string
     {
-        return $this->slice('let idx = group.type', 1800);
+        return $this->slice('const targets = fineGroupTargets(next', 2400);
     }
 
     /** The builder that decides which fields come pre-checked in the dialog. */
@@ -63,12 +63,15 @@ class SimMapFinePrefillTest extends TestCase
      */
     public function test_a_fine_adopts_an_empty_untyped_scenario_instead_of_appending(): void
     {
-        $branch = $this->scenarioTargetBranch();
+        // Revisão O-1: a escolha do separador vive em fineGroupTargets (testada
+        // em tests/js/fineReviewTargets.test.mjs); aqui fica a aplicação.
+        $targets = file_get_contents(base_path('resources/js/lib/fineReview.js'));
+        $this->assertStringContainsString('simScenarioIsFilled', $targets);
+        $this->assertStringContainsString('!types[i]', $targets);
 
-        $this->assertStringContainsString('simScenarioIsFilled', $branch);
-        $this->assertStringContainsString('!s.type', $branch);
+        $branch = $this->scenarioTargetBranch();
         $this->assertMatchesRegularExpression(
-            '/next\[adoptIdx\]\s*=\s*\{[^}]*type:\s*group\.type/',
+            '/next\[idx\]\s*=\s*\{[^}]*type:\s*group\.type/',
             $branch,
             'the adopted tab must take the FINE scenario type'
         );
@@ -81,7 +84,7 @@ class SimMapFinePrefillTest extends TestCase
     public function test_the_adopted_scenario_loses_its_placeholder_name(): void
     {
         $this->assertMatchesRegularExpression(
-            '/next\[adoptIdx\]\s*=\s*\{[^}]*name:\s*\'\'/',
+            '/next\[idx\]\s*=\s*\{[^}]*name:\s*\'\'/',
             $this->scenarioTargetBranch()
         );
     }
@@ -91,12 +94,40 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('blankScenarioLike', $branch);
+        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })', $branch);
         $this->assertMatchesRegularExpression(
-            '/adoptIdx\s*>=\s*0/',
+            "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,
             'adoption must be tried before appending'
         );
+    }
+
+    /**
+     * Revisão O-1: a pré-visualização (buildFineGroups) e a aplicação resolvem o
+     * separador de cada bloco com o MESMO helper — antes a pré-visualização usava
+     * o primeiro separador do tipo e a aplicação um separador novo.
+     */
+    public function test_the_review_bank_options_come_from_every_tab(): void
+    {
+        // Revisão O-2: com «Cenário 1» aberto, um banco com coluna só noutro
+        // separador não era reconhecido. fineBankOptions: tests/js/fineBankOptions.test.mjs.
+        $analyze = $this->slice('const analyzeFineFile = async', 4000);
+
+        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);', $analyze);
+        $this->assertStringContainsString("for (const b of mapBanks.slice(0, 50)) {", $analyze);
+        $this->assertStringContainsString('const columnOptions = mapBanks', $analyze);
+        $this->assertStringNotContainsString('for (const b of banks)', $analyze);
+    }
+
+    public function test_the_review_preview_and_the_apply_resolve_the_same_target_tab(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertSame(2, substr_count($src, 'fineGroupTargets('), 'buildFineGroups and applyFineReview');
+        $this->assertStringNotContainsString('scenariosRef.current.find(s => s.type === group.type)', $src);
+        $preview = $this->slice('const buildFineGroups = ', 5000);
+        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx)', $preview);
+        $this->assertStringContainsString("isNew: !!group.type && target.kind !== 'existing'", $preview);
     }
 
     /**

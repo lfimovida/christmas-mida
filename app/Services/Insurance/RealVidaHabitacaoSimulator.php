@@ -36,10 +36,49 @@ class RealVidaHabitacaoSimulator
     public const MAX_TERM_YEARS = 57;
 
     /**
+     * Optional covers of the RealHabitação tariff, by the names the VH simulator
+     * form already sends in `risks` (config/lf.php `vh_coverages`). The base
+     * plan (Morte + Invalidez Absoluta e Definitiva + the two "oferta" covers)
+     * is always on; these two are the ITP60/DoencasGraves flags of the SOAP.
+     */
+    public const RISK_ITP60 = 'Invalidez Total e Permanente 60%';
+    public const RISK_DOENCAS_GRAVES = 'Doenças Graves';
+
+    /**
+     * Fraccionamento by `payment_splittings.rv_code` (the codes the VH form
+     * sends as `parcel`), plus 68 — the internal "débito directo mensal" code
+     * the Mapa de Simulações uses. Before LF-1145 only 77 and 68 were mapped,
+     * and 77 (= Mensal in the table) was sent as "Anual": the public simulator
+     * never noticed because it divides PremioTotalAnual itself, but every saved
+     * `simulations.premium_fractioned` for a monthly VH quote held the ANNUAL
+     * premium, and Trimestral/Semestral went out as Mensal.
+     */
+    public const FRACCIONAMENTO_BY_CODE = [
+        77 => 'Mensal',
+        84 => 'Trimestral',
+        83 => 'Semestral',
+        65 => 'Anual',
+        68 => 'Mensal',
+    ];
+
+    /**
      * Quote the MONTHLY life premium for a credit process.
      *
-     * @param  array{birth_date_1:string, birth_date_2?:?string, capital:float|int|string, term_years:int, spread?:float|int|string|null, euribor?:float|int|string|null, start_date?:?string}  $input
-     * @return array{monthly: float, annual: ?float, raw: array}
+     * The premium is the insurer's FIRST-YEAR premium (RealHabitação is
+     * re-priced every year with the insured's age and the outstanding capital)
+     * divided by 12 — exactly what Real Vida's own simulator shows as "Valor a
+     * pagar mensalmente" and what the GCs used to copy by hand into the map.
+     *
+     * Covers (LF-1145): before this, the map quoted Morte + IAD only, with the
+     * capital frozen at the loan amount. The GCs' manual quotes to clients
+     * (GC 202 → 30,34 €, GC 234 → 7,22 €, both matched to the cent by the SOAP)
+     * carry ITP 60% + Doenças Graves and the capital tracking the loan — the
+     * "Solução Recomendada … com Doenças Graves" of Real Vida's simulator. The
+     * defaults below reproduce that; Admin → Configurações Gerais can switch
+     * each cover off without a deploy (GeneralSetting::lifeQuoteOptions()).
+     *
+     * @param  array{birth_date_1:string, birth_date_2?:?string, capital:float|int|string, term_years:int, spread?:float|int|string|null, euribor?:float|int|string|null, start_date?:?string, itp60?:bool, doencas_graves?:bool, update_capital?:bool}  $input
+     * @return array{monthly: float, annual: ?float, coverages: list<string>, coverages_label: string, projection: array, raw: array}
      *
      * @throws RuntimeException when the inputs are insufficient or the simulator refuses.
      */
@@ -47,6 +86,7 @@ class RealVidaHabitacaoSimulator
     {
         $capital = (float) ($input['capital'] ?? 0);
         $termYears = (int) ($input['term_years'] ?? 0);
+        $options = self::optionsFrom($input);
 
         if (empty($input['birth_date_1'])) {
             throw new RuntimeException('Falta a data de nascimento do titular para simular o seguro de vida.');
@@ -86,6 +126,9 @@ class RealVidaHabitacaoSimulator
             // Débito directo => prémio fracionado mensal, que é como o mapa de
             // simulações apresenta os seguros (a par da prestação mensal).
             'parcel' => 68,
+            // Coberturas opcionais e actualização do capital em dívida (LF-1145).
+            'risks' => self::risksFor($options),
+            'capitalAtualizado' => $options['update_capital'],
         ];
 
         $result = $this->simulate($formData);
@@ -108,8 +151,62 @@ class RealVidaHabitacaoSimulator
         return [
             'monthly' => round($monthly, 2),
             'annual' => $annual,
+            'coverages' => self::coveragesFor($options),
+            'coverages_label' => self::coveragesLabel($options),
+            'projection' => $result['detalheSimulacaoProjectado'] ?? [],
             'raw' => $result,
         ];
+    }
+
+    /**
+     * The three LF-1145 switches, from the caller's input with the insurer's
+     * "recommended" set as fallback — the set the GCs' manual quotes carry.
+     *
+     * @return array{itp60: bool, doencas_graves: bool, update_capital: bool}
+     */
+    public static function optionsFrom(array $input): array
+    {
+        return [
+            'itp60' => (bool) ($input['itp60'] ?? true),
+            'doencas_graves' => (bool) ($input['doencas_graves'] ?? true),
+            'update_capital' => (bool) ($input['update_capital'] ?? true),
+        ];
+    }
+
+    /** `risks` entries (VH-form vocabulary) for the optional covers switched on. */
+    public static function risksFor(array $options): array
+    {
+        $risks = [];
+        if (! empty($options['itp60'])) {
+            $risks[] = self::RISK_ITP60;
+        }
+        if (! empty($options['doencas_graves'])) {
+            $risks[] = self::RISK_DOENCAS_GRAVES;
+        }
+
+        return $risks;
+    }
+
+    /** Every cover in the quote, base plan first, as the client reads them. */
+    public static function coveragesFor(array $options): array
+    {
+        return array_merge(['Morte', 'Invalidez Absoluta e Definitiva'], self::risksFor($options));
+    }
+
+    /**
+     * One line for the map cell, the PDF and the settings page, e.g.
+     * "Morte, Invalidez Absoluta e Definitiva, Invalidez Total e Permanente 60%
+     * e Doenças Graves — capital atualizado com o empréstimo".
+     */
+    public static function coveragesLabel(array $options): string
+    {
+        $names = self::coveragesFor($options);
+        $last = array_pop($names);
+        $label = $names ? implode(', ', $names) . ' e ' . $last : $last;
+
+        return $label . (! empty($options['update_capital'])
+            ? ' — capital atualizado com o empréstimo'
+            : ' — capital fixo no montante do empréstimo');
     }
 
     /**
@@ -144,14 +241,26 @@ class RealVidaHabitacaoSimulator
         // Deliberately NOT logging $formData: it carries both holders' dates of
         // birth and the loan amount, and the Mapa de Simulações calls this on
         // every click. Only the non-identifying shape of the request is logged.
-        Log::info('VH simulation request', [
+        $requestShape = [
             'pessoas' => $formData['numPessoas'] ?? 1,
+            'capital' => $formData['capitalEmDivida'] ?? null,
             'prazo_anos' => $formData['prazo'] ?? null,
-            'fraccionamento' => (isset($formData['parcel']) && (int) $formData['parcel'] === 77) ? 'Anual' : 'Mensal',
-        ]);
+            'fraccionamento' => self::fraccionamentoFor($formData['parcel'] ?? null),
+            'itp60' => in_array(self::RISK_ITP60, (array) ($formData['risks'] ?? []), true),
+            'doencas_graves' => in_array(self::RISK_DOENCAS_GRAVES, (array) ($formData['risks'] ?? []), true),
+            'capital_atualizado' => ! empty($formData['capitalAtualizado']),
+        ];
+        Log::info('VH simulation request', $requestShape);
 
-        $username = env('RV_USERNAME_VH', env('RV_USERNAME'));
-        $password = env('RV_PASSWORD_VH', env('RV_PASSWORD'));
+        // config(), NUNCA env(): com `config:cache` o Laravel salta o
+        // LoadEnvironmentVariables e um env() fora de config/ devolve vazio.
+        // Hoje funciona só porque ninguém corre `config:cache` — e o Dockerfile
+        // já faz `composer dump-autoload --optimize`, a um passo disso. No dia
+        // em que alguém acrescentar o cache, as credenciais ficariam vazias, a
+        // cotação falharia em TODOS os processos e a célula do Seguro de Vida
+        // ficaria em branco em todos eles ao mesmo tempo.
+        $username = config('services.real_vida.vh.username');
+        $password = config('services.real_vida.vh.password');
 
         $soapBody = $this->buildSoapRequest($formData, $username, $password);
 
@@ -171,7 +280,22 @@ class RealVidaHabitacaoSimulator
             Log::info('VH API Response Status: ' . $response->status());
 
             if ($response->successful()) {
-                return $this->parseSoapResponse($response->body());
+                $parsed = $this->parseSoapResponse($response->body());
+
+                // The premium breakdown, next to the request shape, is what a
+                // "valor errado" report needs (LF-1145: prod process 5003 could
+                // only be reasoned about from this line). No personal data.
+                Log::info('VH simulation result', $requestShape + [
+                    'sucesso' => $parsed['sucesso'] ?? null,
+                    'premio_morte' => $parsed['premioMorte'] ?? null,
+                    'premio_itp' => $parsed['premioITP'] ?? null,
+                    'premio_dg' => $parsed['premioDg'] ?? null,
+                    'premio_total_anual' => $parsed['premioTotalAnual'] ?? null,
+                    'premio_total_fracionado' => $parsed['premioTotalFracionado'] ?? null,
+                    'desc_erro' => $parsed['descErro'] ?? null,
+                ]);
+
+                return $parsed;
             }
 
             throw new \Exception('VH API call failed: ' . $response->body());
@@ -206,17 +330,9 @@ class RealVidaHabitacaoSimulator
         // Determine version based on number of people
         $versao = ($formData['numPessoas'] ?? 1) == 2 ? 'PlanoRH2Cab' : 'PlanoRH1Cab';
 
-        // Determine payment splitting (Fraccionamento)
-        // parcel 77 = Multibanco (typically annual), 68 = Direct Debit (typically monthly)
-        $fraccionamento = 'Mensal'; // Default to monthly
-        if (isset($formData['parcel'])) {
-            $parcel = (int) $formData['parcel'];
-            if ($parcel == 77) {
-                $fraccionamento = 'Anual';
-            } elseif ($parcel == 68) {
-                $fraccionamento = 'Mensal';
-            }
-        }
+        // Fraccionamento from the payment_splittings rv_code (see
+        // FRACCIONAMENTO_BY_CODE for the pre-LF-1145 mix-up).
+        $fraccionamento = self::fraccionamentoFor($formData['parcel'] ?? null);
 
         $capital = $formData['capitalEmDivida'] ?? '0';
         $spread = $formData['spread'] ?? '0';
@@ -229,12 +345,14 @@ class RealVidaHabitacaoSimulator
         $itp60 = 'false';
         $doencasGraves = 'false';
         if (isset($formData['risks']) && is_array($formData['risks'])) {
-            $itp60 = in_array('Invalidez Total e Permanente 60%', $formData['risks']) ? 'true' : 'false';
-            $doencasGraves = in_array('Doenças Graves', $formData['risks']) ? 'true' : 'false';
+            $itp60 = in_array(self::RISK_ITP60, $formData['risks']) ? 'true' : 'false';
+            $doencasGraves = in_array(self::RISK_DOENCAS_GRAVES, $formData['risks']) ? 'true' : 'false';
         }
 
-        // DebitoConta (required, boolean) - true if parcel is 68 (Direct Debit)
-        $debitoConta = (isset($formData['parcel']) && (int) $formData['parcel'] == 68) ? 'true' : 'false';
+        // DebitoConta (required, boolean): a fractionated premium is collected
+        // by direct debit; only the annual receipt is not. Verified (LF-1145,
+        // read-only quotes): the flag does not move the premium either way.
+        $debitoConta = $fraccionamento === 'Anual' ? 'false' : 'true';
 
         return '<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -262,6 +380,16 @@ class RealVidaHabitacaoSimulator
         </ObterResultadosSimulacaoRVHObjJson>
     </soap:Body>
 </soap:Envelope>';
+    }
+
+    /** The SOAP Fraccionamento string for a `parcel` code; unknown/blank => Mensal. */
+    public static function fraccionamentoFor($parcel): string
+    {
+        if ($parcel === null || $parcel === '') {
+            return 'Mensal';
+        }
+
+        return self::FRACCIONAMENTO_BY_CODE[(int) $parcel] ?? 'Mensal';
     }
 
     /**
@@ -293,6 +421,7 @@ class RealVidaHabitacaoSimulator
                 $data = [
                     'premioMorte' => (string) ($resultXml->PremioMorte ?? 0),
                     'premioITP' => (string) ($resultXml->PremioITP ?? 0),
+                    'premioDg' => (string) ($resultXml->PremioDg ?? 0),
                     'premioComercialAnual' => (string) ($resultXml->PremioComercialAnual ?? 0),
                     'inem' => (string) ($resultXml->INEM ?? 0),
                     'premioTotalAnual' => (string) ($resultXml->PremioTotalAnual ?? 0),

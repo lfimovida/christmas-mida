@@ -40,6 +40,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'recruitment_form_submitted': 'Formulário de Recrutamento',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
+            'new_credit_simulation_lead': 'Nova Lead do Simulador de Crédito',
+            'credit_simulation_lead_assigned': 'Lead do Simulador Atribuída',
             'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
             'proposal_assigned': 'Proposta de Seguro Atribuída',
@@ -99,6 +101,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
+            case 'new_credit_simulation_lead':
+                return `Nova lead do simulador de crédito${data.lead_name ? ` — ${data.lead_name}` : ''}`;
+            case 'credit_simulation_lead_assigned':
+                return `Foi-lhe atribuída uma lead do simulador${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'new_insurance_proposal':
                 const parts = [];
                 if (data.proposal_number || data.proposal_id) {

@@ -37,6 +37,13 @@ php artisan db:seed --class=EmailNotificationTypesSeeder --force
 echo "🌱 Seeding proposal statuses..."
 php artisan db:seed --class=ProposalStatusSeeder --force
 
+# LF-262: seed the "Formulário de Acompanhamento de 30 dias" question set.
+# NOTE: early-returns if ANY active PostTrainingQuestionSet already exists, so on
+# an env where the DA already created a form this is a no-op — it does NOT switch
+# the active set to the XD set. Replacing an existing set is a deliberate decision.
+echo "🌱 Seeding acompanhamento question set..."
+php artisan db:seed --class=AcompanhamentoQuestionSetSeeder --force
+
 # Clear caches
 echo "🧹 Clearing caches..."
 php artisan config:clear

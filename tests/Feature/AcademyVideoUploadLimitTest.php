@@ -68,7 +68,7 @@ class AcademyVideoUploadLimitTest extends TestCase
                 'tipo' => 'consultor',
                 'ordem' => 0,
                 'videos' => [
-                    ['titulo' => 'Pequeno', 'file' => UploadedFile::fake()->create('video.mp4', 512, 'video/mp4')],
+                    ['titulo' => 'Pequeno', 'duration' => 120, 'file' => UploadedFile::fake()->create('video.mp4', 512, 'video/mp4')],
                 ],
             ]);
 
@@ -78,6 +78,34 @@ class AcademyVideoUploadLimitTest extends TestCase
         $module = AcademyModule::first();
         $this->assertNotNull($module);
         $this->assertCount(1, $module->videos);
+        $this->assertEqualsWithDelta(120.0, (float) $module->videos->first()->duration, 0.01);
+    }
+
+    /**
+     * LF-271 (segurança do no-skip): a duração autoritativa é OBRIGATÓRIA no
+     * upload. Sem ela o servidor não tem como validar o "visto até ao fim" — e
+     * como já não aceita a duração enviada pelo cliente, o vídeo entraria no
+     * catálogo impossível de concluir (falha fechada). O formulário já a marca
+     * com "*"; a validação passa a dizer o mesmo.
+     */
+    public function test_video_upload_requires_authoritative_duration(): void
+    {
+        config(['academy.video_max_upload_mb' => 64]);
+
+        $response = $this->actingAs($this->director)
+            ->from(route('academy.modules.create'))
+            ->post(route('academy.modules.store'), [
+                'nome' => 'Módulo sem duração',
+                'tipo' => 'consultor',
+                'ordem' => 0,
+                'videos' => [
+                    ['titulo' => 'Sem duração', 'file' => UploadedFile::fake()->create('video.mp4', 512, 'video/mp4')],
+                ],
+            ]);
+
+        $response->assertRedirect(route('academy.modules.create'));
+        $response->assertSessionHasErrors('videos.0.duration');
+        $this->assertDatabaseCount('academy_modules', 0);
     }
 
     public function test_post_over_php_limit_redirects_back_with_upload_error_flag_for_inertia(): void

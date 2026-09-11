@@ -14,8 +14,12 @@ import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFol
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 
 export default function ConsultantResponsibilities() {
+    const creditLeadsVisible = usePage().props.creditLeadsVisible;
+
     // The follow-up card is only useful for the 30 days right after the
     // consultant finishes training; outside that window it just adds noise.
     // Server-side route guard keeps direct URL access in sync.
@@ -39,6 +43,11 @@ export default function ConsultantResponsibilities() {
                 viewer's own book by AtRiskPolicyService::scopeFor(). */}
             <PoliciesAtRiskCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
+            <CreditSimulatorCard invertColors />
+            {/* LF-1131 — só aparece a quem o servidor deixa entrar
+                (creditLeadsVisible): a Super Gestor(a) de Crédito por papel,
+                os restantes só quando têm leads atribuídas. */}
+            {creditLeadsVisible && <CreditLeadsCard invertColors />}
         </ResponsibilityContainer>
     );
 }

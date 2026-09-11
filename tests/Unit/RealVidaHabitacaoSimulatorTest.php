@@ -67,4 +67,224 @@ class RealVidaHabitacaoSimulatorTest extends TestCase
             $this->assertLessThanOrEqual($max, FineFieldMapper::durationToYears($cell, $max));
         }
     }
+
+    /**
+     * Envelope SOAP com a forma REAL da resposta do WsSimuladorRH (campos e
+     * ordem tal como vieram nas cotações de leitura de 03/09/2026 — LF-1145).
+     */
+    private function soapResponse(array $f): string
+    {
+        $rows = '';
+        foreach ($f['detalhe'] ?? [] as [$ano, $capital, $premio]) {
+            $rows .= "<DetalheSimulacaoProjectado><ano>$ano</ano><Capital>$capital</Capital><PremioTotal>$premio</PremioTotal></DetalheSimulacaoProjectado>";
+        }
+
+        return '<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap:Body><ObterResultadosSimulacaoRVHObjJsonResponse xmlns="http://tempuri.org/"><ObterResultadosSimulacaoRVHObjJsonResult>'
+            . "<PremioMorte>{$f['morte']}</PremioMorte><PremioITP>{$f['itp']}</PremioITP><PremioDg>{$f['dg']}</PremioDg>"
+            . "<PremioComercialAnual>{$f['comercial']}</PremioComercialAnual><INEM>{$f['inem']}</INEM>"
+            . "<PremioTotalAnual>{$f['anual']}</PremioTotalAnual><PremioTotalFracionado>{$f['fracionado']}</PremioTotalFracionado>"
+            . '<CustpApolice>5.13</CustpApolice><Sucesso>true</Sucesso><DescErro />'
+            . "<DetalheSimulacaoProjectado>$rows</DetalheSimulacaoProjectado>"
+            . "<TaxaEuribor>{$f['euribor']}</TaxaEuribor><Spread>{$f['spread']}</Spread><Desconto>0</Desconto>"
+            . '</ObterResultadosSimulacaoRVHObjJsonResult></ObterResultadosSimulacaoRVHObjJsonResponse></soap:Body></soap:Envelope>';
+    }
+
+    /** O que vai dentro de <pDadosSimulacao> no último pedido enviado. */
+    private function sentField(string $tag): ?string
+    {
+        $value = null;
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) use ($tag, &$value) {
+            if (preg_match("#<$tag>(.*?)</$tag>#", (string) $request->body(), $m)) {
+                $value = $m[1];
+            }
+
+            return true;
+        });
+
+        return $value;
+    }
+
+    /**
+     * LF-1145 — o defeito: o mapa cotava só Morte + IAD, com o capital fixo, e
+     * escrevia 5,73 €/mês onde a GC, à mão, obtinha 10,59 € para o MESMO
+     * cliente (200 000 €, 28 anos, 31 a.). Números reais da API (03/09/2026):
+     * Morte 67,088 + ITP 50,304 + DG 6,608 + INEM 3,10 = 127,10 €/ano → 10,59.
+     * A cotação por omissão tem de pedir as três opções e ler o fracionado.
+     */
+    public function test_by_default_the_map_quotes_itp60_and_doencas_graves_with_the_capital_following_the_loan(): void
+    {
+        config(['services.real_vida.vh.username' => 'u', 'services.real_vida.vh.password' => 'p']);
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response($this->soapResponse([
+            'morte' => '67.088', 'itp' => '50.304', 'dg' => '6.608', 'comercial' => '124', 'inem' => '3.10',
+            'anual' => '127.10', 'fracionado' => '10.59', 'euribor' => '3.05', 'spread' => '0.75',
+            'detalhe' => [[1, '200000', '127.1'], [2, '195872.6105557002', '134.97']],
+        ]))]);
+
+        $quote = (new RealVidaHabitacaoSimulator())->quoteMonthly([
+            'birth_date_1' => '1995-06-02',
+            'capital' => 200000,
+            'term_years' => 28,
+            'spread' => 0.75,
+            'euribor' => 3.05,
+        ]);
+
+        $this->assertSame(10.59, $quote['monthly']);
+        $this->assertSame(127.10, $quote['annual']);
+        $this->assertSame(['Morte', 'Invalidez Absoluta e Definitiva', 'Invalidez Total e Permanente 60%', 'Doenças Graves'], $quote['coverages']);
+        $this->assertSame(
+            'Morte, Invalidez Absoluta e Definitiva, Invalidez Total e Permanente 60% e Doenças Graves — capital atualizado com o empréstimo',
+            $quote['coverages_label']
+        );
+        $this->assertCount(2, $quote['projection']);
+        $this->assertSame(134.97, $quote['projection'][1]['premioTotal']);
+
+        // O pedido que sai: as três opções ligadas, mensal por débito directo,
+        // capital e prazo tal como a coluna do mapa os tem.
+        $this->assertSame('true', $this->sentField('ITP60'));
+        $this->assertSame('true', $this->sentField('DoencasGraves'));
+        $this->assertSame('true', $this->sentField('ActualizacaoCapitais'));
+        $this->assertSame('Mensal', $this->sentField('Fraccionamento'));
+        $this->assertSame('true', $this->sentField('DebitoConta'));
+        $this->assertSame('200000.00', $this->sentField('Capital'));
+        $this->assertSame('28', $this->sentField('PrazoAnos'));
+        $this->assertSame('PlanoRH1Cab', $this->sentField('Versao'));
+    }
+
+    /**
+     * A cotação manual da GC 202 (e-mail de 29/07/2026: «Seguro de Vida
+     * Habitação, na Real Vida Seguros, ficaria 30.34€/mês»), reproduzida ao
+     * cêntimo pelo SOAP com estas opções: 254 588,58 €, 35 anos, 2 titulares
+     * (1989 e 1991) → 363,518 €/ano → 30,29 (a diferença de 0,05 é a data da
+     * cotação). Sem ITP/DG, o mesmo pedido devolvia 17,28 — o valor «errado».
+     */
+    public function test_two_holders_reproduce_the_gcs_manual_quote(): void
+    {
+        config(['services.real_vida.vh.username' => 'u', 'services.real_vida.vh.password' => 'p']);
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response($this->soapResponse([
+            'morte' => '202.248', 'itp' => '131.264', 'dg' => '21.136', 'comercial' => '354.648', 'inem' => '8.87',
+            'anual' => '363.518', 'fracionado' => '30.29', 'euribor' => '2.8', 'spread' => '0.65',
+            'detalhe' => [[1, '254588.58', '363.51']],
+        ]))]);
+
+        $quote = (new RealVidaHabitacaoSimulator())->quoteMonthly([
+            'birth_date_1' => '1989-08-01',
+            'birth_date_2' => '1991-12-05',
+            'capital' => 254588.58,
+            'term_years' => 35,
+            'spread' => 0.65,
+            'euribor' => 2.8,
+        ]);
+
+        $this->assertSame(30.29, $quote['monthly']);
+        $this->assertSame('PlanoRH2Cab', $this->sentField('Versao'));
+        $this->assertSame('254588.58', $this->sentField('Capital'));
+        $this->assertSame('1991-12-05T00:00:00', $this->sentField('DtNasc2PSeg'));
+    }
+
+    /**
+     * As opções são da L&F (Configurações Gerais), não do código: desligadas,
+     * o pedido sai sem elas e o valor volta ao de só Morte + IAD com capital
+     * fixo — 68,768 €/ano → 5,73 (números reais, o valor que estava no mapa).
+     */
+    public function test_the_covers_can_be_switched_off_by_the_caller(): void
+    {
+        config(['services.real_vida.vh.username' => 'u', 'services.real_vida.vh.password' => 'p']);
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response($this->soapResponse([
+            'morte' => '67.088', 'itp' => '0', 'dg' => '0', 'comercial' => '67.088', 'inem' => '1.68',
+            'anual' => '68.768', 'fracionado' => '5.73', 'euribor' => '3.05', 'spread' => '0.75',
+            'detalhe' => [[1, '200000', '68.77'], [2, '200000', '74.14']],
+        ]))]);
+
+        $quote = (new RealVidaHabitacaoSimulator())->quoteMonthly([
+            'birth_date_1' => '1995-06-02',
+            'capital' => 200000,
+            'term_years' => 28,
+            'itp60' => false,
+            'doencas_graves' => false,
+            'update_capital' => false,
+        ]);
+
+        $this->assertSame(5.73, $quote['monthly']);
+        $this->assertSame(['Morte', 'Invalidez Absoluta e Definitiva'], $quote['coverages']);
+        $this->assertSame('Morte e Invalidez Absoluta e Definitiva — capital fixo no montante do empréstimo', $quote['coverages_label']);
+        $this->assertSame('false', $this->sentField('ITP60'));
+        $this->assertSame('false', $this->sentField('DoencasGraves'));
+        $this->assertSame('false', $this->sentField('ActualizacaoCapitais'));
+    }
+
+    /**
+     * Os códigos de fracionamento são os rv_code da tabela payment_splittings
+     * (77 Mensal, 84 Trimestral, 83 Semestral, 65 Anual). Antes, 77 saía como
+     * "Anual" e tudo o resto como "Mensal": o simulador público não dava por
+     * isso (divide o anual no browser) mas `simulations.premium_fractioned`
+     * guardava o prémio ANUAL nas simulações mensais. O 68 é o código interno
+     * do mapa (débito directo mensal) e mantém-se. O prémio não muda com o
+     * fracionamento (cotações reais: 341,852/ano → 85,46 trim., 170,92 sem.).
+     */
+    public function test_fraccionamento_follows_the_payment_splitting_codes(): void
+    {
+        $this->assertSame('Mensal', RealVidaHabitacaoSimulator::fraccionamentoFor(77));
+        $this->assertSame('Mensal', RealVidaHabitacaoSimulator::fraccionamentoFor('77'));
+        $this->assertSame('Trimestral', RealVidaHabitacaoSimulator::fraccionamentoFor(84));
+        $this->assertSame('Semestral', RealVidaHabitacaoSimulator::fraccionamentoFor(83));
+        $this->assertSame('Anual', RealVidaHabitacaoSimulator::fraccionamentoFor(65));
+        $this->assertSame('Mensal', RealVidaHabitacaoSimulator::fraccionamentoFor(68));
+        $this->assertSame('Mensal', RealVidaHabitacaoSimulator::fraccionamentoFor(null));
+        $this->assertSame('Mensal', RealVidaHabitacaoSimulator::fraccionamentoFor(''));
+
+        $sim = new RealVidaHabitacaoSimulator();
+        $base = ['numPessoas' => 1, 'prazo' => 30, 'capitalEmDivida' => '100000.00', 'dataNascimento1' => '1980-01-01'];
+
+        foreach ([77 => ['Mensal', 'true'], 84 => ['Trimestral', 'true'], 83 => ['Semestral', 'true'], 65 => ['Anual', 'false'], 68 => ['Mensal', 'true']] as $code => [$fracc, $debito]) {
+            $xml = $sim->buildSoapRequest($base + ['parcel' => $code], 'u', 'p');
+            $this->assertStringContainsString("<Fraccionamento>$fracc</Fraccionamento>", $xml, "parcel $code");
+            $this->assertStringContainsString("<DebitoConta>$debito</DebitoConta>", $xml, "parcel $code");
+        }
+    }
+
+    /**
+     * A mina: env() dentro de um serviço. Funciona hoje só porque ninguém corre
+     * `config:cache` — nesse dia o Laravel salta o LoadEnvironmentVariables, as
+     * credenciais viriam vazias, a cotação falharia em TODOS os processos e a
+     * célula do Seguro de Vida ficaria em branco em todos eles ao mesmo tempo
+     * (que é exatamente o H1 deste PR, mas em massa).
+     *
+     * O teste corre sem nenhuma variável de ambiente correspondente e com a
+     * config posta à mão: só passa se a leitura for por config().
+     */
+    public function test_the_insurer_credentials_come_from_config_not_from_env(): void
+    {
+        foreach (['RV_USERNAME_VH', 'RV_USERNAME', 'RV_PASSWORD_VH', 'RV_PASSWORD'] as $var) {
+            putenv($var);
+            unset($_ENV[$var], $_SERVER[$var]);
+        }
+
+        config([
+            'services.real_vida.vh.username' => 'utilizador-de-config',
+            'services.real_vida.vh.password' => 'palavra-de-config',
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response('<soap/>', 200),
+        ]);
+
+        try {
+            (new RealVidaHabitacaoSimulator())->simulate([
+                'numPessoas'      => 1,
+                'prazo'           => 30,
+                'capital'         => 100000,
+                'dataNascimento1' => '1980-01-01',
+            ]);
+        } catch (\Throwable $e) {
+            // A resposta falsa não é um envelope SOAP válido — o que interessa
+            // aqui é o que foi ENVIADO.
+        }
+
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) {
+            $body = (string) $request->body();
+
+            return str_contains($body, 'utilizador-de-config')
+                && str_contains($body, 'palavra-de-config');
+        });
+    }
 }
