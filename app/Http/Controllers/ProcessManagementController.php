@@ -712,6 +712,12 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
 
+        // Escreve o `docs_last_rejection_note` (coluna expurgada) e notifica o
+        // cliente. A guarda fica aqui, pré-bloqueio: a escrita do serviço é
+        // seguida do email, e não se prende a linha do processo durante uma
+        // conversa SMTP — o mesmo limite que o corpo do PR já assume.
+        $this->assertNotRgpdWithdrawn($proposal);
+
         $proposal->loadProposalDetails();
         $summary = $proposal->fundingValidationSummary();
 
@@ -763,6 +769,12 @@ class ProcessManagementController extends Controller
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
+
+        // Sem isto, reenviava-se ao titular a nota de devolução DEPOIS de ele
+        // ter pedido o apagamento — e num processo já expurgado o que seguia
+        // era o «Removido» que o LF-1158 lá deixa, que passa o teste do campo
+        // preenchido. Pré-bloqueio, pela mesma razão do finalizeDocsValidation.
+        $this->assertNotRgpdWithdrawn($proposal);
 
         if (!$proposal->docs_last_rejection_at || !trim((string) $proposal->docs_last_rejection_note)) {
             return back()->withErrors(['docs_validate' => 'Não há nenhuma devolução registada para reenviar.']);
@@ -967,14 +979,16 @@ class ProcessManagementController extends Controller
             'document_ids.*' => 'integer',
         ]);
 
-        Document::where('proposal_id', $proposal->id)
-            ->whereIn('id', $data['document_ids'])
-            ->update([
-                'review_status' => 'approved',
-                'reviewed_at' => now(),
-                'reviewed_by' => Auth::id(),
-                'review_note' => null,
-            ]);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($data, $proposal) {
+            Document::where('proposal_id', $proposal->id)
+                ->whereIn('id', $data['document_ids'])
+                ->update([
+                    'review_status' => 'approved',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'review_note' => null,
+                ]);
+        });
 
         return back()->with('success', 'Documentos aprovados.');
     }
@@ -1010,16 +1024,21 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['notes' => 'Todos os documentos selecionados precisam de justificação.']);
         }
 
-        foreach ($data['document_ids'] as $documentId) {
-            Document::where('proposal_id', $proposal->id)
-                ->where('id', $documentId)
-                ->update([
-                    'review_status' => 'rejected',
-                    'reviewed_at' => now(),
-                    'reviewed_by' => Auth::id(),
-                    'review_note' => trim($data['notes'][$documentId]),
-                ]);
-        }
+        // O `review_note` é uma das colunas que a retirada expurga: escrever
+        // «CC da Joana caducado» num processo erradicado repõe exatamente o
+        // texto que o LF-1158 apaga. Debaixo do bloqueio da linha do processo.
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($data, $proposal) {
+            foreach ($data['document_ids'] as $documentId) {
+                Document::where('proposal_id', $proposal->id)
+                    ->where('id', $documentId)
+                    ->update([
+                        'review_status' => 'rejected',
+                        'reviewed_at' => now(),
+                        'reviewed_by' => Auth::id(),
+                        'review_note' => trim($data['notes'][$documentId]),
+                    ]);
+            }
+        });
 
         return back()->with('success', 'Documentos marcados como rejeitados.');
     }

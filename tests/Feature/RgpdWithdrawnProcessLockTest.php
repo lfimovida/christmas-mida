@@ -45,6 +45,9 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'showDetail'           => 'leitura',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
+        'sendDocsReminder'     => 'já recusa pelo rgpdFullyAccepted() (o consentimento retirado tem rejected_at), e não escreve nada — só envia',
+        'finalizeDocsValidation' => 'escreve e a seguir NOTIFICA o cliente: tem a guarda pré-bloqueio, mas não se prende a linha do processo durante o SMTP',
+        'resendDocsRejection'  => 'só reenvia um email: tem a guarda pré-bloqueio, e não se prende a linha durante o SMTP',
         'updateAssignment'     => 'quem é o responsável — dado da equipa, não do titular',
         'updatePendingSide'    => 'de que lado está a pendência — dado do processo',
         'updatePriority'       => 'prioridade — dado do processo',
@@ -948,6 +951,120 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     }
 
     /**
+     * RVF-A1-1: o painel da documentação tem portão próprio e nunca soube da
+     * retirada. O `rejectSelectedDocs` escrevia o `documents.review_note` — a
+     * coluna que este PR passou a expurgar — num processo já erradicado, com a
+     * justificação da GC a nomear o titular.
+     */
+    public function test_a_withdrawn_process_refuses_to_reject_documents(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $document = $this->plantReviewableDocument($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.docs.reject-selected', $proposal->id), [
+                'document_ids' => [$document->id],
+                'notes'        => [$document->id => 'CC da Joana Martins caducado; falta o IRS de 2025.'],
+            ])
+            ->assertForbidden();
+
+        $row = \Illuminate\Support\Facades\DB::table('documents')->find($document->id);
+        $this->assertNull($row->review_note, 'a justificação repõe o texto que o expurgo apaga');
+        $this->assertNotSame('rejected', $row->review_status);
+    }
+
+    /** E a corrida: a retirada a aterrar entre a leitura do processo e a escrita. */
+    public function test_a_withdrawal_that_lands_before_the_documents_are_rejected_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Documentos submetidos');
+        $document = $this->plantReviewableDocument($proposal);
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.docs.reject-selected', $proposal->id), [
+                'document_ids' => [$document->id],
+                'notes'        => [$document->id => 'CC da Joana Martins caducado; falta o IRS de 2025.'],
+            ])
+            ->assertForbidden();
+
+        $this->assertNull(
+            \Illuminate\Support\Facades\DB::table('documents')->find($document->id)->review_note,
+            'a retirada aterrou a meio: a justificação não pode ficar gravada',
+        );
+    }
+
+    /** O irmão que aprova também marca documentos de um processo erradicado. */
+    public function test_a_withdrawn_process_refuses_to_approve_documents(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $document = $this->plantReviewableDocument($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.docs.approve-selected', $proposal->id), [
+                'document_ids' => [$document->id],
+            ])
+            ->assertForbidden();
+
+        $this->assertNotSame(
+            'approved',
+            \Illuminate\Support\Facades\DB::table('documents')->find($document->id)->review_status,
+        );
+    }
+
+    /**
+     * E os dois que NOTIFICAM o titular. O reenvio da devolução manda-lhe o
+     * `docs_last_rejection_note`, que num processo expurgado é o «Removido»
+     * que o LF-1158 lá deixa — e que passa o teste do campo preenchido.
+     */
+    public function test_a_withdrawn_process_refuses_to_finalise_or_resend_the_documents_decision(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'docs_submitted_at'        => now()->subDay(),
+            'docs_last_rejection_at'   => now()->subDay(),
+            'docs_last_rejection_note' => 'Removido',
+        ]);
+        $user = $this->makeUser('CreditManager');
+
+        $this->actingAs($user)
+            ->post(route('process.docs.finalize', $proposal->id))
+            ->assertForbidden();
+
+        $this->actingAs($user)
+            ->post(route('process.docs.resend-rejection', $proposal->id))
+            ->assertForbidden();
+    }
+
+    /** Controlo: num processo vivo, o painel da documentação continua a funcionar. */
+    public function test_a_live_process_still_rejects_and_approves_documents(): void
+    {
+        $proposal = $this->makeProcess('Documentos submetidos');
+        $document = $this->plantReviewableDocument($proposal);
+        $user = $this->makeUser('CreditManager');
+
+        $this->actingAs($user)
+            ->post(route('process.docs.reject-selected', $proposal->id), [
+                'document_ids' => [$document->id],
+                'notes'        => [$document->id => 'Recibo ilegível, envie de novo por favor.'],
+            ])
+            ->assertRedirect();
+
+        $row = \Illuminate\Support\Facades\DB::table('documents')->find($document->id);
+        $this->assertSame('rejected', $row->review_status);
+        $this->assertSame('Recibo ilegível, envie de novo por favor.', $row->review_note);
+
+        $this->actingAs($user)
+            ->post(route('process.docs.approve-selected', $proposal->id), [
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect();
+
+        $row = \Illuminate\Support\Facades\DB::table('documents')->find($document->id);
+        $this->assertSame('approved', $row->review_status);
+        $this->assertNull($row->review_note);
+    }
+
+    /**
      * O envio aos bancos que já ia a caminho quando a retirada terminou deixa um
      * registo DURÁVEL no histórico de emails — escrito depois de o
      * purgeLateNotificationLogs() já ter corrido, com o assunto (nome + NIF
@@ -1048,8 +1165,15 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             // a esta varredura enquanto escrevia a linha de histórico fora do
             // bloqueio. Quem declara que a retirada lhe importa escreve
             // debaixo do bloqueio, venha por onde vier.
+            // E o terceiro sinal: o painel da documentação tem o seu próprio
+            // portão (`canManageDocsValidation`) e nunca passou pelos outros
+            // dois — foi por aí que o `rejectSelectedDocs` escreveu o
+            // `review_note`, a coluna que este PR expurga, fora do bloqueio.
+            // Um predicado por DECLARAÇÃO é cego a quem nunca soube da
+            // retirada; cada portão de edição tem de entrar nesta rede.
             $caresAboutWithdrawal = str_contains($body, 'canEditProposal(')
-                || str_contains($body, 'assertNotRgpdWithdrawn(');
+                || str_contains($body, 'assertNotRgpdWithdrawn(')
+                || str_contains($body, 'canManageDocsValidation(');
 
             if (! $caresAboutWithdrawal || array_key_exists($name, self::WRITES_WITHOUT_THE_LOCK)) {
                 continue;
@@ -1074,7 +1198,9 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         foreach (self::WRITES_WITHOUT_THE_LOCK as $name => $reason) {
             $this->assertArrayHasKey($name, $methods, "`{$name}` já não existe no controlador.");
             $this->assertTrue(
-                str_contains($methods[$name], 'canEditProposal(') || str_contains($methods[$name], 'assertNotRgpdWithdrawn('),
+                str_contains($methods[$name], 'canEditProposal(')
+                    || str_contains($methods[$name], 'assertNotRgpdWithdrawn(')
+                    || str_contains($methods[$name], 'canManageDocsValidation('),
                 "`{$name}` já não é um endpoint de edição — tire-o da lista.",
             );
             $this->assertNotSame('', trim($reason), "`{$name}` está dispensado sem motivo.");
@@ -1129,6 +1255,16 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
         $refuses->shouldReceive('deleteDirectory')->andReturn(false);
         Storage::set('private', $refuses);
+    }
+
+    /** Um documento submetido pelo cliente, à espera de validação. */
+    private function plantReviewableDocument(Proposal $proposal): \App\Models\Document
+    {
+        return \App\Models\Document::create([
+            'proposal_id'   => $proposal->id,
+            'name'          => 'CC Joana Martins.pdf',
+            'review_status' => 'pending',
+        ]);
     }
 
     private function plantCompletedExtraction(Proposal $proposal): FineExtraction
