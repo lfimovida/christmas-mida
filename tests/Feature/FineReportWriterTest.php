@@ -1670,6 +1670,59 @@ class FineReportWriterTest extends TestCase
         }
     }
 
+    /**
+     * Revisão U-1 / F-1 / F-2 — num mapa com a forma do 214: uma linha isolada de
+     * Valor de Aquisição vale para TODAS as linhas de banco que se lhe seguem, um
+     * título logo acima manda, e só um número colado à frase é um Valor de
+     * Aquisição. Aceitar quando o banco anterior OU o seguinte batia deixava
+     * passar 260.000€ por cima do BPI (100.000€).
+     */
+    public function test_a_standalone_acquisition_value_applies_to_every_bank_paragraph_that_follows_it(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '859,41', 'impostos_escritura' => '10.822,02']);
+            $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '100.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '372,13', 'impostos_escritura' => '1.400,00']);
+            $this->bank($p, ['bank_name' => 'UCI', 'valor_aquisicao' => '400.000,00', 'loan_amount' => '280.000,00', 'prestacao' => '1.422,46']);
+            $this->bank($p, ['bank_name' => 'CA', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '180.000,00', 'prestacao' => '597,66']);
+            $this->bank($p, ['bank_name' => 'BANKINTER', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '185.168,93', 'prestacao' => '647,18']);
+            return $p;
+        };
+
+        $accepted = [
+            // Chrome: a linha isolada vale para CA e Bankinter, ambos a 250.000€.
+            "Valor de Aquisição: 250.000€\n\nO montante simulado pelo Banco CA é de 180.000€.\n\nO montante simulado pelo Banco BANKINTER é de 185.168,93€.",
+            // T-2: a linha exata em negrito, por cima do parágrafo do CA.
+            "**Valor de Aquisição:** 250.000€\n\nO montante simulado pelo Banco CA é de 180.000€.",
+            // Títulos logo acima, com o valor certo.
+            "Banco CGD:\n\nValor de Aquisição: 260.000€\n\nBanco BPI:\n\nValor de Aquisição: 100.000€",
+            "Banco CGD:\nValor de Aquisição: 260.000€\nO montante simulado é de 200.000€.",
+            // O valor no fim do bloco, sem nada depois.
+            "O montante simulado pelo Banco UCI é de 280.000€.\n\nValor de Aquisição: 400.000€",
+            // F-1: impostos sobre o valor de aquisição não são um Valor de Aquisição.
+            'Adicionalmente, os impostos sobre o valor de aquisição são: BPI 1.400,00€, CGD 10.822,02€.',
+            "Adicionalmente, os impostos IMT e Imposto do Selo sobre o valor de aquisição são:\nBanco CGD: 10.822,02€\nBanco BPI: 1.400,00€",
+            // F-2: o número que não está colado à frase não conta; o que está antes conta.
+            'No Banco BPI, o montante de empréstimo simulado é de 100.000€ para o mesmo valor de aquisição, com uma prestação mensal de 372,13€.',
+            'No Banco CA, 250.000€ de valor de aquisição e um montante de 180.000€.',
+        ];
+        foreach ($accepted as $reply) {
+            $draft = (new FineReportWriter($this->fakeProvider($reply)))->writeFor($makeMap(), 0)['draft'];
+            $this->assertStringContainsString(str_replace('**', '', $reply), $draft);
+        }
+
+        // U-1: o banco anterior batia (CGD), o seguinte não (BPI).
+        $this->assertDraftRejected($makeMap, "O montante simulado pelo Banco CGD é de 200.000€.\n\nValor de Aquisição: 260.000€\n\nO montante simulado pelo Banco BPI é de 100.000€.", 'Banco BPI');
+        // U-1: o título manda (CGD 260.000€), mesmo com o CA a bater a seguir.
+        $this->assertDraftRejected($makeMap, "Banco CGD:\nValor de Aquisição: 250.000€\nO montante simulado pelo Banco CA é de 180.000€.", 'Banco CGD');
+        // U-1: o rascunho original do 214 — um só 260.000€ por cima de CGD, BPI e UCI.
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\nO montante simulado pelo Banco CGD é de 200.000€.\n\nO montante simulado pelo Banco BPI é de 100.000€.\n\nO montante simulado pelo Banco UCI é de 280.000€.", 'Banco BPI');
+        // T-2 antes das guardas: em negrito, com o valor errado, continua a ser visto.
+        $this->assertDraftRejected($makeMap, "**Valor de Aquisição:** 260.000€\n\nO montante simulado pelo Banco CA é de 180.000€.", 'Banco CA');
+        // F-2: um valor errado colado à frase continua rejeitado.
+        $this->assertDraftRejected($makeMap, 'No Banco BPI, com um valor de aquisição de 250.000€, o montante simulado é de 100.000€.', 'Banco BPI');
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();

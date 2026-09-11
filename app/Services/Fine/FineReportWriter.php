@@ -764,100 +764,192 @@ PROMPT;
     }
 
     /**
-     * Revisão C-2 — com valores de aquisição diferentes, cada «valor de aquisição
-     * N» do rascunho tem de ser o de UM banco e bater com o mapa. O banco
-     * resolve-se por esta ordem: (a) um banco nomeado na mesma frase; (a') o
-     * mesmo parágrafo, quando nomeia UM só banco; senão (b) o parágrafo seguinte
-     * e (c) a última linha do parágrafo anterior (um título «Banco CA:»), cada um
-     * só com UM banco. Os bancos contam pelo nome da coluna ou pelos aliases do
-     * BankNameMatcher («Caixa Geral de Depósitos» → CGD); um «Caixa» sozinho não
-     * é nenhum. Aceita-se quando algum banco resolvido tem o valor N; um banco
-     * resolvido com outro valor é rejeitado com o nome dele; sem banco nenhum, a
-     * frase lê-se como um valor comum e é rejeitada.
+     * Revisão C-2 / T-1 / U-1 — com valores de aquisição diferentes, cada
+     * «valor de aquisição N» do rascunho tem de ser o valor do(s) banco(s) a que
+     * se refere. O banco resolve-se por esta ordem:
+     *  1. um só banco na mesma frase, na mesma linha ou no mesmo parágrafo;
+     *  2. numa linha sem banco, um título logo acima («Banco CA:», ou só o nome);
+     *  3. senão, as linhas de banco que se lhe seguem, até à próxima menção do
+     *     valor de aquisição — N tem de ser o valor de TODOS esses bancos;
+     *  4. senão, a linha anterior com um só banco (o valor no fim do bloco).
+     * Os bancos contam pelo nome da coluna ou pelos aliases do BankNameMatcher;
+     * um «Caixa» sozinho não é nenhum. Sem banco, lê-se como um valor comum. Na
+     * dúvida rejeita-se: a GC gera de novo, e um número errado em silêncio
+     * chegava ao cliente.
      *
      * Chrome (staging ccd1ba9a9, processo 214): «Valor de Aquisição: 250.000€»
-     * numa linha própria antes do parágrafo do banco. Revisão T-1: o banco
-     * nomeado na frase anterior do mesmo parágrafo, ou pelo nome completo.
+     * numa linha própria antes do parágrafo do banco. Revisão U-1: aceitar quando
+     * o banco anterior OU o seguinte batia deixava passar 260.000€ por cima do
+     * parágrafo do BPI (100.000€).
      */
     private function assertAcquisitionPerBank(string $modelDraft, array $banks): void
     {
-        $paragraphs = array_values(array_filter(
-            preg_split('/\R[ \t]*\R/u', $modelDraft),
-            fn (string $paragraph) => trim($paragraph) !== ''
-        ));
-        foreach ($paragraphs as $p => $paragraph) {
-            foreach (preg_split('/\R|[.!?;](?=\s)/u', $paragraph) as $sentence) {
-                if (! str_contains($this->norm($sentence), 'valor de aquisic')) {
-                    continue;
-                }
+        $lines = preg_split('/\R/u', $modelDraft);
+        $paragraphOf = [];
+        $paragraphs = [];
+        foreach ($lines as $i => $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $current = isset($paragraphOf[$i - 1]) ? $paragraphOf[$i - 1] : count($paragraphs);
+            $paragraphs[$current][] = $line;
+            $paragraphOf[$i] = $current;
+        }
+
+        foreach ($lines as $i => $line) {
+            if (! isset($paragraphOf[$i])) {
+                continue;
+            }
+            foreach (preg_split('/[.!?;](?=\s)/u', $line) as $sentence) {
                 $amount = $this->acquisitionAmount($sentence);
                 if ($amount === []) {
                     continue;
                 }
 
-                // (a) a mesma frase.
-                $candidates = $this->banksNamedIn($sentence, $banks);
-                // (a') o mesmo parágrafo, com um só banco.
-                if ($candidates === []) {
-                    $named = $this->banksNamedIn($paragraph, $banks);
-                    if (count($named) === 1) {
-                        $candidates = $named;
-                    }
-                }
-                // (b) o parágrafo seguinte; (c) a última linha do anterior.
-                if ($candidates === []) {
-                    $previous = $p > 0 ? preg_split('/\R/u', trim($paragraphs[$p - 1])) : [];
-                    foreach ([$paragraphs[$p + 1] ?? '', (string) end($previous)] as $scope) {
-                        $inScope = $this->banksNamedIn($scope, $banks);
-                        if (count($inScope) === 1) {
-                            $candidates[] = $inScope[0];
-                        }
-                    }
-                }
-                if ($candidates === []) {
+                $resolved = $this->acquisitionBanks($lines, $i, $sentence, implode("\n", $paragraphs[$paragraphOf[$i]]), $banks);
+                if ($resolved === null) {
                     throw new RuntimeException('A Mida escreveu um Valor de Aquisição comum, mas o valor difere entre bancos — o rascunho foi rejeitado. Gera o rascunho de novo.');
                 }
 
-                foreach ($candidates as $index) {
+                foreach ($resolved as $index) {
                     $value = $this->mapNumber($banks[$index]['valor_aquisicao'] ?? null);
+                    $matches = false;
                     foreach ($amount as $candidate) {
-                        if ($value !== null && abs($value - $candidate) < 0.005) {
-                            continue 3;
-                        }
+                        $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                    }
+                    if (! $matches) {
+                        throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
+                            . $this->sanitize($banks[$index]['bank_name'] ?? '', 60)
+                            . ' no mapa — o rascunho foi rejeitado. Gera o rascunho de novo.');
                     }
                 }
-
-                throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
-                    . $this->sanitize($banks[$candidates[0]]['bank_name'] ?? '', 60)
-                    . ' no mapa — o rascunho foi rejeitado. Gera o rascunho de novo.');
             }
         }
     }
 
-    /** Revisão C-2 — as leituras do número a seguir a «valor de aquisição» (sem nenhum depois, o primeiro da frase). */
+    /**
+     * Revisão U-1 — os bancos cujo Valor de Aquisição a frase da linha $i afirma
+     * (todos têm de bater), pela ordem de assertAcquisitionPerBank; null sem banco.
+     */
+    private function acquisitionBanks(array $lines, int $i, string $sentence, string $paragraph, array $banks): ?array
+    {
+        $inSentence = $this->banksNamedIn($sentence, $banks);
+        if ($inSentence !== []) {
+            return count($inSentence) === 1 ? $inSentence : null;
+        }
+        $inLine = $this->banksNamedIn($lines[$i], $banks);
+        if (count($inLine) === 1) {
+            return $inLine;
+        }
+        $inParagraph = $this->banksNamedIn($paragraph, $banks);
+        if (count($inParagraph) === 1) {
+            return $inParagraph;
+        }
+        if ($inLine !== []) {
+            return null;
+        }
+
+        $previous = null;
+        for ($j = $i - 1; $j >= 0; $j--) {
+            if (trim($lines[$j]) !== '') {
+                $previous = $lines[$j];
+                break;
+            }
+        }
+
+        // 2. Um título logo acima.
+        if ($previous !== null && $this->isBankHeading($previous, $banks)) {
+            return $this->banksNamedIn($previous, $banks);
+        }
+
+        // 3. As linhas de banco que se seguem, até à próxima menção.
+        $run = [];
+        for ($j = $i + 1; $j < count($lines); $j++) {
+            if (trim($lines[$j]) === '') {
+                continue;
+            }
+            if (preg_match('/valor\s+de\s+aquisi/iu', $lines[$j])) {
+                break;
+            }
+            $named = $this->banksNamedIn($lines[$j], $banks);
+            if (count($named) !== 1) {
+                break;
+            }
+            $run[] = $named[0];
+        }
+        if ($run !== []) {
+            return array_values(array_unique($run));
+        }
+
+        // 4. A linha anterior com um só banco.
+        $named = $previous === null ? [] : $this->banksNamedIn($previous, $banks);
+
+        return count($named) === 1 ? $named : null;
+    }
+
+    /** Revisão U-1 — «Banco CA:» ou só o nome do banco: curta, um só banco. */
+    private function isBankHeading(string $line, array $banks): bool
+    {
+        $named = $this->banksNamedIn($line, $banks);
+        $trimmed = trim($line);
+        if (count($named) !== 1 || count(preg_split('/\s+/u', $trimmed)) > 8) {
+            return false;
+        }
+
+        return str_ends_with($trimmed, ':')
+            || in_array(BankNameMatcher::normalize($trimmed), $this->bankForms($banks[$named[0]]), true);
+    }
+
+    /**
+     * Revisão C-2 / F-1 / F-2 — o valor que a frase DÁ como Valor de Aquisição
+     * (as leituras do número), ou [] quando não dá nenhum:
+     *  - F-1: «os impostos … sobre o valor de aquisição» (imposto, IMT, Selo ou
+     *    taxa antes, na mesma oração) não é um Valor de Aquisição;
+     *  - F-2: só um número colado à frase — «:», «de», «é (de)», «considerado (é
+     *    de)», «fica em», «ascende a», «–», «—» — ou logo antes («250.000€ de
+     *    valor de aquisição»). «… para o mesmo valor de aquisição, com uma
+     *    prestação mensal de 372,13€» não afirma nenhum.
+     */
     private function acquisitionAmount(string $sentence): array
     {
-        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
-        $from = preg_match('/valor\s+de\s+aquisi/iu', $sentence, $phrase, PREG_OFFSET_CAPTURE) ? $phrase[0][1] : 0;
-        if (! preg_match("/{$number}/u", substr($sentence, $from), $found) && ! preg_match("/{$number}/u", $sentence, $found)) {
+        $phrase = 'valor\s+de\s+aquisi\p{L}*';
+        if (! preg_match("/{$phrase}/iu", $sentence, $mention, PREG_OFFSET_CAPTURE)) {
+            return [];
+        }
+        $clauses = preg_split('/[,;:]/u', substr($sentence, 0, $mention[0][1]));
+        if (preg_match('/impost|\bimt\b|\bselo\b|\btaxa/u', $this->norm((string) end($clauses)))) {
             return [];
         }
 
-        return $this->numberCandidates($found[0]);
+        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
+        $after = "/{$phrase}\s*(?:considerad[oa]\s+)?(?::|–|—|é\s+de|é|de|fica\s+em|ascende\s+a)?\s*(?:€\s*)?({$number})/iu";
+        $before = "/({$number})\s*(?:€|EUR|euros?)?\s+de\s+{$phrase}/iu";
+        if (preg_match($after, $sentence, $found) || preg_match($before, $sentence, $found)) {
+            return $this->numberCandidates($found[1]);
+        }
+
+        return [];
     }
 
-    /** Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias do BankNameMatcher. */
+    /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */
+    private function bankForms(array $bank): array
+    {
+        $name = (string) ($bank['bank_name'] ?? '');
+        $forms = [BankNameMatcher::normalize($name)];
+        foreach (BankNameMatcher::ALIASES[BankNameMatcher::canonical($name)] ?? [] as $alias) {
+            $forms[] = BankNameMatcher::normalize($alias);
+        }
+
+        return array_values(array_filter(array_unique($forms)));
+    }
+
+    /** Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias. */
     private function banksNamedIn(string $text, array $banks): array
     {
         $flat = ' ' . BankNameMatcher::normalize($text) . ' ';
         $found = [];
         foreach ($banks as $index => $bank) {
-            $name = (string) ($bank['bank_name'] ?? '');
-            $forms = [BankNameMatcher::normalize($name)];
-            foreach (BankNameMatcher::ALIASES[BankNameMatcher::canonical($name)] ?? [] as $alias) {
-                $forms[] = BankNameMatcher::normalize($alias);
-            }
-            foreach (array_filter(array_unique($forms)) as $form) {
+            foreach ($this->bankForms($bank) as $form) {
                 if (str_contains($flat, ' ' . $form . ' ')) {
                     $found[] = $index;
                     break;
