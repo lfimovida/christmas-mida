@@ -46,9 +46,10 @@ class DeleteMissingInsuranceRecordTest extends TestCase
         // PÁGINA (Errors/Private404) e trocava o ecrã todo, sem correr o onError —
         // por isso, para o Inertia, volta-se atrás com a mensagem em pt-PT.
         $this->actingAs($this->ceo)
-            ->from(route('proposal.review'))
+            ->from(route('policies'))
             ->delete(route('policy.delete', self::MISSING_ID), [], ['X-Inertia' => 'true'])
             ->assertRedirect(route('proposal.review'))
+            ->assertSessionHas('error')
             ->assertSessionHasErrors(['message', 'error']);
     }
 
@@ -58,10 +59,15 @@ class DeleteMissingInsuranceRecordTest extends TestCase
             ->deleteJson(route('proposal.delete-insurance', self::MISSING_ID))
             ->assertNotFound();
 
+        // O referer que o browser manda MESMO: o único chamador é a própria página
+        // do detalhe. Pôr aqui a lista era construir a precondição que faz o
+        // código parecer certo — com back(), o utilizador era mandado para o
+        // detalhe do registo apagado e apanhava um 404 mudo.
         $this->actingAs($this->ceo)
-            ->from(route('proposal.review'))
+            ->from(route('proposal.review-insurance-specific', self::MISSING_ID))
             ->delete(route('proposal.delete-insurance', self::MISSING_ID), [], ['X-Inertia' => 'true'])
             ->assertRedirect(route('proposal.review'))
+            ->assertSessionHas('error')
             ->assertSessionHasErrors(['message', 'error']);
     }
 

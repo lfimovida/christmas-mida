@@ -1849,9 +1849,16 @@ class ProposalsController extends Controller
             // nem o onSuccess nem o onError. Para o Inertia volta-se atrás com a
             // mensagem em pt-PT, como era antes desta correção.
             if (request()->header('X-Inertia')) {
-                // `message` é a chave que a página lê; `error` é a que o catch
-                // genérico já usava — enquanto as duas existirem, mandam-se as duas.
-                return redirect()->back()->withErrors(['message' => 'Esta proposta já não existe.', 'error' => 'Esta proposta já não existe.']);
+                // Revisão: back() NÃO serve aqui. O único chamador é a própria página
+                // do registo, por isso voltar atrás é voltar ao detalhe do que acabou
+                // de se tentar apagar — que faz findOrFail e devolve o Private404,
+                // renderizado fora do middleware do Inertia e sem props (ver o
+                // comentário no bootstrap/app.php): o aviso era consumido sem nunca
+                // aparecer e o utilizador ficava num 404 mudo. Vai para a lista, como
+                // o caminho de sucesso já fazia, e leva a mensagem no flash.
+                return redirect()->route('proposal.review')
+                    ->with('error', 'Esta proposta já não existe.')
+                    ->withErrors(['message' => 'Esta proposta já não existe.', 'error' => 'Esta proposta já não existe.']);
             }
 
             throw $e;
