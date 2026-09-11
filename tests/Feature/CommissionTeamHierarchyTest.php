@@ -140,6 +140,39 @@ class CommissionTeamHierarchyTest extends TestCase
         return $policy;
     }
 
+    /** A 1200€ policy of $owner sold inside the April 2026 cycle and still active. */
+    private function makeActivePolicy(User $owner): Policy
+    {
+        $activeStatus = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        $policy = Policy::create([
+            'number' => '07/' . fake()->unique()->numberBetween(100000, 999999),
+            'start_date' => '2026-04-05',
+            'cancel_date' => null,
+            'is_reactivated' => false,
+            'base_api' => 1200.0,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $this->makeInsuranceType()->id,
+            'policy_status_id' => $activeStatus->id,
+            'user_id' => $owner->id,
+        ]);
+
+        PolicyPayment::create([
+            'policy_id' => $policy->id,
+            'receipt_number' => 'R' . $policy->id . '-A',
+            'payment_status' => 'paid',
+            'premium_total' => 100.0,
+            'premium_commercial' => 100.0,
+            'period_from' => '2026-04-05',
+            'period_to' => '2026-05-04',
+            'payment_date' => '2026-04-05',
+        ]);
+
+        return $policy;
+    }
+
     private function teamCancelledNumbers($summary): array
     {
         return $summary->getTeam()->getCancelledPolicies()
@@ -229,6 +262,66 @@ class CommissionTeamHierarchyTest extends TestCase
 
         $this->assertSame([$policy->number], $this->teamCancelledNumbers($summary));
         $this->assertEqualsWithDelta(12.00, $summary->getTeam()->commission_refund, 0.01);
+    }
+
+    public function test_the_latest_open_supervision_row_owns_the_team(): void
+    {
+        // Two open rows for the same person — the registos internos were edited
+        // without closing the old period. The team belongs to the row that
+        // started last; the earlier supervisor must not keep them, or the same
+        // person is in two teams at once and their production counts twice.
+        $previous = $this->makeUser('JuniorDistrictDirector');
+        $current = $this->makeUser('JuniorDistrictDirector');
+        $consultant = $this->makeUser('Consultant');
+
+        Supervision::create([
+            'user_id' => $consultant->id, 'supervisor_id' => $previous->id,
+            'start_date' => '2026-01-05', 'end_date' => null,
+        ]);
+        Supervision::create([
+            'user_id' => $consultant->id, 'supervisor_id' => $current->id,
+            'start_date' => '2026-02-10', 'end_date' => null,
+        ]);
+
+        $this->assertSame(
+            [$consultant->id],
+            $current->subordinatesAt($this->aprilEnd())->pluck('id')->all(),
+            'The most recent open row owns the team'
+        );
+        $this->assertSame(
+            [],
+            $previous->subordinatesAt($this->aprilEnd())->pluck('id')->all(),
+            'The superseded row must not keep the same person in a second team'
+        );
+    }
+
+    public function test_production_counted_once_is_visible_in_the_team_api_and_commission(): void
+    {
+        // The headline symptom of LF-100118 is inflated PRODUCTION, not only
+        // duplicated clawbacks: 1200€ of API sold once must reach the director
+        // once.
+        // Through a team director, which is the shape that depends on the
+        // fallback rule itself: a DE expands his own team inside his
+        // calculator, so the visited-set upstairs never sees those people.
+        $director = $this->makeUser('JuniorDistrictDirector');
+        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2025-06-01', 'team_unlock_start_date' => '2025-06-01']);
+        $consultant = $this->makeUser('Consultant', ['supervisor_id' => $teamDirector->id, 'unlock_start_date' => '2025-06-01']);
+
+        $this->supervise($director, $teamDirector);
+        $this->supervise($director, $consultant);
+
+        $policy = $this->makeActivePolicy($consultant);
+
+        $summary = (new JuniorDistrictDirectorCommission($director, self::MONTH, self::YEAR))->calculate();
+        $team = $summary->getTeam();
+
+        $this->assertSame(
+            [$policy->number],
+            $team->getActivePolicies()->map(fn ($row) => $row['policy']->number)->all(),
+            'One sale, one team row'
+        );
+        $this->assertEqualsWithDelta(1200.00, $team->active_api, 0.01, 'The API of one policy, not two');
+        $this->assertEqualsWithDelta(72.00, $team->commission_receivable, 0.01, 'Global 6% of 1200€, counted once');
     }
 
     // -------------------------------------------------------
