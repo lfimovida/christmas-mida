@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -13,7 +15,7 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Grupo L&F'),
+    'name' => EnvDefault::get('APP_NAME', 'Grupo L&F'),
 
     /*
     |--------------------------------------------------------------------------
@@ -26,7 +28,7 @@ return [
     |
     */
 
-    'env' => env('APP_ENV', 'production'),
+    'env' => EnvDefault::get('APP_ENV', 'production'),
 
     /*
     |--------------------------------------------------------------------------
@@ -52,6 +54,8 @@ return [
     |
     */
 
+    // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+    // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
     'url' => env('APP_URL', 'http://localhost'),
 
     /*
@@ -65,7 +69,7 @@ return [
     |
     */
 
-    'timezone' => env('APP_TIMEZONE', 'UTC'),
+    'timezone' => EnvDefault::get('APP_TIMEZONE', 'UTC'),
 
     /*
     |--------------------------------------------------------------------------
@@ -78,11 +82,11 @@ return [
     |
     */
 
-    'locale' => env('APP_LOCALE', 'en'),
+    'locale' => EnvDefault::get('APP_LOCALE', 'en'),
 
-    'fallback_locale' => env('APP_FALLBACK_LOCALE', 'en'),
+    'fallback_locale' => EnvDefault::get('APP_FALLBACK_LOCALE', 'en'),
 
-    'faker_locale' => env('APP_FAKER_LOCALE', 'en_US'),
+    'faker_locale' => EnvDefault::get('APP_FAKER_LOCALE', 'en_US'),
 
     /*
     |--------------------------------------------------------------------------
@@ -119,8 +123,8 @@ return [
     */
 
     'maintenance' => [
-        'driver' => env('APP_MAINTENANCE_DRIVER', 'file'),
-        'store' => env('APP_MAINTENANCE_STORE', 'database'),
+        'driver' => EnvDefault::get('APP_MAINTENANCE_DRIVER', 'file'),
+        'store' => EnvDefault::get('APP_MAINTENANCE_STORE', 'database'),
     ],
 
     'base_path' => env('BASE_PATH', '/'),
