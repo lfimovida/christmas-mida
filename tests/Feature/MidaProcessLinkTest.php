@@ -128,6 +128,39 @@ class MidaProcessLinkTest extends TestCase
         $this->assertSame(4, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
     }
 
+    /**
+     * O mapa de ligação não pode ficar para trás quando entra uma ferramenta
+     * nova. Toda a ferramenta do catálogo com um parâmetro `process_id` (ou o
+     * `id` do get_process) tem de estar em PROCESS_ARGUMENT — senão lê ou
+     * escreve um processo sem ligar a conversa, e o expurgo não a encontra.
+     */
+    public function test_every_catalog_tool_that_takes_a_process_is_in_the_link_map(): void
+    {
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $catalog = (new \ReflectionMethod($registry, 'catalog'))->invoke($registry);
+
+        $missing = [];
+        foreach ($catalog as $name => $tool) {
+            $properties = $tool['def']['parameters']['properties'] ?? [];
+            $properties = is_array($properties) ? $properties : [];
+
+            if (array_key_exists('process_id', $properties)
+                && ! array_key_exists($name, \App\Services\Mida\MidaToolRegistry::PROCESS_ARGUMENT)) {
+                $missing[] = $name;
+            }
+        }
+
+        $this->assertSame([], $missing, 'Ferramentas que recebem um processo e não ligam a conversa: ' . implode(', ', $missing));
+
+        // E o contrário: o mapa não fala de ferramentas que já não existem.
+        foreach (array_merge(
+            array_keys(\App\Services\Mida\MidaToolRegistry::PROCESS_ARGUMENT),
+            \App\Services\Mida\MidaToolRegistry::PROCESS_RESULT
+        ) as $name) {
+            $this->assertArrayHasKey($name, $catalog, "O mapa de ligação cita `{$name}`, que não está no catálogo.");
+        }
+    }
+
     public function test_a_turn_with_no_tools_links_nothing(): void
     {
         $user = User::factory()->create();

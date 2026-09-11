@@ -76,6 +76,73 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
+        // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
+        // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por
+        // ambiente. Só contam para quem já passa a lista de visibilidade: um
+        // cargo aqui que não vê a Mida continua sem a ver.
+        // `?:` e não o default do env(): a Coolify passa uma variável não
+        // definida como "", e o default do env() só vale para chave AUSENTE —
+        // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
+        // Valor literal `none` = ninguém (a única forma de desligar de todo).
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
+
+        // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
+        // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
+        // Enabled implicitly when a key is present; the browser only ever gets a
+        // 10-minute token minted by MidaController::speechToken.
+        'speech' => [
+            // `?:` not the env default: Coolify passes an unset compose var as "",
+            // and env()'s default only applies to a MISSING key (see FINE_PDFTOTEXT_BIN).
+            'key' => env('MIDA_SPEECH_KEY') ?: null,
+            'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
+            'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+            // Optional emotion style (mstts:express-as). Only some voices support one — the
+            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // a voice does not know makes Azure fall back to neutral rather than fail.
+            'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // Voices offered in Definições Gerais, keyed by option id — two options can share the
+            // same Azure voice with different prosody, which is the only expressive control the
+            // pt-PT voices accept.
+            //
+            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
+            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
+            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
+            // is no natural-sounding female pt-PT option today; these are the best available.
+            'voices' => [
+                'fernanda_warm' => [
+                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+6%',
+                    'styles' => [],
+                ],
+                'fernanda' => [
+                    'label' => 'Fernanda — natural',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'raquel_warm' => [
+                    'label' => 'Raquel — ritmo e tom ajustados',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+8%',
+                    'styles' => [],
+                ],
+                'raquel' => [
+                    'label' => 'Raquel — natural',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+            ],
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),

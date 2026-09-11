@@ -420,6 +420,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'insurance_risks'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'insurance_types'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'mida_documents'                        => self::SITE . ' (documentos de produto RVS)',
+        'mida_memories'                       => 'memória por utilizador para preferências de trabalho (#main, MidaMemoryService): recusa NIF, IBAN, CC, telefone, email, datas de nascimento e termos de cliente; um NOME solto não é recusado — limite escrito, não expurgado por processo (LF-100199)',
         'model_has_permissions'                 => 'papéis e permissões (Spatie), sem pessoas',
         'model_has_roles'                       => 'papéis e permissões (Spatie), sem pessoas',
         'months'                                => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
