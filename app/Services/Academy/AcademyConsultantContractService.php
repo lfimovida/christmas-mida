@@ -220,6 +220,12 @@ class AcademyConsultantContractService
         // isso o estado e a data dessa entrega também saem — senão a página do
         // formando dizia "entrega recebida em …, aguarda validação" sobre nada.
         if ($contract->contract_purged_at) {
+            // A cópia do BI/CC do ciclo anterior vai com ele. A varredura do
+            // BI/CC conta a partir do `submitted_at`, que aqui fica a NULL: um
+            // ficheiro deixado para trás nunca mais seria alcançado por ela
+            // (revisão de 11/09).
+            $this->deletePrivate($contract->id_document_path);
+
             $contract->fill([
                 'status' => AcademyConsultantContract::STATUS_GENERATED,
                 'submitted_at' => null,
@@ -227,6 +233,8 @@ class AcademyConsultantContractService
                 'signed_contract_mime' => null,
                 'contract_purged_at' => null,
                 'contract_purge_reason' => null,
+                'id_document_path' => null,
+                'id_document_mime' => null,
                 'id_document_purged_at' => null,
                 'id_document_purge_reason' => null,
             ]);
@@ -316,6 +324,18 @@ class AcademyConsultantContractService
         $signedPath = sprintf('%s/contrato-assinado-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$signedMime]);
         $idPath = sprintf('%s/identificacao-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$idMime]);
 
+        // A verificação lá em cima é uma leitura feita antes de qualquer
+        // bloqueio: a varredura da retenção pode ter corrido entretanto e
+        // carimbado a linha (o purgeContractFiles() bloqueia esta mesma linha).
+        // Sem isto, uma entrega em curso aterrava num contrato já expurgado — o
+        // ficheiro ficava no disco e a varredura nunca mais lhe tocava, porque
+        // só olha para linhas sem marca (revisão de 11/09).
+        DB::transaction(function () use ($contract, $signedContract, $idDocument, $signedPath, $idPath, $signedMime, $idMime) {
+            $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (! $row || ! $row->acceptsSubmission()) {
+                throw new \RuntimeException('Este contrato já não aceita entregas.');
+            }
+
         $this->putPrivate($signedPath, file_get_contents($signedContract->getRealPath()));
         $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
 
@@ -338,6 +358,7 @@ class AcademyConsultantContractService
             'id_document_purge_reason' => null,
             'submitted_at' => now(),
         ]);
+        });
 
         $traineeName = $contract->trainee?->user?->name ?? 'Formando';
         $this->notify('academy_contract_received', [

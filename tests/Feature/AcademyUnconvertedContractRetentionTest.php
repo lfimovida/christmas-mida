@@ -550,6 +550,83 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
             ->once();
     }
 
+    /**
+     * Uma entrega que estava em curso quando a varredura carimbou a linha: o
+     * acceptsSubmission() do início do submit() é uma leitura pré-bloqueio, e
+     * sem a releitura debaixo do bloqueio a entrega aterrava num contrato já
+     * expurgado — o ficheiro ficava no disco e a varredura nunca mais lhe
+     * tocava, porque só olha para linhas sem marca.
+     */
+    public function test_a_delivery_that_lands_on_a_contract_purged_meanwhile_is_refused(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+
+        // O modelo que o pedido leu ANTES da varredura.
+        $stale = $contract->fresh();
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        $this->assertNotNull($contract->fresh()->contract_purged_at);
+
+        $before = Storage::disk('private')->allFiles();
+
+        try {
+            app(\App\Services\Academy\AcademyConsultantContractService::class)->submit(
+                $stale,
+                \Illuminate\Http\UploadedFile::fake()->createWithContent('contrato.pdf', "%PDF-1.4\ntrailer\n%%EOF\n"),
+                // PNG a sério: o serviço valida o tipo pelo CONTEÚDO (finfo).
+                \Illuminate\Http\UploadedFile::fake()->createWithContent(
+                    'bi.png',
+                    base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+                )
+            );
+            $this->fail('a entrega tinha de ser recusada');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('já não aceita entregas', $e->getMessage());
+        }
+
+        $this->assertSame($before, Storage::disk('private')->allFiles(), 'nenhum ficheiro novo pode ficar no disco');
+        $fresh = $contract->fresh();
+        $this->assertNull($fresh->signed_contract_path);
+        $this->assertNotNull($fresh->contract_purged_at);
+    }
+
+    /**
+     * A cópia do BI/CC que sobreviva ao ciclo anterior (uma purga do BI/CC que
+     * falhou no disco, por exemplo) vai com ele quando a minuta é regenerada: a
+     * varredura do BI/CC conta a partir do `submitted_at`, que a regeneração põe
+     * a NULL, por isso um ficheiro deixado para trás nunca mais seria alcançado.
+     */
+    public function test_regenerating_takes_the_id_copy_of_the_dead_cycle_with_it(): void
+    {
+        [$trainee, $quiz] = $this->makeTraineeWithQuiz();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $idPath = $contract->id_document_path;
+
+        // O estado que a revisão descreve: contrato expurgado, cópia do BI/CC
+        // ainda no disco e sem marca (a purga dela falhou).
+        AcademyConsultantContract::whereKey($contract->id)->update([
+            'contract_path' => null,
+            'signed_contract_path' => null,
+            'contract_purged_at' => now()->subDay(),
+            'contract_purge_reason' => AcademyConsultantContract::PURGE_UNCONVERTED,
+            'id_document_purged_at' => null,
+            'id_document_purge_reason' => null,
+        ]);
+        Storage::disk('private')->assertExists($idPath);
+
+        $attempt = $this->startAttempt($trainee, $quiz);
+        $this->actingAs($trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => $this->answers($quiz, true)])
+            ->assertRedirect();
+
+        Storage::disk('private')->assertMissing($idPath);
+        $fresh = $contract->fresh();
+        $this->assertNull($fresh->id_document_path);
+        $this->assertNull($fresh->id_document_mime);
+        $this->assertNull($fresh->contract_purged_at);
+    }
+
     /** Controlo: regenerar um contrato NÃO expurgado não mexe na entrega que já existe. */
     public function test_regenerating_a_live_contract_keeps_its_delivery(): void
     {
