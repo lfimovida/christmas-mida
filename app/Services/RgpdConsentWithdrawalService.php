@@ -509,6 +509,23 @@ class RgpdConsentWithdrawalService
                 ->whereNotNull($column)
                 ->update([$column => self::PURGED_PLACEHOLDER]);
         }
+
+        // Os dois links públicos do processo e o que o cliente deixou ao usá-los.
+        //
+        // `bank_selected_confirmed_ip` é o endereço IP do titular, gravado
+        // quando ele escolheu o banco na página pública — o mesmo tipo de dado
+        // que já se apaga em `real_estate_leads.ip_address` e em
+        // `proposal_rgpd_consents.signed_user_agent`. Os tokens vão atrás: são
+        // as chaves que abrem essas páginas a quem tiver o email, e um processo
+        // expurgado não tem página nenhuma para abrir (a guarda do
+        // DocumentUploadController fecha a porta; isto tira-lhe a chave).
+        DB::table('proposals')
+            ->where('id', $proposal->id)
+            ->update([
+                'bank_selected_confirmed_ip' => null,
+                'docs_request_token'         => null,
+                'bank_choice_token'          => null,
+            ]);
     }
 
     /**
@@ -556,6 +573,8 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        self::anonymiseLeadPeople($leads->pluck('id'));
+
         $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
         if ($inquiries->isNotEmpty()) {
             DB::table('real_estate_leads')
@@ -569,6 +588,64 @@ class RgpdConsentWithdrawalService
                     'user_agent' => null,
                     'updated_at' => now(),
                 ]);
+        }
+    }
+
+    /**
+     * A PESSOA por trás da lead (LF-1137 / #286).
+     *
+     * O #286 move o nome, o email e o telefone da lead para `lead_people` e
+     * deixa em `leads.person_id` o ponteiro. Sem isto, no dia em que esse PR
+     * entrar, o expurgo continuava a limpar as colunas da lead — já vazias — e a
+     * pessoa ficava com os contactos intactos. O código é inerte enquanto a
+     * tabela não existir, por isso pode entrar antes do #286 e é ele o ponto de
+     * encontro dos dois PRs, em vez de uma nota num cartão.
+     *
+     * A pessoa é anonimizada mesmo quando tem OUTRAS leads: quem pediu para ser
+     * esquecido é a pessoa, e é o mesmo raciocínio do deleteMarketingConsents(),
+     * que já apaga o registo de marketing por email, fora deste processo. Fica
+     * registado no log quando isso aconteceu, porque afeta leads que não são
+     * deste processo — decisão a confirmar pela L&F, como as outras do LF-1158.
+     *
+     * @param \Illuminate\Support\Collection<int, int> $leadIds
+     */
+    private static function anonymiseLeadPeople($leadIds): void
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('lead_people')
+            || ! \Illuminate\Support\Facades\Schema::hasColumn('leads', 'person_id')) {
+            return;
+        }
+
+        $personIds = DB::table('leads')
+            ->whereIn('id', $leadIds)
+            ->whereNotNull('person_id')
+            ->pluck('person_id')
+            ->unique();
+
+        if ($personIds->isEmpty()) {
+            return;
+        }
+
+        $otherLeads = DB::table('leads')
+            ->whereIn('person_id', $personIds)
+            ->whereNotIn('id', $leadIds)
+            ->count();
+
+        DB::table('lead_people')
+            ->whereIn('id', $personIds)
+            ->update([
+                'name'             => self::PURGED_PLACEHOLDER,
+                'email'            => null,
+                'phone'            => null,
+                'phone_normalized' => null,
+                'updated_at'       => now(),
+            ]);
+
+        if ($otherLeads > 0) {
+            Log::info('Expurgo RGPD: pessoa da lead anonimizada com leads noutros processos', [
+                'people'      => $personIds->count(),
+                'other_leads' => $otherLeads,
+            ]);
         }
     }
 
@@ -601,26 +678,35 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        $needles = self::midaSearchTerms($proposal, $consent);
+        [$numbers, $names] = self::midaSearchTerms($proposal, $consent);
 
-        $ids = DB::table('mida_message_proposals')
+        // 1. O que está ligado: os turnos em que uma ferramenta leu ou escreveu
+        //    este processo (MidaChatService) — a única pista que não depende do
+        //    texto.
+        $linked = DB::table('mida_message_proposals')
             ->where('proposal_id', $proposal->id)
             ->pluck('mida_message_id');
 
-        if ($needles !== []) {
-            $ids = $ids->merge(
-                MidaMessage::where(function ($q) use ($needles) {
-                    foreach ($needles as $needle) {
-                        $q->orWhere('content', 'like', '%' . self::escapeLike($needle) . '%');
-                    }
-                })
-                    ->get(['id', 'content'])
-                    ->filter(fn ($m) => self::mentionsAny((string) $m->content, $needles))
-                    ->pluck('id')
-            );
-        }
+        // 2. O NÚMERO do processo é preciso e vale em qualquer conversa.
+        $byNumber = self::midaMessagesMatching($numbers);
 
-        $messages = MidaMessage::whereIn('id', $ids->unique()->values())
+        // 3. O nome do titular NÃO vale em qualquer conversa: há homónimos, e
+        //    apagar "a Maria Silva da academia entregou o contrato?" numa
+        //    conversa que nunca falou deste processo é apagar trabalho de outra
+        //    pessoa sobre OUTRA pessoa. O nome só conta dentro das conversas que
+        //    já sabemos serem deste processo — as que têm ligação registada, ou
+        //    onde o número aparece numa mensagem ou no título.
+        $scopedConversations = MidaMessage::whereIn('id', $linked->merge($byNumber)->unique())
+            ->pluck('conversation_id')
+            ->merge(self::midaConversationsTitled($numbers))
+            ->unique()
+            ->values();
+
+        $byName = self::midaMessagesMatching($names, $scopedConversations);
+
+        $ids = $linked->merge($byNumber)->merge($byName)->unique()->values();
+
+        $messages = MidaMessage::whereIn('id', $ids)
             ->where('content', '!=', self::PURGED_PLACEHOLDER)
             ->get(['id', 'conversation_id', 'role', 'content']);
 
@@ -635,62 +721,165 @@ class RgpdConsentWithdrawalService
             ]);
         }
 
+        // O título só se apaga nas conversas deste processo: ou foi tirado de uma
+        // pergunta que acabou de ser expurgada (é assim que o MidaChatService
+        // batiza uma conversa nova), ou nomeia o processo/titular. O título de
+        // uma conversa que nada teve a ver com isto fica.
         $conversations = MidaConversation::whereIn('id', $messages->pluck('conversation_id')->unique())
-            ->when($needles !== [], function ($q) use ($needles) {
-                $q->orWhere(function ($inner) use ($needles) {
-                    foreach ($needles as $needle) {
-                        $inner->orWhere('title', 'like', '%' . self::escapeLike($needle) . '%');
-                    }
-                });
-            })
             ->get(['id', 'title']);
 
         foreach ($conversations as $conversation) {
             $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $conversation->title);
 
-            if ($fromQuestion || self::mentionsAny((string) $conversation->title, $needles)) {
+            if ($fromQuestion || self::mentionsAny((string) $conversation->title, array_merge($numbers, $names))) {
                 $conversation->update(['title' => self::PURGED_PLACEHOLDER]);
             }
+        }
+
+        // O que a heurística de texto levou fica registado: é a parte do expurgo
+        // que decide por semelhança e não por chave, e sem isto ninguém saberia
+        // dizer, depois, porque é que uma mensagem desapareceu.
+        if ($byNumber->isNotEmpty() || $byName->isNotEmpty()) {
+            Log::info('Expurgo RGPD: mensagens da Mida apanhadas pelo texto', [
+                'proposal_id'      => $proposal->id,
+                'by_process_number' => $byNumber->count(),
+                'by_holder_name'    => $byName->count(),
+                'linked'            => $linked->count(),
+            ]);
         }
     }
 
     /**
-     * The process number (when it is not just digits) and every holder's full
-     * name, as recorded on the consents and on the account holders.
+     * Conversas cujo TÍTULO cita um dos termos (com as mesmas regras de acentos,
+     * espaços e fronteira de palavra do conteúdo).
      *
-     * @return array<int, string>
+     * @param array<int, string> $terms
+     * @return \Illuminate\Support\Collection<int, int>
+     */
+    private static function midaConversationsTitled(array $terms)
+    {
+        if ($terms === []) {
+            return collect();
+        }
+
+        return MidaConversation::where(function ($q) use ($terms) {
+            foreach ($terms as $term) {
+                $q->orWhere('title', 'like', '%' . self::escapeLike($term) . '%');
+            }
+        })
+            ->get(['id', 'title'])
+            ->filter(fn ($c) => self::mentionsAny((string) $c->title, $terms))
+            ->pluck('id');
+    }
+
+    /**
+     * Mensagens cujo conteúdo menciona um dos termos, opcionalmente limitadas a
+     * um conjunto de conversas.
+     *
+     * O SQL é só uma pré-filtragem — por PALAVRA, porque um `LIKE '%Joana
+     * Martins%'` não apanha "Joana\nMartins" nem "Joana  Martins". A decisão é
+     * em PHP, sobre texto sem acentos e com os espaços normalizados dos dois
+     * lados: a collation `_ci` do MySQL ignora acentos e a expressão regular
+     * não, e era por aí que "Joao Goncalves" escapava a "João Gonçalves".
+     *
+     * @param array<int, string> $terms
+     * @param \Illuminate\Support\Collection<int, int>|null $conversationIds
+     * @return \Illuminate\Support\Collection<int, int>
+     */
+    private static function midaMessagesMatching(array $terms, $conversationIds = null)
+    {
+        if ($terms === [] || ($conversationIds !== null && $conversationIds->isEmpty())) {
+            return collect();
+        }
+
+        return MidaMessage::query()
+            ->when($conversationIds !== null, fn ($q) => $q->whereIn('conversation_id', $conversationIds))
+            ->where(function ($q) use ($terms) {
+                foreach ($terms as $term) {
+                    $q->orWhere(function ($inner) use ($term) {
+                        foreach (preg_split('/\s+/u', $term) as $word) {
+                            $inner->where('content', 'like', '%' . self::escapeLike($word) . '%');
+                        }
+                    });
+                }
+            })
+            ->get(['id', 'content'])
+            ->filter(fn ($m) => self::mentionsAny((string) $m->content, $terms))
+            ->pluck('id');
+    }
+
+    /**
+     * Os termos de pesquisa, separados por precisão: o NÚMERO do processo
+     * (quando não é só dígitos — "9001" tanto é o processo como 9001 €) e os
+     * nomes COMPLETOS dos titulares, das folhas de consentimento e dos titulares
+     * da conta. Um primeiro nome sozinho nunca entra: apanharia outras pessoas.
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>}
      */
     private static function midaSearchTerms(Proposal $proposal, ProposalRgpdConsent $consent): array
     {
         $proposal->loadProposalDetails();
 
-        $terms = collect([$proposal->number])
-            ->filter(fn ($n) => mb_strlen(trim((string) $n)) >= 6 && preg_match('/\D/', (string) $n));
+        $numbers = collect([$proposal->number])
+            ->map(fn ($n) => trim((string) $n))
+            ->filter(fn ($n) => mb_strlen($n) >= 6 && preg_match('/\D/', $n))
+            ->values()
+            ->all();
 
         $names = collect([$consent->client_name])
             ->merge($proposal->proposalRgpdConsents()->pluck('client_name'))
             ->merge(collect($proposal->proposalDetails?->accountHolders ?? [])->pluck('name'))
             ->map(fn ($n) => trim(preg_replace('/\s+/u', ' ', (string) $n)))
-            ->filter(fn ($n) => $n !== self::PURGED_PLACEHOLDER && count(explode(' ', $n)) >= 2);
-
-        return $terms->merge($names)
-            ->map(fn ($t) => trim((string) $t))
-            ->unique(fn ($t) => mb_strtolower($t))
+            ->filter(fn ($n) => $n !== self::PURGED_PLACEHOLDER && count(explode(' ', $n)) >= 2)
+            ->unique(fn ($n) => self::fold($n))
             ->values()
             ->all();
+
+        return [$numbers, $names];
     }
 
-    /** @param array<int, string> $needles */
+    /**
+     * O texto menciona um dos termos, com fronteira de palavra (para
+     * `LFS.09.901` não apanhar `LFS.09.9010`), sem acentos e com os espaços
+     * normalizados dos dois lados.
+     *
+     * @param array<int, string> $needles
+     */
     private static function mentionsAny(string $text, array $needles): bool
     {
+        $haystack = self::fold($text);
+
         foreach ($needles as $needle) {
-            $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu';
-            if (preg_match($pattern, $text)) {
+            // As palavras do nome são ligadas por \s+: "Joana\nMartins" e
+            // "Joana  Martins" são o mesmo nome.
+            $words = array_map(
+                fn ($w) => preg_quote($w, '/'),
+                preg_split('/\s+/u', self::fold($needle), -1, PREG_SPLIT_NO_EMPTY) ?: []
+            );
+
+            if ($words === []) {
+                continue;
+            }
+
+            $pattern = '/(?<![\p{L}\p{N}])' . implode('\s+', $words) . '(?![\p{L}\p{N}])/u';
+            if (preg_match($pattern, $haystack)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Minúsculas, sem acentos e com os espaços normalizados — a forma em que os
+     * dois lados da comparação são postos antes de se olhar para eles. A
+     * collation `_ci` da base de dados já ignora maiúsculas e acentos; isto põe
+     * o PHP de acordo com ela, senão o filtro descartava linhas que o SQL tinha
+     * apanhado bem.
+     */
+    private static function fold(string $value): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', mb_strtolower(Str::ascii($value))));
     }
 
     private static function escapeLike(string $value): string

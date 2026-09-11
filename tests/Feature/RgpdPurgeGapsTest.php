@@ -308,6 +308,105 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /**
+     * A1-M1 — a base de dados ignora acentos (collation `_ci`) e a expressão
+     * regular não ignorava: o filtro em PHP deitava fora linhas que o SQL tinha
+     * apanhado bem, e um nome escrito sem acentos — o caso normal numa caixa de
+     * chat — sobrevivia. Idem para espaços a mais ou uma quebra de linha.
+     */
+    public function test_the_mida_name_match_ignores_accents_and_spacing(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess('LFS.09.903', 'João Gonçalves');
+        $staff = User::factory()->create();
+
+        $conversation = MidaConversation::create(['user_id' => $staff->id, 'title' => 'Processo LFS.09.903']);
+        $accented = $conversation->messages()->create(['role' => 'user', 'content' => 'O que falta ao João Gonçalves?']);
+        $plain = $conversation->messages()->create(['role' => 'user', 'content' => 'O que falta ao Joao Goncalves?']);
+        $shouting = $conversation->messages()->create(['role' => 'user', 'content' => 'JOAO GONCALVES ligou hoje.']);
+        $broken = $conversation->messages()->create(['role' => 'assistant', 'content' => "Falei com o João\nGonçalves esta manhã."]);
+
+        $this->withdraw($consent, '245678913');
+
+        foreach ([$accented, $plain, $shouting, $broken] as $message) {
+            $this->assertSame(
+                RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                $message->fresh()->content,
+                'o nome escrito de outra maneira é o mesmo nome',
+            );
+        }
+    }
+
+    /**
+     * A1-M2 — o nome sozinho não pode varrer o sistema: há homónimos. Só conta
+     * dentro de conversas que já sabemos serem deste processo (com ligação
+     * registada ou onde o número aparece).
+     */
+    public function test_a_namesake_conversation_elsewhere_is_left_alone(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $staff = User::factory()->create();
+
+        // Conversa DESTE processo: o número aparece, por isso o nome conta aqui.
+        $ours = MidaConversation::create(['user_id' => $staff->id, 'title' => 'Processo LFS.09.901']);
+        $inScope = $ours->messages()->create(['role' => 'assistant', 'content' => 'No processo LFS.09.901 falta o IRS.']);
+        $nameInScope = $ours->messages()->create(['role' => 'user', 'content' => 'E a Joana Martins já enviou?']);
+
+        // Conversa da Academia sobre OUTRA Joana Martins — uma formanda.
+        $theirs = MidaConversation::create(['user_id' => $staff->id, 'title' => 'Recrutamento Joana Martins']);
+        $trainee = $theirs->messages()->create(['role' => 'user', 'content' => 'A Joana Martins da academia entregou o contrato?']);
+        $consultant = $theirs->messages()->create(['role' => 'assistant', 'content' => 'A consultora Joana Martins tem 4 apólices este mês.']);
+
+        $this->withdraw($consent);
+
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $inScope->fresh()->content);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $nameInScope->fresh()->content);
+
+        $this->assertSame('A Joana Martins da academia entregou o contrato?', $trainee->fresh()->content);
+        $this->assertSame('A consultora Joana Martins tem 4 apólices este mês.', $consultant->fresh()->content);
+        $this->assertSame('Recrutamento Joana Martins', $theirs->fresh()->title, 'o título de uma conversa alheia fica');
+    }
+
+    /**
+     * #286 (LF-1137) move o nome, o email e o telefone da lead para
+     * `lead_people`. O expurgo tem de alcançar a PESSOA no dia em que essa
+     * tabela existir — este teste constrói a forma que o #286 cria.
+     */
+    public function test_the_purge_reaches_the_lead_person_shape_that_pr_286_creates(): void
+    {
+        \Illuminate\Support\Facades\Schema::create('lead_people', function ($table) {
+            $table->id();
+            $table->string('name')->nullable();
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('phone_normalized', 32)->nullable();
+            $table->timestamps();
+        });
+        \Illuminate\Support\Facades\Schema::table('leads', function ($table) {
+            $table->unsignedBigInteger('person_id')->nullable();
+        });
+
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $personId = DB::table('lead_people')->insertGetId([
+            'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'phone' => '912345678', 'phone_normalized' => '912345678',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $lead = Lead::create([
+            'source' => 'site_simulador', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'interest' => 'financiamento', 'proposal_id' => $proposal->id,
+        ]);
+        DB::table('leads')->where('id', $lead->id)->update(['person_id' => $personId]);
+
+        $this->withdraw($consent);
+
+        $person = DB::table('lead_people')->find($personId);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $person->name);
+        $this->assertNull($person->email);
+        $this->assertNull($person->phone);
+        $this->assertNull($person->phone_normalized);
+    }
+
+    /**
      * Encontrados ao alargar o inventário a colunas de texto livre (LF-100199):
      * a justificação com que a GC rejeita cada documento («CC da Joana
      * caducado») e a nota com que devolve a documentação ao cliente ficavam
@@ -339,11 +438,99 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertNotNull($row->docs_last_rejection_at);
     }
 
-    private function withdraw(ProposalRgpdConsent $consent): void
+    /**
+     * A1-H1 — o link público dos documentos morre com a retirada.
+     *
+     * O link que está no email do cliente só era travado pelo `docs_approved_at`
+     * e pelo `documentsBlockedByPendingRgpd()` — e o segundo é FALSO depois de
+     * uma retirada, porque pergunta se o consentimento foi ASSINADO e um
+     * consentimento retirado foi. Resultado: depois do expurgo ainda se podia
+     * carregar um Cartão de Cidadão para o processo, e o `withdraw()` responde
+     * `already_withdrawn` a uma segunda passagem — nada voltaria a apagá-lo.
+     */
+    public function test_the_public_documents_link_dies_with_the_withdrawal(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        DB::table('proposals')->where('id', $proposal->id)->update([
+            'docs_request_token'         => 'tok-joana-123',
+            'bank_choice_token'          => 'btok-joana-9',
+            'bank_selected_confirmed_ip' => '85.240.7.9',
+        ]);
+
+        // Antes da retirada a página abre — é o controlo de que o 404 abaixo vem
+        // do estado e não de um link inválido.
+        $this->get(route('public.docs.show', 'tok-joana-123'))->assertOk();
+
+        $this->withdraw($consent);
+
+        $this->get(route('public.docs.show', 'tok-joana-123'))->assertNotFound();
+        $this->post(route('public.docs.upload', 'tok-joana-123'), [
+            'file' => \Illuminate\Http\UploadedFile::fake()->create('CC Joana Martins.pdf', 40, 'application/pdf'),
+        ])->assertNotFound();
+        $this->post(route('public.docs.submit', 'tok-joana-123'))->assertNotFound();
+        $this->delete(route('public.docs.delete', 'tok-joana-123'), ['document_id' => 1])->assertNotFound();
+
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)->whereNull('purged_at')->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+
+        // E a chave vai com a porta: os tokens dos dois links públicos e o IP que
+        // o titular deixou ao escolher o banco.
+        $row = DB::table('proposals')->find($proposal->id);
+        $this->assertNull($row->docs_request_token);
+        $this->assertNull($row->bank_choice_token);
+        $this->assertNull($row->bank_selected_confirmed_ip);
+    }
+
+    /**
+     * A1-M5 — um trabalho que já estava na fila quando o titular retirou o
+     * consentimento não pode voltar a escrever o nome dele. Com
+     * QUEUE_CONNECTION=database o job corre DEPOIS do expurgo, e o canal
+     * `database` reescrevia a linha que o deleteStaffNotifications() apagou.
+     */
+    public function test_a_notification_queued_before_the_withdrawal_writes_nothing_after_it(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $staff = User::factory()->create();
+
+        // Controlo: no processo vivo a notificação entra na caixa.
+        $staff->notify(new \App\Notifications\FundingDocumentsSubmittedNotification(
+            ['client_name' => 'Joana Martins'],
+            $proposal->fresh()
+        ));
+        $this->assertSame(1, DB::table('notifications')->count());
+
+        $this->withdraw($consent);
+        $this->assertSame(0, DB::table('notifications')->count(), 'o expurgo limpa a caixa');
+
+        // O job que estava na fila corre agora, com o processo já expurgado.
+        $staff->notify(new \App\Notifications\FundingDocumentsSubmittedNotification(
+            ['client_name' => 'Joana Martins'],
+            $proposal->fresh()
+        ));
+
+        $this->assertSame(0, DB::table('notifications')->count(), 'nada volta a entrar depois do expurgo');
+    }
+
+    /** ...mas os avisos da PRÓPRIA retirada têm de sair (é o que diz ao titular que foi apagado). */
+    public function test_the_withdrawal_notices_themselves_still_go_out(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $this->withdraw($consent);
+
+        $notification = new \App\Notifications\RgpdConsentRejectedNotification(
+            ['client_name' => 'Joana Martins'],
+            $proposal->fresh()
+        );
+
+        $this->assertSame(['mail'], $notification->via('cliente@teste.pt'));
+    }
+
+    private function withdraw(ProposalRgpdConsent $consent, ?string $nif = null): void
     {
         $this->assertSame(
             RgpdConsentWithdrawalService::RESULT_OK,
-            RgpdConsentWithdrawalService::withdraw($consent, self::NIF, Request::create('/', 'POST')),
+            RgpdConsentWithdrawalService::withdraw($consent, $nif ?? self::NIF, Request::create('/', 'POST')),
         );
     }
 
@@ -376,7 +563,7 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
-    private function makeConsentedProcess(string $number = 'LFS.09.901'): array
+    private function makeConsentedProcess(string $number = 'LFS.09.901', ?string $holderName = null): array
     {
         foreach ([
             ['funding-pending-validation', 'Pendente de Validação'],
@@ -412,7 +599,7 @@ class RgpdPurgeGapsTest extends TestCase
         $isMain = $number !== 'LFS.09.902';
         $holder = (new AccountHolder())->forceFill([
             'funding_proposal_id' => $details->id,
-            'name'                => $isMain ? 'Joana Martins' : 'Rui Costa',
+            'name'                => $holderName ?? ($isMain ? 'Joana Martins' : 'Rui Costa'),
             'email'               => $isMain ? 'joana@teste.pt' : 'rui@teste.pt',
             'phone_number'        => '912345678',
             'first_holder'        => true,

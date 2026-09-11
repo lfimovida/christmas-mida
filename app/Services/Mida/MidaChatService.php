@@ -107,7 +107,21 @@ class MidaChatService
             'tokens_used' => $totalTokens,
         ]);
 
-        $this->linkToProcesses([$question->id, $assistant->id], array_keys($processIds));
+        // Também os processos que esta CONVERSA já tocou antes. O histórico é
+        // devolvido ao modelo a cada turno (ver $history acima), por isso um
+        // "e o que achas?" sem ferramenta nenhuma continua a repetir as notas do
+        // processo lido há dois turnos — e, sem isto, essa resposta não ficava
+        // ligada a nada e escapava ao expurgo.
+        $carried = DB::table('mida_message_proposals')
+            ->join('mida_messages', 'mida_messages.id', '=', 'mida_message_proposals.mida_message_id')
+            ->where('mida_messages.conversation_id', $conversation->id)
+            ->pluck('mida_message_proposals.proposal_id')
+            ->all();
+
+        $this->linkToProcesses(
+            [$question->id, $assistant->id],
+            array_values(array_unique(array_merge(array_keys($processIds), $carried)))
+        );
 
         $this->maybeAutoTitle($conversation, $userText);
 

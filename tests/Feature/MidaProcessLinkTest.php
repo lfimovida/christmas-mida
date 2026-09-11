@@ -94,6 +94,40 @@ class MidaProcessLinkTest extends TestCase
         $this->assertSame(0, DB::table('mida_message_proposals')->count());
     }
 
+    /**
+     * A1-M3 — o histórico da conversa volta ao modelo a cada turno, por isso um
+     * "e o que achas?" sem ferramenta nenhuma continua a repetir as notas do
+     * processo lido antes. Uma vez que a conversa tocou o processo, os turnos
+     * seguintes ficam ligados a ele.
+     */
+    public function test_a_follow_up_turn_without_tools_stays_linked_to_the_process(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+
+        $this->fakeProvider([
+            $this->toolCall('get_process', ['id' => $proposal->id]),
+            $this->finalAnswer('A nota diz que a cliente está desempregada.'),
+            // 2.º turno: sem ferramentas, só o histórico.
+            $this->finalAnswer('Acho que o banco vai pedir mais recibos — pela situação dela.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $chat = app(MidaChatService::class);
+        $chat->send($conversation, $user, 'Resume o processo');
+        $followUp = $chat->send($conversation, $user, 'E o que achas?');
+
+        $this->assertTrue(
+            DB::table('mida_message_proposals')
+                ->where('mida_message_id', $followUp->id)
+                ->where('proposal_id', $proposal->id)
+                ->exists(),
+            'a resposta de seguimento repete as notas e tem de ficar ligada na mesma',
+        );
+        $this->assertSame(4, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
+    }
+
     public function test_a_turn_with_no_tools_links_nothing(): void
     {
         $user = User::factory()->create();
