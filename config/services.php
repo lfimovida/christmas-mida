@@ -129,9 +129,27 @@ return [
         'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
         // LF-1165 — limite de tokens da RESPOSTA do modelo na extração da FINE,
         // separado do da Mida (MIDA_MAX_TOKENS, 2048). Uma FINE com vários
-        // cenários produz um JSON bem maior; o gpt-4.1 aceita até 32k de saída.
+        // cenários produz um JSON bem maior.
+        // LF-100211 (R1) — 4000, não 16000: o Azure desconta `max_tokens` da
+        // quota por minuto ANTES de responder, e 16000 + um prompt de 20–30k
+        // passava sozinho os 30k TPM do deployment de dev (429 na chamada
+        // seguinte durante ~87 s). Medido a 10/09: ≈ 100 + 310 tokens por
+        // cenário (1 cenário ≈ 420, 5 cenários 1 631); 4000 cobre ~12 cenários
+        // e a resposta cortada continua a dar o erro explícito.
         // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
-        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 16000),
+        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 4000),
+        // LF-100211 (R1) — só a FINE espera mais tempo por um 429 (a Mida fica
+        // com 3 × Retry-After): até este total de espera, cada espera = a maior
+        // indicação do Azure (Retry-After / x-ratelimit-reset-*) + jitter, e no
+        // máximo este número de pedidos. Cabe no pedido web (Apache Timeout 300).
+        // Revisão L-9: `is_numeric` e não `?:` — com `?:` um 0 explícito (desligar
+        // a espera) virava o valor por omissão; vazio continua a dar o omisso.
+        'rate_limit_budget_seconds' => is_numeric(env('FINE_RATE_LIMIT_BUDGET_SECONDS')) ? (int) env('FINE_RATE_LIMIT_BUDGET_SECONDS') : 120,
+        'rate_limit_max_attempts' => is_numeric(env('FINE_RATE_LIMIT_MAX_ATTEMPTS')) ? (int) env('FINE_RATE_LIMIT_MAX_ATTEMPTS') : 5,
+        // LF-100211 (N1) — extração determinística: com a temperatura da Mida
+        // (0.4) a mesma FINE mudava de spread/TAN entre execuções (2 de 8 FINEs
+        // reais no stress test de 10/09). Vazio → 0.
+        'temperature' => (float) (env('FINE_TEMPERATURE') ?: 0),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
