@@ -44,6 +44,28 @@ export function needsNewDelivery(status, reason, contractPurged = false) {
 
 const PURGED_DELIVERY_COLOR = 'bg-amber-100 text-amber-800';
 
+/**
+ * LF-1159 — o ESTADO, e não só a nota de rodapé.
+ *
+ * Este estado já foi corrigido três vezes uma camada de cada vez (a nota, o
+ * pedido de entrega nova, e agora o selo e a frase), sempre pelo mesmo motivo:
+ * a derivação do estado olhava só para o `status` da linha, que continua
+ * `submitted` depois de o contrato ser expurgado. Com os ficheiros fora do
+ * disco ninguém está à espera de validar nada, e dizer «aguarda validação» é
+ * mandar a Academia procurar um documento que a própria retenção apagou.
+ */
+const CONTRACT_PURGED_BADGE = { label: 'Contrato eliminado — entrega encerrada', color: 'bg-gray-200 text-gray-700' };
+
+/**
+ * Há mesmo alguém à espera de validar esta entrega? Só quando a entrega existe
+ * E o contrato ainda está no disco. É esta a pergunta que o selo, a frase
+ * «aguarda validação» e o botão de substituir a entrega têm de fazer — nenhum
+ * deles pode olhar só para o `status`.
+ */
+export function awaitsValidation(status, contractPurged = false) {
+    return ! contractPurged && status === 'submitted';
+}
+
 const ACADEMY_PURGED_DELIVERY_LABELS = {
     expired: 'Entrega sem BI/CC — aguarda nova entrega',
     user_deleted: 'Entrega sem BI/CC — conta eliminada',
@@ -55,9 +77,13 @@ const ACADEMY_PURGED_DELIVERY_LABELS = {
  * must not keep saying "aguarda validação". Null keeps the normal badge.
  */
 export function academyPurgedDeliveryBadge(status, reason, contractPurged = false) {
-    // Com o contrato expurgado, o selo da entrega não tem nada a dizer: quem
-    // manda na leitura do ecrã é a eliminação do contrato.
-    if (contractPurged || status !== 'submitted' || !ACADEMY_PURGED_DELIVERY_LABELS[reason]) {
+    // O contrato expurgado manda em tudo o resto: devolver `null` aqui deixava o
+    // ecrã cair no selo normal, que para `submitted` diz «aguarda validação».
+    if (contractPurged) {
+        return CONTRACT_PURGED_BADGE;
+    }
+
+    if (status !== 'submitted' || !ACADEMY_PURGED_DELIVERY_LABELS[reason]) {
         return null;
     }
 
@@ -66,6 +92,10 @@ export function academyPurgedDeliveryBadge(status, reason, contractPurged = fals
 
 /** Trainee badge when the delivery has to be sent again. Null keeps the normal badge. */
 export function traineePurgedDeliveryBadge(status, reason, contractPurged = false) {
+    if (contractPurged) {
+        return CONTRACT_PURGED_BADGE;
+    }
+
     return needsNewDelivery(status, reason, contractPurged)
         ? { label: 'Entrega sem BI/CC — volte a entregar', color: PURGED_DELIVERY_COLOR }
         : null;

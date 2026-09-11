@@ -26,6 +26,20 @@ export const router = { post() {}, get() {}, visit() {} };
 export const usePage = () => ({ props: { errors: {} } });
 export const Link = () => null;
 export const Head = () => null;
+// Um formulário inerte: só precisa de renderizar (nada aqui submete).
+export const useForm = (initial = {}) => ({
+    data: initial,
+    setData() {},
+    post() {},
+    patch() {},
+    put() {},
+    delete() {},
+    reset() {},
+    errors: {},
+    processing: false,
+    progress: null,
+    recentlySuccessful: false,
+});
 `;
 
 /**
@@ -33,6 +47,20 @@ export const Head = () => null;
  * @returns {Promise<Function>} o componente da página
  */
 export async function loadPage(pagePath) {
+    return loadFrom(join('resources/js/Pages', pagePath));
+}
+
+/**
+ * O mesmo, para um componente que não é uma página (ex.: um cartão da Academia
+ * usado dentro de outro ecrã).
+ *
+ * @param {string} componentPath  caminho relativo a resources/js
+ */
+export async function loadComponent(componentPath) {
+    return loadFrom(join('resources/js', componentPath));
+}
+
+async function loadFrom(entryRelativePath) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
@@ -43,7 +71,7 @@ export async function loadPage(pagePath) {
     const out = join(dir, 'page.mjs');
 
     await build({
-        entryPoints: [join(root, 'resources/js/Pages', pagePath)],
+        entryPoints: [join(root, entryRelativePath)],
         outfile: out,
         bundle: true,
         format: 'esm',
@@ -60,6 +88,11 @@ export async function loadPage(pagePath) {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
         },
+        // Preferir a build ESM de cada pacote: a CJS do lucide-react faz
+        // `require('react')`, e o react fica externo — um require dinâmico que
+        // o bundle ESM não sabe resolver (e que, resolvido, daria uma SEGUNDA
+        // instância do React, com os hooks a falhar).
+        mainFields: ['module', 'main'],
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl' },
     });
 
