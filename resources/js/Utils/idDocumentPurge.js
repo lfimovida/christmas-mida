@@ -93,10 +93,13 @@ export function contractPurgeReasonLabel(reason) {
 /**
  * O contrato saiu do disco: não há minuta para assinar nem entrega para
  * conferir, e o backend (acceptsSubmission) recusa uma entrega nova. Retomar o
- * processo é gerar uma minuta nova, não voltar a carregar ficheiros.
+ * processo é voltar a ser aprovado num teste — é isso que gera a minuta nova —,
+ * não voltar a carregar ficheiros.
  */
 export function contractPurgeNotice() {
     // Hoje só há um motivo (`unconverted`): apagar a conta do utilizador leva só
     // a cópia do BI/CC e mantém o contrato, e apagar o formando apaga a linha.
-    return 'o contrato só era guardado enquanto o processo de recrutamento estava a decorrer. Para retomar, a Academia tem de gerar uma minuta nova.';
+    // A minuta nova não se gera a pedido: é a aprovação num teste da Academia
+    // que a gera (handleEvaluatedAttempt), tal como da primeira vez.
+    return 'o contrato só era guardado enquanto o processo de recrutamento estava a decorrer. Para retomar, volte a fazer um teste da Academia: a aprovação gera uma minuta nova.';
 }

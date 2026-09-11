@@ -159,7 +159,13 @@ class AcademyConsultantContractService
             return null;
         }
 
-        if (AcademyConsultantContract::where('trainee_id', $trainee->id)->exists()) {
+        // Uma minuta por formando — mas um contrato EXPURGADO pela retenção
+        // (LF-1159) já não é contrato: os ficheiros saíram do disco e o processo
+        // de recrutamento tinha acabado. Contá-lo aqui tornava impossível a minuta
+        // nova que as duas páginas indicam como caminho para retomar: esta é a
+        // única entrada para o generateContract(), e a linha expurgada fica
+        // (revisão de 11/09). O generateContract() limpa a marca ao gerar.
+        if (AcademyConsultantContract::where('trainee_id', $trainee->id)->whereNull('contract_purged_at')->exists()) {
             return null;
         }
 

@@ -31,51 +31,54 @@ class PurgeAcademyContractIdDocuments extends Command
 
     public function handle(AcademyConsultantContractService $service): int
     {
+        $idDays = (int) config('academy.contract_id_document_retention_days');
+        $contractDays = (int) config('academy.unconverted_contract_retention_days');
+
+        // Os valores vão para o log porque um comando agendado não tem ninguém a
+        // ler a consola: sem Log::error (→ Sentry) uma recusa aqui era silenciosa
+        // e as purgas paravam sem ninguém saber (revisão de 11/09). São dias, não
+        // segredos.
+        $windows = [
+            'ACADEMY_CONTRACT_ID_RETENTION_DAYS' => $idDays,
+            'ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS' => $contractDays,
+        ];
+
         // Uma janela inválida (env a 0, negativo, ou texto que o cast a int
         // reduz a 0 — "noventa", "n/a", vazio) NÃO pode significar "corre na
         // mesma com o defeito": quem pediu 90 ficaria com uma purga três vezes
-        // mais agressiva do que julga ter configurado, sem um único aviso, e a
-        // apagar documentos de identificação. O comando recusa-se a correr e não
-        // apaga nada — nem numa varredura nem na outra, por isso as duas janelas
-        // são validadas ANTES de qualquer apagamento.
-        $windows = [
-            'academy.contract_id_document_retention_days' => 'ACADEMY_CONTRACT_ID_RETENTION_DAYS',
-            'academy.unconverted_contract_retention_days' => 'ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS',
-        ];
-
-        foreach ($windows as $key => $env) {
-            if ((int) config($key) <= 0) {
-                $this->error(
-                    "Janela de retenção inválida ({$env} = " . var_export(config($key), true)
-                    . '). Corrija a configuração — nada foi apagado.'
-                );
+        // mais agressiva do que julga ter configurado, a apagar documentos de
+        // identificação. É uma configuração partida, não uma escolha: o comando
+        // não apaga NADA, nem numa varredura nem na outra.
+        foreach ($windows as $env => $days) {
+            if ($days <= 0) {
+                $this->error("Janela de retenção inválida ({$env} = " . var_export($days, true) . '). Corrija a configuração — nada foi apagado.');
+                Log::error('Retenção da Academia: janela de retenção inválida — nenhuma purga correu', $windows + ['invalid' => $env]);
 
                 return self::FAILURE;
             }
         }
 
-        // A ORDEM entre as duas janelas também é condição para correr, não uma
-        // convenção da configuração por defeito. Quando o BI/CC expira sem
-        // decisão, a entrega fica viva à espera de uma nova — o que exige que o
-        // CONTRATO ainda esteja no disco. Com a janela do contrato igual ou
-        // menor, a mesma corrida (ou uma anterior) apagava o contrato de uma
-        // entrega ainda por decidir. Validado aqui, e não num teste que compara
-        // os dois números do config/academy.php entre si: um env mal posto
-        // chega a produção sem passar por teste nenhum.
-        $idDays = (int) config('academy.contract_id_document_retention_days');
-        $contractDays = (int) config('academy.unconverted_contract_retention_days');
+        $dryRun = (bool) $this->option('dry-run');
 
+        // A ORDEM entre as duas janelas só diz respeito à purga do CONTRATO.
+        // Quando o BI/CC expira sem decisão, a entrega fica viva à espera de uma
+        // nova — o que exige que o contrato ainda esteja no disco; com a janela
+        // do contrato igual ou menor, a corrida apagava o contrato de uma entrega
+        // ainda por decidir. Essa é a purga que se recusa. A do BI/CC é segura
+        // por si (a sua janela é válida) e continua a correr: recusar as duas
+        // deixava as cópias do documento de identificação no disco por causa de
+        // um erro na OUTRA janela. O comando sai com erro na mesma.
         if ($contractDays <= $idDays) {
             $this->error(
                 "A janela do contrato (ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS = {$contractDays}) tem de ser maior do que a do BI/CC "
-                . "(ACADEMY_CONTRACT_ID_RETENTION_DAYS = {$idDays}): senão o contrato de uma entrega ainda por decidir é apagado. "
-                . 'Corrija a configuração — nada foi apagado.'
+                . "(ACADEMY_CONTRACT_ID_RETENTION_DAYS = {$idDays}): a purga dos contratos NÃO correu. A das cópias do BI/CC correu."
             );
+            Log::error('Retenção da Academia: a janela do contrato não é maior do que a do BI/CC — purga dos contratos recusada, a do BI/CC correu', $windows);
+
+            $this->purgeIdDocuments($service, $dryRun);
 
             return self::FAILURE;
         }
-
-        $dryRun = (bool) $this->option('dry-run');
 
         $this->purgeIdDocuments($service, $dryRun);
         $this->purgeUnconvertedContracts($service, $dryRun);

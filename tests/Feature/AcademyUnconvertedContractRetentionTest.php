@@ -4,7 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\AcademyCandidate;
 use App\Models\AcademyClass;
+use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyConsultantContract;
+use App\Models\AcademyModule;
+use App\Models\AcademyQuiz;
+use App\Models\AcademyQuizAttempt;
+use App\Models\AcademyQuizQuestion;
+use App\Models\AcademyQuizQuestionOption;
 use App\Models\AcademyTrainee;
 use App\Models\User;
 use Database\Seeders\EmailNotificationTypesSeeder;
@@ -312,14 +318,28 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         $trainee = $this->makeTrainee();
         $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
 
-        foreach ([0, -1, (int) 'noventa', (int) ''] as $bad) {
-            config(['academy.unconverted_contract_retention_days' => $bad]);
+        Log::spy();
+
+        $bad = [0, -1, (int) 'noventa', (int) ''];
+        foreach ($bad as $value) {
+            config(['academy.unconverted_contract_retention_days' => $value]);
 
             $this->artisan('academy:purge-contract-id-documents')->assertExitCode(1);
 
+            // Uma janela partida é configuração partida: não se apaga NADA, nem
+            // sequer a cópia do BI/CC, que está muito fora do prazo dela.
             Storage::disk('private')->assertExists($contract->signed_contract_path);
+            Storage::disk('private')->assertExists($contract->id_document_path);
             $this->assertNull($contract->fresh()->contract_purged_at);
+            $this->assertNull($contract->fresh()->id_document_purged_at);
+
         }
+
+        // E cada recusa fica registada, com as duas janelas e a que está errada.
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'inválida')
+                && ($context['invalid'] ?? null) === 'ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS')
+            ->times(count($bad));
 
         config(['academy.unconverted_contract_retention_days' => 90]);
         $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
@@ -468,6 +488,68 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         $this->assertNotNull($regenerated->fresh()->contract_purged_at);
     }
 
+    /**
+     * A2-H2, pelo caminho real. O generateContract() só é alcançável pelo
+     * handleEvaluatedAttempt(), que desistia à primeira linha de contrato que
+     * encontrasse — e uma linha expurgada FICA. A «minuta nova» que as duas
+     * páginas indicam era, por isso, impossível de produzir: o formando voltava
+     * a ser aprovado num teste e não acontecia nada.
+     */
+    public function test_after_the_purge_passing_a_test_again_produces_a_new_minuta(): void
+    {
+        [$trainee, $quiz] = $this->makeTraineeWithQuiz();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400));
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        $this->assertNotNull($contract->fresh()->contract_purged_at, 'pré-condição: expurgado');
+
+        $attempt = $this->startAttempt($trainee, $quiz);
+        $this->actingAs($trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => $this->answers($quiz, true)])
+            ->assertRedirect();
+
+        $fresh = $contract->fresh();
+        $this->assertNull($fresh->contract_purged_at, 'a marca do ciclo anterior tem de sair');
+        $this->assertNotNull($fresh->contract_path, 'tem de haver minuta nova');
+        Storage::disk('private')->assertExists($fresh->contract_path);
+        $this->assertSame(AcademyConsultantContract::STATUS_GENERATED, $fresh->status);
+        $this->assertTrue($fresh->acceptsSubmission(), 'e o formando tem de poder entregá-la');
+    }
+
+    /**
+     * A ordem errada entre as duas janelas é um erro de POLÍTICA que só diz
+     * respeito à purga do contrato: a do BI/CC é segura por si e continua a
+     * correr. E a recusa não pode ser muda — a consola de um comando agendado
+     * não é lida por ninguém.
+     */
+    public function test_an_inverted_pair_refuses_only_the_contract_purge_logs_it_and_still_clears_the_id_copy(): void
+    {
+        config([
+            'academy.contract_id_document_retention_days' => 30,
+            'academy.unconverted_contract_retention_days' => 5,
+        ]);
+
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(45));
+        $idPath = $contract->id_document_path;
+        Log::spy();
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(1);
+
+        $contract->refresh();
+        // A varredura do BI/CC correu: a cópia saiu do disco.
+        Storage::disk('private')->assertMissing($idPath);
+        $this->assertSame(AcademyConsultantContract::PURGE_EXPIRED, $contract->id_document_purge_reason);
+        // E o contrato ficou intacto.
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+        $this->assertNull($contract->contract_purged_at);
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'janela do contrato')
+                && ($context['ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS'] ?? null) === 5
+                && ($context['ACADEMY_CONTRACT_ID_RETENTION_DAYS'] ?? null) === 30)
+            ->once();
+    }
+
     /** Controlo: regenerar um contrato NÃO expurgado não mexe na entrega que já existe. */
     public function test_regenerating_a_live_contract_keeps_its_delivery(): void
     {
@@ -516,6 +598,68 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
     }
 
     // ------------------------------------------------------------------
+
+    /**
+     * O formando com o mundo mínimo de testes da Academia à volta: um módulo
+     * ativo do seu perfil com um teste ativo. É o que o traineeCompletedAcademy()
+     * olha, e é por aqui que a minuta é gerada.
+     *
+     * @return array{0: AcademyTrainee, 1: AcademyQuiz}
+     */
+    private function makeTraineeWithQuiz(): array
+    {
+        $trainee = $this->makeTrainee();
+
+        AcademyClassEnrollment::create([
+            'class_id' => $trainee->class_id,
+            'trainee_id' => $trainee->id,
+            'enrollment_date' => now()->toDateString(),
+            'status' => 'enrolled',
+            'attendance_count' => 0,
+            'absences_count' => 0,
+        ]);
+
+        $module = AcademyModule::create(['nome' => 'Módulo 1', 'tipo' => 'consultor', 'ordem' => 0, 'is_active' => true]);
+        $quiz = AcademyQuiz::create([
+            'module_id' => $module->id,
+            'titulo' => 'Teste final',
+            'pontuacao_maxima' => 10,
+            'is_active' => true,
+        ]);
+
+        foreach ([1, 2] as $i) {
+            $question = AcademyQuizQuestion::create([
+                'quiz_id' => $quiz->id,
+                'pergunta' => "Pergunta {$i}",
+                'tipo' => 'multiple_choice',
+                'ordem' => $i,
+                'pontuacao' => 5,
+            ]);
+            AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => 'Certa', 'is_correct' => true, 'ordem' => 1]);
+            AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => 'Errada', 'is_correct' => false, 'ordem' => 2]);
+        }
+
+        return [$trainee, $quiz];
+    }
+
+    private function startAttempt(AcademyTrainee $trainee, AcademyQuiz $quiz): AcademyQuizAttempt
+    {
+        return AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id,
+            'trainee_id' => $trainee->id,
+            'started_at' => now(),
+            'status' => 'in_progress',
+        ]);
+    }
+
+    /** @return array<int, array<string, int>> */
+    private function answers(AcademyQuiz $quiz, bool $correct): array
+    {
+        return $quiz->questions()->with('options')->get()->map(fn ($q) => [
+            'question_id' => $q->id,
+            'selected_option_id' => $q->options->firstWhere('is_correct', $correct)->id,
+        ])->values()->all();
+    }
 
     private function makeTrainee(string $status = 'in_training'): AcademyTrainee
     {

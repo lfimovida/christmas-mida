@@ -153,7 +153,8 @@ class AcademyConsultantContract extends Model
      * contrato ainda existir. Passada a janela de retenção (LF-1159) a minuta
      * já não está no disco: aceitar uma entrega aqui era voltar a guardar NIF,
      * CC, morada e IBAN contra um processo que tinha terminado, e sem minuta
-     * para conferir. Retomar exige uma minuta nova.
+     * para conferir. Retomar exige uma minuta nova, que só a aprovação num teste
+     * gera (handleEvaluatedAttempt).
      */
     public function acceptsSubmission(): bool
     {

@@ -157,7 +157,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </p>
                     <p className="mt-1 text-xs text-gray-500">
                         A minuta e o contrato assinado guardam NIF, número de CC, morada e IBAN; sem conversão em consultor não há
-                        finalidade que justifique guardá-los (RGPD, LF-1159). Para retomar o processo é preciso gerar uma minuta nova.
+                        finalidade que justifique guardá-los (RGPD, LF-1159). Para retomar, o formando tem de voltar a ser aprovado num teste da Academia: é essa aprovação que gera a minuta nova.
                     </p>
                 </div>
             )}
