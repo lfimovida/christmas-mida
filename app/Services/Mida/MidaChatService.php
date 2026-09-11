@@ -6,8 +6,10 @@ use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\Contracts\MidaStreamingProvider;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * Orchestrates a single Mida turn: assembles history + system prompt, runs the
@@ -16,16 +18,45 @@ use RuntimeException;
  * Guardrails (ported from TheCalendar): max N tool iterations, a wall-clock
  * deadline, and graceful failure messages. No multi-tenant token budget — LF is
  * the only tenant — but per-message token usage is recorded for observability.
+ *
+ * send() and stream() are the SAME turn. Both go through converse(); the only
+ * difference is that stream() passes an emitter, which makes the loop use the
+ * provider's streaming call and publish `tool` / `delta` events as it goes. The
+ * persisted assistant message is therefore identical either way — that is the
+ * point of sharing the method rather than writing a second loop that drifts.
  */
 class MidaChatService
 {
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly MidaToolRegistry $tools,
+        private readonly MidaMemoryService $memory,
+        private readonly MidaErrorReporter $reporter,
     ) {
     }
 
     public function send(MidaConversation $conversation, User $user, string $userText): MidaMessage
+    {
+        return $this->converse($conversation, $user, $userText, null);
+    }
+
+    /**
+     * Streaming turn.
+     *
+     * @param callable(string $event, array $data): void $emit
+     *        Called with ('tool', ['name' => …, 'label' => …]) when a tool call
+     *        starts and ('delta', ['text' => …]) for each fragment of assistant
+     *        text. The caller is responsible for `done` / `error` — this method
+     *        returns the persisted message or throws.
+     */
+    public function stream(MidaConversation $conversation, User $user, string $userText, callable $emit): MidaMessage
+    {
+        return $this->converse($conversation, $user, $userText, $emit);
+    }
+
+    // -------------------------------------------------------------- the turn --
+
+    private function converse(MidaConversation $conversation, User $user, string $userText, ?callable $emit): MidaMessage
     {
         $conversation->messages()->create([
             'role' => 'user',
@@ -40,10 +71,18 @@ class MidaChatService
             ->values()
             ->all();
 
-        $system = MidaSystemPrompt::build($user, $this->tools->availableWriteTools($user));
+        // Long-term memory is part of the prompt, not part of the history: it has
+        // to survive the end of a conversation, which the history never does.
+        $system = MidaSystemPrompt::build(
+            $user,
+            $this->tools->availableWriteTools($user),
+            $this->memoryBlock($user),
+        );
+
         $messages = array_merge([['role' => 'system', 'content' => $system]], $history);
 
         $toolDefs = $this->tools->definitionsForUser($user);
+        $this->tools->forConversation($conversation->id);
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -56,7 +95,7 @@ class MidaChatService
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
 
-            $response = $this->provider->chat($messages, $toolDefs);
+            $response = $this->ask($messages, $toolDefs, $emit, $user, $conversation);
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
@@ -76,8 +115,18 @@ class MidaChatService
                 ], $response['tool_calls']),
             ];
 
-            // Execute each tool and append its result.
+            // Execute each tool and append its result. Tool execution is never
+            // streamed — it is a database round-trip, not a token generator — but
+            // the UI is told it started so it can show progress (and Mida can
+            // fill the silence) instead of freezing for a second or two.
             foreach ($response['tool_calls'] as $tc) {
+                if ($emit) {
+                    $emit('tool', [
+                        'name' => $tc['name'],
+                        'label' => MidaToolRegistry::labelFor($tc['name']),
+                    ]);
+                }
+
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
                 $messages[] = [
@@ -90,7 +139,7 @@ class MidaChatService
 
         // Ran out of iterations mid tool-loop: force a final answer without tools.
         if ($final === null) {
-            $response = $this->provider->chat($messages, []);
+            $response = $this->ask($messages, [], $emit, $user, $conversation);
             $totalTokens += $response['total_tokens'];
             $final = $response;
         }
@@ -104,6 +153,62 @@ class MidaChatService
         $this->maybeAutoTitle($conversation, $userText);
 
         return $assistant;
+    }
+
+    /**
+     * One provider round-trip, streamed or not, with the failure reported to
+     * GlitchTip before it is re-thrown for the caller to turn into a PT-PT
+     * message. The exception itself is untouched: the user-facing text and the
+     * 503 behaviour stay exactly as they were.
+     */
+    private function ask(array $messages, array $tools, ?callable $emit, User $user, MidaConversation $conversation): array
+    {
+        try {
+            if ($emit === null) {
+                return $this->provider->chat($messages, $tools);
+            }
+
+            // A provider that cannot stream still answers, in one go: the user
+            // loses the token-by-token effect, never the reply.
+            if (! $this->provider instanceof MidaStreamingProvider) {
+                $response = $this->provider->chat($messages, $tools);
+                if (($response['content'] ?? '') !== '') {
+                    $emit('delta', ['text' => (string) $response['content']]);
+                }
+
+                return $response;
+            }
+
+            return $this->provider->chatStream($messages, $tools, function (string $text) use ($emit) {
+                $emit('delta', ['text' => $text]);
+            });
+        } catch (Throwable $e) {
+            $this->reporter->captureProviderFailure(
+                $e,
+                $this->provider->name(),
+                $e instanceof MidaProviderException ? $e->status : null,
+                $user,
+                $conversation->id,
+                $emit !== null,
+            );
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Recall must never be able to break a turn: a broken memory table degrades
+     * Mida to a stateless assistant rather than taking the chat down with it.
+     */
+    private function memoryBlock(User $user): string
+    {
+        try {
+            return $this->memory->promptBlock($user);
+        } catch (Throwable $e) {
+            $this->reporter->captureTurnFailure($e, $user, null, 'memory_recall');
+
+            return '';
+        }
     }
 
     private function maybeAutoTitle(MidaConversation $conversation, string $userText): void

@@ -4,10 +4,12 @@ import { Head, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import MidaInlinePanel from '@/Components/Mida/MidaInlinePanel';
 import {
+    FaBackward,
     FaCheck,
     FaCheckCircle,
     FaChevronDown,
     FaChevronUp,
+    FaForward,
     FaLock,
     FaPlay,
     FaRegStar,
@@ -106,13 +108,22 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
             });
     }, [video.id]);
 
-    // Fonte de verdade do bloqueio no cliente: corre a cada timeupdate e após
-    // seek. Avanço pequeno sobe o "high-water mark"; salto para a frente puxa de
-    // volta. Retroceder é livre. Envia heartbeat (throttled) para o servidor.
-    const clamp = useCallback(() => {
+    // Fonte de verdade do bloqueio no cliente, em DOIS caminhos:
+    //
+    //  - `clampPlayback` corre a cada timeupdate DURANTE A REPRODUÇÃO: um avanço
+    //    pequeno (buffering/lag) sobe o "high-water mark" e manda o heartbeat.
+    //  - `clampSeek` corre em seeking/seeked: um seek para lá do ponto máximo
+    //    visto volta para trás SEM tolerância. A tolerância só faz sentido em
+    //    tempo de reprodução; aplicada ao seek, arrastar a barra em passos de
+    //    < 4 s ia subindo o máximo e chegava ao fim sem ver nada (Ivo, 08/09:
+    //    "clicar para a frente não deixa, arrastar deixa").
+    //
+    // Retroceder é sempre livre.
+    const clampPlayback = useCallback(() => {
         const el = videoRef.current;
         if (!el) return;
         if (alreadyDoneRef.current) return; // já visto até ao fim → navegação livre
+        if (el.seeking) return; // o seek tem o seu próprio caminho
 
         if (el.currentTime <= maxWatchedRef.current + FWD_TOLERANCE) {
             if (el.currentTime > maxWatchedRef.current) {
@@ -123,6 +134,31 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
             el.currentTime = maxWatchedRef.current;
         }
     }, [sendBeat]);
+
+    const clampSeek = useCallback(() => {
+        const el = videoRef.current;
+        if (!el) return;
+        if (alreadyDoneRef.current) return;
+        // Meio segundo de folga para o próprio seek de retoma (loadedmetadata
+        // põe o cursor no máximo visto) não contar como avanço.
+        if (el.currentTime > maxWatchedRef.current + 0.5) {
+            el.currentTime = maxWatchedRef.current;
+        }
+    }, []);
+
+    // Botões de recuar/avançar 10 s (08/09: "não temos botão de andar para
+    // trás"). Recuar é sempre livre; avançar só até ao ponto máximo já visto —
+    // a mesma regra da barra, mas com um botão que se percebe.
+    const skip = useCallback((delta) => {
+        const el = videoRef.current;
+        if (!el) return;
+        const duration = el.duration && isFinite(el.duration) ? el.duration : Infinity;
+        let target = Math.max(0, el.currentTime + delta);
+        if (delta > 0 && !alreadyDoneRef.current) {
+            target = Math.min(target, maxWatchedRef.current);
+        }
+        el.currentTime = Math.min(target, duration);
+    }, []);
 
     const handleEnded = useCallback(() => {
         const el = videoRef.current;
@@ -146,13 +182,17 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
     }
 
     return (
+        <div className="space-y-2">
         <video
             key={video.id}
             ref={videoRef}
             controls
             controlsList="nodownload noplaybackrate"
             onContextMenu={(e) => e.preventDefault()}
-            preload="metadata"
+            // "auto": o browser começa a encher o buffer antes do play — com
+            // vídeos pesados (o "Tomar 2_1.mp4" de teste tem ~10 Mbps) cada
+            // segundo de avanço conta.
+            preload="auto"
             src={video.url}
             onLoadedMetadata={(e) => {
                 // Coloca o cursor no ponto máximo já visto (retomar).
@@ -160,15 +200,34 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
                     e.currentTarget.currentTime = maxWatchedRef.current;
                 }
             }}
-            onTimeUpdate={clamp}
-            onSeeking={clamp}
-            onSeeked={clamp}
+            onTimeUpdate={clampPlayback}
+            onSeeking={clampSeek}
+            onSeeked={clampSeek}
             onPause={() => sendBeat(maxWatchedRef.current, true)}
             onEnded={handleEnded}
             className="w-full max-h-[62vh] rounded-2xl border border-neutral-200 bg-black"
         >
             O seu navegador não suporta a reprodução de vídeo.
         </video>
+        <div className="flex items-center gap-2">
+            <button
+                type="button"
+                onClick={() => skip(-10)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
+                title="Recuar 10 segundos"
+            >
+                <FaBackward className="text-[10px]" /> 10 s
+            </button>
+            <button
+                type="button"
+                onClick={() => skip(10)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
+                title={alreadyDoneRef.current || completed ? 'Avançar 10 segundos' : 'Avançar 10 segundos (só até ao ponto que já viste)'}
+            >
+                10 s <FaForward className="text-[10px]" />
+            </button>
+        </div>
+        </div>
     );
 }
 
@@ -285,9 +344,23 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
         });
     };
 
+    // Contexto que a Mida recebe com a primeira mensagem (MidaInlinePanel):
+    // formação, módulo e a sua descrição — o único "conteúdo" que a plataforma
+    // tem sobre os vídeos —, secção e vídeo atual. 08/09: à pergunta «do que
+    // fala este vídeo» a Mida só tinha o título, ia ao manual e não encontrava
+    // nada. Com a descrição do módulo responde ao que sabe; sem ela, diz que
+    // ainda não tem o conteúdo (bloco ACADEMIA do MidaSystemPrompt).
     const midaContext = useMemo(() => {
-        if (!current) return formacao?.titulo || 'Formação';
-        return `${formacao?.titulo || 'Formação'} — vídeo "${current.titulo}"`;
+        const formacaoTitulo = formacao?.titulo || 'Formação';
+        if (!current) return `formação "${formacaoTitulo}"`;
+        const desc = (current.module_descricao || '').trim();
+        return [
+            `formação "${formacaoTitulo}"`,
+            `módulo "${current.module_nome || ''}"`,
+            desc ? `descrição do módulo: «${desc}»` : 'o módulo não tem descrição registada',
+            `secção "${current.section_titulo || 'Geral'}"`,
+            `vídeo ${current.numero ? `${current.numero}. ` : ''}"${current.titulo}" (${current.completed ? 'já concluído' : 'por concluir'})`,
+        ].join('; ');
     }, [formacao, current]);
 
     const tabs = [
@@ -322,7 +395,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                 {!completed && !current.reached_end && (
                                     <p className="text-xs text-gray-400 flex items-center gap-1.5 -mt-3">
                                         <FaLock className="text-gray-300" />
-                                        Vê o vídeo até ao fim — não é possível avançar; ao terminar fica concluído automaticamente.
+                                        Vê o vídeo até ao fim — não é possível avançar para lá do que já viste (recuar é livre); ao terminar fica concluído automaticamente.
                                     </p>
                                 )}
 
