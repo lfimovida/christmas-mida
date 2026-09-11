@@ -7,6 +7,10 @@
 .env
 .env.backup
 .env.production
+.env.bak*
+.env.*.bak
+.env.local
+.env.mida-test
 .phpactor.json
 .phpunit.result.cache
 Homestead.json
