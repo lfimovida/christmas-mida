@@ -1771,6 +1771,9 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\n{$cgd}\n\n{$bpi}\n\n{$uci}", 'Banco BPI');
         $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\n{$cgd}\n{$bpi}\n{$uci}", 'Banco BPI');
         $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n{$cgd}\n{$bpi}\n{$uci}", 'Banco BPI');
+        // Revisão W-3: sem linha em branco a seguir à linha do valor, mas com parágrafos separados — a linha
+        // que é só o valor não herda o banco (CGD) do parágrafo em que está.
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n{$cgd}\n\n{$bpi}\n\n{$uci}", 'Banco BPI');
         // …e aceite com a linha certa por cima de cada parágrafo, com e sem linhas em branco.
         $accept("Valor de Aquisição: 260.000€\n\n{$cgd}\n\nValor de Aquisição: 100.000€\n\n{$bpi}\n\nValor de Aquisição: 400.000€\n\n{$uci}");
         $accept("Valor de Aquisição: 260.000€\n{$cgd}\nValor de Aquisição: 100.000€\n{$bpi}\nValor de Aquisição: 400.000€\n{$uci}");
