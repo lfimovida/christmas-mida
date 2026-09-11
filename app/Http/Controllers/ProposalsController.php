@@ -1733,24 +1733,15 @@ class ProposalsController extends Controller
             // Delete associated policy if exists (cascade)
             $policy = Policy::where('proposal_id', $proposal->id)->first();
             if ($policy) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:866','message'=>'Before policy payments access in proposal delete','data'=>['policy_id'=>$policy->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete policy payments
                 try {
                     $paymentsRelation = $policy->payments();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:870','message'=>'Policy payments relation result','data'=>['is_null'=>is_null($paymentsRelation),'type'=>gettype($paymentsRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($paymentsRelation !== null) {
                         $paymentsRelation->delete();
                     } else {
                         \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:876','message'=>'Policy payments error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
                 // Delete commission policies if they exist
@@ -1766,15 +1757,9 @@ class ProposalsController extends Controller
 
             // Delete insurance proposal details and related data
             if ($insuranceProposal) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:880','message'=>'Before policyHolder access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'has_policyholder_method'=>method_exists($insuranceProposal, 'policyHolder')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete policyholder using relationship method
                 try {
                     $policyHolderRelation = $insuranceProposal->policyHolder();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:883','message'=>'policyHolder relation result','data'=>['is_null'=>is_null($policyHolderRelation),'type'=>gettype($policyHolderRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($policyHolderRelation !== null) {
                         $policyHolder = $policyHolderRelation->first();
                         if ($policyHolder) {
@@ -1782,21 +1767,12 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:890','message'=>'policyHolder error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:894','message'=>'Before insuredPeople access','data'=>['insurance_proposal_id'=>$insuranceProposal->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete insured people using relationship method
                 try {
                     $insuredPeopleRelation = $insuranceProposal->insuredPeople();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:897','message'=>'insuredPeople relation result','data'=>['is_null'=>is_null($insuredPeopleRelation),'type'=>gettype($insuredPeopleRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($insuredPeopleRelation !== null) {
                         $insuredPeople = $insuredPeopleRelation->get();
                         if ($insuredPeople && $insuredPeople->count() > 0) {
@@ -1806,9 +1782,6 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:906','message'=>'insuredPeople error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
@@ -1819,16 +1792,10 @@ class ProposalsController extends Controller
                     // Ignore if relationship doesn't exist
                 }
 
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:914','message'=>'Before insuranceDetails access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'insurance_type_id'=>$insuranceProposal->insurance_type_id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete insurance details (HealthHolpitalizationProposal, etc.)
                 // insuranceDetails() can return null, so check first
                 try {
                     $insuranceDetailsMethod = $insuranceProposal->insuranceDetails();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:917','message'=>'insuranceDetails method result','data'=>['is_null'=>is_null($insuranceDetailsMethod),'type'=>gettype($insuranceDetailsMethod)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($insuranceDetailsMethod !== null) {
                         $insuranceDetails = $insuranceDetailsMethod->first();
                         if ($insuranceDetails) {
@@ -1836,9 +1803,6 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:924','message'=>'insuranceDetails error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
