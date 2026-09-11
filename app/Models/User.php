@@ -330,23 +330,49 @@ class User extends Authenticatable
     /**
      * Get subordinates at a specific date using supervision history.
      * Falls back to current subordinates() if no supervision records exist.
+     *
+     * Everyone has ONE supervisor at $date (LF-100118): their active Supervision
+     * row — the most recent one if rows overlap — and users.supervisor_id only
+     * when they have no active row at all. The fallback used to take everyone
+     * whose FK named this user, even people whose registo interno put them under
+     * somebody else, so the same person reached the team walk by both paths and
+     * their production was counted twice in the director above. Nobody is their
+     * own subordinate (LF-100119).
      */
     public function subordinatesAt(Carbon $date)
     {
-        $supervisionIds = Supervision::where('supervisor_id', $this->id)
-            ->where('start_date', '<=', $date)
+        $activeSupervisions = fn () => Supervision::where('start_date', '<=', $date)
             ->where(function ($q) use ($date) {
                 $q->whereNull('end_date')
                   ->orWhere('end_date', '>=', $date);
-            })
+            });
+
+        $supervisionIds = $activeSupervisions()
+            ->where('supervisor_id', $this->id)
             ->pluck('user_id')
             ->unique();
 
         if ($supervisionIds->isEmpty()) {
-            return $this->subordinates()->get();
+            $subordinates = $this->subordinates()
+                ->whereNotIn('id', $activeSupervisions()->select('user_id'))
+                ->get();
+        } else {
+            // Ordered oldest first, so the latest active row per person wins the key.
+            $currentSupervisor = $activeSupervisions()
+                ->whereIn('user_id', $supervisionIds)
+                ->orderBy('start_date')
+                ->orderBy('id')
+                ->get(['user_id', 'supervisor_id'])
+                ->pluck('supervisor_id', 'user_id');
+
+            $subordinates = User::whereIn('id', $currentSupervisor->filter(fn ($id) => (int) $id === $this->id)->keys())->get();
         }
 
-        return User::whereIn('id', $supervisionIds)->get();
+        if ($subordinates->contains('id', $this->id)) {
+            Log::warning("subordinatesAt: user #{$this->id} is recorded as their own supervisor at {$date->toDateString()} — ignored (LF-100119).");
+        }
+
+        return $subordinates->reject(fn ($user) => $user->id === $this->id)->values();
     }
 
     public function policies()
