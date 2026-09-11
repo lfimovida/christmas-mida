@@ -66,12 +66,13 @@ test('as constantes PHP e as chaves do frontend não podem divergir', () => {
 // sem minuta não há o que assinar.
 test('o contrato eliminado explica-se e não pede ficheiros novos', () => {
     assert.ok(contractPurgeReasonLabel('unconverted').length > 0);
-    assert.ok(contractPurgeReasonLabel('user_deleted').length > 0);
     assert.equal(contractPurgeReasonLabel('inventado'), '');
     assert.equal(contractPurgeReasonLabel(null), '');
+    // O backend só escreve `unconverted` neste campo: nenhum motivo sem caminho
+    // que o produza, para o teste não parecer cobrir o que não existe.
+    assert.deepEqual(Object.keys(CONTRACT_PURGE_REASONS), ['unconverted']);
 
     assert.match(contractPurgeNotice('unconverted'), /minuta nova/);
-    assert.match(contractPurgeNotice('user_deleted'), /conta do utilizador/);
     assert.doesNotMatch(contractPurgeNotice('unconverted'), /[Vv]olte a enviar/);
 });
 

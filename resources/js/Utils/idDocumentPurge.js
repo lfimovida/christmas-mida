@@ -84,7 +84,6 @@ export function traineePurgeNotice(reason) {
 /** Porque é que já não há contrato para abrir. */
 export const CONTRACT_PURGE_REASONS = {
     unconverted: 'por ter passado a janela de retenção sem o formando ter sido convertido',
-    user_deleted: 'por a conta do utilizador ter sido eliminada',
 };
 
 export function contractPurgeReasonLabel(reason) {
@@ -96,10 +95,8 @@ export function contractPurgeReasonLabel(reason) {
  * conferir, e o backend (acceptsSubmission) recusa uma entrega nova. Retomar o
  * processo é gerar uma minuta nova, não voltar a carregar ficheiros.
  */
-export function contractPurgeNotice(reason) {
-    if (reason === 'user_deleted') {
-        return 'os ficheiros do contrato foram eliminados com a conta do utilizador.';
-    }
-
+export function contractPurgeNotice() {
+    // Hoje só há um motivo (`unconverted`): apagar a conta do utilizador leva só
+    // a cópia do BI/CC e mantém o contrato, e apagar o formando apaga a linha.
     return 'o contrato só era guardado enquanto o processo de recrutamento estava a decorrer. Para retomar, a Academia tem de gerar uma minuta nova.';
 }

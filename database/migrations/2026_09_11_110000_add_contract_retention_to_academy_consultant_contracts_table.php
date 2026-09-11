@@ -23,7 +23,8 @@ return new class extends Migration
                 $table->timestamp('contract_purged_at')->nullable()->after('id_document_purge_reason');
             }
             if (! Schema::hasColumn('academy_consultant_contracts', 'contract_purge_reason')) {
-                // unconverted | user_deleted (constantes PURGE_* do modelo)
+                // Hoje só `unconverted` (PURGE_UNCONVERTED). As outras constantes PURGE_*
+                // do modelo são do id_document_purge_reason, não desta coluna.
                 $table->string('contract_purge_reason', 30)->nullable()->after('contract_purged_at');
             }
         });
