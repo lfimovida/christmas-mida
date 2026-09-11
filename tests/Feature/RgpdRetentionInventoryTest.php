@@ -69,15 +69,15 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents'                 => 'Document::where',
         'fine_extractions'          => 'FineExtraction::where',
         'funding_proposals'         => "DB::table('funding_proposals')",
-        'funding_simulation_maps'   => "'funding_simulation_maps'",
+        'funding_simulation_maps'   => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities'           => "DB::table('lead_activities')",
         'leads'                     => "DB::table('leads')",
         'marketing_consents'        => 'MarketingConsent::query',
         'mida_conversations'        => 'MidaConversation::whereIn',
-        'mida_message_proposals'    => "DB::table('mida_message_proposals')",
+        'lead_people'               => "DB::table('lead_people')",
         'mida_messages'             => 'MidaMessage::whereIn',
         'notifications'             => "'notifications'",
-        'process_notes'             => "'process_notes'",
+        'process_notes'             => "DB::table('process_notes')->where('proposal_id', \$proposal->id)->update([",
         'proposal_client_reports'   => 'ProposalClientReport::where',
         'proposal_email_logs'       => "'proposal_email_logs'",
         'proposal_rgpd_consents'    => 'ProposalRgpdConsent::where',
@@ -127,9 +127,25 @@ class RgpdRetentionInventoryTest extends TestCase
         'deleteStaffNotifications',
     ];
 
+    /**
+     * Tabelas que ainda NÃO existem nesta base de dados mas cuja classificação
+     * já está escrita, para o inventário não chegar tarde.
+     *
+     * `lead_people` é a tabela que o #286 (LF-1137) cria: `name`, `email`,
+     * `phone`, `phone_normalized` — tudo varchar e sem `proposal_id`. Antes de a
+     * rede passar a olhar para varchar, essa tabela atravessava as DUAS redes
+     * sem uma queixa (medido na revisão de 11/09). A classificação fica aqui
+     * desde já; o `anonymiseLeadPeople()` do serviço trata dela no dia em que
+     * aparecer, e estes testes deixam de a dispensar.
+     */
+    private const PENDING_TABLES = [
+        'lead_people' => '#286 (LF-1137) ainda não fez merge',
+    ];
+
     /** Tabela => porquê não há nada a expurgar (uma linha). */
     private const ALLOWLIST = [
         // --- ligadas ao processo, sem dados do titular ---
+        'mida_message_proposals'  => 'metadados: mensagem→processo, sem PII; é o que diz ao expurgo que mensagens apagar (o serviço lê-a, não a apaga)',
         'proposal_bank_managers'  => 'contacto profissional do gestor DO BANCO, não do titular',
         'proposal_bank_responses' => 'só banco + datas de resposta; nenhum dado da pessoa',
         // --- retenção legal que se sobrepõe ao Art. 17 ---
@@ -160,8 +176,10 @@ class RgpdRetentionInventoryTest extends TestCase
      * Cada uma tem de dizer o quê e para onde vai a decisão.
      */
     private const GAPS = [
-        // Vazia desde o LF-1158: `funding_proposals.notes`, o texto do relatório
-        // ao cliente e a lead de origem passaram a ser expurgados.
+        // As três lacunas do #291 fecharam no LF-1158 (`funding_proposals.notes`,
+        // o texto do relatório ao cliente e a lead de origem). Fica esta, que a
+        // rede varchar trouxe à superfície:
+        'credit_simulation_leads' => 'nome/email/telefone de quem usou o simulador público; não tem ligação a um processo, e o #286 (LF-1137) apaga a tabela ao mover estas leads para o Centro de Leads — expurgá-la aqui era escrever código para uma tabela que vai desaparecer (ver LF-100199)',
     ];
 
     /**
@@ -178,7 +196,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * `documents.review_note`), tabela a tabela nas que não guardam dados de um
      * titular.
      */
-    private const FREE_TEXT_TYPES = ['tinytext', 'text', 'mediumtext', 'longtext', 'json'];
+    private const FREE_TEXT_TYPES = ['tinytext', 'text', 'mediumtext', 'longtext', 'json', 'varchar', 'char'];
 
     private const PURGED_TEXT = 'expurgada';
 
@@ -218,6 +236,110 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.error'               => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.note'                => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.recipients'          => 'mantida: contactos profissionais dos bancos',
+
+        // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
+        'account_holders.name'                       => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.email'                      => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.phone_number'               => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.nif'                        => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.birth_date'                 => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.identity_document_type'     => 'mantida: QUE tipo de documento foi pedido (CC/passaporte), não o documento nem a pessoa',
+        'bank_fines.path'                            => 'expurgada (purgeFines)',
+        'bank_fines.original_name'                   => 'expurgada (purgeFines)',
+        'bank_fines.bank_name'                       => 'mantida: que banco apresentou a FINE',
+        'bank_fines.scenario_type'                   => 'mantida: que cenário de taxa',
+        'documents.name'                             => 'expurgada (purgeDocuments)',
+        'documents.path'                             => 'expurgada (purgeDocuments)',
+        'documents.url'                              => 'expurgada (purgeDocuments)',
+        'documents.review_status'                    => 'mantida: o facto da revisão (o texto sai em review_note)',
+        'documents.document_type'                    => 'mantida: que papel foi pedido',
+        'documents.identity_document_type'           => 'mantida: que tipo de identificação foi pedido',
+        'documents.category'                         => 'mantida: arrumação do dossiê',
+        'documents.assigned_role'                    => 'mantida: a quem cabia entregar',
+        'documents.cc_side'                          => 'mantida: frente/verso do CC pedido',
+        'documents.document_side'                    => 'mantida: frente/verso',
+        'fine_extractions.original_filename'         => 'expurgada (purgeFines)',
+        'fine_extractions.stored_path'               => 'expurgada (purgeFines)',
+        'fine_extractions.bank_name'                 => 'mantida: de que banco era a FINE',
+        'fine_extractions.status'                    => 'mantida: se a análise correu',
+        'funding_proposals.financing_type'           => 'mantida: que tipo de crédito — facto do processo',
+        'funding_simulation_maps.scenario_name'      => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.scenario_type'      => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.loan_amount'        => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.valor_aquisicao'    => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.bank_name'          => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.mensalidade'        => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.prestacao'          => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.duracao'            => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.seguro_vida'        => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.seguro_vida_fonte'  => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.multirriscos'       => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.outras_obrigacoes'  => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.custos_operacao'    => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.impostos_escritura' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.impostos_escritura_comum' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.despesas_totais'    => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.spread'             => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.euribor'            => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.estrutura_taxa'     => 'linha apagada (deleteSimulationMaps)',
+        'lead_activities.event'                      => 'mantida: que tipo de acontecimento (criada, contactada, convertida)',
+        'leads.name'                                 => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.email'                                => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.phone'                                => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.phone_normalized'                     => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.source'                               => 'mantida: origem da lead — número do funil',
+        'leads.contact_outcome'                      => 'mantida: resultado da tentativa de contacto, sem texto',
+        'marketing_consents.email'                   => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.name'                    => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.source'                  => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.confirmed_ip'            => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.confirmed_user_agent'    => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.ip_address'              => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.user_agent'              => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.token'                   => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.unsubscribe_token'       => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.consentable_type'        => 'linha apagada (deleteMarketingConsents)',
+        'mida_conversations.title'                   => 'expurgada (purgeMidaMessages) quando a conversa é deste processo',
+        'mida_messages.role'                         => 'mantida: quem falou (utilizador/assistente)',
+        'mida_messages.tool_call_id'                 => 'mantida: id técnico da chamada, sem conteúdo',
+        'notifications.id'                           => 'linha apagada (deleteStaffNotifications)',
+        'notifications.type'                         => 'linha apagada (deleteStaffNotifications)',
+        'notifications.notifiable_type'              => 'linha apagada (deleteStaffNotifications)',
+        'process_notes.assigned_to'                  => 'mantida: a quem a nota se dirige (consultor/cliente/ambos)',
+        'proposal_client_reports.insurance_pdf_path' => 'expurgada (purgeClientReportInsurance)',
+        'proposal_client_reports.insurance_pdf_name' => 'expurgada (purgeClientReportInsurance)',
+        'proposal_client_reports.ai_draft_model'     => 'mantida: que modelo escreveu o rascunho — auditoria',
+        'proposal_client_reports.status'             => 'mantida: se o relatório chegou a ser enviado',
+        'proposal_email_logs.recipient_email'        => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular; num banco é contacto profissional',
+        'proposal_email_logs.recipient_name'         => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular',
+        'proposal_email_logs.subject'                => 'expurgada (anonymiseEmailLogs)',
+        'proposal_email_logs.email_type_key'         => 'mantida: que email foi',
+        'proposal_email_logs.message_id'             => 'mantida: identificador técnico (lf.{processo}.{hash}), sem dados da pessoa',
+        'proposal_email_logs.dedupe_key'             => 'mantida: chave de ids do ledger de lembretes, sem dados da pessoa',
+        'proposal_rgpd_consents.client_name'         => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_email'        => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_nif'          => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_phone'        => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.signed_user_agent'   => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.signed_ip'           => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
+        'proposal_rgpd_consents.rejected_ip'         => 'mantida: prova legal de que a RETIRADA aconteceu',
+        'proposal_rgpd_consents.rejected_user_agent' => 'mantida: prova legal da retirada — escrita no próprio momento em que o titular a pede',
+        'proposal_rgpd_consents.token'               => 'mantida: chave do comprovativo, identifica a folha e não a pessoa',
+        'proposals.docs_request_token'               => 'expurgada (anonymiseProcessFreeText): é a chave do link público dos documentos',
+        'proposals.bank_choice_token'                => 'expurgada (anonymiseProcessFreeText): chave do link público da escolha de banco',
+        'proposals.bank_selected_confirmed_ip'       => 'expurgada (anonymiseProcessFreeText): o IP do titular ao escolher o banco',
+        'proposals.number'                           => 'mantida: o número do processo',
+        'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
+        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido',
+        'proposals.bank_choice_scenario_fingerprint' => 'mantida: impressão do cenário mostrado, sem dados da pessoa',
+        'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
+        'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.email'                    => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.phone'                    => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.ip_address'               => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.source'                   => 'mantida: por onde entrou o pedido',
+        'scheduled_bank_sends.subject'               => 'expurgada (purgeDocuments)',
+        'scheduled_bank_sends.status'                => 'mantida: se a mensagem chegou a sair',
     ];
 
     private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';
@@ -270,6 +392,47 @@ class RgpdRetentionInventoryTest extends TestCase
         'performance_analyses'                => 'avaliação de desempenho de colaboradores',
         'role_history'                        => 'histórico de funções de colaboradores',
         'salary_payments'                     => 'pagamentos a colaboradores',
+        // --- tabelas que entraram com a rede varchar/char (11/09) ---
+        'academy_classes'                       => self::ACADEMIA,
+        'academy_module_sections'               => self::ACADEMIA,
+        'academy_quiz_question_options'         => self::ACADEMIA,
+        'academy_schedule_attendances'          => self::ACADEMIA,
+        'academy_trainers'                      => self::ACADEMIA,
+        'bank_rates'                            => 'tabela de taxas por banco, sem pessoas',
+        'banks'                                 => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'business_sectors'                      => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'cancellation_debt_balances'            => 'dívida de comissões de apólices canceladas — retenção fiscal',
+        'commission_adjustments'                => 'base de comissões sobre apólices concretizadas — retenção fiscal',
+        'commission_fundings'                   => 'base de comissões sobre apólices concretizadas — retenção fiscal',
+        'commission_statuses'                   => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'commission_team_overrides'             => 'dados de colaboradores da L&F, não de titulares',
+        'commission_types'                      => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'credit_simulation_lead_assignments'    => 'dados de colaboradores da L&F, não de titulares — quem passou a lead a quem',
+        'credit_simulation_lead_deletions'      => 'ledger de apagamentos do simulador: email mascarado + quem apagou',
+        'family_relationships'                  => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'feature_visits'                        => 'telemetria de utilização por colaborador',
+        'full_life_proposals'                   => self::SEGUROS,
+        'funding_required_documents'            => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'genders'                               => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'home_life_insurance_types'             => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'insurance_coverages'                   => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'insurance_plans'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'insurance_risks'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'insurance_types'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'mida_documents'                        => self::SITE . ' (documentos de produto RVS)',
+        'model_has_permissions'                 => 'papéis e permissões (Spatie), sem pessoas',
+        'model_has_roles'                       => 'papéis e permissões (Spatie), sem pessoas',
+        'months'                                => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'payment_options'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'payment_splittings'                    => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'permissions'                           => 'papéis e permissões (Spatie), sem pessoas',
+        'policy_number_changes'                 => self::SEGUROS,
+        'policy_payments'                       => self::SEGUROS,
+        'policy_price_history'                  => self::SEGUROS,
+        'policy_statuses'                       => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'proposal_statuses'                     => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
+        'roles'                                 => 'papéis e permissões (Spatie), sem pessoas',
+        'wallet_threshold_history'              => 'dados de colaboradores da L&F, não de titulares',
     ];
 
     public function test_every_free_text_column_is_classified(): void
@@ -309,6 +472,9 @@ class RgpdRetentionInventoryTest extends TestCase
 
         foreach (array_keys(self::FREE_TEXT_COLUMNS) as $entry) {
             [$table, $column] = explode('.', $entry, 2);
+            if (array_key_exists($table, self::PENDING_TABLES)) {
+                continue;
+            }
             $this->assertContains($column, $existing[$table] ?? [], "O inventário classifica `{$entry}`, que já não é uma coluna de texto livre.");
             $this->assertArrayHasKey($table, self::PURGED, "`{$entry}` está classificada coluna a coluna, mas `{$table}` não está em ::PURGED.");
         }
@@ -353,12 +519,27 @@ class RgpdRetentionInventoryTest extends TestCase
 
         foreach ([self::PURGED, self::ALLOWLIST, self::GAPS] as $bucket) {
             foreach (array_keys($bucket) as $table) {
+                if (array_key_exists($table, self::PENDING_TABLES)) {
+                    // Classificada de propósito antes de existir — ver PENDING_TABLES.
+                    continue;
+                }
+
                 $this->assertContains(
                     $table,
                     $existing,
                     "O inventário classifica `{$table}`, que já não existe na base de dados.",
                 );
             }
+        }
+
+        // E o contrário: uma tabela «à espera» que JÁ apareceu sai da lista, para
+        // o inventário não continuar a dispensá-la de verificações.
+        foreach (array_keys(self::PENDING_TABLES) as $table) {
+            $this->assertNotContains(
+                $table,
+                $existing,
+                "`{$table}` já existe: tire-a de ::PENDING_TABLES para voltar a ser verificada como as outras.",
+            );
         }
     }
 
@@ -371,18 +552,23 @@ class RgpdRetentionInventoryTest extends TestCase
     {
         $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
 
+        // Comparação sem espaços: o marcador é um pedaço do CORPO do método, para
+        // que esvaziar o método (e não só apagar a chamada) fique vermelho — e
+        // assim a quebra de linha do código não tem de ser copiada para aqui.
+        $flat = preg_replace('/\s+/', '', $source);
+
         foreach (self::PURGED as $table => $marker) {
             $this->assertStringContainsString(
-                $marker,
-                $source,
+                preg_replace('/\s+/', '', $marker),
+                $flat,
                 "O inventário diz que `{$table}` é expurgada, mas o RgpdConsentWithdrawalService já não a toca ({$marker}).",
             );
         }
 
         foreach (self::FILE_PURGES as $what => $marker) {
             $this->assertStringContainsString(
-                $marker,
-                $source,
+                preg_replace('/\s+/', '', $marker),
+                $flat,
                 "O expurgo dos ficheiros no disco ({$what}) deixou de ser chamado pela retirada de consentimento.",
             );
         }
