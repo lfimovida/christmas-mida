@@ -148,6 +148,11 @@ class ProposalsController extends Controller
             abort(404);
         }
 
+        // LF-100207: lido sem condição no render, mas só atribuído dentro do bloco
+        // abaixo, que o Formando salta. Para ele não há query a estreitar, por isso
+        // fica null — nem um user_ids escrito à mão lhe anuncia um filtro.
+        $requestedUserIds = null;
+
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {
             $proposalsQuery = Proposal::query()
@@ -1863,6 +1868,11 @@ class ProposalsController extends Controller
                 'message' => 'Insurance proposal deleted successfully',
             ]);
 
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // LF-100206: um id que não existe (ou que não é de seguros) é 404. O catch
+            // genérico abaixo transformava-o em HTTP 500 / «Erro ao eliminar».
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Error deleting insurance proposal: ' . $e->getMessage(), [

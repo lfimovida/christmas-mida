@@ -103,6 +103,11 @@ class PolicyController extends Controller
                 'message' => 'Policy deleted successfully',
             ]);
 
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // LF-100206: um id que não existe (ou que não é de seguros) é 404. O catch
+            // genérico abaixo transformava-o em HTTP 500 / «Erro ao eliminar».
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Error deleting policy: ' . $e->getMessage(), [
