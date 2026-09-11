@@ -22,3 +22,6 @@ yarn-error.log
 
 # Vite build output — built inside the Docker image since PR #171
 /public/build
+
+# Ephemeral worktrees created by parallel agents
+.claude/worktrees/
