@@ -279,6 +279,97 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles(), 'nenhum ficheiro pode entrar pelo link antigo');
     }
 
+    /**
+     * O GÉMEO por guardar do link dos documentos (revisão de 11/09): a página
+     * pública da escolha do banco. O `viewFine()` não tinha guarda nenhuma, e
+     * num processo retirado ANTES deste PR — o expurgo antigo não apagava o
+     * token nem tocava nas FINEs — o link servia o PDF com o nome, o NIF e as
+     * taxas a quem tivesse o URL. Sem autenticação. Um teste por porta, para
+     * cada guarda ficar presa pela sua.
+     */
+    public function test_a_withdrawn_process_refuses_the_public_bank_choice_page(): void
+    {
+        [$proposal] = $this->makeWithdrawnProcessWithBankChoiceLink();
+
+        $this->get(route('public.bank-choice.show', 'btok-antigo-1'))->assertNotFound();
+    }
+
+    public function test_a_withdrawn_process_does_not_serve_the_fine_pdf_through_the_public_link(): void
+    {
+        [$proposal, $fine] = $this->makeWithdrawnProcessWithBankChoiceLink();
+
+        $pdf = $this->get(route('public.bank-choice.fine', ['token' => 'btok-antigo-1', 'fineId' => $fine->id]));
+
+        $pdf->assertNotFound();
+        // 404 não é uma resposta em streaming: o corpo é a página de erro, e o
+        // que interessa é que os bytes da FINE não estão lá.
+        $this->assertStringNotContainsString('245678913', $pdf->getContent(), 'o NIF não pode sair nos bytes');
+        $this->assertStringNotContainsString('%PDF', $pdf->getContent());
+    }
+
+    public function test_a_withdrawn_process_refuses_the_public_bank_choice_confirmation(): void
+    {
+        [$proposal] = $this->makeWithdrawnProcessWithBankChoiceLink();
+
+        $this->post(route('public.bank-choice.choose', 'btok-antigo-1'), ['bank_name' => 'BPI'])->assertNotFound();
+
+        $row = \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id);
+        $this->assertNull($row->selected_bank_name);
+        $this->assertNull($row->bank_selected_confirmed_ip, 'o IP do titular não pode voltar a ser gravado');
+    }
+
+    /** @return array{0: Proposal, 1: BankFine} */
+    private function makeWithdrawnProcessWithBankChoiceLink(): array
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-antigo-1']);
+
+        return [$proposal, $this->plantFineWithClientData($proposal)];
+    }
+
+    /** Controlo: num processo vivo o mesmo link abre e serve a FINE — o 404 acima é do estado. */
+    public function test_the_public_bank_choice_link_of_a_live_process_still_serves_the_fine(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-1']);
+        $fine = $this->plantFineWithClientData($proposal);
+
+        $this->get(route('public.bank-choice.show', 'btok-vivo-1'))->assertOk();
+
+        $pdf = $this->get(route('public.bank-choice.fine', ['token' => 'btok-vivo-1', 'fineId' => $fine->id]));
+        $pdf->assertOk();
+        $this->assertStringContainsString('245678913', $pdf->streamedContent(), 'o controlo tem de servir mesmo o PDF');
+    }
+
+    /** E a corrida: a retirada termina entre a leitura do processo e a gravação da escolha. */
+    public function test_a_withdrawal_that_lands_before_the_bank_choice_is_written_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-corrida-1']);
+        $this->withdrawRightAfterTheControllerReads($proposal, \App\Http\Controllers\BankChoiceController::class);
+
+        $this->post(route('public.bank-choice.choose', 'btok-corrida-1'), ['bank_name' => 'BPI']);
+
+        $row = \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id);
+        $this->assertNull($row->selected_bank_name);
+        $this->assertNull($row->bank_selected_confirmed_ip);
+    }
+
+    /** Uma FINE com os dados do cliente nos bytes, como as que ficaram em produção. */
+    private function plantFineWithClientData(Proposal $proposal): BankFine
+    {
+        $path = "fines/{$proposal->id}/fine-joana.pdf";
+        Storage::disk('private')->put($path, '%PDF-1.4 FINE BPI — Joana Martins, NIF 245678913, spread 0,9%');
+
+        return BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'BPI',
+            'scenario_type' => 'variavel_6m',
+            'path'          => $path,
+            'original_name' => 'FINE BPI - Joana Martins.pdf',
+        ]);
+    }
+
     /** Controlo: o mesmo link num processo vivo abre — o 404 acima é do estado. */
     public function test_the_public_link_of_a_live_process_still_opens(): void
     {
