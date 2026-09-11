@@ -257,6 +257,40 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             ->once();
     }
 
+    /**
+     * A1-H1 visto do lado dos DADOS HISTÓRICOS. O expurgo deste PR apaga o
+     * token do link público — mas todos os processos retirados ANTES dele
+     * continuam com o token no email do cliente. Para esses, a única coisa entre
+     * o link e o disco é a guarda do DocumentUploadController. (Sem este teste a
+     * guarda estava por defender: o teste da retirada completa passa com ela
+     * removida, porque o próprio expurgo já tira o token.)
+     */
+    public function test_a_withdrawn_process_that_still_has_its_token_refuses_the_public_link(): void
+    {
+        $withdrawn = $this->makeProcess('Recusado RGPD');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $withdrawn->id)->update(['docs_request_token' => 'tok-antigo-1']);
+
+        $this->get(route('public.docs.show', 'tok-antigo-1'))->assertNotFound();
+        $this->post(route('public.docs.upload', 'tok-antigo-1'), [
+            'file' => UploadedFile::fake()->create('CC Joana Martins.pdf', 40, 'application/pdf'),
+        ])->assertNotFound();
+        $this->post(route('public.docs.submit', 'tok-antigo-1'))->assertNotFound();
+
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'nenhum ficheiro pode entrar pelo link antigo');
+    }
+
+    /** Controlo: o mesmo link num processo vivo abre — o 404 acima é do estado. */
+    public function test_the_public_link_of_a_live_process_still_opens(): void
+    {
+        $live = $this->makeProcess('Documentos requisitados');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $live->id)->update([
+            'docs_request_token'         => 'tok-vivo-1',
+            'rgpd_consent_flow_exempt'   => true,
+        ]);
+
+        $this->get(route('public.docs.show', 'tok-vivo-1'))->assertOk();
+    }
+
     /** Controlo: num processo vivo o mesmo rascunho grava-se. */
     public function test_the_same_draft_on_a_live_process_is_still_saved(): void
     {
