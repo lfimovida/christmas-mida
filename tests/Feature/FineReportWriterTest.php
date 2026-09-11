@@ -1114,6 +1114,33 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('O Banco CGD tem uma prestação mensal de 951,59€.', $draft);
     }
 
+    /**
+     * Revisão Q-4 / Q-6 — a fórmula sai, o conteúdo fica: uma frase com negação
+     * ou recusa nunca sai, `;` fecha a frase, e uma frase da fórmula com um
+     * número nunca é cortada (a paragem no algarismo não tinha teste).
+     */
+    public function test_the_enquadramento_strip_keeps_negations_stops_at_semicolons_and_numbers(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '200.000,00', 'prestacao' => '951,59']);
+            return $p;
+        };
+        $draftFor = fn (string $reply) => (new FineReportWriter($this->fakeProvider($reply)))->writeFor($makeMap(), 0)['draft'];
+
+        $negation = "No seguimento da sua solicitação, não enviamos a FINE do BPI porque o banco recusou o crédito.\nNo Banco CGD a prestação mensal é de 951,59€.";
+        $this->assertStringContainsString('não enviamos a FINE do BPI porque o banco recusou o crédito.', $draftFor($negation));
+
+        $semicolon = "No seguimento da sua solicitação, enviamos a FINE da CGD; o BPI ainda não respondeu e o Santander recusou.\nNo Banco CGD a prestação mensal é de 951,59€.";
+        $draft = $draftFor($semicolon);
+        $this->assertStringContainsString('o BPI ainda não respondeu e o Santander recusou.', $draft);
+        $this->assertStringNotContainsString('enviamos a FINE da CGD;', $draft, 'a fórmula até ao `;` sai');
+
+        // Revisão Q-6: a fórmula com um número fica inteira.
+        $withNumber = 'No seguimento da sua solicitação, enviamos a FINE da CGD, com uma prestação mensal de 951,59€.';
+        $this->assertStringContainsString('enviamos a FINE da CGD, com uma prestação mensal de 951,59€.', $draftFor($withNumber));
+    }
+
     public function test_a_reply_that_is_only_the_enquadramento_is_rejected_as_empty(): void
     {
         $p = $this->makeProposal();

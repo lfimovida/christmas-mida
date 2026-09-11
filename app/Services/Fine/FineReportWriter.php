@@ -361,8 +361,10 @@ class FineReportWriter
         // espaço (ou do fim da linha) que NÃO fecha uma abreviatura — uma letra
         // sozinha («S.A.», «n.º») ou Lda, Sr, Sra, Dr, Dra, ex, etc. Sem fim de
         // frase, conta a linha inteira (revisão R-7).
+        // Revisão Q-4: `;` também fecha a frase — «enviamos a FINE da CGD; o BPI
+        // ainda não respondeu…» saía inteira.
         $sentence = $line;
-        if (preg_match_all('/[.!?](?=\s|$)/u', $line, $ends, PREG_OFFSET_CAPTURE)) {
+        if (preg_match_all('/[.!?;](?=\s|$)/u', $line, $ends, PREG_OFFSET_CAPTURE)) {
             foreach ($ends[0] as [, $offset]) {
                 if (preg_match('/(?:^|[^\p{L}])(?:\p{L}|Lda|Sr|Sra|Dr|Dra|ex|etc)$/iu', substr($line, 0, $offset))) {
                     continue;
@@ -374,6 +376,12 @@ class FineReportWriter
 
         // Nunca por cima de um algarismo (revisão M-2).
         if (preg_match('/\d/', $sentence)) {
+            return $draft;
+        }
+
+        // Revisão Q-4: uma frase com uma negação ou uma recusa («não enviamos a
+        // FINE do BPI porque o banco recusou o crédito») é conteúdo, não a fórmula.
+        if (preg_match('/(?<!\p{L})n[ãa]o(?!\p{L})|recus/u', mb_strtolower($sentence))) {
             return $draft;
         }
 
