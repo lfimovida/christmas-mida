@@ -182,7 +182,11 @@ class DocsAvisosCountersSyncTest extends TestCase
         Notification::assertSentOnDemand(
             FundingDocumentRemovedClientNotification::class,
             function ($notification, $channels, $notifiable) {
-                return in_array('joao@teste.pt', (array) ($notifiable->routes['mail'] ?? []), true);
+                // Validation 11/09 F4: the client's page has already been submitted
+                // in this scenario, so its button reads «Submeter novos documentos».
+                $html = (string) $notification->toMail($notifiable)->render();
+                return in_array('joao@teste.pt', (array) ($notifiable->routes['mail'] ?? []), true)
+                    && str_contains($html, 'Submeter novos documentos');
             }
         );
     }
@@ -248,6 +252,33 @@ class DocsAvisosCountersSyncTest extends TestCase
 
         // Document exclusive to the old type is discarded.
         $this->assertDatabaseMissing('documents', ['id' => $exclusive->id]);
+    }
+
+    // Validation 11/09 F1: «Crédito ao Consumo» has no list of its own and is
+    // served the «Crédito Pessoal» list everywhere else — a change to it must keep
+    // the documents that list still asks for, not delete every one of them.
+    public function test_type_change_to_a_type_without_its_own_list_keeps_the_fallback_documents(): void
+    {
+        $this->assertSame(0, FundingRequiredDocument::where('financing_type', 'Crédito ao Consumo')->count());
+
+        $proposal = $this->makeProcess('Transferência');
+        $recibos = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+        $escritura = $this->submitDoc($proposal, 'Escritura do imóvel', 'pending'); // Transferência-only
+
+        $proposal->proposalDetails->update(['financing_type' => 'Crédito ao Consumo']);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]), [
+                'old_financing_type' => 'Transferência',
+            ]);
+
+        $fallbackSlotId = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('title', 'Recibos de vencimento')->value('id');
+        $this->assertDatabaseHas('documents', [
+            'id'                           => $recibos->id,
+            'funding_required_document_id' => $fallbackSlotId,
+        ]);
+        $this->assertDatabaseMissing('documents', ['id' => $escritura->id]);
     }
 
     // Review MED-1: a closed process must NOT email the client to reenviar.
@@ -345,6 +376,32 @@ class DocsAvisosCountersSyncTest extends TestCase
         );
     }
 
+    // Validation 11/09 F5: like every other client email of a credit process
+    // (LF-100134), the removal notice carries the assigned Gestora de Crédito's
+    // contacts in its footer, not the company's generic ones.
+    public function test_removal_notice_footer_shows_the_assigned_credit_manager_contacts(): void
+    {
+        Notification::fake();
+
+        $this->creditManager->forceFill(['phone_number' => '919999888'])->save();
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $this->creditManager->id])->save();
+        $doc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertOk();
+
+        Notification::assertSentOnDemand(
+            FundingDocumentRemovedClientNotification::class,
+            function ($notification, $channels, $notifiable) {
+                $html = (string) $notification->toMail($notifiable)->render();
+                return str_contains($html, '919999888')
+                    && !str_contains($html, (string) config('mail.footer_contacts.phone'));
+            }
+        );
+    }
+
     // Review MED-4: relink must respect is_per_holder across types, or the
     // document silently drops out of the validation cycle.
     public function test_type_change_relink_nulls_holder_when_the_new_slot_is_shared(): void
@@ -407,6 +464,23 @@ class DocsAvisosCountersSyncTest extends TestCase
             'name' => 'Manual.pdf', 'path' => 'documents/manual.pdf',
             'size' => 10, 'url' => 'x', 'is_public' => true, 'created_by' => $this->creditManager->id,
         ]);
+        // Validation 11/09 F2: a recruitment candidate's Cartão de Cidadão photo
+        // and a sensitive file (e.g. a salary receipt) were still name-searchable.
+        $candidate = \App\Models\AcademyCandidate::create([
+            'nome_completo'    => 'Bruno Candidato',
+            'email'            => 'bruno.candidato@teste.pt',
+            'contacto'         => '910000001',
+            'cargo_pretendido' => 'Consultor',
+            'status'           => 'registered',
+        ]);
+        $candidateDoc = Document::create([
+            'candidate_id' => $candidate->id,
+            'name' => 'BRUNO FRENTE.jpg', 'path' => 'academy/candidates/bruno-frente.jpg',
+        ]);
+        $sensitiveDoc = Document::create([
+            'name' => 'Recibo Setembro.pdf', 'path' => 'salary/recibo.pdf',
+            'is_sensitive' => true, 'encrypted' => true,
+        ]);
 
         $method = new \ReflectionMethod(\App\Http\Controllers\DocumentsController::class, 'libraryDocumentsQuery');
         $method->setAccessible(true);
@@ -415,6 +489,8 @@ class DocsAvisosCountersSyncTest extends TestCase
         $this->assertContains($libraryDoc->id, $ids);
         $this->assertNotContains($clientDoc->id, $ids, 'Client document leaked into the library listing.');
         $this->assertNotContains($attachedDoc->id, $ids, 'Process-attached document leaked into the library listing.');
+        $this->assertNotContains($candidateDoc->id, $ids, 'Candidate document leaked into the library listing.');
+        $this->assertNotContains($sensitiveDoc->id, $ids, 'Sensitive document leaked into the library listing.');
     }
 
     // -- LF-299 -------------------------------------------------------------

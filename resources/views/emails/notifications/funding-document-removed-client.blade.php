@@ -61,7 +61,7 @@
         <tr>
             <td align="center" style="padding: 20px 32px 0;">
                 <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                    Acede novamente à página de documentos, carrega o ficheiro em falta e clica em <strong>"Submeter documentos"</strong>.
+                    Acede novamente à página de documentos, carrega o ficheiro em falta e clica em <strong>"Submeter novos documentos"</strong>.
                 </p>
             </td>
         </tr>

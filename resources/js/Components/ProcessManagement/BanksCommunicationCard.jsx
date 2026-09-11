@@ -1102,7 +1102,11 @@ export default function BanksCommunicationCard({
                                             {alreadyRepliedOnSchedule.length === 1 ? 'já respondeu' : 'já responderam'} entretanto.</>
                                         )}
                                     </p>
-                                    {canManage && !nextScheduledDue && (
+                                    {/* Stays while the SERVER still reports the send as pending,
+                                        past its moment too: until the scheduler picks it up the
+                                        server still cancels it, and that is exactly when a GC who
+                                        spots a mistake needs the button. */}
+                                    {canManage && (
                                         <button
                                             type="button"
                                             onClick={cancelScheduled}

@@ -82,9 +82,11 @@ class DocumentsController extends Controller
      * The document LIBRARY: standalone documents uploaded through this controller
      * (is_public / assigned to roles or users), never a file tied to a client
      * record. Excludes anything linked to a proposal, holder, policyholder,
-     * insured person or commission receipt — those are client/process documents
-     * that belong behind their own screens, not in the flat, name-searchable
-     * "Documentos" area (LF-251 security).
+     * insured person, commission receipt, candidate, trainee or salary payment,
+     * and anything flagged sensitive — those are personal documents that belong
+     * behind their own screens, not in the flat, name-searchable "Documentos"
+     * area (LF-251 security). Same person-tied set findPubliclyServableDocument()
+     * refuses.
      */
     private static function libraryDocumentsQuery($query = null)
     {
@@ -96,7 +98,11 @@ class DocumentsController extends Controller
             ->whereNull('policyholder_id')
             ->whereNull('insured_person_id')
             ->whereNull('funding_required_document_id')
-            ->whereNull('commission_id');
+            ->whereNull('commission_id')
+            ->whereNull('candidate_id')
+            ->whereNull('trainee_id')
+            ->whereNull('salary_payment_id')
+            ->where('is_sensitive', false);
     }
 
     /**

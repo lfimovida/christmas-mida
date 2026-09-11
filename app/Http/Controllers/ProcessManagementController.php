@@ -645,9 +645,17 @@ class ProcessManagementController extends Controller
             // Titles required by the NEW type → the new required-document ROW
             // (its id AND is_per_holder). Keyed by title, which is the natural
             // cross-type identity of a slot.
-            $newRowByTitle = \App\Models\FundingRequiredDocument::forType((string) $newType)
-                ->get()
-                ->keyBy('title');
+            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
+            // A type with no list of its own («Crédito ao Consumo», legacy free-text
+            // types) is served the «Crédito Pessoal» list everywhere else — the
+            // client page, the validation summary, the request email. Without the
+            // same fallback here every submitted document looked exclusive to the
+            // old type and was deleted, while the new checklist asked for the very
+            // same documents again.
+            if ($newRows->isEmpty()) {
+                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $newRowByTitle = $newRows->keyBy('title');
 
             $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
