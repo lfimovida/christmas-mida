@@ -198,3 +198,28 @@ test('entrar na conta sem tags carregadas não recarrega e deixa de as poder car
     assert.equal(browser.reloads(), 0);
     assert.deepEqual(browser.sources(), []);
 });
+
+// Ambiente sem chaves de tracking (LF-1135): o consentimento não pode inventar
+// tags. Com os IDs vazios não há nada para injetar — é o que torna uma staging
+// segura por construção, e não por alguém se lembrar de definir três variáveis.
+
+test('sem IDs configurados, aceitar tudo não injeta tag nenhuma', async () => {
+    const browser = fakeBrowser({
+        cookies: { lf_cookie_consent: MARKETING_ONLY },
+        tracking: { googleAdsId: '', googleAdsConversionLabel: '', metaPixelId: '' },
+    });
+    const { initTracking } = await freshTracking();
+
+    initTracking();
+
+    assert.deepEqual(browser.sources(), []);
+    assert.equal(browser.window.gtag, undefined);
+    assert.equal(browser.window.fbq, undefined);
+});
+
+test('sem IDs configurados não há alvo de conversão', async () => {
+    fakeBrowser({ tracking: { googleAdsId: '', googleAdsConversionLabel: '', metaPixelId: '' } });
+    const { googleAdsSendTo } = await freshTracking();
+
+    assert.equal(googleAdsSendTo(), null);
+});
