@@ -4,7 +4,8 @@ import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, Md
 import { handleToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
-import { NETWORK_ERROR_TOAST_ID, unfinishedVisitReason } from '@/lib/networkError';
+import { unfinishedVisitReason } from '@/lib/networkError';
+import { runUploadDrop } from '@/lib/ccUploadDrop';
 
 // LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
 // responde com uma página Inertia. Se o pedido fica sem resposta (rede caiu a
@@ -34,25 +35,14 @@ function trackVisit(reject) {
     };
 }
 
-const UNFINISHED_UPLOAD_COPY = {
-    network: ['Falha na ligação', 'O documento não foi enviado. Verifique a ligação à internet e tente novamente.'],
-    interrupted: ['Carregamento interrompido', 'O envio do documento foi interrompido antes de terminar. Tente novamente.'],
-    server: ['O documento não foi carregado', 'O servidor não conseguiu receber o ficheiro. Tente novamente; se voltar a falhar, contacte o suporte.'],
-};
-
-// Mesmo id do aviso geral de rede (app.jsx): este, com o botão de repetir,
-// substitui-o em vez de aparecerem dois.
-function notifyUnfinishedUpload(error, retry) {
-    const copy = UNFINISHED_UPLOAD_COPY[error?.uploadUnfinished];
-    if (!copy) return; // onError já mostrou a mensagem de validação
-
-    handleToast({
-        id: NETWORK_ERROR_TOAST_ID,
-        type: 'error',
-        message: copy[0],
-        description: copy[1],
-        action: { label: 'Tentar novamente', onClick: retry },
-    });
+// Cartão verde pintado com os metadados locais (uploads de sessão).
+function previewStateFor(file) {
+    return {
+        name: file.name,
+        size: file.size,
+        preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        isPdf: file.type === 'application/pdf',
+    };
 }
 
 export default function CCUploader({
@@ -216,137 +206,27 @@ export default function CCUploader({
         });
     }, [titularType, titularIndex, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
-    const onDropFront = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
+    // Revisão E1 — uma zona de upload = uma chamada ao fluxo partilhado. O aviso
+    // de falha com «Tentar novamente» vive lá dentro (runUploadDrop), por isso
+    // nenhuma das três se pode voltar a esquecer dele: era o que acontecia à
+    // frente e ao verso, que falhavam sem dizer nada ao cliente.
+    const dropHandlerFor = (side, setUploading, setFile) => (acceptedFiles) => runUploadDrop({
+        acceptedFiles,
+        side,
+        compress: maybeCompressImage,
+        toast: handleToast,
+        upload: (file) => uploadFile(file, side),
+        setUploading,
+        onUploaded: (file) => {
+            // Num upload de sessão o servidor não devolve documento; num upload para
+            // uma proposta existente o estado confirmado já foi posto no uploadFile.
+            if (!proposalId) setFile(previewStateFor(file));
+        },
+    });
 
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
-
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
-
-        setIsUploadingFront(true);
-        try {
-            await uploadFile(compressed, 'front');
-            // For session-based uploads the server doesn't return a flash document, so we
-            // paint the green card from local metadata. For existing-proposal uploads the
-            // server-confirmed state (id, view_url, ...) is already set inside uploadFile.
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setFrontFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-            notifyUnfinishedUpload(error, () => onDropSingle(acceptedFiles));
-            notifyUnfinishedUpload(error, () => onDropBack(acceptedFiles));
-            notifyUnfinishedUpload(error, () => onDropFront(acceptedFiles));
-        } finally {
-            setIsUploadingFront(false);
-        }
-    }, [uploadFile, proposalId]);
-
-    const onDropBack = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
-
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
-
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
-
-        setIsUploadingBack(true);
-        try {
-            await uploadFile(compressed, 'back');
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setBackFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-        } finally {
-            setIsUploadingBack(false);
-        }
-    }, [uploadFile, proposalId]);
-
-    const onDropSingle = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
-
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
-
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
-
-        setIsUploadingSingle(true);
-        try {
-            await uploadFile(compressed, 'single');
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setSingleFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-        } finally {
-            setIsUploadingSingle(false);
-        }
-    }, [uploadFile, proposalId]);
+    const onDropFront = dropHandlerFor('front', setIsUploadingFront, setFrontFile);
+    const onDropBack = dropHandlerFor('back', setIsUploadingBack, setBackFile);
+    const onDropSingle = dropHandlerFor('single', setIsUploadingSingle, setSingleFile);
 
     const { getRootProps: getRootPropsFront, getInputProps: getInputPropsFront, isDragActive: isDragActiveFront } = useDropzone({
         accept: {
