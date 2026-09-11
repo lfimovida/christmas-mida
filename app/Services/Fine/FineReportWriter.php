@@ -767,10 +767,15 @@ PROMPT;
      * Revisão C-2 / T-1 / U-1 — com valores de aquisição diferentes, cada
      * «valor de aquisição N» do rascunho tem de ser o valor do(s) banco(s) a que
      * se refere. O banco resolve-se por esta ordem:
-     *  1. um só banco na mesma frase, na mesma linha ou no mesmo parágrafo;
+     *  1. os bancos da mesma frase (todos têm de bater, revisão V-3); senão um só
+     *     banco na mesma linha ou no mesmo parágrafo — o parágrafo nunca vale
+     *     para uma linha que é só o valor («Valor de Aquisição: N€», V-2);
      *  2. numa linha sem banco, um título logo acima («Banco CA:», ou só o nome);
-     *  3. senão, as linhas de banco que se lhe seguem, até à próxima menção do
-     *     valor de aquisição — N tem de ser o valor de TODOS esses bancos;
+     *  3. senão, os parágrafos de banco que se lhe seguem — uma linha sem banco a
+     *     seguir a uma de banco é a continuação do parágrafo (V-2) — até à
+     *     próxima menção do valor de aquisição, a um bloco sem banco depois de
+     *     uma linha em branco, a uma linha com vários bancos ou a uma
+     *     introdução «…:»; N tem de ser o valor de TODOS esses bancos;
      *  4. senão, a linha anterior com um só banco (o valor no fim do bloco).
      * Os bancos contam pelo nome da coluna ou pelos aliases do BankNameMatcher;
      * um «Caixa» sozinho não é nenhum. Sem banco, lê-se como um valor comum. Na
@@ -828,25 +833,30 @@ PROMPT;
     }
 
     /**
-     * Revisão U-1 — os bancos cujo Valor de Aquisição a frase da linha $i afirma
-     * (todos têm de bater), pela ordem de assertAcquisitionPerBank; null sem banco.
+     * Revisão U-1 / V-2 / V-3 — os bancos cujo Valor de Aquisição a frase da
+     * linha $i afirma (todos têm de bater), pela ordem de assertAcquisitionPerBank;
+     * null sem banco.
      */
     private function acquisitionBanks(array $lines, int $i, string $sentence, string $paragraph, array $banks): ?array
     {
+        // 1. Os bancos da mesma frase — todos (V-3: «No CA e no Bankinter, com um valor de aquisição de 250.000€»).
         $inSentence = $this->banksNamedIn($sentence, $banks);
         if ($inSentence !== []) {
-            return count($inSentence) === 1 ? $inSentence : null;
+            return $inSentence;
         }
         $inLine = $this->banksNamedIn($lines[$i], $banks);
         if (count($inLine) === 1) {
             return $inLine;
         }
-        $inParagraph = $this->banksNamedIn($paragraph, $banks);
-        if (count($inParagraph) === 1) {
-            return $inParagraph;
-        }
         if ($inLine !== []) {
             return null;
+        }
+        // V-2: uma linha que é só o valor não herda o banco das linhas do parágrafo abaixo dela.
+        if (count(preg_split('/\s+/u', trim($lines[$i]))) > 6) {
+            $inParagraph = $this->banksNamedIn($paragraph, $banks);
+            if (count($inParagraph) === 1) {
+                return $inParagraph;
+            }
         }
 
         $previous = null;
@@ -862,20 +872,32 @@ PROMPT;
             return $this->banksNamedIn($previous, $banks);
         }
 
-        // 3. As linhas de banco que se seguem, até à próxima menção.
+        // 3. Os parágrafos de banco que se seguem (V-2: com ou sem linhas em branco,
+        //    e com a continuação do parágrafo numa linha sem banco).
         $run = [];
+        $crossedBlank = false;
         for ($j = $i + 1; $j < count($lines); $j++) {
-            if (trim($lines[$j]) === '') {
+            $trimmed = trim($lines[$j]);
+            if ($trimmed === '') {
+                $crossedBlank = true;
                 continue;
             }
             if (preg_match('/valor\s+de\s+aquisi/iu', $lines[$j])) {
                 break;
             }
             $named = $this->banksNamedIn($lines[$j], $banks);
-            if (count($named) !== 1) {
+            if (count($named) > 1 || ($named === [] && str_ends_with($trimmed, ':'))) {
                 break;
             }
+            if ($named === []) {
+                // Continuação do parágrafo do banco; um bloco sem banco acaba a sequência.
+                if ($run === [] || $crossedBlank) {
+                    break;
+                }
+                continue;
+            }
             $run[] = $named[0];
+            $crossedBlank = false;
         }
         if ($run !== []) {
             return array_values(array_unique($run));
@@ -901,14 +923,20 @@ PROMPT;
     }
 
     /**
-     * Revisão C-2 / F-1 / F-2 — o valor que a frase DÁ como Valor de Aquisição
+     * Revisão C-2 / F-1 / V-1 — o valor que a frase DÁ como Valor de Aquisição
      * (as leituras do número), ou [] quando não dá nenhum:
      *  - F-1: «os impostos … sobre o valor de aquisição» (imposto, IMT, Selo ou
      *    taxa antes, na mesma oração) não é um Valor de Aquisição;
-     *  - F-2: só um número colado à frase — «:», «de», «é (de)», «considerado (é
-     *    de)», «fica em», «ascende a», «–», «—» — ou logo antes («250.000€ de
-     *    valor de aquisição»). «… para o mesmo valor de aquisição, com uma
-     *    prestação mensal de 372,13€» não afirma nenhum.
+     *  - V-1: é o primeiro montante depois da frase, na mesma frase, desde que
+     *    entre os dois não haja o rótulo de outro valor (prestação, montante,
+     *    empréstimo, impostos, comissão, custos, seguro, TAN, spread, prazo…).
+     *    Um banco pelo meio («O valor de aquisição do Banco BPI é de 250.000€»)
+     *    não impede — resolve o banco. A janela «colada» da F-2 dava estas frases
+     *    como «sem valor» e deixava passar números errados. «…para o mesmo valor
+     *    de aquisição, com uma prestação mensal de 372,13€» continua sem valor;
+     *  - ou um montante logo antes («250.000€ de valor de aquisição»).
+     * Montante: um número seguido de €/EUR/euros ou com 4+ algarismos («24 meses»
+     * não é).
      */
     private function acquisitionAmount(string $sentence): array
     {
@@ -921,14 +949,26 @@ PROMPT;
             return [];
         }
 
-        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
-        $after = "/{$phrase}\s*(?:considerad[oa]\s+)?(?::|–|—|é\s+de|é|de|fica\s+em|ascende\s+a)?\s*(?:€\s*)?({$number})/iu";
-        $before = "/({$number})\s*(?:€|EUR|euros?)?\s+de\s+{$phrase}/iu";
-        if (preg_match($after, $sentence, $found) || preg_match($before, $sentence, $found)) {
-            return $this->numberCandidates($found[1]);
+        $number = '(?<![\p{L}\d])(?:\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*)';
+        $after = substr($sentence, $mention[0][1] + strlen($mention[0][0]));
+        if (preg_match_all("/{$number}(?=(\s*(?:€|EUR\b|euros?\b))?)/iu", $after, $numbers, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($numbers as $match) {
+                [$raw, $offset] = $match[0];
+                $isAmount = ($match[1][0] ?? '') !== '' || strlen((string) preg_replace('/\D/', '', $raw)) >= 4;
+                if (! $isAmount) {
+                    continue;
+                }
+                if (preg_match('/presta|mensalidade|montante|emprest|financiamento|impost|\bimt\b|\bselo\b|comiss|\bcustos?\b|despesa|seguro|\btan\b|\btaeg\b|spread|prazo/u', $this->norm(substr($after, 0, $offset)))) {
+                    break;
+                }
+
+                return $this->numberCandidates($raw);
+            }
         }
 
-        return [];
+        $before = "/({$number})\s*(?:€|EUR|euros?)?\s+de\s+{$phrase}/iu";
+
+        return preg_match($before, $sentence, $found) ? $this->numberCandidates($found[1]) : [];
     }
 
     /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */

@@ -1723,6 +1723,66 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected($makeMap, 'No Banco BPI, com um valor de aquisição de 250.000€, o montante simulado é de 100.000€.', 'Banco BPI');
     }
 
+    /**
+     * Revisão V-1…V-4 (última ronda desta guarda) — num mapa com a forma do 214:
+     *  - V-1: o valor é o primeiro montante depois da frase sem outro rótulo pelo
+     *    meio — as formas naturais por banco com um valor errado eram aceites;
+     *  - V-2: parágrafos que continuam numa linha sem banco não cortam a
+     *    sequência de bancos a seguir a uma linha isolada;
+     *  - V-3: uma frase com vários bancos confere o valor de todos;
+     *  - V-4: «impostos … sobre o valor de aquisição: N€» não é um valor.
+     */
+    public function test_acquisition_claims_read_the_first_amount_wrapped_runs_and_several_banks(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '859,41', 'impostos_escritura' => '10.822,02']);
+            $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '100.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '372,13', 'impostos_escritura' => '1.400,00']);
+            $this->bank($p, ['bank_name' => 'UCI', 'valor_aquisicao' => '400.000,00', 'loan_amount' => '280.000,00', 'prestacao' => '1.422,46']);
+            $this->bank($p, ['bank_name' => 'CA', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '180.000,00', 'prestacao' => '597,66']);
+            $this->bank($p, ['bank_name' => 'BANKINTER', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '185.168,93', 'prestacao' => '647,18']);
+            return $p;
+        };
+        $accept = function (string $reply) use ($makeMap): void {
+            $draft = (new FineReportWriter($this->fakeProvider($reply)))->writeFor($makeMap(), 0)['draft'];
+            $this->assertStringContainsString($reply, $draft);
+        };
+
+        // V-1: cada forma natural com o valor errado (250.000€) é rejeitada; com o certo (100.000€), aceite.
+        foreach ([
+            'O valor de aquisição do Banco BPI é de %s.',
+            'O valor de aquisição no BPI é de %s.',
+            'Valor de aquisição (BPI): %s',
+            'Valor de Aquisição – Banco BPI: %s',
+            'O valor de aquisição considerado pelo BPI é de %s.',
+            'O valor de aquisição, no Banco BPI, é de %s.',
+        ] as $form) {
+            $this->assertDraftRejected($makeMap, sprintf($form, '250.000€'), 'Banco BPI');
+            $accept(sprintf($form, '100.000€'));
+        }
+
+        // V-1: outro rótulo entre a frase e o número — não é um Valor de Aquisição (sem a regra, 372,13€ seria o do BPI).
+        $accept('No Banco BPI, o valor de aquisição e a prestação mensal de 372,13€ constam da FINE.');
+
+        // V-2: o 214 original com os parágrafos a continuar numa linha sem banco — rejeitado nas três formas.
+        $cgd = "O montante simulado pelo Banco CGD é de 200.000€.\nA prestação mensal é de 859,41€.";
+        $bpi = "O montante simulado pelo Banco BPI é de 100.000€.\nA prestação mensal é de 372,13€.";
+        $uci = "O montante simulado pelo Banco UCI é de 280.000€.\nA prestação mensal é de 1.422,46€.";
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\n{$cgd}\n\n{$bpi}\n\n{$uci}", 'Banco BPI');
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\n{$cgd}\n{$bpi}\n{$uci}", 'Banco BPI');
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n{$cgd}\n{$bpi}\n{$uci}", 'Banco BPI');
+        // …e aceite com a linha certa por cima de cada parágrafo, com e sem linhas em branco.
+        $accept("Valor de Aquisição: 260.000€\n\n{$cgd}\n\nValor de Aquisição: 100.000€\n\n{$bpi}\n\nValor de Aquisição: 400.000€\n\n{$uci}");
+        $accept("Valor de Aquisição: 260.000€\n{$cgd}\nValor de Aquisição: 100.000€\n{$bpi}\nValor de Aquisição: 400.000€\n{$uci}");
+
+        // V-3: vários bancos na frase — todos têm de bater.
+        $accept('No CA e no Bankinter, com um valor de aquisição de 250.000€, o montante simulado é de 180.000€.');
+        $this->assertDraftRejected($makeMap, 'Na CGD e no BPI, com um valor de aquisição de 260.000€, o montante simulado é de 200.000€.', 'Banco BPI');
+
+        // V-4: impostos sobre o valor de aquisição, com o montante logo a seguir.
+        $accept('Os impostos IMT e Selo sobre o valor de aquisição: 10.822,02€.');
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
