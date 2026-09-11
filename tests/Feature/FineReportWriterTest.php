@@ -1385,6 +1385,50 @@ class FineReportWriterTest extends TestCase
         }
     }
 
+    /**
+     * Revisão C-1 — processo 214 (Nova Aquisição, nenhum Seguro de Vida no mapa):
+     * «O valor do Seguro de Vida junto da L&F fica em 50€/mês» passou porque os
+     * custos da transferência (15,00€ / 50,00€) eram sempre permitidos, e o
+     * prompt pedia a frase do seguro mesmo sem valor.
+     */
+    public function test_process_costs_only_count_in_a_transfer_sentence_about_them_and_no_insurance_means_no_insurance_rule(): void
+    {
+        $makeAcquisition = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59', 'duracao' => '30']);
+            $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '990,00', 'duracao' => '30']);
+            return $p;
+        };
+        $this->assertDraftRejected($makeAcquisition, 'O valor do Seguro de Vida junto da L&F fica em 50€/mês (a confirmar pela Gestora de Crédito).', '50€');
+        $this->assertDraftRejected($makeAcquisition, 'A Certidão Permanente custa 15,00€.', '15,00€');
+
+        $makeTransfer = function (): Proposal {
+            $p = $this->makeTransferProposal();
+            $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+            $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '1.100,00', 'spread' => '0,65']);
+            return $p;
+        };
+        $costs = 'Na CGD a prestação mensal seria de 1.100,00€, uma prestação superior em 48,49€. '
+            . 'O levantamento da hipoteca tem um custo aproximado de 50,00€ e a Certidão Permanente custa 15,00€.';
+        $result = (new FineReportWriter($this->fakeProvider($costs)))->writeFor($makeTransfer(), 0);
+        $this->assertStringContainsString('custo aproximado de 50,00€', $result['draft']);
+        $this->assertDraftRejected($makeTransfer, 'Na CGD a prestação mensal seria de 1.100,00€. O Seguro de Vida fica em 50,00€/mês.', '50,00€');
+
+        // O prompt: sem nenhum Seguro de Vida nos bancos enviados, a regra manda omitir a frase.
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('Na CGD a prestação mensal é de 951,59€.', $captured)))->writeFor($makeAcquisition(), 0);
+        $this->assertStringNotContainsString('O valor do Seguro de Vida', $captured->system);
+        $this->assertStringContainsString('NÃO' . "\n" . '   escrevas nenhuma frase sobre o Seguro de Vida', $captured->system);
+        $this->assertStringNotContainsString('__REGRA_SEGURO_VIDA__', $captured->system);
+
+        $p = $makeAcquisition();
+        $this->bank($p, ['bank_name' => 'UCI', 'loan_amount' => '200.000,00', 'prestacao' => '980,00', 'seguro_vida' => '30,34']);
+        $withInsurance = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('Na CGD a prestação mensal é de 951,59€.', $withInsurance)))->writeFor($p, 0);
+        $this->assertStringContainsString('O valor do Seguro de Vida', $withInsurance->system);
+        $this->assertStringNotContainsString('escrevas nenhuma frase sobre o Seguro de Vida', $withInsurance->system);
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();

@@ -107,6 +107,21 @@ class FineReportWriter
     private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
     private const CUSTO_LEVANTAMENTO_HIPOTECA = '50,00€';
 
+    /**
+     * Revisão C-1 — o ponto 5 da estrutura. No processo 214 (nenhum Seguro de
+     * Vida no mapa) o rascunho aceite dizia «O valor do Seguro de Vida junto da
+     * L&F fica em 50€/mês» — inventado. A frase só é pedida quando algum banco
+     * enviado tem valor; sem nenhum, o modelo é mandado omiti-la.
+     */
+    private const REGRA_SEGURO_VIDA = '5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
+   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2), só com
+   os valores das linhas de Seguro de Vida que recebes. Se o valor diferir entre
+   bancos, indica cada valor; um banco sem essa linha não tem valor.';
+
+    private const REGRA_SEM_SEGURO_VIDA = '5. Seguro de Vida: NENHUM banco tem valor de Seguro de Vida no mapa — NÃO
+   escrevas nenhuma frase sobre o Seguro de Vida (nem valor, nem estimativa, nem
+   «a confirmar»).';
+
     public function __construct(
         private readonly MidaProvider $provider,
     ) {
@@ -182,7 +197,7 @@ class FineReportWriter
         $userPrompt = $this->userPrompt($scenario, $banks, $current, $isTransfer);
 
         $response = $this->provider->chat([
-            ['role' => 'system', 'content' => $this->systemPrompt()],
+            ['role' => 'system', 'content' => $this->systemPrompt($this->hasLifeInsuranceValue($banks))],
             ['role' => 'user', 'content' => $userPrompt],
         ]);
 
@@ -217,7 +232,7 @@ class FineReportWriter
         // a number we actually sent the model — a draft quoting any other value
         // (invented, summed, or lifted from a cell we deliberately withheld) is
         // rejected on the same 422 path as the recommendation guard.
-        $this->assertNumericProvenance($modelDraft, $userPrompt);
+        $this->assertNumericProvenance($modelDraft, $userPrompt, $isTransfer);
 
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
@@ -478,9 +493,9 @@ class FineReportWriter
      * (calibration 28/08) plus the hard rules, so a drifting model cannot
      * reintroduce the forbidden output.
      */
-    public function systemPrompt(): string
+    public function systemPrompt(bool $hasLifeInsurance = true): string
     {
-        return <<<'PROMPT'
+        $prompt = <<<'PROMPT'
 És a Mida, a assistente da L&F Imóvida. Escreves o RASCUNHO do relatório de
 simulações que segue por email ao cliente de um processo de crédito à
 habitação. Português de Portugal, tom formal simples, PROSA CORRIDA de email —
@@ -574,9 +589,7 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    impostos (IMT e Imposto do Selo) sobre o valor de aquisição vão numa frase
    À PARTE, como valor adicional — nunca somados ao de Escritura nem descritos
    como se já lá estivessem dentro.
-5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
-   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
-   valor diferir entre bancos, indica cada valor.
+__REGRA_SEGURO_VIDA__
 6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
    prestação proposta e a diferença de prestação calculada pelo sistema, SÓ para
    os bancos que a tenham (regra 5: é uma diferença de PRESTAÇÕES, nunca uma
@@ -593,6 +606,8 @@ automaticamente pelo sistema a seguir ao teu texto.
 
 Devolve APENAS o texto do email, sem JSON, sem blocos de código markdown.
 PROMPT;
+
+        return str_replace('__REGRA_SEGURO_VIDA__', $hasLifeInsurance ? self::REGRA_SEGURO_VIDA : self::REGRA_SEM_SEGURO_VIDA, $prompt);
     }
 
     /**
@@ -944,6 +959,19 @@ PROMPT;
      * Seguro de Vida (LF-1099) — a frase "enviamos em anexo a simulação do
      * Seguro de Vida" só entra no fecho quando o anexo vai mesmo existir.
      */
+    /** Revisão C-1: algum banco enviado ao modelo tem valor de Seguro de Vida no mapa? */
+    private function hasLifeInsuranceValue(array $banks): bool
+    {
+        foreach ($banks as $bank) {
+            $value = $this->mapNumber($bank['seguro_vida'] ?? null);
+            if ($value !== null && abs($value) >= 0.005) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasOurInsurance(array $banks): bool
     {
         foreach ($banks as $bank) {
@@ -1128,7 +1156,7 @@ PROMPT;
      * interpretations (numberCandidates) on BOTH sides and compared with a
      * cent tolerance.
      */
-    private function assertNumericProvenance(string $modelDraft, string $userPrompt): void
+    private function assertNumericProvenance(string $modelDraft, string $userPrompt, bool $isTransfer = false): void
     {
         $allowed = [];
         preg_match_all('/\d[\d.,]*/u', $userPrompt, $promptTokens);
@@ -1137,11 +1165,30 @@ PROMPT;
                 $allowed[] = $n;
             }
         }
+        // Revisão C-1: os custos do processo de transferência (Certidão
+        // Permanente 15,00€, levantamento da hipoteca 50,00€) eram permitidos
+        // sempre — num processo de Nova Aquisição sem Seguro de Vida deixaram
+        // passar «Seguro de Vida … 50€/mês». Só valem numa TRANSFERÊNCIA e na
+        // frase que fala da certidão, do levantamento ou da hipoteca.
+        $processCosts = [];
         foreach ([self::CUSTO_CERTIDAO_PERMANENTE, self::CUSTO_LEVANTAMENTO_HIPOTECA] as $constant) {
             foreach ($this->numberCandidates($constant) as $n) {
-                $allowed[] = $n;
+                $processCosts[] = $n;
             }
         }
+        $isProcessCost = function (string $raw, int $offset) use ($isTransfer, $processCosts, $modelDraft): bool {
+            if (! $isTransfer) {
+                return false;
+            }
+            $isCost = false;
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($processCosts as $cost) {
+                    $isCost = $isCost || abs($cost - $candidate) < 0.005;
+                }
+            }
+
+            return $isCost && preg_match('/certid|levantamento|hipotec/u', $this->norm($this->sentenceAt($modelDraft, $offset))) === 1;
+        };
 
         // LF-100211 (O3): um número é UM grupo — milhares com espaço
         // ("350 000") só em grupos de 3 algarismos, para números vizinhos não
@@ -1203,10 +1250,10 @@ PROMPT;
         // €-amounts: the number before € / EUR / euros, or after € / EUR
         // (antes só «dígitos€» — «€ 999,99», «999,99 euros» e «999,99 EUR»
         // passavam sem verificação).
-        preg_match_all("/(?:€|\bEUR\b)\s*({$number})|({$number})\s*(?:€|\bEUR\b|\beuros?\b)/iu", $modelDraft, $money, PREG_SET_ORDER);
+        preg_match_all("/(?:€|\bEUR\b)\s*({$number})|({$number})\s*(?:€|\bEUR\b|\beuros?\b)/iu", $modelDraft, $money, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         foreach ($money as $match) {
-            $raw = ($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? '');
-            if (! $isAllowed($raw) && ! $isRounded($raw)) {
+            [$raw, $offset] = isset($match[1]) && $match[1][1] >= 0 ? $match[1] : $match[2];
+            if (! $isAllowed($raw) && ! $isRounded($raw) && ! $isProcessCost($raw, $offset)) {
                 throw new RuntimeException(
                     'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
@@ -1328,6 +1375,21 @@ PROMPT;
     }
 
     /** Lowercase ASCII-flattened form for tolerant substring matching. */
+    /** Revisão C-1: a frase do texto que contém o byte $offset (fins: `.`/`!`/`?`/`;` + espaço, ou mudança de linha). */
+    private function sentenceAt(string $text, int $offset): string
+    {
+        $before = substr($text, 0, $offset);
+        $start = 0;
+        if (preg_match_all('/[.!?;](?=\s)|\n/u', $before, $ends, PREG_OFFSET_CAPTURE)) {
+            $last = end($ends[0]);
+            $start = $last[1] + strlen($last[0]);
+        }
+        $after = substr($text, $offset);
+        $end = preg_match('/[.!?;](?=\s|$)|\n/u', $after, $next, PREG_OFFSET_CAPTURE) ? $next[0][1] : strlen($after);
+
+        return substr($before, $start) . substr($after, 0, $end);
+    }
+
     private function norm(?string $text): string
     {
         $s = mb_strtolower(trim((string) $text));
