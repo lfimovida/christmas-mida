@@ -12,10 +12,15 @@ use Illuminate\Database\Migrations\Migration;
  * every cargo ticked means everybody; there is no separate on/off switch to
  * disagree with it.
  *
- * The default is deliberately narrow (CEO + SuperAdmin) so that shipping this to
+ * The default is deliberately narrow (MidaAccess::DEFAULT_ROLES — CEO,
+ * SuperAdmin e Diretor(a) de Marketing desde 11/09) so that shipping this to
  * production does NOT put a floating AI widget in front of the whole company:
  * someone has to widen it on purpose. Until now she was visible to every
  * logged-in user wherever MIDA_ENABLED=true.
+ *
+ * `firstOrCreate`: numa instalação que já tem a linha gravada, a lista é de
+ * quem a editou em Definições Gerais e NÃO é reescrita aqui — alargar o default
+ * não pode desfazer uma escolha do negócio.
  */
 return new class extends Migration
 {

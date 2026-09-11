@@ -28,11 +28,12 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
         // Quem vê a Mida: só a lista de cargos. Vazia = ninguém. O default do
-        // lado do servidor é CEO + SuperAdmin, para que uma instalação nova não
-        // a mostre a toda a gente.
+        // lado do servidor (MidaAccess::DEFAULT_ROLES) é CEO + SuperAdmin +
+        // Diretor(a) de Marketing, para que uma instalação nova não a mostre a
+        // toda a gente.
         mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
             ? settings.mida_visible_roles.value
-            : ['CEO', 'SuperAdmin'],
+            : ['CEO', 'SuperAdmin', 'MarketingDirector'],
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the

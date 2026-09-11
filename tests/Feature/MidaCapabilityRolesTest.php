@@ -20,11 +20,12 @@ use Tests\TestCase;
  * CEO,MarketingDirector.
  *
  * The interaction that matters, spelled out: a capability never opens the
- * door. MarketingDirector is on both default capability lists and is NOT on
- * the default visibility list, so out of the box a Diretor(a) de Marketing
- * sees nothing at all — the capability flags only start to matter once the
- * role is ticked in Definições Gerais. Conversely SuperAdmin sees her by
- * default but, not being on the capability lists, gets the plain chat only.
+ * door. Desde 11/09 (LF-100209) o MarketingDirector está nas duas listas de
+ * capacidades E no default de visibilidade, por isso é o único cargo que sai
+ * da caixa com tudo — Mida, avatar e voz. O SuperAdmin vê-a por omissão mas,
+ * não estando nas listas de capacidades, fica com o chat simples. E um cargo
+ * que só esteja nas listas de capacidades (ex.: um Consultant posto no
+ * MIDA_AVATAR_ROLES) continua a não ver nada: a capacidade nunca abre a porta.
  */
 class MidaCapabilityRolesTest extends TestCase
 {
@@ -66,7 +67,7 @@ class MidaCapabilityRolesTest extends TestCase
         return $user;
     }
 
-    /** The row the migration ships (CEO + SuperAdmin), or a chosen list. */
+    /** The row the migration ships (CEO + SuperAdmin + MarketingDirector), or a chosen list. */
     private function seedVisible(?array $roles = null): void
     {
         GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], [
@@ -138,22 +139,26 @@ class MidaCapabilityRolesTest extends TestCase
         $this->assertProps($this->superAdmin, enabled: true, avatar: false, voice: false);
     }
 
-    public function test_marketing_director_is_hidden_by_default_despite_the_capability_lists(): void
+    public function test_marketing_director_gets_everything_by_default(): void
     {
-        // On both capability lists, on neither the visibility list: sees nothing,
-        // and the capability flags are false too — the widget must never receive
-        // avatar/voice=true for a user it does not mount for.
+        // Nas duas listas de capacidades E no default de visibilidade (11/09):
+        // vê a Mida com avatar e voz sem ninguém mexer em Definições Gerais.
+        $this->assertTrue(MidaAccess::allowsUser($this->marketing));
+        $this->assertTrue(MidaAccess::avatarForUser($this->marketing));
+        $this->assertTrue(MidaAccess::voiceForUser($this->marketing));
+        $this->assertProps($this->marketing, enabled: true, avatar: true, voice: true);
+    }
+
+    public function test_a_role_taken_off_the_visible_list_loses_the_capabilities_too(): void
+    {
+        // A capacidade não sobrevive à visibilidade: tirada da lista, a Diretora
+        // de Marketing volta a não ter nada, e os props dizem-no (todos falsos).
+        $this->seedVisible(['CEO', 'SuperAdmin']);
+
         $this->assertFalse(MidaAccess::allowsUser($this->marketing));
         $this->assertFalse(MidaAccess::avatarForUser($this->marketing));
         $this->assertFalse(MidaAccess::voiceForUser($this->marketing));
         $this->assertProps($this->marketing, enabled: false, avatar: false, voice: false);
-    }
-
-    public function test_marketing_director_gets_everything_once_added_to_the_visible_list(): void
-    {
-        $this->seedVisible(['CEO', 'SuperAdmin', 'MarketingDirector']);
-
-        $this->assertProps($this->marketing, enabled: true, avatar: true, voice: true);
     }
 
     public function test_consultant_sees_nothing(): void

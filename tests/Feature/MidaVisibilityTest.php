@@ -29,13 +29,14 @@ class MidaVisibilityTest extends TestCase
     use RefreshDatabase;
 
     private User $ceo;
+    private User $marketing;
     private User $consultant;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        foreach (['CEO', 'SuperAdmin', 'Consultant'] as $role) {
+        foreach (['CEO', 'SuperAdmin', 'MarketingDirector', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -47,6 +48,9 @@ class MidaVisibilityTest extends TestCase
 
         $this->ceo = User::factory()->create();
         $this->ceo->assignRole('CEO');
+
+        $this->marketing = User::factory()->create();
+        $this->marketing->assignRole('MarketingDirector');
 
         $this->consultant = User::factory()->create();
         $this->consultant->assignRole('Consultant');
@@ -63,12 +67,26 @@ class MidaVisibilityTest extends TestCase
 
     // ------------------------------------------------------------- RESOLUTION --
 
-    public function test_the_default_list_is_ceo_and_superadmin_only(): void
+    public function test_the_default_list_is_ceo_superadmin_and_marketing_director(): void
     {
-        $this->assertSame(['CEO', 'SuperAdmin'], MidaAccess::visibleRoles());
+        // 11/09 (LF-100209, decisão André): a Diretora de Marketing entrou no
+        // default — é uma das pessoas para quem a Mida foi feita. Mais ninguém.
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector'], MidaAccess::visibleRoles());
 
         $this->assertTrue(MidaAccess::allowsUser($this->ceo));
+        $this->assertTrue(MidaAccess::allowsUser($this->marketing));
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
+    }
+
+    public function test_the_marketing_director_reaches_the_api_and_the_widget_by_default(): void
+    {
+        $this->actingAs($this->marketing)
+            ->getJson('/web-api/mida/conversations')
+            ->assertOk();
+
+        $this->actingAs($this->marketing)
+            ->get('/painel')
+            ->assertInertia(fn ($page) => $page->where('midaEnabled', true));
     }
 
     public function test_a_user_whose_role_is_on_the_list_sees_her(): void
@@ -115,7 +133,7 @@ class MidaVisibilityTest extends TestCase
     {
         GeneralSetting::where('key', 'mida_visible_roles')->delete();
 
-        $this->assertSame(['CEO', 'SuperAdmin'], MidaAccess::visibleRoles());
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector'], MidaAccess::visibleRoles());
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
     }
 
@@ -163,6 +181,23 @@ class MidaVisibilityTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('midaEnabled', false));
     }
 
+    public function test_god_mode_is_not_widened_by_the_new_default_audience(): void
+    {
+        // A Diretora de Marketing passou a VER a Mida por omissão, mas o escape
+        // hatch continua a ser só de quem administra: com a lista vazia (Mida
+        // desligada para a empresa) o `?mode=god` não lha devolve.
+        $this->seedSettings([]);
+
+        $this->actingAs($this->marketing)->get('/painel?mode=god')->assertOk();
+        $this->assertNull(session(MidaAccess::GOD_SESSION_KEY));
+        $this->assertFalse(MidaAccess::forUser($this->marketing, request()));
+
+        $this->actingAs($this->marketing)
+            ->withSession([MidaAccess::GOD_SESSION_KEY => true])
+            ->getJson('/web-api/mida/conversations')
+            ->assertNotFound();
+    }
+
     public function test_god_mode_cannot_resurrect_an_unconfigured_environment(): void
     {
         config()->set('services.mida.enabled', false);
@@ -177,7 +212,7 @@ class MidaVisibilityTest extends TestCase
 
     public function test_the_api_refuses_a_user_who_cannot_see_her(): void
     {
-        // Default list: CEO + SuperAdmin only.
+        // Default list: CEO + SuperAdmin + MarketingDirector.
         $this->actingAs($this->consultant)
             ->getJson('/web-api/mida/conversations')
             ->assertNotFound();

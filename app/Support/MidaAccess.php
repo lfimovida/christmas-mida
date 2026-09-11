@@ -21,8 +21,11 @@ use Illuminate\Http\Request;
  * a second control would only create states where the two disagree and nobody
  * can say from the screen who actually has her.
  *
- * The migration ships CEO + SuperAdmin only, so a deploy to production stays
- * quiet until someone widens it deliberately.
+ * A migração inicial trazia CEO + SuperAdmin apenas. Desde 11/09 (decisão
+ * André, LF-100209) o default é CEO + SuperAdmin + MarketingDirector: a
+ * Diretora de Marketing é uma das pessoas para quem a Mida foi feita. Continua
+ * a ser um default estreito — nenhum outro cargo a vê sem alguém o escolher em
+ * Definições Gerais.
  *
  * MIDA_ENABLED still wins over everything: an environment without the agent
  * configured shows her to nobody, whatever the list says.
@@ -35,8 +38,11 @@ use Illuminate\Http\Request;
  * query string: without the session the escape hatch would open the UI and then
  * have every API call answer 404.
  *
- * The hatch only opens for a user who holds one of DEFAULT_ROLES (CEO or
- * SuperAdmin — "god mode" in the team's own vocabulary). It used to open for
+ * The hatch only opens for a user who holds one of GOD_MODE_ROLES (CEO or
+ * SuperAdmin — "god mode" in the team's own vocabulary). Deliberately NOT
+ * DEFAULT_ROLES: alargar a audiência por omissão não pode alargar o escape
+ * hatch — é uma porta de teste para quem administra, não para quem vê a Mida.
+ * It used to open for
  * ANY logged-in user, which meant a Consultant on production could give
  * themselves Mida by typing a query string; that made the setting above a
  * suggestion rather than a gate. Its purpose survives: when the list has been
@@ -48,12 +54,17 @@ use Illuminate\Http\Request;
  * who, among the people who already see her, also gets the 3D avatar and the
  * voice (microphone + read-aloud). They are capabilities on top of visibility,
  * never a way in: a role listed here that is not on `mida_visible_roles`
- * still sees nothing, and the shared props say so (both false).
+ * still sees nothing, and the shared props say so (both false). Com o default
+ * de 11/09, o SuperAdmin vê a Mida mas — não estando nas listas de capacidades
+ * — fica com o chat simples, sem avatar nem voz.
  */
 class MidaAccess
 {
-    /** Production-safe default: only the two roles that asked for her. */
-    public const DEFAULT_ROLES = ['CEO', 'SuperAdmin'];
+    /** Quem a vê quando a definição ainda não foi gravada (11/09, LF-100209). */
+    public const DEFAULT_ROLES = ['CEO', 'SuperAdmin', 'MarketingDirector'];
+
+    /** Quem pode abrir o escape hatch `?mode=god` — só quem administra. */
+    public const GOD_MODE_ROLES = ['CEO', 'SuperAdmin'];
 
     /** Session key holding the god-mode escape hatch, once ?mode=god was seen. */
     public const GOD_SESSION_KEY = 'mida.god_mode';
@@ -121,7 +132,7 @@ class MidaAccess
         // Checked on every read, not only when stamping: a session flagged
         // before a role change (or by an older build) must not outlive the role.
         $user = $request->user();
-        if (! $user || ! $user->hasAnyRole(self::DEFAULT_ROLES)) {
+        if (! $user || ! $user->hasAnyRole(self::GOD_MODE_ROLES)) {
             return false;
         }
 
