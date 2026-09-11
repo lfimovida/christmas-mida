@@ -737,6 +737,52 @@ export function simBankColumnIndex(scenario, bankName) {
 }
 
 /**
+ * Espelho JS de SimulationMapService::scenarioFingerprint() (PHP): o tipo de
+ * taxa do cenário, ou o nome livre quando não tem tipo. Identifica QUE produto
+ * está num separador, independentemente da posição.
+ */
+export function simScenarioFingerprint(scenario) {
+    const type = String(scenario?.type ?? '').trim();
+    if (type !== '') return `type:${type}`;
+    return `name:${String(scenario?.name ?? '').trim()}`;
+}
+
+/**
+ * LF-1109 — índice da coluna que o mapa da GC destaca como a escolha do
+ * cliente, ou -1.
+ *
+ * `bankChoice` é a prop do detalhe: `selected_bank_name`, e o cenário resolvido
+ * no servidor (`selected_scenario_index`, `scenario_unresolved` —
+ * SimulationMapService::chosenScenario). Regras:
+ *  - sem escolha, ou cenário não resolvido (separadores renumerados depois da
+ *    escolha) → nenhuma coluna;
+ *  - com cenário, só o separador desse cenário destaca; sem cenário (escolha
+ *    antiga) destaca pelo nome em qualquer separador;
+ *  - com impressão digital, o separador tem de ser ainda o MESMO cenário: se a
+ *    GC apagar um separador acima, a renumeração acontece nesta página antes
+ *    de a live-sync trazer a prop nova, e a posição passaria a apontar para
+ *    outra oferta;
+ *  - o nome exato (normalizado) ganha ao canónico: «CGD/160.000» e
+ *    «CGD/125.000» são as duas CGD, mas o cliente escolheu uma delas; o
+ *    canónico só entra quando a GC renomeou a coluna («Caixa Geral de
+ *    Depósitos»). A coluna ATUAL nunca responde por um banco.
+ */
+export function simChosenBankColumn(scenario, scenarioIdx, bankChoice) {
+    const chosen = bankChoice?.selected_bank_name;
+    if (!scenario || !chosen || bankChoice?.scenario_unresolved) return -1;
+    const selectedIdx = bankChoice?.selected_scenario_index;
+    if (selectedIdx !== null && selectedIdx !== undefined && Number(selectedIdx) !== scenarioIdx) return -1;
+    const fingerprint = bankChoice?.selected_scenario_fingerprint;
+    if (fingerprint && simScenarioFingerprint(scenario) !== fingerprint) return -1;
+
+    const target = simBankNormalize(chosen);
+    const targetIsCurrent = simBankIsCurrentLoan(chosen);
+    const exact = (scenario.banks || []).findIndex(b =>
+        target !== '' && simBankNormalize(b) === target && simBankIsCurrentLoan(b) === targetIsCurrent);
+    return exact !== -1 ? exact : simBankColumnIndex(scenario, chosen);
+}
+
+/**
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */

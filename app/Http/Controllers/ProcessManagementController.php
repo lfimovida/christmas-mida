@@ -3971,14 +3971,29 @@ class ProcessManagementController extends Controller
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
             // carried (for the GC to copy while the choice is pending).
-            'bankChoice' => [
-                'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
-                'url' => $proposal->bank_choice_token
-                    ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
-                    : null,
-                'selected_bank_name' => $proposal->selected_bank_name,
-                'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
-            ],
+            // LF-1109: plus WHICH map tab holds the chosen offer, resolved by
+            // fingerprint, so the map highlights only that tab (and none when
+            // the tabs were renumbered after the choice).
+            'bankChoice' => (function () use ($proposal) {
+                $chosenScenario = \App\Services\SimulationMapService::chosenScenario($proposal);
+
+                return [
+                    'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
+                    'url' => $proposal->bank_choice_token
+                        ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
+                        : null,
+                    'selected_bank_name' => $proposal->selected_bank_name,
+                    'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+                    'selected_scenario_index' => $chosenScenario['index'],
+                    // Also shipped so the map can tell, before the next live-sync
+                    // reload, that the GC's own tab deletion moved another
+                    // scenario into that position.
+                    'selected_scenario_fingerprint' => $chosenScenario['index'] !== null
+                        ? $proposal->bank_selected_scenario_fingerprint
+                        : null,
+                    'scenario_unresolved' => $chosenScenario['unresolved'],
+                ];
+            })(),
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -6424,6 +6439,10 @@ class ProcessManagementController extends Controller
         $proposal->selected_bank_name = null;
         $proposal->bank_selected_at = null;
         $proposal->bank_selected_confirmed_ip = null;
+        // LF-1109: a stale scenario would outlive the choice and be read by the
+        // map highlight once the client chooses again without one.
+        $proposal->bank_selected_scenario_index = null;
+        $proposal->bank_selected_scenario_fingerprint = null;
         $proposal->save();
 
         try {

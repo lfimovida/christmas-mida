@@ -405,6 +405,34 @@ class SimulationMapService
     }
 
     /**
+     * LF-1109 — which map tab holds the offer the client chose, for the GC's
+     * highlight on the process detail.
+     *
+     * - no choice, or a choice recorded without a scenario (an old cached page)
+     *   → index null, resolved: the map falls back to matching the bank name;
+     * - the index is gone, or now holds a DIFFERENT scenario (the tabs were
+     *   renumbered after the choice) → unresolved: no tab may claim the choice,
+     *   the same fail-closed rule M2 applies to the sent scenario.
+     *
+     * @return array{index: int|null, unresolved: bool}
+     */
+    public static function chosenScenario(Proposal $proposal): array
+    {
+        $index = $proposal->bank_selected_scenario_index;
+        if ($proposal->selected_bank_name === null || $index === null) {
+            return ['index' => null, 'unresolved' => false];
+        }
+
+        $scenario = collect(self::scenariosFor($proposal))->firstWhere('index', (int) $index);
+        $fingerprint = $proposal->bank_selected_scenario_fingerprint;
+        if (! $scenario || ($fingerprint !== null && $fingerprint !== self::scenarioFingerprint($scenario))) {
+            return ['index' => null, 'unresolved' => true];
+        }
+
+        return ['index' => (int) $index, 'unresolved' => false];
+    }
+
+    /**
      * Whether one bank COLUMN carries a comparison value of its own — the same
      * "any non-inherited value" test scenarioHasAnyValue() applies per scenario,
      * applied per bank. A column with only the process-inherited values (or

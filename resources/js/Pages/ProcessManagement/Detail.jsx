@@ -61,6 +61,7 @@ import {
     simBankCanonical,
     simBankMatches,
     simBankIsCurrentLoan,
+    simChosenBankColumn,
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -2449,15 +2450,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const banks = activeScenario.banks;
     const editableInputs = canEdit && view === "mensal";
 
-    // LF-1109 — a escolha do cliente (página pública "Escolha do banco") pinta
-    // a coluna do banco escolhido a verde em todas as vistas do mapa. O match
-    // usa a mesma normalização da página pública (bankNorm: minúsculas, sem
-    // acentos), para "CGD " vs "cgd" não dar falso negativo. A prop bankChoice
-    // vem live-synced do Detail — "Reabrir escolha" limpa o destaque em tempo
-    // real, sem estado local aqui.
-    const chosenBankName = bankChoice?.selected_bank_name || null;
-    const isChosenBank = (name) => !!chosenBankName && bankNorm(name) === bankNorm(chosenBankName);
-    const chosenTooltip = chosenBankName
+    // LF-1109 — the client's pick on the public bank-choice page paints that
+    // bank's column green in every view of the map, but only on the tab of the
+    // scenario the client chose: the server resolves it by fingerprint and, when
+    // the tabs were renumbered after the choice, no tab claims it. Column
+    // matching is the shared library's (simChosenBankColumn: exact name first,
+    // then the canonical bank, never the ATUAL column). bankChoice is in
+    // LIVE_SYNC_PROPS, so "Reabrir escolha" clears the highlight without F5.
+    const chosenBankColumn = simChosenBankColumn(activeScenario, activeIdx, bankChoice);
+    const isChosenBank = (bankIndex) => bankIndex === chosenBankColumn;
+    const chosenTooltip = chosenBankColumn !== -1
         ? `Cliente escolheu este banco${bankChoice?.selected_at ? ` em ${bankChoice.selected_at}` : ''}`
         : '';
     // Linhas visíveis dependem da vista (1º mês esconde recorrentes; mensal/anual
@@ -3526,13 +3528,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
-                            <div key={index} className={`flex flex-col items-center justify-center rounded-lg ${isChosenBank(bank) ? 'bg-green-50 ring-2 ring-green-500 p-1' : ''}`}>
-                                {isChosenBank(bank) && (
+                            <div key={index} className={`flex flex-col items-center justify-center rounded-lg ${isChosenBank(index) ? 'bg-green-50 ring-2 ring-green-500 p-1' : ''}`}>
+                                {isChosenBank(index) && (
                                     <span
                                         title={chosenTooltip}
-                                        className="mb-1 inline-flex items-center gap-1 rounded-full bg-green-600 text-white text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 whitespace-nowrap"
+                                        className="mb-1 inline-flex max-w-full items-center justify-center gap-1 rounded-full bg-green-600 text-white text-[9px] sm:text-[10px] font-semibold leading-tight text-center px-2 py-0.5"
                                     >
-                                        <FaCheck className="w-2.5 h-2.5" /> Escolha do cliente{bankChoice?.selected_at ? ` · ${bankChoice.selected_at}` : ''}
+                                        <FaCheck className="w-2.5 h-2.5 flex-shrink-0" /> Escolha do cliente
                                     </span>
                                 )}
                                 {canEdit ? (
@@ -3604,7 +3606,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             const formatted = simFmtMoney(simParseNum(v));
                                             s.expenses[expense.key][bankIndex] = formatted;
                                         })}
-                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bank) ? 'bg-green-50' : 'bg-gray-100'}`}
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-gray-100'}`}
                                     />
                                     {/* Impostos de escritura: de cada banco (08/09 — o Selo
                                         sobre o crédito muda com o montante aprovado por cada
@@ -3652,7 +3654,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ) : (
                                     <div
                                         key={bankIndex}
-                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bank) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
                                     >
                                         {expense.kind === 'duration'
                                             ? (activeScenario.expenses.duracao[bankIndex] || '—')
@@ -3676,7 +3678,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Despesas recorrentes (período completo)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bank) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
                                         {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -3690,7 +3692,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bank) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
                                         {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
@@ -3700,7 +3702,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custo total da operação
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} title={isChosenBank(bank) ? chosenTooltip : undefined} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bank) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}>
+                                    <div key={bankIndex} title={isChosenBank(bankIndex) ? chosenTooltip : undefined} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}>
                                         {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -3714,8 +3716,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             {banks.map((bank, bankIndex) => (
                                 <div
                                     key={bankIndex}
-                                    title={isChosenBank(bank) ? chosenTooltip : undefined}
-                                    className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bank) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}
+                                    title={isChosenBank(bankIndex) ? chosenTooltip : undefined}
+                                    className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}
                                 >
                                     {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
@@ -3766,12 +3768,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         // são percentagens e formatam-se ao sair do campo.
                                         onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
                                         placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bank) ? 'bg-green-50' : 'bg-gray-100'}`}
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-gray-100'}`}
                                     />
                                 ) : (
                                     <div
                                         key={bankIndex}
-                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bank) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
                                     >
                                         {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                     </div>

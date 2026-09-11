@@ -545,6 +545,9 @@ class BankChoiceScenariosTest extends TestCase
         // O cenário que o cliente escolheu (1), distinto do enviado (0).
         $this->assertSame(1, (int) $fresh->bank_selected_scenario_index);
         $this->assertSame(0, (int) $fresh->bank_choice_scenario_index);
+        // LF-1109: and WHICH scenario that position held, so a later renumbering
+        // cannot move the map highlight onto another offer.
+        $this->assertSame('type:variavel_6m', $fresh->bank_selected_scenario_fingerprint);
 
         $history = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->latest('id')->first();
         $this->assertStringContainsString('Taxa variável 6 meses', (string) $history?->description);
