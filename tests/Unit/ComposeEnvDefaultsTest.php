@@ -300,8 +300,9 @@ class ComposeEnvDefaultsTest extends TestCase
     /**
      * Arranca a aplicação inteira (não só a config) e devolve texto traduzido.
      *
-     * O APP_KEY vai definido de propósito — é o único valor de que o arranque completo
-     * precisa, e sem ele não se chegava ao tradutor.
+     * Todas as variáveis do compose vão vazias, APP_KEY incluída: o arranque não resolve
+     * o encrypter, por isso chega-se ao tradutor sem chave — é o cenário do Coolify tal
+     * e qual, sem nada emprestado por este teste.
      *
      * @param  array<string, string>  $variables
      * @return array<string, string>
@@ -321,7 +322,7 @@ class ComposeEnvDefaultsTest extends TestCase
             PHP;
 
         $command = ['/usr/bin/env', '-i', 'PATH='.getenv('PATH'), 'APP_CONFIG_CACHE=/nonexistent/compose-env-defaults-test.php'];
-        foreach ($variables + ['APP_KEY' => 'base64:'.base64_encode(str_repeat('0', 32))] as $name => $value) {
+        foreach ($variables as $name => $value) {
             $command[] = $name.'='.$value;
         }
         array_push($command, PHP_BINARY, '-d', 'error_reporting=0', '-r', $code);
