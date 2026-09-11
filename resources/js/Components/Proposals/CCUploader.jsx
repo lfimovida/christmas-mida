@@ -4,6 +4,56 @@ import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, Md
 import { handleToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { NETWORK_ERROR_TOAST_ID, unfinishedVisitReason } from '@/lib/networkError';
+
+// LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
+// responde com uma página Inertia. Se o pedido fica sem resposta (rede caiu a
+// meio do upload), é interrompido por outra visita, ou recebe HTML (413/500),
+// nenhum dos dois corre e a promessa do upload ficava pendurada para sempre:
+// spinner eterno, nenhuma mensagem. O onFinish corre sempre — é aí que se
+// rejeita o que ficou por resolver, com a razão.
+function trackVisit(reject) {
+    let settled = false;
+    let exception = null;
+    const offException = router.on('exception', (event) => {
+        exception = event.detail.exception;
+    });
+
+    return {
+        settle: () => {
+            settled = true;
+        },
+        settleUnfinished: (visit) => {
+            offException();
+            if (settled) return;
+            settled = true;
+            reject(Object.assign(new Error('upload unfinished'), {
+                uploadUnfinished: unfinishedVisitReason(visit, exception),
+            }));
+        },
+    };
+}
+
+const UNFINISHED_UPLOAD_COPY = {
+    network: ['Falha na ligação', 'O documento não foi enviado. Verifique a ligação à internet e tente novamente.'],
+    interrupted: ['Carregamento interrompido', 'O envio do documento foi interrompido antes de terminar. Tente novamente.'],
+    server: ['O documento não foi carregado', 'O servidor não conseguiu receber o ficheiro. Tente novamente; se voltar a falhar, contacte o suporte.'],
+};
+
+// Mesmo id do aviso geral de rede (app.jsx): este, com o botão de repetir,
+// substitui-o em vez de aparecerem dois.
+function notifyUnfinishedUpload(error, retry) {
+    const copy = UNFINISHED_UPLOAD_COPY[error?.uploadUnfinished];
+    if (!copy) return; // onError já mostrou a mensagem de validação
+
+    handleToast({
+        id: NETWORK_ERROR_TOAST_ID,
+        type: 'error',
+        message: copy[0],
+        description: copy[1],
+        action: { label: 'Tentar novamente', onClick: retry },
+    });
+}
 
 export default function CCUploader({
     titularName,
@@ -93,11 +143,13 @@ export default function CCUploader({
                     return;
                 }
                 formData.append('titular_id', titularIdValue);
+                const { settle, settleUnfinished } = trackVisit(reject);
                 router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
                     forceFormData: true,
                     preserveScroll: true,
                     preserveState: false,
                     onSuccess: (page) => {
+                        settle();
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
@@ -129,17 +181,21 @@ export default function CCUploader({
                         });
                     },
                     onError: () => {
+                        settle();
                         handleToast({ message: errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
+                    onFinish: settleUnfinished,
                 });
             } else {
                 formData.append('titular_index', titularIndex);
+                const { settle, settleUnfinished } = trackVisit(reject);
                 router.post(route('proposal.upload-cc'), formData, {
                     forceFormData: true,
                     preserveScroll: true,
                     preserveState: true,
                     onSuccess: () => {
+                        settle();
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
@@ -150,9 +206,11 @@ export default function CCUploader({
                         resolve();
                     },
                     onError: () => {
+                        settle();
                         handleToast({ message: errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
+                    onFinish: settleUnfinished,
                 });
             }
         });
@@ -198,6 +256,9 @@ export default function CCUploader({
             }
         } catch (error) {
             console.error('Upload error:', error);
+            notifyUnfinishedUpload(error, () => onDropSingle(acceptedFiles));
+            notifyUnfinishedUpload(error, () => onDropBack(acceptedFiles));
+            notifyUnfinishedUpload(error, () => onDropFront(acceptedFiles));
         } finally {
             setIsUploadingFront(false);
         }

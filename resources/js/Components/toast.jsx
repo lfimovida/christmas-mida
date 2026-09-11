@@ -5,10 +5,14 @@ import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi"
 import { toast } from "sonner"
 
 
-export function handleToast({ message, type, description, position, iconNew }) {
+// `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
+// `action` é o botão do sonner ({ label, onClick }), p.ex. «Tentar novamente».
+export function handleToast({ message, type, description, position, iconNew, id, action }) {
   if (type === 'success') {
     return toast.success(message, {
       description: description,
+      id: id,
+      action: action,
       position: position || 'bottom-left',
       unstyled: true,
       style: {
@@ -18,7 +22,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
         toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
         description: 'text-slate-500 w-full text-left text-xs ',
         title: 'text-slate-600 w-full text-left text-sm ',
-        content: 'w-full min-w-full '
+        content: 'w-full min-w-full ',
+        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
       icon: (
         !iconNew ? (
@@ -33,6 +38,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
     return toast.error(message, {
       position: position || 'bottom-left',
       description: description,
+      id: id,
+      action: action,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
@@ -41,7 +48,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
         toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
         description: 'text-slate-500 w-full text-left text-xs ',
         title: 'text-slate-600 w-full text-left text-sm ',
-        content: 'w-full min-w-full '
+        content: 'w-full min-w-full ',
+        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
       icon: (
         !iconNew ? (
@@ -58,6 +66,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
     return toast.info(message, {
       position: position || 'bottom-left',
       description: description,
+      id: id,
+      action: action,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
@@ -66,7 +76,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
         toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
         description: 'text-slate-500 w-full text-left text-xs ',
         title: 'text-slate-600 w-full text-left text-sm ',
-        content: 'w-full min-w-full '
+        content: 'w-full min-w-full ',
+        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
       icon: (
         !iconNew ? (
@@ -82,6 +93,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
     return toast.warning(message, {
       position: position || 'bottom-left',
       description: description,
+      id: id,
+      action: action,
       unstyled: true,
       style: {
         backgroundColor: '#fff',
@@ -90,7 +103,8 @@ export function handleToast({ message, type, description, position, iconNew }) {
         toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
         description: 'text-slate-500 w-full text-left text-xs ',
         title: 'text-slate-600 w-full text-left text-sm ',
-        content: 'w-full min-w-full '
+        content: 'w-full min-w-full ',
+        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
       icon: (
         !iconNew ? (
