@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\AccountHolder;
 use App\Models\Document;
 use App\Models\MarketingConsent;
+use App\Models\MidaConversation;
+use App\Models\MidaMessage;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -14,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -94,6 +97,9 @@ class RgpdConsentWithdrawalService
             // replace them with placeholders, and marketing_consents is keyed
             // by email.
             self::deleteMarketingConsents($proposal, $consent);
+            // Also before the anonymisation: older Mida conversations are found
+            // by the holders' names, which the next two steps overwrite.
+            self::purgeMidaMessages($proposal, $consent);
             self::anonymiseAllConsents($proposal);
             // Before anonymiseAccountHolders(), which is what it reads to tell
             // a row addressed to the client from one addressed to a bank.
@@ -102,6 +108,9 @@ class RgpdConsentWithdrawalService
             self::purgeDocuments($proposal);
             self::purgeFines($proposal);
             self::deleteBankSendDrafts($proposal);
+            self::purgeClientReport($proposal);
+            self::anonymiseProcessFreeText($proposal);
+            self::anonymiseOriginatingLeads($proposal);
             self::anonymiseProcessNotes($proposal);
             self::anonymiseStatusHistories($proposal);
             self::deleteSimulationMaps($proposal);
@@ -295,10 +304,13 @@ class RgpdConsentWithdrawalService
                     }
                 }
                 $doc->update([
-                    'name'      => self::PURGED_PLACEHOLDER,
-                    'path'      => null,
-                    'url'       => null,
-                    'purged_at' => now(),
+                    'name'        => self::PURGED_PLACEHOLDER,
+                    'path'        => null,
+                    'url'         => null,
+                    // Why the GC rejected the file ("CC da Joana caducado") is
+                    // about the person, not the process; the review status stays.
+                    'review_note' => null,
+                    'purged_at'   => now(),
                 ]);
             });
 
@@ -434,6 +446,256 @@ class RgpdConsentWithdrawalService
         }
 
         \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+    }
+
+    /**
+     * The client report (LF-1158) — the most sensitive text in the process.
+     *
+     * `body` is what the Gestora de Crédito writes to the client about their
+     * situation; `ai_draft` is Mida's version of the same, and
+     * `ai_draft_recommendation` the bank, monthly total and rule it was bound
+     * to. LF-1146 already purged the attached insurance PDF, but the text in
+     * the database stayed behind.
+     *
+     * The row is kept with `purged_at`, like a document or a FINE: what stays
+     * (whether a report existed, whether and when it was sent, which model
+     * drafted it) is a fact about the process.
+     */
+    private static function purgeClientReport(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->update([
+                'body'                    => self::PURGED_PLACEHOLDER,
+                'ai_draft'                => null,
+                'ai_draft_recommendation' => null,
+                'purged_at'               => now(),
+            ]);
+    }
+
+    /**
+     * Free text about the client that lives on the process itself rather than
+     * in a table of its own (LF-1158, LF-100199):
+     *  - `funding_proposals.notes`, the team's notes on the process;
+     *  - `proposals.docs_last_rejection_note`, the message the GC sent back with
+     *    the documents ("Joana, falta o IRS de 2025");
+     *  - `proposals.process_notes`, the legacy free-text column the process
+     *    notes table replaced.
+     *
+     * Only filled columns are replaced: a "Removido" where there never was
+     * anything would suggest text that did not exist.
+     */
+    private static function anonymiseProcessFreeText(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        DB::table('funding_proposals')
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('notes')
+            ->update([
+                'notes'      => self::PURGED_PLACEHOLDER,
+                'updated_at' => now(),
+            ]);
+
+        foreach (['docs_last_rejection_note', 'process_notes'] as $column) {
+            DB::table('proposals')
+                ->where('id', $proposal->id)
+                ->whereNotNull($column)
+                ->update([$column => self::PURGED_PLACEHOLDER]);
+        }
+    }
+
+    /**
+     * The lead this process was converted from (LF-1158) is the same person who
+     * withdrew: their name, email, phone and the notes about them go, on the
+     * lead, on its timeline, and on the real-estate site inquiry it came from.
+     *
+     * What stays is the sales funnel — source, status, who worked it, when — so
+     * the Centro de Leads numbers still add up. Timeline notes are replaced
+     * rather than sorted: some are structural ("Estado: Novo → Contactado"),
+     * but the note and attempt entries are whatever the consultant typed. The
+     * `meta` column is kept: it holds states, the source, staff ids/names and
+     * the proposal number, never the client.
+     *
+     * Once the lead matches no one, the lead capture's dedupe cannot reattach
+     * a returning person to it, which is the point.
+     */
+    private static function anonymiseOriginatingLeads(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id']);
+        if ($leads->isEmpty()) {
+            return;
+        }
+
+        DB::table('leads')
+            ->whereIn('id', $leads->pluck('id'))
+            ->update([
+                'name'             => self::PURGED_PLACEHOLDER,
+                'email'            => null,
+                'phone'            => null,
+                'phone_normalized' => null,
+                'notes'            => null,
+                'updated_at'       => now(),
+            ]);
+
+        DB::table('lead_activities')
+            ->whereIn('lead_id', $leads->pluck('id'))
+            ->whereNotNull('note')
+            ->update([
+                'note'       => self::PURGED_PLACEHOLDER,
+                'updated_at' => now(),
+            ]);
+
+        $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
+        if ($inquiries->isNotEmpty()) {
+            DB::table('real_estate_leads')
+                ->whereIn('id', $inquiries)
+                ->update([
+                    'name'       => null,
+                    'email'      => null,
+                    'phone'      => null,
+                    'notes'      => null,
+                    'ip_address' => null,
+                    'user_agent' => null,
+                    'updated_at' => now(),
+                ]);
+        }
+    }
+
+    /**
+     * Mida conversations (LF-100199). `get_process` returns the process notes
+     * and the assistant's reply repeats them; the question is where the user
+     * writes about the client. Both are stored in `mida_messages`, which has no
+     * key to the process, so the withdrawal could not find them.
+     *
+     * Two ways in:
+     *  - `mida_message_proposals`, which MidaChatService fills for every turn a
+     *    process tool read or wrote;
+     *  - for conversations older than that link, the text itself: the process
+     *    number, or a holder's FULL name. A first name alone would catch other
+     *    people, and a number made only of digits would catch amounts, so
+     *    neither is used. The match is on word boundaries (LFS.09.901 does not
+     *    match LFS.09.9010).
+     *
+     * The message rows stay, with the text replaced, so the conversation keeps
+     * its shape. A conversation's title is replaced when it names the process
+     * or a holder, or when it was taken from a purged question (that is how
+     * MidaChatService titles a new conversation).
+     *
+     * MUST run before anonymiseAllConsents()/anonymiseAccountHolders(), which
+     * overwrite the names this looks for.
+     */
+    private static function purgeMidaMessages(?Proposal $proposal, ProposalRgpdConsent $consent): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        $needles = self::midaSearchTerms($proposal, $consent);
+
+        $ids = DB::table('mida_message_proposals')
+            ->where('proposal_id', $proposal->id)
+            ->pluck('mida_message_id');
+
+        if ($needles !== []) {
+            $ids = $ids->merge(
+                MidaMessage::where(function ($q) use ($needles) {
+                    foreach ($needles as $needle) {
+                        $q->orWhere('content', 'like', '%' . self::escapeLike($needle) . '%');
+                    }
+                })
+                    ->get(['id', 'content'])
+                    ->filter(fn ($m) => self::mentionsAny((string) $m->content, $needles))
+                    ->pluck('id')
+            );
+        }
+
+        $messages = MidaMessage::whereIn('id', $ids->unique()->values())
+            ->where('content', '!=', self::PURGED_PLACEHOLDER)
+            ->get(['id', 'conversation_id', 'role', 'content']);
+
+        $derivedTitles = $messages->where('role', 'user')
+            ->map(fn ($m) => [$m->conversation_id, Str::limit(trim((string) $m->content), 48)])
+            ->values();
+
+        if ($messages->isNotEmpty()) {
+            MidaMessage::whereIn('id', $messages->pluck('id'))->update([
+                'content'    => self::PURGED_PLACEHOLDER,
+                'tool_calls' => null,
+            ]);
+        }
+
+        $conversations = MidaConversation::whereIn('id', $messages->pluck('conversation_id')->unique())
+            ->when($needles !== [], function ($q) use ($needles) {
+                $q->orWhere(function ($inner) use ($needles) {
+                    foreach ($needles as $needle) {
+                        $inner->orWhere('title', 'like', '%' . self::escapeLike($needle) . '%');
+                    }
+                });
+            })
+            ->get(['id', 'title']);
+
+        foreach ($conversations as $conversation) {
+            $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $conversation->title);
+
+            if ($fromQuestion || self::mentionsAny((string) $conversation->title, $needles)) {
+                $conversation->update(['title' => self::PURGED_PLACEHOLDER]);
+            }
+        }
+    }
+
+    /**
+     * The process number (when it is not just digits) and every holder's full
+     * name, as recorded on the consents and on the account holders.
+     *
+     * @return array<int, string>
+     */
+    private static function midaSearchTerms(Proposal $proposal, ProposalRgpdConsent $consent): array
+    {
+        $proposal->loadProposalDetails();
+
+        $terms = collect([$proposal->number])
+            ->filter(fn ($n) => mb_strlen(trim((string) $n)) >= 6 && preg_match('/\D/', (string) $n));
+
+        $names = collect([$consent->client_name])
+            ->merge($proposal->proposalRgpdConsents()->pluck('client_name'))
+            ->merge(collect($proposal->proposalDetails?->accountHolders ?? [])->pluck('name'))
+            ->map(fn ($n) => trim(preg_replace('/\s+/u', ' ', (string) $n)))
+            ->filter(fn ($n) => $n !== self::PURGED_PLACEHOLDER && count(explode(' ', $n)) >= 2);
+
+        return $terms->merge($names)
+            ->map(fn ($t) => trim((string) $t))
+            ->unique(fn ($t) => mb_strtolower($t))
+            ->values()
+            ->all();
+    }
+
+    /** @param array<int, string> $needles */
+    private static function mentionsAny(string $text, array $needles): bool
+    {
+        foreach ($needles as $needle) {
+            $pattern = '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu';
+            if (preg_match($pattern, $text)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function escapeLike(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 
     /**

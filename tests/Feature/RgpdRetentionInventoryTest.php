@@ -48,11 +48,9 @@ class RgpdRetentionInventoryTest extends TestCase
      * O PREÇO dessa escolha, medido na revisão adversarial de 06/09 com uma
      * tabela-sonda com a forma do `mida_messages` (`conversation_id` +
      * `content`): uma tabela que guarda dados do cliente em TEXTO LIVRE, sem
-     * `proposal_id` e sem nenhuma destas colunas, entra no sistema sem fazer
-     * este teste falhar. É o caso real do `mida_messages`/`mida_conversations`
-     * (a resposta da Mida repete as notas do processo) e do `lead_activities`.
-     * Está no LF-1158 para a L&F decidir; até lá, esta rede apanha tabelas
-     * ligadas ao processo e ficheiros — não conversas.
+     * `proposal_id` e sem nenhuma destas colunas, passava por esta rede. Desde
+     * o LF-100199 há uma segunda: test_every_free_text_column_is_classified,
+     * por TIPO de coluna (texto e JSON), que é onde essas tabelas caem.
      */
     private const CLIENT_COLUMNS = [
         'nif', 'client_nif', 'taxpayer_number', 'iban', 'client_email', 'client_name',
@@ -70,13 +68,22 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_send_drafts'          => 'BankSendDraft::where',
         'documents'                 => 'Document::where',
         'fine_extractions'          => 'FineExtraction::where',
+        'funding_proposals'         => "DB::table('funding_proposals')",
         'funding_simulation_maps'   => "'funding_simulation_maps'",
+        'lead_activities'           => "DB::table('lead_activities')",
+        'leads'                     => "DB::table('leads')",
         'marketing_consents'        => 'MarketingConsent::query',
+        'mida_conversations'        => 'MidaConversation::whereIn',
+        'mida_message_proposals'    => "DB::table('mida_message_proposals')",
+        'mida_messages'             => 'MidaMessage::whereIn',
         'notifications'             => "'notifications'",
         'process_notes'             => "'process_notes'",
+        'proposal_client_reports'   => 'ProposalClientReport::where',
         'proposal_email_logs'       => "'proposal_email_logs'",
         'proposal_rgpd_consents'    => 'ProposalRgpdConsent::where',
         'proposal_status_histories' => "'proposal_status_histories'",
+        'proposals'                 => "DB::table('proposals')",
+        'real_estate_leads'         => "DB::table('real_estate_leads')",
         'scheduled_bank_sends'      => 'ScheduledBankSend::where',
     ];
 
@@ -104,12 +111,16 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const WITHDRAWAL_STEPS = [
         'deleteMarketingConsents',
+        'purgeMidaMessages',
         'anonymiseAllConsents',
         'anonymiseEmailLogs',
         'anonymiseAccountHolders',
         'purgeDocuments',
         'purgeFines',
         'deleteBankSendDrafts',
+        'purgeClientReport',
+        'anonymiseProcessFreeText',
+        'anonymiseOriginatingLeads',
         'anonymiseProcessNotes',
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
@@ -149,10 +160,163 @@ class RgpdRetentionInventoryTest extends TestCase
      * Cada uma tem de dizer o quê e para onde vai a decisão.
      */
     private const GAPS = [
-        'funding_proposals'       => 'a coluna `notes` (texto livre da equipa sobre o processo) não é expurgada — decisão no LF-100135',
-        'proposal_client_reports' => 'o PDF da simulação já é expurgado (LF-1146), mas `body` e `ai_draft` — o relatório que a GC escreve sobre o cliente — não',
-        'leads'                   => 'o lead que originou o processo mantém nome/email/telefone/notas; registo próprio de CRM, decisão no LF-100135',
+        // Vazia desde o LF-1158: `funding_proposals.notes`, o texto do relatório
+        // ao cliente e a lead de origem passaram a ser expurgados.
     ];
+
+    /**
+     * LF-100199 — a segunda rede, por TIPO de coluna.
+     *
+     * A primeira (PROCESS_FOREIGN_KEYS + CLIENT_COLUMNS) procura ligações a um
+     * processo e colunas de identificadores/ficheiros. Não vê texto livre sem
+     * chave para o processo: foi assim que as conversas da Mida, a linha do
+     * tempo das leads, a justificação de rejeição de cada documento e a nota de
+     * devolução da documentação escaparam. Esta procura TODAS as colunas de
+     * texto e JSON. Uma coluna nova desse tipo faz o teste falhar até ser
+     * classificada: coluna a coluna nas tabelas que o expurgo alcança (porque
+     * uma tabela expurgada pode ter uma coluna esquecida — foi o caso do
+     * `documents.review_note`), tabela a tabela nas que não guardam dados de um
+     * titular.
+     */
+    private const FREE_TEXT_TYPES = ['tinytext', 'text', 'mediumtext', 'longtext', 'json'];
+
+    private const PURGED_TEXT = 'expurgada';
+
+    /** `tabela.coluna` => o que lhe acontece na retirada de consentimento. */
+    private const FREE_TEXT_COLUMNS = [
+        'bank_send_drafts.document_ids'            => 'linha apagada (deleteBankSendDrafts)',
+        'bank_send_drafts.note'                    => 'linha apagada (deleteBankSendDrafts)',
+        'bank_send_drafts.recipients'              => 'linha apagada (deleteBankSendDrafts)',
+        'documents.review_note'                    => self::PURGED_TEXT . ' (purgeDocuments)',
+        'fine_extractions.confidence'              => self::PURGED_TEXT . ' (purgeFines)',
+        'fine_extractions.error_message'           => self::PURGED_TEXT . ' (purgeFines)',
+        'fine_extractions.extracted'               => self::PURGED_TEXT . ' (purgeFines)',
+        'fine_extractions.mapped'                  => self::PURGED_TEXT . ' (purgeFines)',
+        'fine_extractions.raw_response'            => self::PURGED_TEXT . ' (purgeFines)',
+        'fine_extractions.scenarios'               => self::PURGED_TEXT . ' (purgeFines)',
+        'funding_proposals.notes'                  => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        'lead_activities.meta'                     => 'mantida: estados, origem, ids/nomes da equipa e número da proposta — nada do cliente',
+        'lead_activities.note'                     => self::PURGED_TEXT . ' (anonymiseOriginatingLeads)',
+        'leads.notes'                              => self::PURGED_TEXT . ' (anonymiseOriginatingLeads)',
+        'marketing_consents.consent_text'          => 'linha apagada (deleteMarketingConsents)',
+        'mida_messages.content'                    => self::PURGED_TEXT . ' (purgeMidaMessages)',
+        'mida_messages.tool_calls'                 => self::PURGED_TEXT . ' (purgeMidaMessages)',
+        'notifications.data'                       => 'linha apagada (deleteStaffNotifications)',
+        'process_notes.delivery_channels'          => 'mantida: por que canal a nota foi entregue (email/app)',
+        'process_notes.note'                       => self::PURGED_TEXT . ' (anonymiseProcessNotes)',
+        'proposal_client_reports.ai_draft'         => self::PURGED_TEXT . ' (purgeClientReport)',
+        'proposal_client_reports.ai_draft_recommendation' => self::PURGED_TEXT . ' (purgeClientReport)',
+        'proposal_client_reports.body'             => self::PURGED_TEXT . ' (purgeClientReport)',
+        'proposal_email_logs.context'              => self::PURGED_TEXT . ' (anonymiseEmailLogs: só as chaves de EMAIL_LOG_KEEP_CONTEXT_KEYS)',
+        'proposal_status_histories.description'    => self::PURGED_TEXT . ' (anonymiseStatusHistories)',
+        'proposals.docs_last_rejection_note'       => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        'proposals.process_notes'                  => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        'real_estate_leads.notes'                  => self::PURGED_TEXT . ' (anonymiseOriginatingLeads, quando originou a lead do processo)',
+        'real_estate_leads.user_agent'             => self::PURGED_TEXT . ' (anonymiseOriginatingLeads, quando originou a lead do processo)',
+        'scheduled_bank_sends.attachments'         => self::PURGED_TEXT . ' (purgeDocuments)',
+        'scheduled_bank_sends.document_ids'        => 'mantida: ids de linhas de `documents`, já expurgadas',
+        'scheduled_bank_sends.error'               => self::PURGED_TEXT . ' (purgeDocuments)',
+        'scheduled_bank_sends.note'                => self::PURGED_TEXT . ' (purgeDocuments)',
+        'scheduled_bank_sends.recipients'          => 'mantida: contactos profissionais dos bancos',
+    ];
+
+    private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';
+    private const CONFIG = 'configuração da plataforma, sem pessoas';
+    private const SEGUROS = 'setor Seguros; a retirada de consentimento é do processo de crédito (retenção dos seguros = LF-100135)';
+    private const SITE = 'conteúdo editorial do site/manual/base de conhecimento';
+
+    /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
+    private const FREE_TEXT_ALLOWLIST = [
+        'academy_module_evaluations'          => self::ACADEMIA,
+        'academy_modules'                     => self::ACADEMIA,
+        'academy_quiz_attempt_answers'        => self::ACADEMIA,
+        'academy_quiz_draft_question_options' => self::ACADEMIA,
+        'academy_quiz_draft_questions'        => self::ACADEMIA,
+        'academy_quiz_draft_sections'         => self::ACADEMIA,
+        'academy_quiz_drafts'                 => self::ACADEMIA,
+        'academy_quiz_questions'              => self::ACADEMIA,
+        'academy_quiz_sections'               => self::ACADEMIA,
+        'academy_quizzes'                     => self::ACADEMIA,
+        'academy_schedules'                   => self::ACADEMIA,
+        'academy_video_feedback'              => self::ACADEMIA,
+        'academy_video_notes'                 => self::ACADEMIA,
+        'academy_video_questions'             => self::ACADEMIA,
+        'candidate_notes'                     => self::ACADEMIA,
+        'post_training_form_answers'          => self::ACADEMIA,
+        'post_training_form_submissions'      => self::ACADEMIA,
+        'post_training_notes'                 => self::ACADEMIA,
+        'post_training_question_sets'         => self::ACADEMIA,
+        'post_training_questions'             => self::ACADEMIA,
+        'bank_contacts'                       => 'horário do balcão do banco',
+        'commission_setting_audits'           => self::CONFIG,
+        'commission_settings'                 => self::CONFIG,
+        'credit_simulator_setting_audits'     => self::CONFIG,
+        'credit_simulator_settings'           => self::CONFIG,
+        'email_notification_settings'         => self::CONFIG . ' (destinatários internos)',
+        'email_notification_types'            => self::CONFIG,
+        'general_settings'                    => self::CONFIG,
+        'real_estate_settings'                => self::CONFIG,
+        'home_life_proposals'                 => self::SEGUROS,
+        'import_conflicts'                    => self::SEGUROS . ' — conflitos da importação de apólices',
+        'policy_status_histories'             => self::SEGUROS,
+        'rvs_syncs'                           => self::SEGUROS . ' — execuções da sincronização RVS',
+        'simulations'                         => self::SEGUROS . ' — simulador de seguros',
+        'houses'                              => 'imóveis do site imobiliário',
+        'manual_article_chunks'               => self::SITE,
+        'manual_articles'                     => self::SITE,
+        'mida_document_chunks'                => self::SITE . ' (documentos de produto RVS)',
+        'news'                                => self::SITE,
+        'news_categories'                     => self::SITE,
+        'performance_analyses'                => 'avaliação de desempenho de colaboradores',
+        'role_history'                        => 'histórico de funções de colaboradores',
+        'salary_payments'                     => 'pagamentos a colaboradores',
+    ];
+
+    public function test_every_free_text_column_is_classified(): void
+    {
+        $tableLevel = self::ALLOWLIST + self::GAPS + self::FREE_TEXT_ALLOWLIST;
+        $unclassified = [];
+
+        foreach ($this->freeTextColumns() as $table => $columns) {
+            if (array_key_exists($table, $tableLevel)) {
+                continue;
+            }
+            foreach ($columns as $column) {
+                if (! array_key_exists("{$table}.{$column}", self::FREE_TEXT_COLUMNS)) {
+                    $unclassified[] = "{$table}.{$column}";
+                }
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $unclassified,
+            "Coluna(s) de texto livre por classificar no inventário de retenção RGPD (LF-100199).\n"
+            . "Numa tabela que o expurgo alcança: acrescentar a ::FREE_TEXT_COLUMNS, dizendo se é expurgada ou porque fica.\n"
+            . "Numa tabela sem dados de um titular: acrescentar a tabela a ::FREE_TEXT_ALLOWLIST.\n"
+            . implode("\n", $unclassified),
+        );
+    }
+
+    /**
+     * A classificação por coluna não pode ficar a mentir: uma coluna dada como
+     * expurgada tem de pertencer a uma tabela que o serviço alcança, e uma
+     * coluna/tabela que já não existe sai da lista.
+     */
+    public function test_the_free_text_classification_has_no_stale_or_orphan_entries(): void
+    {
+        $existing = $this->freeTextColumns();
+
+        foreach (array_keys(self::FREE_TEXT_COLUMNS) as $entry) {
+            [$table, $column] = explode('.', $entry, 2);
+            $this->assertContains($column, $existing[$table] ?? [], "O inventário classifica `{$entry}`, que já não é uma coluna de texto livre.");
+            $this->assertArrayHasKey($table, self::PURGED, "`{$entry}` está classificada coluna a coluna, mas `{$table}` não está em ::PURGED.");
+        }
+
+        foreach (array_keys(self::FREE_TEXT_ALLOWLIST) as $table) {
+            $this->assertArrayHasKey($table, $existing, "O inventário dispensa `{$table}`, que já não tem colunas de texto livre.");
+        }
+    }
 
     /**
      * O inventário: toda a tabela ligada a um processo, ou com um
@@ -282,6 +446,27 @@ class RgpdRetentionInventoryTest extends TestCase
         }
 
         return $inventory;
+    }
+
+    /**
+     * @return array<string, array<int, string>> tabela => colunas de texto/JSON
+     */
+    private function freeTextColumns(): array
+    {
+        $rows = DB::select(
+            'SELECT table_name AS t, column_name AS c, data_type AS d, column_type AS ct FROM information_schema.columns WHERE table_schema = ?',
+            [DB::connection()->getDatabaseName()]
+        );
+
+        $tables = [];
+        foreach ($rows as $row) {
+            // O MariaDB guarda `json` como `longtext`; o MySQL como `json`.
+            if (in_array(strtolower($row->d), self::FREE_TEXT_TYPES, true)) {
+                $tables[$row->t][] = $row->c;
+            }
+        }
+
+        return array_intersect_key($tables, $this->allTables());
     }
 
     /**
