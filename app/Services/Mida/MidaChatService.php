@@ -131,8 +131,7 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
-                $processId = $this->processTouched($tc['name'], is_array($args) ? $args : [], $result);
-                if ($processId !== null) {
+                foreach (MidaToolRegistry::proposalsTouched($tc['name'], is_array($args) ? $args : [], $result) as $processId) {
                     $processIds[$processId] = true;
                 }
                 $messages[] = [
@@ -231,33 +230,6 @@ class MidaChatService
 
             return '';
         }
-    }
-
-    /**
-     * O id do processo que uma ferramenta leu, escreveu ou criou com sucesso.
-     * Uma chamada falhada (processo inexistente, fora do âmbito) não leu nada.
-     */
-    private function processTouched(string $tool, array $args, array $result): ?int
-    {
-        if (! ($result['ok'] ?? false)) {
-            return null;
-        }
-
-        if (in_array($tool, MidaToolRegistry::PROCESS_RESULT, true)) {
-            $decoded = json_decode((string) ($result['content'] ?? ''), true);
-            $id = is_array($decoded) ? (int) ($decoded['process_id'] ?? 0) : 0;
-
-            return $id > 0 ? $id : null;
-        }
-
-        $argument = MidaToolRegistry::PROCESS_ARGUMENT[$tool] ?? null;
-        if ($argument === null) {
-            return null;
-        }
-
-        $id = (int) ($args[$argument] ?? 0);
-
-        return $id > 0 ? $id : null;
     }
 
     /**

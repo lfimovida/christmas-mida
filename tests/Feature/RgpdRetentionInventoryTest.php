@@ -630,6 +630,47 @@ class RgpdRetentionInventoryTest extends TestCase
     }
 
     /**
+     * A MESMA ordem de bloqueio em todo o lado: a linha do processo primeiro, os
+     * titulares depois. O SecondHolderService fazia o contrário (titulares
+     * primeiro, processo no fim), o que com a retirada fecha um ciclo de
+     * deadlock — o InnoDB desfaz uma das duas, e se a vítima for a retirada o
+     * apagamento falha.
+     *
+     * Isto é uma verificação de ORDEM NO CÓDIGO, não uma prova de ausência de
+     * deadlocks: a concorrência não se reproduz num só processo PHP. É o mesmo
+     * que dizer o corpo do PR.
+     */
+    public function test_the_process_row_is_locked_before_the_holders_everywhere(): void
+    {
+        $source = file_get_contents(app_path('Services/SecondHolderService.php'));
+
+        preg_match_all('/DB::transaction\(function [^{]*\{(.*?)\n        \}\)/s', $source, $matches);
+        $this->assertNotEmpty($matches[1], 'não foi possível delimitar as transações do SecondHolderService');
+
+        foreach ($matches[1] as $body) {
+            $holders = strpos($body, "accountHolders()->lockForUpdate()");
+            if ($holders === false) {
+                continue;
+            }
+
+            $proposalLock = strpos($body, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
+            $this->assertNotFalse($proposalLock, 'a transação bloqueia os titulares sem bloquear o processo');
+            $this->assertLessThan($holders, $proposalLock, 'o processo tem de ser bloqueado ANTES dos titulares');
+        }
+    }
+
+    /** E a retirada repete a transação se o InnoDB a escolher como vítima. */
+    public function test_the_withdrawal_retries_on_deadlock(): void
+    {
+        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+
+        $start = strpos($source, 'DB::transaction(');
+        $end = strpos($source, '}, 3);', $start);
+
+        $this->assertNotFalse($end, 'a transação da retirada tem de correr com tentativas (deadlock retry)');
+    }
+
+    /**
      * Cada gaveta com um motivo escrito — uma entrada vazia é uma classificação
      * que ninguém pensou.
      */

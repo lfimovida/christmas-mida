@@ -5954,6 +5954,22 @@ class ProcessManagementController extends Controller
      */
     public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null, string $emailTypeKey = 'documents_sent_to_bank'): void
     {
+        // Uma retirada que termine a MEIO do envio (ver sendDocumentsToBanks): o
+        // email já saiu — isso não se desfaz —, mas esta linha é um registo
+        // durável, escrito depois de o purgeLateNotificationLogs() já ter corrido.
+        // Escreve-se na mesma, porque o envio aconteceu e o histórico é o que a
+        // cadência de lembretes lê, mas com o que o anonymiseEmailLogs() deixaria
+        // de pé: que banco, quando, se levava documentos. Fora ficam o assunto
+        // (nome + NIF desde o LF-100095), a pré-visualização da nota da GC e os
+        // nomes dos ficheiros do cliente.
+        if ($proposal->fresh()?->rgpdWithdrawn()) {
+            $row['subject'] = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+            $row['context'] = array_intersect_key(
+                $row['context'] ?? [],
+                array_flip(\App\Services\RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS)
+            );
+        }
+
         $id = null;
 
         try {

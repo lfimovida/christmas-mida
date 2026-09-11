@@ -41,7 +41,7 @@ class RgpdConsentWithdrawalService
      * person, and so survive the RGPD purge. Shared by both sweeps so the two
      * cannot drift apart.
      */
-    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
+    public const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
 
     /**
      * Returns one of the RESULT_* constants describing the outcome.
@@ -127,7 +127,11 @@ class RgpdConsentWithdrawalService
             self::deleteSimulationMaps($proposal);
             self::deleteStaffNotifications($proposal);
             self::moveProposalToRejected($proposal, $consent);
-        });
+        // Três tentativas: um deadlock do InnoDB (duas transações a tocarem nas
+        // mesmas linhas) não pode ser o fim de um pedido de apagamento. Os passos
+        // acima são repetíveis — cada um ignora o que já está expurgado —, por
+        // isso repetir a transação inteira é seguro.
+        }, 3);
 
         // Best-effort post-transaction notifications.
         self::notifyClient($consent, $proposal, $context);

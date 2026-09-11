@@ -246,6 +246,81 @@ class MidaToolRegistry
      */
     public const PROCESS_RESULT = ['create_credit_process', 'convert_lead'];
 
+    /** Ferramentas que tocam UMA lead => o argumento com o id. */
+    public const LEAD_ARGUMENT = [
+        'add_lead_note' => 'lead_id',
+        'update_lead_status' => 'lead_id',
+        'record_lead_contact_attempt' => 'lead_id',
+        'claim_lead' => 'lead_id',
+        'convert_lead' => 'lead_id',
+    ];
+
+    /** Ferramentas que devolvem uma LISTA de leads — com nome, telefone e email. */
+    public const LEAD_LIST_TOOLS = ['list_leads'];
+
+    /**
+     * Os processos que uma chamada de ferramenta tocou, para o MidaChatService
+     * ligar o turno (LF-100199).
+     *
+     * As leads entram por aqui porque a conversa que só usou ferramentas de
+     * leads não tinha ligação nenhuma e escapava inteira à retirada — e o
+     * `list_leads` devolve nome, telefone e email (achado da re-verificação de
+     * 11/09). A lead resolve-se pelo `leads.proposal_id`: é a mesma ligação que o
+     * expurgo usa para anonimizar a lead de origem. Uma lead que ainda não deu
+     * processo não liga nada — não há processo a que pertença.
+     *
+     * Uma listagem liga TODOS os processos das leads devolvidas: a resposta pode
+     * repetir qualquer uma delas, e deixar de fora o titular que pediu para ser
+     * esquecido é pior do que apagar, com ele, uma frase sobre outra lead.
+     *
+     * @return array<int, int>
+     */
+    public static function proposalsTouched(string $tool, array $args, array $result): array
+    {
+        if (! ($result['ok'] ?? false)) {
+            return [];
+        }
+
+        if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
+            $id = (int) ($args[$argument] ?? 0);
+
+            return $id > 0 ? [$id] : [];
+        }
+
+        $decoded = json_decode((string) ($result['content'] ?? ''), true);
+        $decoded = is_array($decoded) ? $decoded : [];
+
+        if (in_array($tool, self::PROCESS_RESULT, true)) {
+            $id = (int) ($decoded['process_id'] ?? 0);
+            if ($id > 0) {
+                return [$id];
+            }
+        }
+
+        $leadIds = [];
+        if ($argument = self::LEAD_ARGUMENT[$tool] ?? null) {
+            $leadIds[] = (int) ($args[$argument] ?? 0);
+        }
+        if (in_array($tool, self::LEAD_LIST_TOOLS, true)) {
+            foreach ($decoded['leads'] ?? [] as $lead) {
+                $leadIds[] = (int) ($lead['id'] ?? 0);
+            }
+        }
+
+        $leadIds = array_filter($leadIds);
+        if ($leadIds === []) {
+            return [];
+        }
+
+        return Lead::whereIn('id', $leadIds)
+            ->whereNotNull('proposal_id')
+            ->pluck('proposal_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     private const WRITE_TOOLS = [
         'add_process_note', 'update_process_priority', 'update_process_stage',
         'assign_process', 'cancel_policy', 'reactivate_policy',

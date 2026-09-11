@@ -130,6 +130,15 @@ class SecondHolderService
         $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
 
         $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+
             // Re-check under a row lock: the count above is advisory, and two
             // gestoras clicking at the same moment would otherwise both pass it
             // and leave the process with three titulares — a state no other
@@ -288,6 +297,15 @@ class SecondHolderService
         $restoredTo = null;
 
         DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+
             foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
                 DocumentStorageService::deleteDocument($document);
             }

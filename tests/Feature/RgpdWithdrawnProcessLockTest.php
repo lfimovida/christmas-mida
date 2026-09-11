@@ -792,6 +792,65 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     }
 
     /**
+     * O envio aos bancos que já ia a caminho quando a retirada terminou deixa um
+     * registo DURÁVEL no histórico de emails — escrito depois de o
+     * purgeLateNotificationLogs() já ter corrido, com o assunto (nome + NIF
+     * desde o LF-100095), a nota da GC e os nomes dos ficheiros do cliente.
+     * A linha fica (o envio aconteceu, e é o que a cadência de lembretes lê),
+     * mas com o mesmo que o anonymiseEmailLogs() deixaria de pé.
+     */
+    public function test_a_bank_email_logged_after_the_withdrawal_is_written_anonymised(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+
+        ProcessManagementController::logBankEmail($proposal, [
+            'recipient_email' => 'gestor@bpi-teste.pt',
+            'recipient_name'  => 'BPI',
+            'subject'         => '[LFS.09.901] Joana Martins (NIF 245678913) — Documentação',
+            'context'         => [
+                'bank_name'        => 'BPI',
+                'has_documents'    => true,
+                'body_preview'     => 'A Joana Martins está desempregada desde março…',
+                'document_labels'  => ['CC Joana Martins.pdf'],
+                'attachment_names' => ['Recibo Joana Martins.pdf'],
+            ],
+        ]);
+
+        $row = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->first();
+        $this->assertNotNull($row, 'a linha fica: o email saiu mesmo');
+        $this->assertSame('Removido', $row->subject);
+
+        $context = json_decode((string) $row->context, true);
+        $this->assertSame(['bank_name' => 'BPI', 'has_documents' => true], $context);
+
+        // O que é do PROCESSO fica: que banco, quando.
+        $this->assertSame('BPI', $row->recipient_name);
+        $this->assertSame('gestor@bpi-teste.pt', $row->recipient_email);
+        $this->assertNotNull($row->sent_at);
+
+        $raw = json_encode((array) $row);
+        $this->assertStringNotContainsString('Joana', $raw);
+        $this->assertStringNotContainsString('245678913', $raw);
+    }
+
+    /** Controlo: num processo vivo o histórico continua a guardar tudo. */
+    public function test_a_bank_email_of_a_live_process_keeps_its_subject_and_context(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        ProcessManagementController::logBankEmail($proposal, [
+            'recipient_email' => 'gestor@bpi-teste.pt',
+            'recipient_name'  => 'BPI',
+            'subject'         => '[LFS.09.901] Joana Martins (NIF 245678913) — Documentação',
+            'context'         => ['bank_name' => 'BPI', 'body_preview' => 'Seguem os documentos.'],
+        ]);
+
+        $row = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->first();
+        $this->assertStringContainsString('Joana Martins', $row->subject);
+        $this->assertStringContainsString('body_preview', (string) $row->context);
+    }
+
+    /**
      * A corrida provada pela revisão: o `updateFundingDetails` escrevia
      * `funding_proposals.notes` — uma das três colunas que o LF-1158 fecha —
      * depois de a retirada ter terminado, porque o `canEditProposal()` é uma

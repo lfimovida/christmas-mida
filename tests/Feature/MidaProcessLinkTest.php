@@ -129,6 +129,60 @@ class MidaProcessLinkTest extends TestCase
     }
 
     /**
+     * As conversas que só falaram de LEADS não tinham ligação nenhuma e
+     * escapavam inteiras à retirada — e o `list_leads` devolve nome, telefone e
+     * email (achado da re-verificação de 11/09). A lead resolve-se pelo
+     * `leads.proposal_id`, a mesma ligação que o expurgo usa.
+     */
+    public function test_a_turn_that_touches_a_lead_is_linked_to_the_lead_process(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+        $lead = \App\Models\Lead::create([
+            'source' => 'site_simulador', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'phone' => '912345678', 'interest' => 'financiamento', 'proposal_id' => $proposal->id,
+        ]);
+
+        $this->fakeProvider([
+            $this->toolCall('add_lead_note', ['lead_id' => $lead->id, 'note' => 'Ligou hoje', 'dry_run' => true]),
+            $this->finalAnswer('Nota registada para a Joana Martins.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Regista uma nota na lead');
+
+        $this->assertSame(2, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_a_lead_listing_links_the_processes_of_the_leads_it_returned(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+        $lead = \App\Models\Lead::create([
+            'source' => 'site_simulador', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'phone' => '912345678', 'interest' => 'financiamento', 'proposal_id' => $proposal->id,
+        ]);
+        // Uma lead sem processo não liga nada — não há processo a que pertença.
+        \App\Models\Lead::create([
+            'source' => 'manual', 'name' => 'Rui Costa', 'email' => 'rui@teste.pt',
+            'interest' => 'seguro',
+        ]);
+
+        $this->fakeProvider([
+            $this->toolCall('list_leads', ['limit' => 10]),
+            $this->finalAnswer('Tens 2 leads: Joana Martins (912345678) e Rui Costa.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Mostra-me as leads');
+
+        $links = DB::table('mida_message_proposals')->pluck('proposal_id')->unique()->values()->all();
+        $this->assertSame([$proposal->id], $links, 'só a lead que deu processo liga');
+    }
+
+    /**
      * O mapa de ligação não pode ficar para trás quando entra uma ferramenta
      * nova. Toda a ferramenta do catálogo com um parâmetro `process_id` (ou o
      * `id` do get_process) tem de estar em PROCESS_ARGUMENT — senão lê ou
@@ -148,6 +202,13 @@ class MidaProcessLinkTest extends TestCase
                 && ! array_key_exists($name, \App\Services\Mida\MidaToolRegistry::PROCESS_ARGUMENT)) {
                 $missing[] = $name;
             }
+
+            // O mesmo para as leads: uma ferramenta que recebe uma lead tem de
+            // resolver o processo dela, senão a conversa escapa ao expurgo.
+            if (array_key_exists('lead_id', $properties)
+                && ! array_key_exists($name, \App\Services\Mida\MidaToolRegistry::LEAD_ARGUMENT)) {
+                $missing[] = $name;
+            }
         }
 
         $this->assertSame([], $missing, 'Ferramentas que recebem um processo e não ligam a conversa: ' . implode(', ', $missing));
@@ -155,7 +216,9 @@ class MidaProcessLinkTest extends TestCase
         // E o contrário: o mapa não fala de ferramentas que já não existem.
         foreach (array_merge(
             array_keys(\App\Services\Mida\MidaToolRegistry::PROCESS_ARGUMENT),
-            \App\Services\Mida\MidaToolRegistry::PROCESS_RESULT
+            \App\Services\Mida\MidaToolRegistry::PROCESS_RESULT,
+            array_keys(\App\Services\Mida\MidaToolRegistry::LEAD_ARGUMENT),
+            \App\Services\Mida\MidaToolRegistry::LEAD_LIST_TOOLS
         ) as $name) {
             $this->assertArrayHasKey($name, $catalog, "O mapa de ligação cita `{$name}`, que não está no catálogo.");
         }
