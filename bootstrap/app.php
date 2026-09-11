@@ -268,7 +268,17 @@ return Application::configure(basePath: dirname(__DIR__))
                 // palavras não servia para nada. As mensagens de 403 desta
                 // aplicação são todas texto pt-PT para o utilizador (papéis,
                 // âmbito, estado do processo); nenhuma interpola dados.
-                if ($status === 403 && trim((string) $e->getMessage()) !== '') {
+                //
+                // Só as NOSSAS, porém: o `abort(403, …)` do Laravel lança um
+                // HttpException exatamente desta classe, ao passo que as
+                // bibliotecas lançam subclasses suas (a UnauthorizedException do
+                // spatie/laravel-permission, a AccessDeniedHttpException das
+                // políticas). Sem esta distinção, uma recusa do middleware
+                // `role:` respondia em INGLÊS numa página pt-PT. Essas mantêm a
+                // mensagem genérica, que é o que já faziam.
+                if ($status === 403
+                    && $e::class === \Symfony\Component\HttpKernel\Exception\HttpException::class
+                    && trim((string) $e->getMessage()) !== '') {
                     $message = $e->getMessage();
                 }
 

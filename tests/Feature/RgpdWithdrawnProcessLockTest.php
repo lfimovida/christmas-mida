@@ -114,6 +114,25 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             ->assertSee('retirou o consentimento RGPD', false);
     }
 
+    /**
+     * Mas só as NOSSAS recusas. O handler apanha todos os 403, incluindo os das
+     * bibliotecas: sem distinguir, a recusa do middleware `role:` do
+     * spatie/laravel-permission passava a responder em INGLÊS numa página
+     * pt-PT. Essas ficam com a genérica.
+     */
+    public function test_a_vendor_refusal_keeps_the_generic_portuguese_message(): void
+    {
+        \Illuminate\Support\Facades\Route::get('/__teste-403-vendor', function () {
+            throw \Spatie\Permission\Exceptions\UnauthorizedException::forRoles(['CreditManager']);
+        })->middleware('web');
+
+        $this->actingAs($this->makeUser('Consultant'))
+            ->withHeader('Accept', 'application/json')
+            ->get('/__teste-403-vendor')
+            ->assertForbidden()
+            ->assertJsonPath('message', 'Não tem permissão para aceder a este recurso.');
+    }
+
     /** E um 403 sem mensagem própria continua a mostrar a genérica. */
     public function test_a_refusal_without_its_own_message_keeps_the_generic_one(): void
     {
