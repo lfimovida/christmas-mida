@@ -96,11 +96,20 @@ return [
     | desistência), o mesmo comando agendado que trata do BI/CC apaga os
     | ficheiros e deixa a marca na linha.
     |
-    | Por defeito 90 dias — o cartão LF-1159 pede «um prazo curto, meses e não
-    | anos». ⚠️ Decisão da L&F em aberto, tal como no LF-100185: muda-se por
-    | ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS, sem tocar em código. Um valor
-    | <= 0 é inválido e o comando recusa-se a correr (não apaga nada), em vez de
-    | cair no defeito sem ninguém dar por isso.
+    | Por defeito 90 dias, e NECESSARIAMENTE mais do que a janela do BI/CC (30).
+    | A ordem não é um gosto: quando a cópia do BI/CC expira sem decisão, o
+    | LF-100185 mantém a entrega viva e pede ao formando que entregue de novo —
+    | o que exige que o CONTRATO ainda esteja no disco. Com as duas janelas
+    | iguais, a mesma passagem que expira o BI/CC apaga o contrato, o
+    | acceptsSubmission() passa a false e esse pedido de nova entrega morre à
+    | nascença (é o que o teste do #289 apanha).
+    |
+    | ⚠️ Decisão da L&F em aberto, como a do LF-100185: o cartão LF-1159 pede
+    | «um prazo curto, meses e não anos». Muda-se por
+    | ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS, sem tocar em código, mas
+    | deixando-a sempre acima da janela do BI/CC. Um valor <= 0 é inválido e o
+    | comando recusa-se a correr (não apaga nada), em vez de cair no defeito sem
+    | ninguém dar por isso.
     |
     */
 

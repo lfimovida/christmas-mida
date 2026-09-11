@@ -51,6 +51,56 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         ]);
     }
 
+    /**
+     * A janela do contrato tem de ser MAIOR do que a do BI/CC, e isso não é um
+     * gosto: quando a cópia do BI/CC expira sem decisão, o LF-100185 mantém a
+     * entrega viva e pede ao formando que entregue de novo — o que só é possível
+     * enquanto o contrato existir. Com as duas janelas iguais, a mesma passagem
+     * que expira o BI/CC apaga o contrato e esse pedido morre à nascença.
+     *
+     * O prazo em si é decisão da L&F e muda-se por env; o que este teste prende
+     * é a ordem entre os dois.
+     */
+    public function test_the_contract_window_outlives_the_id_document_window(): void
+    {
+        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+
+        config([
+            'academy.contract_id_document_retention_days' => null,
+            'academy.unconverted_contract_retention_days' => null,
+        ]);
+        $this->assertGreaterThan($service->idDocumentRetentionDays(), $service->unconvertedContractRetentionDays());
+
+        $config = require base_path('config/academy.php');
+        $this->assertGreaterThan(
+            (int) $config['contract_id_document_retention_days'],
+            (int) $config['unconverted_contract_retention_days'],
+        );
+    }
+
+    /**
+     * E a consequência, de ponta a ponta: a entrega cujo BI/CC expirou continua
+     * a poder ser refeita — o contrato ainda lá está. É o teste do #289
+     * (test_an_expired_delivery_can_no_longer_be_decided...) visto deste lado.
+     */
+    public function test_an_expired_id_copy_still_leaves_a_contract_to_deliver_against(): void
+    {
+        config([
+            'academy.contract_id_document_retention_days' => 30,
+            'academy.unconverted_contract_retention_days' => 90,
+        ]);
+
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(45));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $contract->refresh();
+        $this->assertNotNull($contract->id_document_purged_at, 'o BI/CC expirou');
+        $this->assertNull($contract->contract_purged_at, 'o contrato ainda não');
+        $this->assertTrue($contract->acceptsSubmission(), 'o formando tem de poder entregar de novo');
+    }
+
     public function test_the_contract_of_a_trainee_who_never_converted_is_purged_after_the_window(): void
     {
         $trainee = $this->makeTrainee();
@@ -97,6 +147,22 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
             Storage::disk('private')->assertExists($contract->signed_contract_path);
             $this->assertNull($contract->fresh()->contract_purged_at);
         }
+    }
+
+    /**
+     * Validar É converter, mesmo que a linha do formando não o diga: se a
+     * conversão tiver falhado a meio (ou o estado do formando tiver sido mexido
+     * à mão), um contrato validado continua a ser um contrato com efeitos.
+     */
+    public function test_a_validated_contract_is_kept_even_if_the_trainee_row_says_otherwise(): void
+    {
+        $trainee = $this->makeTrainee('in_training');
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(400), status: AcademyConsultantContract::STATUS_VALIDATED);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+        $this->assertNull($contract->fresh()->contract_purged_at);
     }
 
     /**
