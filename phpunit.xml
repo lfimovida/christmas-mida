@@ -31,6 +31,18 @@
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>
+        <!-- LF-1135: a suite corre em máquinas com .env real, e sem isto um
+             teste sobre os valores por omissão do tracking diria antes "esta
+             máquina não tem estas variáveis". force="true" é obrigatório (sem
+             ele o PHPUnit não sobrepõe uma variável já existente) e NÃO CHEGA:
+             o PHPUnit escreve em putenv() e $_ENV, mas uma variável exportada
+             na shell está também em $_SERVER, que o repositório de ambiente do
+             Laravel lê primeiro. Quem garante o caso é o próprio
+             TrackingDefaultsTest, que limpa as três formas; isto fica como
+             primeira linha de defesa para o resto da suite. -->
+        <env name="GOOGLE_ADS_ID" value="" force="true"/>
+        <env name="META_PIXEL_ID" value="" force="true"/>
+        <env name="GOOGLE_ADS_CONVERSION_LABEL" value="" force="true"/>
         <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
         <!-- <env name="DB_DATABASE" value=":memory:"/> -->
         <env name="MAIL_MAILER" value="array"/>
