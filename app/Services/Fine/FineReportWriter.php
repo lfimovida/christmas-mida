@@ -341,12 +341,19 @@ class FineReportWriter
     /**
      * Revisão C-3 — os rascunhos de Nova Aquisição traziam markdown que o prompt
      * proíbe: espaços no fim da linha (quebras de linha forçadas) e marcadores
-     * «- Banco X:» no início da linha. No email ficam linhas simples. Um hífen a
+     * «- Banco X:» no início da linha (e, revisão T-2, títulos, negrito e
+     * backticks). Corre ANTES das guardas. No email ficam linhas simples. Um hífen a
      * meio da linha («Banco CGD - 135.000,00€») não é tocado.
      */
     private function withoutMarkdownResidue(string $draft): string
     {
         $draft = (string) preg_replace('/[ \t\x{00A0}]+$/mu', '', $draft);
+        // Revisão T-2: títulos («### Banco CGD»), **negrito**, __negrito__ e
+        // `código`. Um * ou _ sozinho (dentro de uma palavra) fica.
+        $draft = (string) preg_replace('/^[ \t]*#{1,6}[ \t]+/mu', '', $draft);
+        $draft = (string) preg_replace('/\*\*(?=\S)(.+?)(?<=\S)\*\*/u', '$1', $draft);
+        $draft = (string) preg_replace('/(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/u', '$1', $draft);
+        $draft = str_replace('`', '', $draft);
 
         return (string) preg_replace('/^[ \t]*[-*\x{2022}][ \t]+/mu', '', $draft);
     }
@@ -759,22 +766,27 @@ PROMPT;
     /**
      * Revisão C-2 — com valores de aquisição diferentes, cada «valor de aquisição
      * N» do rascunho tem de ser o de UM banco e bater com o mapa. O banco
-     * resolve-se por esta ordem: (a) um banco nomeado na mesma frase ou linha;
-     * (b) numa linha sem banco, o da linha não vazia seguinte; (c) o da linha não
-     * vazia anterior (um título «Banco CA:»). (b) e (c) só contam com UM banco.
-     * Aceita-se quando algum banco resolvido tem o valor N; um banco resolvido
-     * com outro valor é rejeitado com o nome dele; sem banco nenhum, a frase lê-se
-     * como um valor comum e é rejeitada.
+     * resolve-se por esta ordem: (a) um banco nomeado na mesma frase; (a') o
+     * mesmo parágrafo, quando nomeia UM só banco; senão (b) o parágrafo seguinte
+     * e (c) a última linha do parágrafo anterior (um título «Banco CA:»), cada um
+     * só com UM banco. Os bancos contam pelo nome da coluna ou pelos aliases do
+     * BankNameMatcher («Caixa Geral de Depósitos» → CGD); um «Caixa» sozinho não
+     * é nenhum. Aceita-se quando algum banco resolvido tem o valor N; um banco
+     * resolvido com outro valor é rejeitado com o nome dele; sem banco nenhum, a
+     * frase lê-se como um valor comum e é rejeitada.
      *
-     * Chrome (staging ccd1ba9a9, processo 214): o modelo escreve «Valor de
-     * Aquisição: 250.000€» numa linha própria antes do parágrafo do banco — a
-     * versão que só olhava para a frase rejeitou 3 rascunhos verdadeiros em 3.
+     * Chrome (staging ccd1ba9a9, processo 214): «Valor de Aquisição: 250.000€»
+     * numa linha própria antes do parágrafo do banco. Revisão T-1: o banco
+     * nomeado na frase anterior do mesmo parágrafo, ou pelo nome completo.
      */
     private function assertAcquisitionPerBank(string $modelDraft, array $banks): void
     {
-        $lines = preg_split('/\R/u', $modelDraft);
-        foreach ($lines as $i => $line) {
-            foreach (preg_split('/[.!?;](?=\s)/u', $line) as $sentence) {
+        $paragraphs = array_values(array_filter(
+            preg_split('/\R[ \t]*\R/u', $modelDraft),
+            fn (string $paragraph) => trim($paragraph) !== ''
+        ));
+        foreach ($paragraphs as $p => $paragraph) {
+            foreach (preg_split('/\R|[.!?;](?=\s)/u', $paragraph) as $sentence) {
                 if (! str_contains($this->norm($sentence), 'valor de aquisic')) {
                     continue;
                 }
@@ -783,12 +795,22 @@ PROMPT;
                     continue;
                 }
 
-                $candidates = $this->banksNamedIn($sentence, $banks) ?: $this->banksNamedIn($line, $banks);
+                // (a) a mesma frase.
+                $candidates = $this->banksNamedIn($sentence, $banks);
+                // (a') o mesmo parágrafo, com um só banco.
                 if ($candidates === []) {
-                    foreach ([$this->neighbourLine($lines, $i, 1), $this->neighbourLine($lines, $i, -1)] as $neighbour) {
-                        $named = $this->banksNamedIn((string) $neighbour, $banks);
-                        if (count($named) === 1) {
-                            $candidates[] = $named[0];
+                    $named = $this->banksNamedIn($paragraph, $banks);
+                    if (count($named) === 1) {
+                        $candidates = $named;
+                    }
+                }
+                // (b) o parágrafo seguinte; (c) a última linha do anterior.
+                if ($candidates === []) {
+                    $previous = $p > 0 ? preg_split('/\R/u', trim($paragraphs[$p - 1])) : [];
+                    foreach ([$paragraphs[$p + 1] ?? '', (string) end($previous)] as $scope) {
+                        $inScope = $this->banksNamedIn($scope, $banks);
+                        if (count($inScope) === 1) {
+                            $candidates[] = $inScope[0];
                         }
                     }
                 }
@@ -844,18 +866,6 @@ PROMPT;
         }
 
         return $found;
-    }
-
-    /** Revisão C-2 — a linha não vazia seguinte ($step = 1) ou anterior ($step = -1). */
-    private function neighbourLine(array $lines, int $index, int $step): ?string
-    {
-        for ($j = $index + $step; $j >= 0 && $j < count($lines); $j += $step) {
-            if (trim($lines[$j]) !== '') {
-                return $lines[$j];
-            }
-        }
-
-        return null;
     }
 
     /** INFERIOR / SUPERIOR / IGUAL da prestação proposta face à atual; null sem as duas. */

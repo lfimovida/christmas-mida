@@ -1618,6 +1618,58 @@ class FineReportWriterTest extends TestCase
         $this->assertDraftRejected($makeMap, "O Valor de Aquisição é de 250.000€.\n\nOs Bancos CA e UCI simularam 180.000€ e 280.000€.", 'Valor de Aquisição comum');
     }
 
+    /**
+     * Revisão T-1 — o banco de um valor de aquisição também vem da frase anterior
+     * do mesmo parágrafo e do nome completo do banco (BankNameMatcher); um
+     * parágrafo com vários bancos e um «Caixa» sozinho não resolvem nada.
+     */
+    public function test_acquisition_value_resolves_by_paragraph_and_full_bank_names(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '190.000,00', 'prestacao' => '859,41']);
+            $this->bank($p, ['bank_name' => 'CA', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '180.000,00', 'prestacao' => '597,66']);
+            $this->bank($p, ['bank_name' => 'UCI', 'valor_aquisicao' => '400.000,00', 'loan_amount' => '280.000,00', 'prestacao' => '1.422,46']);
+            return $p;
+        };
+
+        $accepted = [
+            'O montante de empréstimo simulado pelo Banco CGD é de 190.000,00€… O valor de aquisição considerado é de 260.000€.',
+            "O montante de empréstimo simulado pelo Banco CGD é de 190.000,00€.\nO valor de aquisição considerado é de 260.000€.",
+            'Na Caixa Geral de Depósitos, com um valor de aquisição de 260.000€, o montante simulado é de 190.000,00€.',
+            'No Crédito Agrícola, com um valor de aquisição de 250.000€, o montante simulado é de 180.000€.',
+        ];
+        foreach ($accepted as $reply) {
+            $draft = (new FineReportWriter($this->fakeProvider($reply)))->writeFor($makeMap(), 0)['draft'];
+            $this->assertStringContainsString($reply, $draft);
+        }
+
+        $this->assertDraftRejected($makeMap, 'No Banco CA, com um valor de aquisição de 260.000€, o montante simulado é de 180.000€.', 'Banco CA');
+        $this->assertDraftRejected($makeMap, 'O valor de aquisição é de 250.000€. Os Bancos CA e UCI simularam 180.000€ e 280.000€.', 'Valor de Aquisição comum');
+        $this->assertDraftRejected($makeMap, 'Na Caixa, com um valor de aquisição de 260.000€, o montante simulado é de 190.000,00€.', 'Valor de Aquisição comum');
+    }
+
+    /**
+     * Revisão T-2 — **negrito**, __negrito__, títulos «###» e backticks
+     * sobreviviam (rascunho com «**Valor de Aquisição:** 250.000€» e «### Banco
+     * CGD»). Saem antes das guardas; um * ou _ dentro de uma palavra, os números
+     * e o € ficam iguais.
+     */
+    public function test_bold_headings_and_backticks_are_normalised_before_the_guards(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '190.000,00', 'prestacao' => '859,41']);
+        $this->bank($p, ['bank_name' => 'CA', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '180.000,00', 'prestacao' => '597,66']);
+
+        $reply = "**Valor de Aquisição:** `250.000€`\n\n### Banco CA\nO montante simulado é de 180.000€, com __taxa mista__.\nNota: a_b e x*y ficam iguais.";
+        $draft = (new FineReportWriter($this->fakeProvider($reply)))->writeFor($p, 0)['draft'];
+
+        $this->assertStringContainsString("Valor de Aquisição: 250.000€\n\nBanco CA\nO montante simulado é de 180.000€, com taxa mista.\nNota: a_b e x*y ficam iguais.", $draft);
+        foreach (['**', '__', '###', '`'] as $marker) {
+            $this->assertStringNotContainsString($marker, $draft);
+        }
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
