@@ -15,8 +15,10 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
         tipo: classItem.tipo || 'consultor',
         formador_id: classItem.formador_id || '',
         additional_trainer_ids: additional_trainer_ids.map((id) => Number(id)),
-        // Dates come from the model's date cast as full ISO strings (e.g.
-        // 2026-02-10T00:00:00.000000Z); a native date input needs YYYY-MM-DD.
+        // AcademyClass serializes its dates as YYYY-MM-DD (cast `date:Y-m-d`),
+        // which is what a native date input needs; the slice only guards
+        // against a longer value. Never derive the day from a UTC ISO string:
+        // in summer it is the previous day in Lisbon (LF-328).
         start_date: classItem.start_date ? String(classItem.start_date).slice(0, 10) : '',
         end_date: classItem.end_date ? String(classItem.end_date).slice(0, 10) : '',
         status: classItem.status || 'scheduled',
