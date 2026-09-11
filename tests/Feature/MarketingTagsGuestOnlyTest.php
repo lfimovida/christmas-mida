@@ -40,6 +40,33 @@ class MarketingTagsGuestOnlyTest extends TestCase
             ->assertSee('PIXEL-TESTE-1135', false);
     }
 
+    /**
+     * O blade é metade da guarda; a outra metade é a ligação no `app.jsx`, e
+     * essa não tem como ser exercitada por um teste de HTTP: é o que DESLIGA
+     * uma tag já carregada quando um visitante entra na conta sem a página
+     * recarregar (o login é uma visita XHR). Apagá-la deixava tudo verde.
+     *
+     * O caminho da prop usa optional chaining, por isso um caminho errado
+     * degrada para "visitante" — o lado inseguro. Daí a guarda de código-fonte.
+     */
+    public function test_the_front_end_wires_the_tracking_to_the_session(): void
+    {
+        $app = file_get_contents(resource_path('js/app.jsx'));
+
+        $this->assertStringContainsString(
+            'initTracking({ authenticated: Boolean(props.initialPage?.props?.auth?.user) })',
+            $app,
+            'O initTracking tem de arrancar a saber se a página é de uma sessão autenticada.',
+        );
+
+        $this->assertStringContainsString("router.on('navigate'", $app);
+        $this->assertStringContainsString(
+            'setTrackingAuthenticated(Boolean(event.detail.page?.props?.auth?.user))',
+            $app,
+            'Sem isto, uma tag carregada como visitante sobrevive ao login.',
+        );
+    }
+
     public function test_a_signed_in_session_gets_no_tag_ids(): void
     {
         $this->actingAs(User::factory()->create())

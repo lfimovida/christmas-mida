@@ -223,3 +223,44 @@ test('sem IDs configurados não há alvo de conversão', async () => {
 
     assert.equal(googleAdsSendTo(), null);
 });
+
+// Sair da conta: o mesmo consentimento tem de dar o mesmo resultado, quer as
+// tags estivessem carregadas no momento do login, quer não.
+
+test('sair da conta numa página servida autenticada recarrega para as tags voltarem', async () => {
+    const browser = fakeBrowser({ cookies: { lf_cookie_consent: MARKETING_ONLY } });
+    const { initTracking, setTrackingAuthenticated } = await freshTracking();
+
+    initTracking({ authenticated: true });
+    assert.deepEqual(browser.sources(), []);
+
+    setTrackingAuthenticated(false);
+
+    assert.equal(browser.reloads(), 1);
+});
+
+test('sair da conta sem consentimento de marketing não recarrega nada', async () => {
+    const browser = fakeBrowser();
+    const { initTracking, setTrackingAuthenticated } = await freshTracking();
+
+    initTracking({ authenticated: true });
+    setTrackingAuthenticated(false);
+
+    assert.equal(browser.reloads(), 0);
+    assert.deepEqual(browser.sources(), []);
+});
+
+test('quem entrou e saiu sem recarregar volta a ter tags sem recarregar', async () => {
+    const browser = fakeBrowser();
+    const { initTracking, setTrackingAuthenticated, saveConsent, ACCEPT_ALL } = await freshTracking();
+
+    initTracking();
+    setTrackingAuthenticated(true);
+    saveConsent(ACCEPT_ALL);
+    assert.deepEqual(browser.sources(), []);
+
+    setTrackingAuthenticated(false);
+
+    assert.equal(browser.reloads(), 0);
+    assert.ok(browser.sources().some((src) => src.includes('googletagmanager.com')));
+});

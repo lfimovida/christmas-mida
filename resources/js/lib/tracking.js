@@ -29,6 +29,13 @@ let metaLoaded = false;
  */
 let authenticated = false;
 
+/**
+ * Whether the last FULL page load was a signed-in one. It decides what logging
+ * out can do: a page the server rendered for a signed-in session carries no tag
+ * IDs, so the only way to get the tags back is a real request.
+ */
+let bootedAuthenticated = false;
+
 function config() {
     return (typeof window !== 'undefined' && window.__lfTracking) || {};
 }
@@ -170,6 +177,7 @@ export function initTracking({ authenticated: signedIn = false } = {}) {
     }
 
     authenticated = signedIn;
+    bootedAuthenticated = signedIn;
 
     applyConsent();
 
@@ -200,9 +208,26 @@ export function setTrackingAuthenticated(signedIn) {
     }
 
     const signedInNow = signedIn && !authenticated;
+    const signedOutNow = ! signedIn && authenticated;
     authenticated = signedIn;
 
     if (signedInNow && (googleLoaded || metaLoaded)) {
         window.location.reload();
+
+        return;
     }
+
+    // Signing out is an XHR visit too, so the page keeps whatever the server
+    // published on the last full load. If that load was signed in, there are no
+    // IDs on the page and consent stays inert until someone presses F5 — while
+    // a visitor who signed in and out without a reload still has the guest IDs
+    // and gets the tags straight back. Same consent, two behaviours, decided by
+    // whether the tags happened to be loaded at login. One request settles it.
+    if (signedOutNow && bootedAuthenticated && hasConsent('marketing')) {
+        window.location.reload();
+
+        return;
+    }
+
+    applyConsent();
 }
