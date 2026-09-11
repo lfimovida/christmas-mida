@@ -87,7 +87,8 @@ class CommissionTeamHierarchyTest extends TestCase
     }
 
     /**
-     * A 1200€ policy of $owner cancelled in the April 2026 cycle with 10 of 12
+     * A 1200€ policy of $owner (sold 06/2025, inside a team director's current
+     * unlock year, so his team sees it) cancelled in the April 2026 cycle with 10 of 12
      * months paid: a district director devolves 6% × 1200 × 2/12 = 12€ for it
      * (the arithmetic CancellationClawbackTest pins). Counted twice it is 24€.
      */
@@ -98,7 +99,7 @@ class CommissionTeamHierarchyTest extends TestCase
 
         $policy = Policy::create([
             'number' => '07/' . fake()->unique()->numberBetween(100000, 999999),
-            'start_date' => '2025-05-01',
+            'start_date' => '2025-06-01',
             'cancel_date' => '2026-03-30',
             'cancellation_cycle_month' => self::MONTH,
             'cancellation_cycle_year' => self::YEAR,
@@ -112,7 +113,7 @@ class CommissionTeamHierarchyTest extends TestCase
         ]);
 
         for ($i = 0; $i < 10; $i++) {
-            $from = Carbon::parse('2025-05-01')->addMonthsNoOverflow($i);
+            $from = Carbon::parse('2025-06-01')->addMonthsNoOverflow($i);
             PolicyPayment::create([
                 'policy_id' => $policy->id,
                 'receipt_number' => 'R' . $policy->id . '-' . $i,
@@ -216,7 +217,7 @@ class CommissionTeamHierarchyTest extends TestCase
         // both sit under the district director in Supervision, while the
         // consultant's FK still points at the team director.
         $director = $this->makeUser('JuniorDistrictDirector');
-        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-01-01']);
+        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-06-01']);
         $consultant = $this->makeUser('Consultant', ['supervisor_id' => $teamDirector->id, 'unlock_start_date' => '2026-01-01']);
 
         $this->supervise($director, $teamDirector);
@@ -289,7 +290,7 @@ class CommissionTeamHierarchyTest extends TestCase
         Log::spy();
 
         $director = $this->makeUser('JuniorDistrictDirector');
-        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-01-01']);
+        $teamDirector = $this->makeUser('TeamDirector', ['unlock_start_date' => '2026-01-01', 'team_unlock_start_date' => '2025-06-01']);
         $consultant = $this->makeUser('Consultant', ['unlock_start_date' => '2026-01-01']);
 
         $this->supervise($director, $teamDirector);
