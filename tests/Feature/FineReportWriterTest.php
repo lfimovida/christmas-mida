@@ -1529,6 +1529,33 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL . ': 350.000,00', $partialPrompt->user);
     }
 
+    /**
+     * Revisão C-2 (Chrome, processo 214) — a forma real do erro: dois bancos com
+     * o mesmo valor de aquisição (250.000€) e um terceiro diferente. Os valores
+     * diferem, por isso nunca uma frase comum; cada banco com o seu valor passa.
+     */
+    public function test_two_banks_sharing_a_valor_de_aquisicao_and_a_third_differing_is_not_common(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CA', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59']);
+            $this->bank($p, ['bank_name' => 'BANKINTER', 'valor_aquisicao' => '250.000,00', 'loan_amount' => '210.000,00', 'prestacao' => '990,00']);
+            $this->bank($p, ['bank_name' => 'UCI', 'valor_aquisicao' => '400.000,00', 'loan_amount' => '300.000,00', 'prestacao' => '1.400,00']);
+            return $p;
+        };
+
+        $perBank = "No Banco CA, com um valor de aquisição de 250.000€, a prestação mensal é de 951,59€.\n"
+            . "No Banco BANKINTER, com um valor de aquisição de 250.000€, a prestação mensal é de 990,00€.\n"
+            . 'No Banco UCI, com um valor de aquisição de 400.000€, a prestação mensal é de 1.400,00€.';
+        $captured = new \stdClass();
+        $draft = (new FineReportWriter($this->fakeProvider($perBank, $captured)))->writeFor($makeMap(), 0)['draft'];
+        $this->assertStringContainsString($perBank, $draft);
+        $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_DIFERE_LABEL, $captured->user);
+        $this->assertStringNotContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL, $captured->user);
+
+        $this->assertDraftRejected($makeMap, "O Valor de Aquisição é de 250.000€.\nNo Banco CA a prestação mensal é de 951,59€.", 'Valor de Aquisição comum');
+    }
+
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void
     {
         $p = $this->makeTransferProposal();
