@@ -1509,7 +1509,8 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_DIFERE_LABEL, $captured->user);
         $this->assertStringNotContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL, $captured->user);
 
-        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\nNo Banco CGD a prestação mensal é de 951,59€.", 'Valor de Aquisição comum');
+        // Uma linha isolada liga-se ao banco do parágrafo seguinte: com o valor de outro banco, é rejeitada.
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\nNo Banco BPI a prestação mensal é de 420,00€.", 'Banco BPI');
 
         // Todos iguais: a linha comum leva o valor, e a frase comum é aceite.
         $same = $this->makeProposal();
@@ -1553,7 +1554,68 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_DIFERE_LABEL, $captured->user);
         $this->assertStringNotContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL, $captured->user);
 
-        $this->assertDraftRejected($makeMap, "O Valor de Aquisição é de 250.000€.\nNo Banco CA a prestação mensal é de 951,59€.", 'Valor de Aquisição comum');
+        // Sem um só banco a que se ligue (o parágrafo seguinte nomeia dois), lê-se como comum.
+        $this->assertDraftRejected($makeMap, "O Valor de Aquisição é de 250.000€.\nNos Bancos CA e UCI a prestação mensal é de 951,59€ e 1.400,00€.", 'Valor de Aquisição comum');
+    }
+
+    /**
+     * Revisão C-2 (Chrome, staging ccd1ba9a9, processo 214 «Taxa mista 1») — o
+     * modelo escreve «Valor de Aquisição: N€» numa linha própria antes do
+     * parágrafo do banco, e a guarda rejeitava os 3 rascunhos verdadeiros. O
+     * fixture segue a ESTRUTURA do rascunho aceite em bab11253e (bancos e valores
+     * do mapa, prosa neutra), incluindo as listas com «- » e espaços no fim de
+     * linha (revisão C-3).
+     */
+    public function test_the_standalone_valor_de_aquisicao_line_belongs_to_the_next_bank_paragraph(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            foreach ([
+                ['CGD', '260000,00€', '200000,00€', '859,41€', '28', '202,80€', '915,00€', '10822,02€', '0,75%', '2,8%', 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,75%'],
+                ['BPI', '100000,00€', '100000,00€', '372,13€', '34', '0,00€', '488,55€', '1400,00€', '0,65%', '2,65%', 'Fixa 36 meses a 3,6%, depois Euribor a 6 meses + spread 0,65%'],
+                ['SANTANDER', '255000,00€', '204000,00€', '738,33€', '37', '1016,25€', '225,00€', '2040,00€', '0,8%', '3,336%', 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,8%'],
+                ['UCI', '400000,00€', '280000,00€', '1422,46€', '27', '962,00€', '700,00€', '5206,00€', '1,54%', '4,05%', 'Fixa 60 meses a 4,05%, depois Euribor a 6 meses + spread 1,54%'],
+                ['CA', '250000,00€', '180000,00€', '597,66€', '37', '608,80€', '250,00€', '1080,00€', '1,15%', '2,9%', 'Fixa 24 meses a 2,9%, depois Euribor a 12 meses + spread 1,15%'],
+                ['BANKINTER', '250000,00€', '185168,93€', '647,18€', '35', '0,00€', '375,00€', '0,00€', '0,7%', '2,35%', 'Fixa 24 meses a 2,35%, depois Euribor a 3 meses + spread 0,7%'],
+                ['EXEMPLO ATLANTICO S A', '250000,00€', '200000,00€', '821,79€', '30', '480,00€', '1080,00€', '6742,02€', '0,9%', '2,8%', 'Fixa 24 meses a 2,8%, depois Euribor a 6 meses + spread 0,9%'],
+            ] as [$name, $acquisition, $loan, $prestacao, $years, $contractual, $dpa, $taxes, $spread, $tan, $structure]) {
+                $this->bank($p, ['bank_name' => $name, 'valor_aquisicao' => $acquisition, 'loan_amount' => $loan, 'prestacao' => $prestacao, 'duracao' => $years, 'outras_obrigacoes' => $contractual, 'custos_operacao' => $dpa, 'impostos_escritura' => $taxes, 'spread' => $spread, 'euribor' => $tan, 'estrutura_taxa' => $structure]);
+            }
+            return $p;
+        };
+
+        $paragraph = fn (string $bank, string $loan, string $prestacao, int $years, string $fixed, string $index, string $spread) => "O montante simulado pelo Banco {$bank} é de {$loan}, com uma prestação mensal de {$prestacao}, um prazo de {$years} anos e uma taxa mista, {$fixed}, depois indexada à Euribor a {$index} com um spread de {$spread}.";
+        $fixture = "Valor de Aquisição: 260.000€  \n\n"
+            . $paragraph('CGD', '200.000€', '859,41€', 28, 'fixa durante 24 meses a 2,8%', '6 meses', '0,75%') . "\n\n"
+            . "Valor de Aquisição: 100.000€\n\n"
+            . $paragraph('BPI', '100.000€', '372,13€', 34, 'fixa durante 36 meses a 3,6%', '6 meses', '0,65%') . "\n\n"
+            . "Valor de Aquisição: 255.000€\n\n"
+            . $paragraph('Santander', '204.000€', '738,33€', 37, 'fixa durante 24 meses a 2,8%', '6 meses', '0,8%') . "\n\n"
+            . "Valor de Aquisição: 400.000€\n\n"
+            . $paragraph('UCI', '280.000€', '1.422,46€', 27, 'fixa durante 60 meses a 4,05%', '6 meses', '1,54%') . "\n\n"
+            . "Valor de Aquisição: 250.000€\n\n"
+            . $paragraph('CA', '180.000€', '597,66€', 37, 'fixa durante 24 meses a 2,9%', '12 meses', '1,15%') . "\n\n"
+            . $paragraph('Bankinter', '185.168,93€', '647,18€', 35, 'fixa durante 24 meses a 2,35%', '3 meses', '0,7%') . "\n\n"
+            . $paragraph('Exemplo Atlântico S.A.', '200.000€', '821,79€', 30, 'fixa durante 24 meses a 2,8%', '6 meses', '0,9%') . "\n\n"
+            . "O valor aproximado a pagar de Escritura é o seguinte:  \n"
+            . "- Banco CGD: 1.117,80€  \n- Banco BPI: 488,55€  \n- Banco Santander: 1.241,25€  \n- Banco UCI: 1.662,00€  \n"
+            . "- Banco CA: 858,80€  \n- Banco Bankinter: 375,00€  \n- Banco Exemplo Atlântico S.A.: 1.560,00€\n\n"
+            . "Adicionalmente, os impostos IMT e Imposto do Selo sobre o valor de aquisição são:  \n"
+            . "- Banco CGD: 10.822,02€  \n- Banco BPI: 1.400,00€  \n- Banco Santander: 2.040,00€  \n- Banco UCI: 5.206,00€  \n"
+            . "- Banco CA: 1.080,00€  \n- Banco Exemplo Atlântico S.A.: 6.742,02€";
+
+        $draft = (new FineReportWriter($this->fakeProvider($fixture)))->writeFor($makeMap(), 0)['draft'];
+        $this->assertStringContainsString("Valor de Aquisição: 250.000€\n\nO montante simulado pelo Banco CA é de 180.000€", $draft);
+        // Revisão C-3 no mesmo fixture: as listas ficam sem «- » e sem espaços no fim da linha.
+        $this->assertStringContainsString("O valor aproximado a pagar de Escritura é o seguinte:\nBanco CGD: 1.117,80€\nBanco BPI: 488,55€\n", $draft);
+        $this->assertStringContainsString("são:\nBanco CGD: 10.822,02€\n", $draft);
+        $this->assertDoesNotMatchRegularExpression('/[ \t]+$/m', $draft);
+        $this->assertDoesNotMatchRegularExpression('/^\s*-\s/m', $draft);
+
+        // A linha isolada com o valor de OUTRO banco por cima do parágrafo do CA.
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\n\nO montante simulado pelo Banco CA é de 180.000€.", 'Banco CA');
+        // Uma frase comum sem um só banco a que se ligue.
+        $this->assertDraftRejected($makeMap, "O Valor de Aquisição é de 250.000€.\n\nOs Bancos CA e UCI simularam 180.000€ e 280.000€.", 'Valor de Aquisição comum');
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

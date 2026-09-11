@@ -124,7 +124,7 @@ class FineReportWriter
      * a 400.000€. O PHP decide se há um valor comum.
      */
     public const VALOR_AQUISICAO_COMUM_LABEL = 'VALOR DE AQUISIÇÃO (igual em todos os bancos — escreve-o UMA vez)';
-    public const VALOR_AQUISICAO_DIFERE_LABEL = 'VALOR DE AQUISIÇÃO: DIFERENTE entre bancos — indica-o SÓ no parágrafo de cada banco, com o valor desse banco; NUNCA escrevas um Valor de Aquisição comum';
+    public const VALOR_AQUISICAO_DIFERE_LABEL = 'VALOR DE AQUISIÇÃO: DIFERENTE entre bancos — indica-o SÓ no parágrafo de cada banco, com o valor desse banco (ex.: "No Banco X, com um valor de aquisição de N€, o montante de empréstimo simulado é de M€, …"); NUNCA escrevas um Valor de Aquisição comum';
 
     private const REGRA_SEM_SEGURO_VIDA = '5. Seguro de Vida: NENHUM banco tem valor de Seguro de Vida no mapa — NÃO
    escrevas nenhuma frase sobre o Seguro de Vida (nem valor, nem estimativa, nem
@@ -757,26 +757,105 @@ PROMPT;
     }
 
     /**
-     * Revisão C-2 — com valores de aquisição diferentes, uma frase do rascunho
-     * com «valor de aquisição» e um número tem de nomear um dos bancos: um valor
-     * solto («Valor de Aquisição: 260.000€») lê-se como comum a todos.
+     * Revisão C-2 — com valores de aquisição diferentes, cada «valor de aquisição
+     * N» do rascunho tem de ser o de UM banco e bater com o mapa. O banco
+     * resolve-se por esta ordem: (a) um banco nomeado na mesma frase ou linha;
+     * (b) numa linha sem banco, o da linha não vazia seguinte; (c) o da linha não
+     * vazia anterior (um título «Banco CA:»). (b) e (c) só contam com UM banco.
+     * Aceita-se quando algum banco resolvido tem o valor N; um banco resolvido
+     * com outro valor é rejeitado com o nome dele; sem banco nenhum, a frase lê-se
+     * como um valor comum e é rejeitada.
+     *
+     * Chrome (staging ccd1ba9a9, processo 214): o modelo escreve «Valor de
+     * Aquisição: 250.000€» numa linha própria antes do parágrafo do banco — a
+     * versão que só olhava para a frase rejeitou 3 rascunhos verdadeiros em 3.
      */
     private function assertAcquisitionPerBank(string $modelDraft, array $banks): void
     {
-        $names = array_values(array_filter(array_map(fn (array $bank) => $this->norm($this->sanitize($bank['bank_name'] ?? '', 60)), $banks)));
-        foreach (preg_split('/[.!?;](?=\s)|\n/u', $modelDraft) as $sentence) {
-            $flat = $this->norm($sentence);
-            if (! str_contains($flat, 'valor de aquisic') || ! preg_match('/\d/', $flat)) {
-                continue;
-            }
-            $namesBank = false;
-            foreach ($names as $name) {
-                $namesBank = $namesBank || preg_match('/\b' . preg_quote($name, '/') . '\b/u', $flat) === 1;
-            }
-            if (! $namesBank) {
-                throw new RuntimeException('A Mida escreveu um Valor de Aquisição comum, mas o valor difere entre bancos — o rascunho foi rejeitado. Gera o rascunho de novo.');
+        $lines = preg_split('/\R/u', $modelDraft);
+        foreach ($lines as $i => $line) {
+            foreach (preg_split('/[.!?;](?=\s)/u', $line) as $sentence) {
+                if (! str_contains($this->norm($sentence), 'valor de aquisic')) {
+                    continue;
+                }
+                $amount = $this->acquisitionAmount($sentence);
+                if ($amount === []) {
+                    continue;
+                }
+
+                $candidates = $this->banksNamedIn($sentence, $banks) ?: $this->banksNamedIn($line, $banks);
+                if ($candidates === []) {
+                    foreach ([$this->neighbourLine($lines, $i, 1), $this->neighbourLine($lines, $i, -1)] as $neighbour) {
+                        $named = $this->banksNamedIn((string) $neighbour, $banks);
+                        if (count($named) === 1) {
+                            $candidates[] = $named[0];
+                        }
+                    }
+                }
+                if ($candidates === []) {
+                    throw new RuntimeException('A Mida escreveu um Valor de Aquisição comum, mas o valor difere entre bancos — o rascunho foi rejeitado. Gera o rascunho de novo.');
+                }
+
+                foreach ($candidates as $index) {
+                    $value = $this->mapNumber($banks[$index]['valor_aquisicao'] ?? null);
+                    foreach ($amount as $candidate) {
+                        if ($value !== null && abs($value - $candidate) < 0.005) {
+                            continue 3;
+                        }
+                    }
+                }
+
+                throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
+                    . $this->sanitize($banks[$candidates[0]]['bank_name'] ?? '', 60)
+                    . ' no mapa — o rascunho foi rejeitado. Gera o rascunho de novo.');
             }
         }
+    }
+
+    /** Revisão C-2 — as leituras do número a seguir a «valor de aquisição» (sem nenhum depois, o primeiro da frase). */
+    private function acquisitionAmount(string $sentence): array
+    {
+        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
+        $from = preg_match('/valor\s+de\s+aquisi/iu', $sentence, $phrase, PREG_OFFSET_CAPTURE) ? $phrase[0][1] : 0;
+        if (! preg_match("/{$number}/u", substr($sentence, $from), $found) && ! preg_match("/{$number}/u", $sentence, $found)) {
+            return [];
+        }
+
+        return $this->numberCandidates($found[0]);
+    }
+
+    /** Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias do BankNameMatcher. */
+    private function banksNamedIn(string $text, array $banks): array
+    {
+        $flat = ' ' . BankNameMatcher::normalize($text) . ' ';
+        $found = [];
+        foreach ($banks as $index => $bank) {
+            $name = (string) ($bank['bank_name'] ?? '');
+            $forms = [BankNameMatcher::normalize($name)];
+            foreach (BankNameMatcher::ALIASES[BankNameMatcher::canonical($name)] ?? [] as $alias) {
+                $forms[] = BankNameMatcher::normalize($alias);
+            }
+            foreach (array_filter(array_unique($forms)) as $form) {
+                if (str_contains($flat, ' ' . $form . ' ')) {
+                    $found[] = $index;
+                    break;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /** Revisão C-2 — a linha não vazia seguinte ($step = 1) ou anterior ($step = -1). */
+    private function neighbourLine(array $lines, int $index, int $step): ?string
+    {
+        for ($j = $index + $step; $j >= 0 && $j < count($lines); $j += $step) {
+            if (trim($lines[$j]) !== '') {
+                return $lines[$j];
+            }
+        }
+
+        return null;
     }
 
     /** INFERIOR / SUPERIOR / IGUAL da prestação proposta face à atual; null sem as duas. */
