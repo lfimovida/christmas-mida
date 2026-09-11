@@ -52,30 +52,63 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
     }
 
     /**
-     * A janela do contrato tem de ser MAIOR do que a do BI/CC, e isso não é um
-     * gosto: quando a cópia do BI/CC expira sem decisão, o LF-100185 mantém a
-     * entrega viva e pede ao formando que entregue de novo — o que só é possível
-     * enquanto o contrato existir. Com as duas janelas iguais, a mesma passagem
-     * que expira o BI/CC apaga o contrato e esse pedido morre à nascença.
+     * A janela do contrato tem de ser MAIOR do que a do BI/CC — e isso é
+     * condição para o comando correr, não uma convenção do config por defeito.
+     * Quando o BI/CC expira sem decisão, a entrega fica viva à espera de uma
+     * nova, o que só é possível enquanto o contrato existir.
      *
-     * O prazo em si é decisão da L&F e muda-se por env; o que este teste prende
-     * é a ordem entre os dois.
+     * A versão anterior deste teste comparava os dois números do
+     * config/academy.php entre si: não falhava para nenhum valor que alguém pusesse
+     * no env. Provado na revisão de 11/09 — ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS=5
+     * apagou um contrato de 10 dias com o BI/CC ainda vivo.
      */
-    public function test_the_contract_window_outlives_the_id_document_window(): void
+    public function test_a_contract_window_not_longer_than_the_id_window_stops_the_command(): void
     {
-        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: now()->subDays(10));
 
+        foreach ([[30, 5], [30, 30]] as [$idDays, $contractDays]) {
+            config([
+                'academy.contract_id_document_retention_days' => $idDays,
+                'academy.unconverted_contract_retention_days' => $contractDays,
+            ]);
+
+            $this->artisan('academy:purge-contract-id-documents')->assertExitCode(1);
+
+            $contract->refresh();
+            Storage::disk('private')->assertExists($contract->signed_contract_path);
+            Storage::disk('private')->assertExists($contract->id_document_path);
+            $this->assertNull($contract->contract_purged_at, "janela do contrato {$contractDays} ≤ BI/CC {$idDays}: nada pode sair");
+        }
+
+        // Com a ordem certa o comando corre (e o contrato de 10 dias ainda fica).
         config([
-            'academy.contract_id_document_retention_days' => null,
-            'academy.unconverted_contract_retention_days' => null,
+            'academy.contract_id_document_retention_days' => 5,
+            'academy.unconverted_contract_retention_days' => 30,
         ]);
-        $this->assertGreaterThan($service->idDocumentRetentionDays(), $service->unconvertedContractRetentionDays());
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+        $this->assertNull($contract->fresh()->contract_purged_at);
+    }
 
-        $config = require base_path('config/academy.php');
-        $this->assertGreaterThan(
-            (int) $config['contract_id_document_retention_days'],
-            (int) $config['unconverted_contract_retention_days'],
-        );
+    /**
+     * E os defeitos respeitam a regra — incluindo com a janela do BI/CC nos 90
+     * dias que o próprio cartão LF-100185 propôs. Com o contrato também em 90,
+     * adotar essa proposta parava as DUAS purgas (foi o teste do #289,
+     * test_the_retention_window_comes_from_config_and_dry_run_deletes_nothing,
+     * que o mostrou).
+     */
+    public function test_the_default_windows_let_the_command_run(): void
+    {
+        config([
+            'academy.contract_id_document_retention_days' => (require base_path('config/academy.php'))['contract_id_document_retention_days'],
+            'academy.unconverted_contract_retention_days' => (require base_path('config/academy.php'))['unconverted_contract_retention_days'],
+        ]);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        // A proposta do cartão do BI/CC, com o contrato no defeito.
+        config(['academy.contract_id_document_retention_days' => 90]);
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
     }
 
     /**
@@ -188,6 +221,53 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         $this->assertNull($freshContract->fresh()->contract_purged_at);
     }
 
+    /**
+     * A2-H1 — o espelho do teste acima, que é onde estava o erro. O submit() não
+     * limpa o `rejected_at`; com um COALESCE, uma rejeição antiga ganhava a uma
+     * entrega nova e a entrega feita hoje era apagada na corrida dessa noite. A
+     * âncora é a data MAIS RECENTE das três.
+     */
+    public function test_a_redelivery_after_an_old_rejection_is_not_purged(): void
+    {
+        // Rejeitado há 120 dias, entregue de novo HOJE: vivo.
+        $fresh = $this->makeTrainee();
+        $freshContract = $this->makeContract($fresh, submittedAt: now(), status: AcademyConsultantContract::STATUS_SUBMITTED, rejectedAt: now()->subDays(120), generatedAt: now()->subDays(200));
+
+        // Rejeitado há 80 dias, entregue de novo há 10: ainda à espera de decisão, vivo.
+        $waiting = $this->makeTrainee();
+        $waitingContract = $this->makeContract($waiting, submittedAt: now()->subDays(10), status: AcademyConsultantContract::STATUS_SUBMITTED, rejectedAt: now()->subDays(80), generatedAt: now()->subDays(200));
+
+        // Rejeitado há 120 dias, última entrega há 200: aí sim, parado há 120.
+        $stale = $this->makeTrainee();
+        $staleContract = $this->makeContract($stale, submittedAt: now()->subDays(200), status: AcademyConsultantContract::STATUS_REJECTED, rejectedAt: now()->subDays(120), generatedAt: now()->subDays(250));
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        foreach ([$freshContract, $waitingContract] as $contract) {
+            Storage::disk('private')->assertExists($contract->signed_contract_path);
+            $this->assertNull($contract->fresh()->contract_purged_at, 'uma entrega recente não pode ser apagada por uma rejeição antiga');
+            $this->assertTrue($contract->fresh()->acceptsSubmission());
+        }
+
+        $this->assertNotNull($staleContract->fresh()->contract_purged_at);
+    }
+
+    /**
+     * A2-M1 — um contrato sem data nenhuma: `NULL <= ?` nunca é verdade, e a
+     * minuta ficava para sempre sem a varredura (nem o --dry-run) a listar.
+     */
+    public function test_a_contract_with_no_dates_at_all_is_still_swept(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, submittedAt: null, status: AcademyConsultantContract::STATUS_GENERATED);
+        AcademyConsultantContract::whereKey($contract->id)->update(['generated_at' => null, 'submitted_at' => null, 'rejected_at' => null]);
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        Storage::disk('private')->assertMissing($contract->contract_path);
+        $this->assertNotNull($contract->fresh()->contract_purged_at);
+    }
+
     /** A minuta gerada e nunca devolvida também caduca — traz os mesmos dados. */
     public function test_a_generated_draft_that_was_never_returned_is_purged_too(): void
     {
@@ -208,8 +288,12 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
         Storage::disk('private')->assertExists($contract->signed_contract_path);
 
-        // Fora da janela, mas --dry-run só relata.
-        config(['academy.unconverted_contract_retention_days' => 10]);
+        // Fora da janela, mas --dry-run só relata. (A janela do BI/CC desce com
+        // ela: o comando recusa-se a correr com a do contrato mais curta.)
+        config([
+            'academy.contract_id_document_retention_days' => 5,
+            'academy.unconverted_contract_retention_days' => 10,
+        ]);
         $this->artisan('academy:purge-contract-id-documents', ['--dry-run' => true])->assertExitCode(0);
         Storage::disk('private')->assertExists($contract->signed_contract_path);
         $this->assertNull($contract->fresh()->contract_purged_at);
@@ -329,6 +413,12 @@ class AcademyUnconvertedContractRetentionTest extends TestCase
         $this->assertSame($newPath, $fresh->signed_contract_path, 'a entrega nova não pode ficar órfã');
         $this->assertNull($fresh->contract_purged_at);
         Storage::disk('private')->assertExists($newPath);
+
+        // E os FICHEIROS a que a linha ainda aponta também ficam (A2-M2): a
+        // minuta não mudou com a entrega nova, e antes era apagada do disco com
+        // a linha a continuar a apontar para ela.
+        $this->assertSame($stale->contract_path, $fresh->contract_path);
+        Storage::disk('private')->assertExists($fresh->contract_path);
     }
 
     /** O que a Academia e o formando leem: a marca vai nos props, sem caminhos. */

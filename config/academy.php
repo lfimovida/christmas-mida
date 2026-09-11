@@ -96,7 +96,12 @@ return [
     | desistência), o mesmo comando agendado que trata do BI/CC apaga os
     | ficheiros e deixa a marca na linha.
     |
-    | Por defeito 90 dias, e NECESSARIAMENTE mais do que a janela do BI/CC (30).
+    | Por defeito 180 dias, e NECESSARIAMENTE mais do que a janela do BI/CC.
+    | 180 e não 90: o cartão do BI/CC (LF-100185) propôs 90 dias para ESSA
+    | janela, e com o contrato também em 90 bastava a L&F adotar a proposta do
+    | próprio cartão para o comando se recusar a correr — e deixar de apagar as
+    | cópias do BI/CC. O contrato tem de ficar acima de qualquer valor plausível
+    | para o BI/CC.
     | A ordem não é um gosto: quando a cópia do BI/CC expira sem decisão, o
     | LF-100185 mantém a entrega viva e pede ao formando que entregue de novo —
     | o que exige que o CONTRATO ainda esteja no disco. Com as duas janelas
@@ -113,6 +118,6 @@ return [
     |
     */
 
-    'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 90),
+    'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 180),
 
 ];

@@ -54,6 +54,27 @@ class PurgeAcademyContractIdDocuments extends Command
             }
         }
 
+        // A ORDEM entre as duas janelas também é condição para correr, não uma
+        // convenção da configuração por defeito. Quando o BI/CC expira sem
+        // decisão, a entrega fica viva à espera de uma nova — o que exige que o
+        // CONTRATO ainda esteja no disco. Com a janela do contrato igual ou
+        // menor, a mesma corrida (ou uma anterior) apagava o contrato de uma
+        // entrega ainda por decidir. Validado aqui, e não num teste que compara
+        // os dois números do config/academy.php entre si: um env mal posto
+        // chega a produção sem passar por teste nenhum.
+        $idDays = (int) config('academy.contract_id_document_retention_days');
+        $contractDays = (int) config('academy.unconverted_contract_retention_days');
+
+        if ($contractDays <= $idDays) {
+            $this->error(
+                "A janela do contrato (ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS = {$contractDays}) tem de ser maior do que a do BI/CC "
+                . "(ACADEMY_CONTRACT_ID_RETENTION_DAYS = {$idDays}): senão o contrato de uma entrega ainda por decidir é apagado. "
+                . 'Corrija a configuração — nada foi apagado.'
+            );
+
+            return self::FAILURE;
+        }
+
         $dryRun = (bool) $this->option('dry-run');
 
         $this->purgeIdDocuments($service, $dryRun);
