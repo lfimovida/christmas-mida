@@ -42,9 +42,14 @@ class DeleteMissingInsuranceRecordTest extends TestCase
             ->deleteJson(route('policy.delete', self::MISSING_ID))
             ->assertNotFound();
 
+        // Revisão E2: o ecrã de revisão apaga por Inertia. Um 404 é renderizado como
+        // PÁGINA (Errors/Private404) e trocava o ecrã todo, sem correr o onError —
+        // por isso, para o Inertia, volta-se atrás com a mensagem em pt-PT.
         $this->actingAs($this->ceo)
+            ->from(route('proposal.review'))
             ->delete(route('policy.delete', self::MISSING_ID), [], ['X-Inertia' => 'true'])
-            ->assertNotFound();
+            ->assertRedirect(route('proposal.review'))
+            ->assertSessionHasErrors(['message', 'error']);
     }
 
     public function test_deleting_a_missing_insurance_proposal_is_a_404(): void
@@ -54,8 +59,10 @@ class DeleteMissingInsuranceRecordTest extends TestCase
             ->assertNotFound();
 
         $this->actingAs($this->ceo)
+            ->from(route('proposal.review'))
             ->delete(route('proposal.delete-insurance', self::MISSING_ID), [], ['X-Inertia' => 'true'])
-            ->assertNotFound();
+            ->assertRedirect(route('proposal.review'))
+            ->assertSessionHasErrors(['message', 'error']);
     }
 
     /** O abort(404) de «não é uma proposta de seguro» também era engolido. */

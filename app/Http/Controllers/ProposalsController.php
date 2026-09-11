@@ -1833,9 +1833,20 @@ class ProposalsController extends Controller
             ]);
 
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
-            // LF-100206: um id que não existe (ou que não é de seguros) é 404. O catch
-            // genérico abaixo transformava-o em HTTP 500 / «Erro ao eliminar».
+            // LF-100206: um id que não existe (ou que não é de seguros) é 404 para quem
+            // pede JSON — o catch genérico abaixo transformava-o em HTTP 500.
             DB::rollBack();
+
+            // Revisão E2: o ecrã de revisão apaga por Inertia, e um 404 é renderizado
+            // como PÁGINA (Errors/Private404), o que trocava o ecrã todo e não corria
+            // nem o onSuccess nem o onError. Para o Inertia volta-se atrás com a
+            // mensagem em pt-PT, como era antes desta correção.
+            if (request()->header('X-Inertia')) {
+                // `message` é a chave que a página lê; `error` é a que o catch
+                // genérico já usava — enquanto as duas existirem, mandam-se as duas.
+                return redirect()->back()->withErrors(['message' => 'Esta proposta já não existe.', 'error' => 'Esta proposta já não existe.']);
+            }
+
             throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
