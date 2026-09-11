@@ -42,6 +42,37 @@ class TraineeReviewProposalsPageTest extends TestCase
     }
 
     /**
+     * Revisão E3 — um Formando que TAMBÉM tem um papel que esta página não
+     * conhece (Agente Imobiliário) deixou de estar em modo de treino com o
+     * LF-100204, mas continua a cair no ramo do Formando, que salta as queries
+     * reais. Sem nada a explicar, o ecrã ficava simplesmente vazio.
+     */
+    public function test_a_trainee_with_another_role_is_told_why_the_page_is_empty(): void
+    {
+        $user = User::factory()->create(['can_access_insurance' => true]);
+        $user->assignRole(['Trainee', 'RealEstateAgent']);
+
+        $response = $this->actingAs($user)->get(route('proposal.review'));
+
+        $response->assertOk();
+        $props = $response->viewData('page')['props'];
+        $this->assertFalse($props['mockModeEnabled'], 'Com um segundo papel, o modo de treino está desligado.');
+        $this->assertTrue($props['traineeSandboxDisabled'], 'E a página tem de o dizer, em vez de ficar vazia sem explicação.');
+    }
+
+    /** Um Formando puro continua com o modo de treino — e sem o aviso do E3. */
+    public function test_a_trainee_only_user_keeps_the_sandbox_and_needs_no_explanation(): void
+    {
+        $trainee = User::factory()->create(['can_access_insurance' => true]);
+        $trainee->assignRole('Trainee');
+
+        $props = $this->actingAs($trainee)->get(route('proposal.review'))->viewData('page')['props'];
+
+        $this->assertTrue($props['mockModeEnabled']);
+        $this->assertFalse($props['traineeSandboxDisabled']);
+    }
+
+    /**
      * Um user_ids na URL não pode fazer um Formando ver um filtro que não foi
      * aplicado — ele não tem query nenhuma para estreitar.
      */

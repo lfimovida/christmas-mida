@@ -73,6 +73,7 @@ export default function ReviewProposals({
     endDate,
     userRole,
     mockModeEnabled = false,
+    traineeSandboxDisabled = false,
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
@@ -486,6 +487,21 @@ export default function ReviewProposals({
 
             <div className="pt-12 px-4 md:px-20 lg:px-40">
                 {/* Mock Mode Banner */}
+                {traineeSandboxDisabled && (
+                    <div className="mb-6 bg-amber-50 border-2 border-amber-400 rounded-lg p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="text-2xl">ℹ️</span>
+                            <h3 className="text-lg font-black text-amber-800 uppercase">
+                                Sem propostas para mostrar
+                            </h3>
+                        </div>
+                        <p className="text-sm text-amber-700">
+                            A sua conta tem o papel de <strong>Formando</strong> e, ao mesmo tempo, outro papel que não dá acesso à área de Seguros.
+                            Por isso o <strong>modo de treino está desligado</strong> — os dados de treino só existem para contas que sejam apenas de Formando — e não há propostas reais atribuídas a si.
+                            Se precisa de ver propostas reais, peça que lhe seja atribuído o papel adequado; se precisa do modo de treino, peça que a conta fique apenas com o papel de Formando.
+                        </p>
+                    </div>
+                )}
                 {mockModeEnabled && (
                     <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
                         <div className="flex items-center gap-2 mb-2">

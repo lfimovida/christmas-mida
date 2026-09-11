@@ -563,6 +563,13 @@ class ProposalsController extends Controller
             'endDate' => $endDate,
             'userRole' => $user_role,
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            // Revisão E3: o modo de treino é de quem é Formando E MAIS NADA
+            // (LF-100204). Um Formando com um segundo papel que esta cascata não
+            // conhece (Agente Imobiliário, Formador…) cai neste ramo — que salta
+            // as queries reais de propósito — e ficava com um ecrã vazio, sem o
+            // aviso laranja e sem nada que explicasse o vazio. A página passa a
+            // dizer-lhe porquê.
+            'traineeSandboxDisabled' => $user_role === 'Trainee' && ! MockModeService::isMockModeEnabled(),
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
