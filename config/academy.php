@@ -17,4 +17,27 @@ return [
 
     'video_max_upload_mb' => (int) env('ACADEMY_VIDEO_MAX_UPLOAD_MB', 512),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Academia — auto-send tests (LF-258)
+    |--------------------------------------------------------------------------
+    |
+    | The academy:auto-send-tests command only auto-completes training sessions
+    | ('aula') whose end_time falls inside a bounded window ending "now". This
+    | lookback (in hours) is the LOWER bound of that window — it prevents the
+    | first cron run after a deploy from sweeping the entire historic backlog
+    | and blasting a real quiz email for months-old aulas. Keep it small
+    | (a couple of days at most); the scheduler runs every few minutes so a
+    | short window still catches every session as it ends.
+    |
+    | ACADEMY_AUTO_SEND_FLOOR (optional, Y-m-d or a full datetime) is a hard
+    | absolute floor — set it to the deploy date so nothing before go-live is
+    | ever touched, regardless of the lookback.
+    |
+    */
+
+    'auto_send_lookback_hours' => (int) env('ACADEMY_AUTO_SEND_LOOKBACK_HOURS', 48),
+
+    'auto_send_floor' => env('ACADEMY_AUTO_SEND_FLOOR'),
+
 ];

@@ -67,6 +67,12 @@ class PendingSideStageSyncTest extends TestCase
         $proposal->proposal_status_id = $status->id;
         $proposal->creator_id = $creator->id;
         $proposal->priority = 'media';
+        // Este ficheiro testa o mapa etapa → pending_side, não o RGPD. O fixture
+        // é uma proposta nua (sem detalhes nem titulares), que hoje o portão RGPD
+        // bloqueia por não ter consentimentos — marcá-la como anterior ao fluxo
+        // mantém o teste focado no que lhe interessa em vez de montar um fluxo
+        // de consentimentos que não exercita.
+        $proposal->rgpd_consent_flow_exempt = true;
         if ($manualSide !== null) {
             $proposal->pending_side = $manualSide;
             $proposal->pending_side_manual = true;

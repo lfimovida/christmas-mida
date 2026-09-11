@@ -44,6 +44,15 @@ return new class extends Migration
      */
     public function down(): void
     {
+        // Mirror up()'s guard: on installs where the create migration already
+        // included these columns, up() was a no-op — and in migrate:rollback
+        // order that newer create migration has already dropped the table, so
+        // there is nothing here to reverse (otherwise this failed with 1146
+        // "table doesn't exist"). (LF-100114.)
+        if (!Schema::hasTable('performance_analyses') || !Schema::hasColumn('performance_analyses', 'year')) {
+            return;
+        }
+
         Schema::table('performance_analyses', function (Blueprint $table) {
             $table->dropUnique('unique_user_month_year');
             $table->dropTimestamps();

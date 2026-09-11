@@ -5,41 +5,48 @@ import {
     PersonIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
+/**
+ * Área do Formando (XD "Formando - Homepage" → "NAVEGA AQUI"): O Meu
+ * Progresso, A Minha Formação (vídeos), Os Meus Testes, Documentos +
+ * O Meu Calendário. A antiga página "Os Meus Módulos" foi absorvida pela
+ * página da Formação (player com Conteúdo da Formação).
+ */
 export default function TraineeResponsibilities() {
     return (
         <div className="flex flex-wrap justify-center gap-4 sm:gap-6 md:gap-8 px-4">
             <ResponsibilityCard
-                title="Os Meus Módulos"
-                Icon={BooksIcon}
-                onClick={route("academy.trainee.modules")}
-                invertColors
-            />
-            <ResponsibilityCard
-                title="Meu Progresso"
+                title="O Meu Progresso"
                 Icon={PersonIcon}
                 onClick={route("academy.trainee.progress")}
                 invertColors
             />
             <ResponsibilityCard
-                title="Meus Testes de Avaliação"
+                title="A Minha Formação"
+                Icon={BooksIcon}
+                onClick={route("academy.trainee.formacao")}
+                invertColors
+            />
+            <ResponsibilityCard
+                title="Os Meus Testes"
                 Icon={BooksIcon}
                 onClick={route("academy.trainee.quizzes")}
                 invertColors
             />
             <ResponsibilityCard
-                title="Meus Documentos"
+                title="Documentos"
                 Icon={DocumentsIcon}
                 onClick={route("academy.trainee.documents")}
                 invertColors
             />
             <ResponsibilityCard
-                title="Meu Calendário"
+                title="O Meu Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainee.schedule")}
                 invertColors
             />
+            <CreditSimulatorCard invertColors />
         </div>
     );
 }
-

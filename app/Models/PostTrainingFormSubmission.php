@@ -15,8 +15,12 @@ class PostTrainingFormSubmission extends Model
         'question_set_version_id',
         'user_id',
         'sent_by',
+        'filled_by',
         'sent_at',
         'status',
+        'atendeu',
+        'observacoes',
+        'consultor_nome',
         'submitted_at',
         'reviewed_at',
     ];
@@ -25,6 +29,7 @@ class PostTrainingFormSubmission extends Model
         'sent_at' => 'datetime',
         'submitted_at' => 'datetime',
         'reviewed_at' => 'datetime',
+        'atendeu' => 'boolean',
     ];
 
     /**
@@ -49,6 +54,15 @@ class PostTrainingFormSubmission extends Model
     public function sentBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sent_by');
+    }
+
+    /**
+     * Get the Diretor(a) de Academia who recorded this acompanhamento on a call
+     * (null when the user self-filled the form). LF-262.
+     */
+    public function filledBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'filled_by');
     }
 
     /**

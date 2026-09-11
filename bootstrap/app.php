@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,6 +13,41 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // LF-1129 — the app is only ever reachable through Traefik (Coolify), which
+        // terminates TLS and forwards the real client data in X-Forwarded-*. Until this
+        // was added, Laravel's TrustProxies middleware trusted nobody, so every request
+        // looked like it came from the Traefik container over plain HTTP:
+        //   - $request->ip() returned the proxy's 172.18.0.x for every visitor (one
+        //     global per-IP throttle bucket, and the wrong IP written to the RGPD
+        //     consent audit columns),
+        //   - $request->isSecure() was false and getHost() fell back to the container host.
+        // (The old attempt lived in AppServiceProvider and called Symfony's
+        // Request::setTrustedProxies(['*'], …) directly. Symfony has no '*' wildcard — it
+        // stored the literal string, which matches no IP — and TrustProxies resets the
+        // list on every request regardless, so it was both wrong and dead.)
+        //
+        // We trust the private ranges a reverse proxy can occupy rather than Laravel's
+        // `at: '*'` ("trust whichever peer connected to us"). Both are correct when
+        // REMOTE_ADDR is the Traefik container, but the Dockerfile also enables Apache
+        // mod_remoteip (RemoteIPInternalProxy 10.0.0.0/8 + 172.16.0.0/12), which can hand
+        // PHP the real client address as REMOTE_ADDR. With '*' that public client would
+        // then be trusted as a proxy and could spoof itself via X-Forwarded-For. Trusting
+        // only private ranges gives the right client IP under either arrangement and
+        // never trusts a public peer. Add explicit CIDRs here if a proxy ever sits on a
+        // public address.
+        $middleware->trustProxies(at: [
+            '127.0.0.0/8',    // loopback
+            '10.0.0.0/8',     // RFC1918
+            '172.16.0.0/12',  // RFC1918 — Coolify/Docker bridge networks live here
+            '192.168.0.0/16', // RFC1918
+            '::1/128',        // loopback (IPv6)
+            'fc00::/7',       // unique local address (IPv6)
+        ], headers: Request::HEADER_X_FORWARDED_FOR |
+            Request::HEADER_X_FORWARDED_HOST |
+            Request::HEADER_X_FORWARDED_PORT |
+            Request::HEADER_X_FORWARDED_PROTO |
+            Request::HEADER_X_FORWARDED_AWS_ELB);
+
         // Exclude simulation routes from CSRF protection
         // Public simulators should work without authentication/CSRF tokens
         // Authenticated simulators are also excepted for API/testing purposes
@@ -89,7 +125,20 @@ return Application::configure(basePath: dirname(__DIR__))
                 ])->toResponse($request)->setStatusCode(404);
             }
 
-            return \Inertia\Inertia::render('Errors/Public404')
+            // Rendered from the exception handler, which is OUTSIDE the Inertia
+            // middleware — measured: every Public404 response carries
+            // "props": [] and an empty version, whatever caused the 404. That
+            // is why Private404 above re-passes `auth` by hand rather than
+            // relying on HandleInertiaRequests.
+            //
+            // This page renders GuestFooter, so it needs the credit
+            // intermediation disclosure passed the same way (LF-100167). Same
+            // single source as everywhere else — config/credit_intermediary.php
+            // through the same accessor — so this duplicates the plumbing, not
+            // the legal text.
+            return \Inertia\Inertia::render('Errors/Public404', [
+                'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            ])
                 ->toResponse($request)
                 ->setStatusCode(404);
         });
