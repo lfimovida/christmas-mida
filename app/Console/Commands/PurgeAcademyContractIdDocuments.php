@@ -47,7 +47,9 @@ class PurgeAcademyContractIdDocuments extends Command
         $days = $service->idDocumentRetentionDays();
         $dryRun = (bool) $this->option('dry-run');
 
-        $contracts = $service->contractsWithExpiredIdDocument()->get();
+        // The trainee's status decides the purge reason (reasonFor) — load it up
+        // front: lazy loading is disabled outside production.
+        $contracts = $service->contractsWithExpiredIdDocument()->with('trainee:id,status')->get();
 
         if ($contracts->isEmpty()) {
             $this->info("Nada a apagar: nenhuma cópia do BI/CC com mais de {$days} dias sem decisão.");
@@ -72,7 +74,7 @@ class PurgeAcademyContractIdDocuments extends Command
                 continue;
             }
 
-            if ($service->purgeIdDocument($contract, AcademyConsultantContract::PURGE_EXPIRED)) {
+            if ($service->purgeIdDocument($contract, $this->reasonFor($contract))) {
                 $purged++;
                 $this->line("BI/CC apagado do {$line}");
             }
@@ -92,5 +94,20 @@ class PurgeAcademyContractIdDocuments extends Command
         $this->info("{$purged} cópia(s) do BI/CC apagada(s) (janela de {$days} dias).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * A contract only reaches this sweep already decided (or already converted)
+     * when its immediate purge failed on disk. It keeps the reason of what really
+     * happened, so nobody is told the window closed "sem decisão".
+     */
+    private function reasonFor(AcademyConsultantContract $contract): string
+    {
+        return match (true) {
+            $contract->status === AcademyConsultantContract::STATUS_VALIDATED => AcademyConsultantContract::PURGE_VALIDATED,
+            $contract->status === AcademyConsultantContract::STATUS_REJECTED => AcademyConsultantContract::PURGE_REJECTED,
+            $contract->trainee?->status === 'completed' => AcademyConsultantContract::PURGE_CONVERTED,
+            default => AcademyConsultantContract::PURGE_EXPIRED,
+        };
     }
 }

@@ -31,7 +31,37 @@ export function wasCheckedBeforePurge(reason) {
  * agendada cria e que, sem isto, ficava calado dos dois lados.
  */
 export function needsNewDelivery(status, reason) {
-    return status === 'submitted' && !!reason && !wasCheckedBeforePurge(reason);
+    // Only an expired window is solved by delivering again: after 'user_deleted'
+    // there is no account left to deliver from, and after 'converted' the person
+    // is no longer a trainee.
+    return status === 'submitted' && reason === 'expired';
+}
+
+const PURGED_DELIVERY_COLOR = 'bg-amber-100 text-amber-800';
+
+const ACADEMY_PURGED_DELIVERY_LABELS = {
+    expired: 'Entrega sem BI/CC — aguarda nova entrega',
+    user_deleted: 'Entrega sem BI/CC — conta eliminada',
+    converted: 'Sem decisão — formando já convertido',
+};
+
+/**
+ * Academy badge for a delivery that lost its ID copy before any decision — it
+ * must not keep saying "aguarda validação". Null keeps the normal badge.
+ */
+export function academyPurgedDeliveryBadge(status, reason) {
+    if (status !== 'submitted' || !ACADEMY_PURGED_DELIVERY_LABELS[reason]) {
+        return null;
+    }
+
+    return { label: ACADEMY_PURGED_DELIVERY_LABELS[reason], color: PURGED_DELIVERY_COLOR };
+}
+
+/** Trainee badge when the delivery has to be sent again. Null keeps the normal badge. */
+export function traineePurgedDeliveryBadge(status, reason) {
+    return needsNewDelivery(status, reason)
+        ? { label: 'Entrega sem BI/CC — volte a entregar', color: PURGED_DELIVERY_COLOR }
+        : null;
 }
 
 /** Frase para o formando, na sua área. */

@@ -24,6 +24,8 @@ const {
     needsNewDelivery,
     traineePurgeNotice,
     ID_DOCUMENT_PURGE_REASONS,
+    academyPurgedDeliveryBadge,
+    traineePurgedDeliveryBadge,
 } = await import(join(root, 'resources/js/Utils/idDocumentPurge.js'));
 
 test('cada motivo do backend tem texto — nenhum sai em branco', () => {
@@ -62,7 +64,10 @@ test('só uma decisão humana é que "foi conferida"', () => {
 
 test('a entrega expirada sem decisão pede entrega nova; a decidida não pede nada', () => {
     assert.equal(needsNewDelivery('submitted', 'expired'), true);
-    assert.equal(needsNewDelivery('submitted', 'user_deleted'), true);
+    // Validation of PR #289 (F3): with the account gone there is nobody to deliver
+    // again, and a converted trainee is no longer a trainee.
+    assert.equal(needsNewDelivery('submitted', 'user_deleted'), false);
+    assert.equal(needsNewDelivery('submitted', 'converted'), false);
     assert.equal(needsNewDelivery('submitted', 'validated'), false);
     assert.equal(needsNewDelivery('validated', 'validated'), false);
     assert.equal(needsNewDelivery('rejected', 'rejected'), false);
@@ -71,4 +76,23 @@ test('a entrega expirada sem decisão pede entrega nova; a decidida não pede na
     // se a função olhasse só para o estado).
     assert.equal(needsNewDelivery('submitted', null), false);
     assert.equal(needsNewDelivery('submitted', undefined), false);
+});
+
+// Validation of PR #289 (F2): the badge kept saying "aguarda validação" next to
+// "já não pode ser validada".
+test('o selo deixa de dizer "aguarda validação" quando a entrega já não pode ser decidida', () => {
+    assert.match(traineePurgedDeliveryBadge('submitted', 'expired').label, /volte a entregar/);
+    assert.equal(traineePurgedDeliveryBadge('submitted', null), null);
+    assert.equal(traineePurgedDeliveryBadge('rejected', 'rejected'), null);
+
+    assert.match(academyPurgedDeliveryBadge('submitted', 'expired').label, /aguarda nova entrega/);
+    assert.match(academyPurgedDeliveryBadge('submitted', 'user_deleted').label, /conta eliminada/);
+    assert.match(academyPurgedDeliveryBadge('submitted', 'converted').label, /já convertido/);
+    assert.equal(academyPurgedDeliveryBadge('submitted', null), null);
+    assert.equal(academyPurgedDeliveryBadge('validated', 'validated'), null);
+    assert.equal(academyPurgedDeliveryBadge('rejected', 'rejected'), null);
+
+    for (const badge of [traineePurgedDeliveryBadge('submitted', 'expired'), academyPurgedDeliveryBadge('submitted', 'expired')]) {
+        assert.doesNotMatch(badge.label, /aguarda validação/);
+    }
 });

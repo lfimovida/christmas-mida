@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { needsNewDelivery, traineePurgeNotice } from '@/Utils/idDocumentPurge';
+import { needsNewDelivery, traineePurgeNotice, traineePurgedDeliveryBadge } from '@/Utils/idDocumentPurge';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -64,6 +64,8 @@ export default function Contract({ auth, trainee, contract, limits }) {
     // — substituir a entrega"), porque a única saída é entregar de novo.
     const mustDeliverAgain = needsNewDelivery(status, contract?.id_document_purge_reason);
     const showForm = acceptsSubmission && (status !== 'submitted' || showReplace || mustDeliverAgain);
+    // A delivery that lost its ID copy is no longer "aguarda validação".
+    const statusBadge = traineePurgedDeliveryBadge(status, contract?.id_document_purge_reason) || STATUS[status];
 
     const submit = (e) => {
         e.preventDefault();
@@ -104,9 +106,9 @@ export default function Contract({ auth, trainee, contract, limits }) {
                         <h3 className="text-lg font-semibold mb-4">Do teste ao acesso à plataforma</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                             <Step number={1} title="Testes aprovados" done={!!contract} active={!contract} />
-                            <Step number={2} title="Descarregar e assinar a minuta" done={['submitted', 'validated'].includes(status)} active={status === 'generated' || status === 'rejected'} />
-                            <Step number={3} title="Devolver contrato + BI/CC" done={['submitted', 'validated'].includes(status)} active={status === 'generated' || status === 'rejected'} />
-                            <Step number={4} title="Validação pela Academia" done={status === 'validated'} active={status === 'submitted'} />
+                            <Step number={2} title="Descarregar e assinar a minuta" done={['submitted', 'validated'].includes(status) && !mustDeliverAgain} active={status === 'generated' || status === 'rejected' || mustDeliverAgain} />
+                            <Step number={3} title="Devolver contrato + BI/CC" done={['submitted', 'validated'].includes(status) && !mustDeliverAgain} active={status === 'generated' || status === 'rejected' || mustDeliverAgain} />
+                            <Step number={4} title="Validação pela Academia" done={status === 'validated'} active={status === 'submitted' && !mustDeliverAgain} />
                         </div>
                     </div>
 
@@ -132,8 +134,8 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                         <h3 className="text-lg font-semibold">Contrato de consultor</h3>
                                         <p className="text-xs text-gray-500 mt-1">Minuta gerada em {formatDate(contract.generated_at)}</p>
                                     </div>
-                                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${STATUS[status]?.color || 'bg-gray-100 text-gray-800'}`}>
-                                        {STATUS[status]?.label || status}
+                                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-gray-100 text-gray-800'}`}>
+                                        {statusBadge?.label || status}
                                     </span>
                                 </div>
 
@@ -246,7 +248,8 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                         <PrimaryButton type="submit" disabled={form.processing || !form.data.signed_contract || !form.data.id_document}>
                                             {form.processing ? 'A enviar…' : 'Enviar contrato e BI/CC'}
                                         </PrimaryButton>
-                                        {status === 'submitted' && (
+                                        {/* Cancelling only closes a voluntary replacement; a delivery that must be sent again has nothing to go back to. */}
+                                        {status === 'submitted' && !mustDeliverAgain && (
                                             <SecondaryButton type="button" onClick={() => setShowReplace(false)}>Cancelar</SecondaryButton>
                                         )}
                                     </div>

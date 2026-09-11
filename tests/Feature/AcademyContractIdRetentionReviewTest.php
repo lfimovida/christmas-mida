@@ -249,4 +249,112 @@ class AcademyContractIdRetentionReviewTest extends TestCase
         // E continua a poder entregar de novo (a entrega nova limpa a marca).
         $this->assertTrue($contract->acceptsSubmission());
     }
+
+    /**
+     * Validation of PR #289 (F1) — promoting a trainee from /equipa converts them
+     * without going through the contract. The ID copy must leave the disk right
+     * there, not linger readable until the window closes and then be stamped
+     * "expired" about someone who is already a consultant.
+     */
+    public function test_a_role_change_in_the_team_page_also_deletes_the_id_document(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeSubmittedContract($trainee);
+        $idPath = $contract->id_document_path;
+
+        $this->actingAs($ceo)
+            ->patch(route('staff.update', $trainee->user_id), [
+                'supervisor_confirmation' => true,
+                'role' => (string) Role::findByName('Consultant', 'web')->id,
+                'supervisor' => '',
+            ])
+            ->assertSessionDoesntHaveErrors();
+
+        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
+        $this->assertSame('completed', $trainee->fresh()->status);
+
+        $contract->refresh();
+        Storage::disk('private')->assertMissing($idPath);
+        $this->assertNull($contract->id_document_path);
+        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $contract->id_document_purge_reason);
+        Storage::disk('private')->assertExists($contract->signed_contract_path);
+
+        $this->actingAs($ceo)
+            ->get(route('academy.trainees.contract.file', [$trainee->id, 'identificacao']))
+            ->assertStatus(410);
+    }
+
+    /**
+     * Validation of PR #289 (F4) — the sweep loads its whole list before looping.
+     * A trainee who delivers again in between must keep the NEW ID copy: a purge
+     * working on a stale copy of the row may not null a path it never saw.
+     */
+    public function test_a_purge_over_a_stale_copy_of_the_contract_never_overwrites_a_newer_delivery(): void
+    {
+        $trainee = $this->makeTrainee();
+        $stale = $this->makeSubmittedContract($trainee, now()->subDays(45)->toDateTimeString());
+        $oldIdPath = $stale->id_document_path;
+
+        // The trainee delivers again after $stale was loaded.
+        $this->actingAs($trainee->user)
+            ->post(route('academy.trainee.contract.submit'), [
+                'signed_contract' => \Illuminate\Http\UploadedFile::fake()->createWithContent(
+                    'contrato-assinado.pdf',
+                    "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+                ),
+                'id_document' => \Illuminate\Http\UploadedFile::fake()->image('bi.png'),
+            ])
+            ->assertSessionDoesntHaveErrors();
+
+        $newIdPath = $stale->fresh()->id_document_path;
+        $this->assertNotSame($oldIdPath, $newIdPath);
+
+        $purged = app(\App\Services\Academy\AcademyConsultantContractService::class)
+            ->purgeIdDocument($stale, AcademyConsultantContract::PURGE_EXPIRED);
+
+        $this->assertFalse($purged, 'a purge over a stale row must not report success');
+        $fresh = $stale->fresh();
+        $this->assertSame($newIdPath, $fresh->id_document_path, 'the new delivery keeps its ID copy');
+        $this->assertNull($fresh->id_document_purged_at);
+        Storage::disk('private')->assertExists($newIdPath);
+    }
+
+    /**
+     * Validation of PR #289 (F4) — an already decided (or converted) contract only
+     * reaches the sweep when its immediate purge failed on disk. It keeps the
+     * reason of what really happened instead of "expired … sem decisão".
+     */
+    public function test_the_sweep_keeps_the_reason_of_a_decision_whose_immediate_purge_failed(): void
+    {
+        $validated = $this->makeSubmittedContract($this->makeTrainee(), now()->subDays(45)->toDateTimeString());
+        $validated->update([
+            'status' => AcademyConsultantContract::STATUS_VALIDATED,
+            'validated_by' => $this->director->id,
+            'validated_at' => now()->subDays(40),
+        ]);
+
+        $rejected = $this->makeSubmittedContract($this->makeTrainee(), now()->subDays(45)->toDateTimeString());
+        $rejected->update([
+            'status' => AcademyConsultantContract::STATUS_REJECTED,
+            'rejected_by' => $this->director->id,
+            'rejected_at' => now()->subDays(40),
+            'rejection_reason' => 'Cópia ilegível.',
+        ]);
+
+        $convertedTrainee = $this->makeTrainee();
+        $converted = $this->makeSubmittedContract($convertedTrainee, now()->subDays(45)->toDateTimeString());
+        $convertedTrainee->update(['status' => 'completed']);
+
+        $undecided = $this->makeSubmittedContract($this->makeTrainee(), now()->subDays(45)->toDateTimeString());
+
+        $this->artisan('academy:purge-contract-id-documents')->assertExitCode(0);
+
+        $this->assertSame(AcademyConsultantContract::PURGE_VALIDATED, $validated->fresh()->id_document_purge_reason);
+        $this->assertSame(AcademyConsultantContract::PURGE_REJECTED, $rejected->fresh()->id_document_purge_reason);
+        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $converted->fresh()->id_document_purge_reason);
+        $this->assertSame(AcademyConsultantContract::PURGE_EXPIRED, $undecided->fresh()->id_document_purge_reason);
+    }
 }

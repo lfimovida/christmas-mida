@@ -135,6 +135,16 @@ class AcademyTrainee extends Model
             $this->candidate->update(['status' => 'completed']);
         }
 
+        // LF-100185 — a role change from /equipa is a conversion too: the ID copy
+        // delivered with the consultant contract has served its purpose and must
+        // not stay readable (and later be stamped "expired") until the retention
+        // window closes.
+        AcademyConsultantContract::where('trainee_id', $this->id)
+            ->whereNotNull('id_document_path')
+            ->get()
+            ->each(fn (AcademyConsultantContract $contract) => app(\App\Services\Academy\AcademyConsultantContractService::class)
+                ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_CONVERTED));
+
         return true;
     }
 

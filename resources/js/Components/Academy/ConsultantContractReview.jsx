@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { purgeReasonLabel, needsNewDelivery } from '@/Utils/idDocumentPurge';
+import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge } from '@/Utils/idDocumentPurge';
 
 /**
  * LF-100170 — secção "Contrato de Consultor" na página do formando (Academia / CEO).
@@ -64,6 +64,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
 
     const fileUrl = (kind) => route('academy.trainees.contract.file', [trainee.id, kind]);
     const awaitsDecision = contract.status === 'submitted' && contract.has_signed_contract && contract.has_id_document;
+    // A delivery that lost its ID copy before any decision is no longer "aguarda validação".
+    const statusBadge = academyPurgedDeliveryBadge(contract.status, contract.id_document_purge_reason) || STATUS[contract.status];
 
     const validate = () => {
         if (!targetRole || !agentCode) return;
@@ -89,8 +91,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
                 <h3 className="text-lg font-semibold">Contrato de Consultor</h3>
-                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${STATUS[contract.status]?.color || 'bg-gray-100 text-gray-800'}`}>
-                    {STATUS[contract.status]?.label || contract.status}
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-gray-100 text-gray-800'}`}>
+                    {statusBadge?.label || contract.status}
                 </span>
             </div>
 

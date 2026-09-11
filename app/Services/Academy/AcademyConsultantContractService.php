@@ -472,11 +472,32 @@ class AcademyConsultantContractService
             return false;
         }
 
-        $contract->update([
+        // Write only while the row still points at the file just removed. A
+        // resubmission that landed after $contract was loaded (the sweep loads
+        // its whole list up front; validation loads it before converting) carries
+        // a NEW ID copy — nulling that path would orphan the new file and leave a
+        // delivery nobody can decide.
+        $values = [
             'id_document_path' => null,
             'id_document_purged_at' => now(),
             'id_document_purge_reason' => $reason,
-        ]);
+        ];
+
+        $updated = AcademyConsultantContract::whereKey($contract->id)
+            ->where('id_document_path', $path)
+            ->update($values);
+
+        if ($updated === 0) {
+            Log::warning('LF-100185 — the contract changed after it was loaded; ID copy purge skipped.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
+
+        $contract->forceFill($values)->syncOriginal();
 
         return true;
     }
