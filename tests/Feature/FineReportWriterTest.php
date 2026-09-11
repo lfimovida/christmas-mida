@@ -316,8 +316,8 @@ class FineReportWriterTest extends TestCase
         ];
 
         // Per-body map fixtures whose cells carry every €-amount the prose
-        // quotes (15,00€/50,00€ are the deterministic closing constants and
-        // always allowed). Body 0 is the transferência: ATUAL 1.051,51 vs CGD
+        // quotes (15,00€/50,00€ are the transfer process costs, allowed in the
+        // transfer sentence about them — revisão C-1). Body 0 is the transferência: ATUAL 1.051,51 vs CGD
         // 951,59 makes the system-computed saving exactly the quoted 99,92€.
         $fixtures = [
             0 => function () {
@@ -1427,6 +1427,49 @@ class FineReportWriterTest extends TestCase
         (new FineReportWriter($this->fakeProvider('Na CGD a prestação mensal é de 951,59€.', $withInsurance)))->writeFor($p, 0);
         $this->assertStringContainsString('O valor do Seguro de Vida', $withInsurance->system);
         $this->assertStringNotContainsString('escrevas nenhuma frase sobre o Seguro de Vida', $withInsurance->system);
+    }
+
+    /**
+     * Revisão C-2 — processo 214: um só «Valor de Aquisição: 260.000€» (o da CGD)
+     * por cima de bancos com 100.000€ e 400.000€. Comum só quando todos os
+     * bancos enviados têm o mesmo valor.
+     */
+    public function test_a_common_valor_de_aquisicao_only_when_every_bank_agrees(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '260.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59']);
+            $this->bank($p, ['bank_name' => 'BPI', 'valor_aquisicao' => '100.000,00', 'loan_amount' => '80.000,00', 'prestacao' => '420,00']);
+            $this->bank($p, ['bank_name' => 'UCI', 'valor_aquisicao' => '400.000,00', 'loan_amount' => '300.000,00', 'prestacao' => '1.400,00']);
+            return $p;
+        };
+
+        $perBank = "No Banco CGD, com um valor de aquisição de 260.000€, a prestação mensal é de 951,59€.\n"
+            . 'No Banco BPI, com um valor de aquisição de 100.000€, a prestação mensal é de 420,00€.';
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider($perBank, $captured)))->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('valor de aquisição de 100.000€', $result['draft']);
+        $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_DIFERE_LABEL, $captured->user);
+        $this->assertStringNotContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL, $captured->user);
+
+        $this->assertDraftRejected($makeMap, "Valor de Aquisição: 260.000€\nNo Banco CGD a prestação mensal é de 951,59€.", 'Valor de Aquisição comum');
+
+        // Todos iguais: a linha comum leva o valor, e a frase comum é aceite.
+        $same = $this->makeProposal();
+        $this->bank($same, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59']);
+        $this->bank($same, ['bank_name' => 'BPI', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '210.000,00', 'prestacao' => '990,00']);
+        $common = new \stdClass();
+        $draft = (new FineReportWriter($this->fakeProvider("Valor de Aquisição: 350.000€\nNo Banco CGD a prestação mensal é de 951,59€.", $common)))->writeFor($same, 0)['draft'];
+        $this->assertStringContainsString('Valor de Aquisição: 350.000€', $draft);
+        $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL . ': 350.000,00', $common->user);
+
+        // Um banco sem valor não contradiz os outros: a linha comum fica (como no GC 234).
+        $partial = $this->makeProposal();
+        $this->bank($partial, ['bank_name' => 'CGD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '200.000,00', 'prestacao' => '951,59']);
+        $this->bank($partial, ['bank_name' => 'BPI', 'loan_amount' => '210.000,00', 'prestacao' => '990,00']);
+        $partialPrompt = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('No Banco CGD a prestação mensal é de 951,59€.', $partialPrompt)))->writeFor($partial, 0);
+        $this->assertStringContainsString(FineReportWriter::VALOR_AQUISICAO_COMUM_LABEL . ': 350.000,00', $partialPrompt->user);
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

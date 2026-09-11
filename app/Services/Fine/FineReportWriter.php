@@ -118,6 +118,14 @@ class FineReportWriter
    os valores das linhas de Seguro de Vida que recebes. Se o valor diferir entre
    bancos, indica cada valor; um banco sem essa linha não tem valor.';
 
+    /**
+     * Revisão C-2 — no processo 214 o rascunho pôs um só «Valor de Aquisição:
+     * 260.000€» (o da CGD) por cima dos seis bancos, com o BPI a 100.000€ e a UCI
+     * a 400.000€. O PHP decide se há um valor comum.
+     */
+    public const VALOR_AQUISICAO_COMUM_LABEL = 'VALOR DE AQUISIÇÃO (igual em todos os bancos — escreve-o UMA vez)';
+    public const VALOR_AQUISICAO_DIFERE_LABEL = 'VALOR DE AQUISIÇÃO: DIFERENTE entre bancos — indica-o SÓ no parágrafo de cada banco, com o valor desse banco; NUNCA escrevas um Valor de Aquisição comum';
+
     private const REGRA_SEM_SEGURO_VIDA = '5. Seguro de Vida: NENHUM banco tem valor de Seguro de Vida no mapa — NÃO
    escrevas nenhuma frase sobre o Seguro de Vida (nem valor, nem estimativa, nem
    «a confirmar»).';
@@ -233,6 +241,11 @@ class FineReportWriter
         // (invented, summed, or lifted from a cell we deliberately withheld) is
         // rejected on the same 422 path as the recommendation guard.
         $this->assertNumericProvenance($modelDraft, $userPrompt, $isTransfer);
+
+        // Revisão C-2: valores de aquisição diferentes → nunca um valor comum.
+        if (! $isTransfer && $this->acquisitionLine($banks) === self::VALOR_AQUISICAO_DIFERE_LABEL) {
+            $this->assertAcquisitionPerBank($modelDraft, $banks);
+        }
 
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
@@ -569,9 +582,11 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
 1. Enquadramento: NÃO o escrevas. A frase "No seguimento da sua solicitação de
    simulação…", com a lista dos bancos propostos, é posta pelo sistema antes do
    teu texto — os bancos são exatamente os que recebes em BANCOS PROPOSTOS.
-2. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
-   valor variar entre bancos, indica o valor respetivo antes do parágrafo de
-   cada banco.
+2. Só em AQUISIÇÃO: o valor de aquisição. Com a linha "VALOR DE AQUISIÇÃO (igual
+   em todos os bancos…)", escreve-o UMA vez ("Valor de Aquisição: 350.000€"). Com
+   a linha "VALOR DE AQUISIÇÃO: DIFERENTE entre bancos…", NUNCA escrevas um valor
+   de aquisição comum: indica o de cada banco no parágrafo desse banco ("No Banco
+   X, com um valor de aquisição de N€, …").
 3. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
    simulado pelo Banco X, a prestação mensal, o prazo da simulação e a
    ESTRUTURA da taxa POR EXTENSO (ex.: "com uma taxa mista, fixa durante 2 anos
@@ -637,6 +652,14 @@ PROMPT;
             $lines[] = '';
         }
 
+        if (! $isTransfer) {
+            $acquisition = $this->acquisitionLine($banks);
+            if ($acquisition !== null) {
+                $lines[] = $acquisition;
+                $lines[] = '';
+            }
+        }
+
         $lines[] = 'BANCOS PROPOSTOS:';
         foreach ($banks as $bank) {
             $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
@@ -682,6 +705,55 @@ PROMPT;
         $lines[] = 'Escreve o rascunho do email seguindo TODAS as regras e a estrutura do sistema.';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Revisão C-2 — a linha do Valor de Aquisição de uma aquisição: comum (com o
+     * valor) quando todos os bancos que o têm têm o MESMO — um banco sem valor não
+     * contradiz os outros; senão a instrução de o dar por banco. null quando
+     * nenhum banco o tem.
+     */
+    private function acquisitionLine(array $banks): ?string
+    {
+        $values = array_map(fn (array $bank) => $this->mapNumber($bank['valor_aquisicao'] ?? null), $banks);
+        $known = array_values(array_filter($values, fn (?float $value) => $value !== null));
+        if ($known === []) {
+            return null;
+        }
+
+        $distinct = array_unique(array_map(fn (float $value) => number_format($value, 2, '.', ''), $known));
+        if (count($distinct) === 1) {
+            foreach ($banks as $i => $bank) {
+                if ($values[$i] !== null) {
+                    return self::VALOR_AQUISICAO_COMUM_LABEL . ': ' . $this->sanitize($bank['valor_aquisicao'], 60);
+                }
+            }
+        }
+
+        return self::VALOR_AQUISICAO_DIFERE_LABEL;
+    }
+
+    /**
+     * Revisão C-2 — com valores de aquisição diferentes, uma frase do rascunho
+     * com «valor de aquisição» e um número tem de nomear um dos bancos: um valor
+     * solto («Valor de Aquisição: 260.000€») lê-se como comum a todos.
+     */
+    private function assertAcquisitionPerBank(string $modelDraft, array $banks): void
+    {
+        $names = array_values(array_filter(array_map(fn (array $bank) => $this->norm($this->sanitize($bank['bank_name'] ?? '', 60)), $banks)));
+        foreach (preg_split('/[.!?;](?=\s)|\n/u', $modelDraft) as $sentence) {
+            $flat = $this->norm($sentence);
+            if (! str_contains($flat, 'valor de aquisic') || ! preg_match('/\d/', $flat)) {
+                continue;
+            }
+            $namesBank = false;
+            foreach ($names as $name) {
+                $namesBank = $namesBank || preg_match('/\b' . preg_quote($name, '/') . '\b/u', $flat) === 1;
+            }
+            if (! $namesBank) {
+                throw new RuntimeException('A Mida escreveu um Valor de Aquisição comum, mas o valor difere entre bancos — o rascunho foi rejeitado. Gera o rascunho de novo.');
+            }
+        }
     }
 
     /** INFERIOR / SUPERIOR / IGUAL da prestação proposta face à atual; null sem as duas. */
