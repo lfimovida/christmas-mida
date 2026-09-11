@@ -482,34 +482,85 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /**
-     * A1-M5 — um trabalho que já estava na fila quando o titular retirou o
-     * consentimento não pode voltar a escrever o nome dele. Com
-     * QUEUE_CONNECTION=database o job corre DEPOIS do expurgo, e o canal
-     * `database` reescrevia a linha que o deleteStaffNotifications() apagou.
+     * A1-M5 — um trabalho que já estava na FILA quando o titular retirou o
+     * consentimento não pode voltar a escrever o nome dele.
+     *
+     * Este teste corre com a fila de base de dados a sério (o que produção usa),
+     * e não com a fila `sync`: é essa a diferença que interessa. O via() é
+     * avaliado no DISPATCH e os canais ficam gravados dentro do job; quando o job
+     * corre, só o shouldSend() é consultado. Um teste em `sync` executa tudo no
+     * momento do dispatch e nunca chega a exercer esse caminho — era o caso da
+     * versão anterior deste teste, cujo comentário dizia o contrário.
      */
-    public function test_a_notification_queued_before_the_withdrawal_writes_nothing_after_it(): void
+    public function test_a_notification_queued_before_the_withdrawal_writes_nothing_when_the_job_runs(): void
     {
         \Illuminate\Support\Facades\Mail::fake();
+        config(['queue.default' => 'database']);
+
         [$proposal, $consent] = $this->makeConsentedProcess();
         $staff = User::factory()->create();
 
-        // Controlo: no processo vivo a notificação entra na caixa.
+        // Controlo: despachada e processada com o processo VIVO — a linha entra.
         $staff->notify(new \App\Notifications\FundingDocumentsSubmittedNotification(
             ['client_name' => 'Joana Martins'],
             $proposal->fresh()
         ));
-        $this->assertSame(1, DB::table('notifications')->count());
+        // Um job por CANAL (mail + database): é assim que o Laravel enfileira.
+        $this->assertSame(2, DB::table('jobs')->count(), 'a notificação tem de ir mesmo para a fila');
+        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+        $this->assertSame(1, $this->submittedNotifications(), 'com o processo vivo, o job escreve');
+
+        DB::table('notifications')->delete();
+
+        // O caso real: despachada ANTES da retirada, corrida DEPOIS.
+        $staff->notify(new \App\Notifications\FundingDocumentsSubmittedNotification(
+            ['client_name' => 'Joana Martins'],
+            $proposal->fresh()
+        ));
+        $this->assertSame(2, DB::table('jobs')->count());
 
         $this->withdraw($consent);
-        $this->assertSame(0, DB::table('notifications')->count(), 'o expurgo limpa a caixa');
 
-        // O job que estava na fila corre agora, com o processo já expurgado.
+        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+
+        $this->assertSame(0, $this->submittedNotifications(), 'o job não pode reescrever o que o expurgo apagou');
+        $this->assertSame(0, DB::table('failed_jobs')->count(), 'e não pode falhar — é uma recusa, não um erro');
+    }
+
+    /**
+     * A outra metade: uma notificação despachada JÁ DEPOIS da retirada nem
+     * sequer chega à fila — o via() devolve nenhum canal, por isso não há job
+     * nenhum para correr. (O shouldSend() trata do que já lá estava.)
+     */
+    public function test_a_notification_dispatched_after_the_withdrawal_never_reaches_the_queue(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        config(['queue.default' => 'database']);
+
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $staff = User::factory()->create();
+
+        $this->withdraw($consent);
+        // A fila fica com os avisos da própria retirada; o que se mede é o que
+        // entra a partir daqui.
+        DB::table('jobs')->delete();
+
         $staff->notify(new \App\Notifications\FundingDocumentsSubmittedNotification(
             ['client_name' => 'Joana Martins'],
             $proposal->fresh()
         ));
 
-        $this->assertSame(0, DB::table('notifications')->count(), 'nada volta a entrar depois do expurgo');
+        $this->assertSame(0, DB::table('jobs')->count(), 'não pode sequer ser enfileirada');
+        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+        $this->assertSame(0, $this->submittedNotifications());
+    }
+
+    /** As linhas de notificação deste tipo (as da própria retirada não contam). */
+    private function submittedNotifications(): int
+    {
+        return DB::table('notifications')
+            ->where('data', 'like', '%funding_documents_submitted%')
+            ->count();
     }
 
     /** ...mas os avisos da PRÓPRIA retirada têm de sair (é o que diz ao titular que foi apagado). */

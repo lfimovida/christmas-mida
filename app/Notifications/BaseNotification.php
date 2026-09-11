@@ -69,16 +69,10 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      */
     public function via($notifiable): array
     {
-        // Um trabalho que já estava na fila quando o titular retirou o
-        // consentimento (LF-100200). Com QUEUE_CONNECTION=database o job fica em
-        // `jobs` e corre DEPOIS do expurgo: o canal `database` voltava a
-        // escrever uma linha de notificação com o nome do cliente — que o
-        // deleteStaffNotifications() já tinha apagado dentro da transação — e o
-        // email seguia para um titular que pediu para ser esquecido.
-        //
-        // O SerializesModels vai buscar o processo à base de dados no momento em
-        // que o job corre, por isso a etapa aqui é a etapa REAL, não a de quando
-        // foi posto na fila.
+        // Um processo já retirado quando a notificação é despachada (LF-100200).
+        // ATENÇÃO: isto só apanha o dispatch — o via() é avaliado nesse momento e
+        // os canais ficam gravados DENTRO do job. Quem trava o job que já estava
+        // na fila é o shouldSend() abaixo, avaliado quando o job corre.
         if ($this->blockedByRgpdWithdrawal()) {
             return [];
         }
@@ -89,6 +83,23 @@ abstract class BaseNotification extends Notification implements ShouldQueue
             return ['mail', 'database'];
         }
         return ['mail'];
+    }
+
+    /**
+     * Avaliado NO ENVIO, e é por isso que existe além do via(): com
+     * QUEUE_CONNECTION=database, uma notificação despachada ANTES da retirada
+     * fica em `jobs` com os canais já escolhidos, e quando o job corre — depois
+     * do expurgo — o via() já não é consultado. Sem isto, o canal `database`
+     * reescrevia a linha com o nome do cliente que o deleteStaffNotifications()
+     * tinha apagado dentro da transação, e o email seguia para um titular que
+     * pediu para ser esquecido (revisão de 11/09).
+     *
+     * O SerializesModels vai buscar o processo à base de dados no momento em que
+     * o job corre, por isso a etapa lida aqui é a etapa REAL.
+     */
+    public function shouldSend($notifiable, string $channel): bool
+    {
+        return ! $this->blockedByRgpdWithdrawal();
     }
 
     /** O processo desta notificação foi expurgado e ela não é da própria retirada. */
