@@ -60,6 +60,18 @@ class FineExtractionService
         ]);
 
         $raw = (string) ($response['content'] ?? '');
+
+        // LF-1165 — o modelo parou por ter esgotado o limite de resposta: o
+        // JSON chega sem o fim e o erro genérico «não devolveu um resultado
+        // válido» escondia a causa (Liliana, prod, 09/09, três tentativas).
+        if (($response['finish_reason'] ?? 'stop') === 'length') {
+            Log::error('FINE extraction truncated by the model output limit', [
+                'completion_tokens' => $response['completion_tokens'] ?? null,
+                'raw_chars' => strlen($raw),
+            ]);
+            throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
+        }
+
         $fields = $this->decodeStrictJson($raw);
 
         $normalized = $this->mapper->normalize($fields);
@@ -109,12 +121,54 @@ class FineExtractionService
 
         $decoded = json_decode(trim($json), true);
         if (! is_array($decoded)) {
-            Log::error('FINE extraction returned non-JSON', ['snippet' => mb_substr($raw, 0, 500)]);
+            // 10/09 (prod, processo 185): a FINE da CGD lista o IMT e os dois
+            // Impostos do Selo em separado e o modelo escreveu a soma em vez do
+            // total — `"value": 3542.02 + 1600 + 1080` —, o que não é JSON. Uma
+            // soma/subtração de números literais num `value` resolve-se aqui;
+            // qualquer outra coisa continua a falhar como antes.
+            $repaired = self::resolveArithmeticValues(trim($json));
+            if ($repaired !== trim($json)) {
+                $decoded = json_decode($repaired, true);
+                if (is_array($decoded)) {
+                    Log::warning('FINE extraction: arithmetic expression in a value resolved', ['chars' => strlen($raw)]);
+                }
+            }
+        }
+        if (! is_array($decoded)) {
+            // Início E fim: um JSON que começa bem e não descodifica está quase
+            // sempre cortado — só o fim o mostra.
+            Log::error('FINE extraction returned non-JSON', [
+                'chars' => strlen($raw),
+                'json_error' => json_last_error_msg(),
+                'head' => mb_substr($raw, 0, 300),
+                'tail' => mb_substr($raw, -300),
+            ]);
             throw new RuntimeException('O serviço de IA não devolveu um resultado válido para a FINE.');
         }
 
         // Accept either {fields:{...}} or a bare {field:{...}} object.
         return $decoded['fields'] ?? $decoded;
+    }
+
+    /**
+     * `"value": 3542.02 + 1600 + 1080` → `"value": 6222.02`. Só números literais
+     * ligados por + ou −; nada é avaliado como código.
+     */
+    public static function resolveArithmeticValues(string $json): string
+    {
+        return (string) preg_replace_callback(
+            '/("value"\s*:\s*)(-?\d+(?:\.\d+)?(?:\s*[+\-]\s*\d+(?:\.\d+)?)+)(?=\s*[,}])/',
+            function (array $m): string {
+                preg_match_all('/([+\-]?)\s*(\d+(?:\.\d+)?)/', $m[2], $parts, PREG_SET_ORDER);
+                $total = 0.0;
+                foreach ($parts as $i => $part) {
+                    $n = (float) $part[2];
+                    $total += ($part[1] === '-' ? -$n : $n);
+                }
+                return $m[1] . rtrim(rtrim(number_format(round($total, 2), 2, '.', ''), '0'), '.');
+            },
+            $json
+        );
     }
 
     private function systemPrompt(): string
@@ -203,6 +257,10 @@ em "value" (NÃO a base do valor original no documento): normalmente "mensal".
 Usa "anual" APENAS se, excecionalmente, não conseguires converter e devolveres o
 valor anual tal como está no documento (ex.: { "value": 354.14, "confidence":
 0.9, "basis": "anual" }).
+
+Cada "value" numérico é UM número JSON. Se a FINE apresentar várias parcelas
+(ex.: IMT + Imposto do Selo sobre a aquisição + Imposto do Selo sobre o crédito),
+faz tu a soma e escreve só o total — nunca uma expressão como 3542.02 + 1600.
 PROMPT;
     }
 
