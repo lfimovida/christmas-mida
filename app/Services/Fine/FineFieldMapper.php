@@ -608,10 +608,25 @@ class FineFieldMapper
             return null;
         }
 
-        // Revisão P-1: entre um rótulo e o valor, um traço seguido de espaço é
-        // um separador («Spread – 0,85 %», «Montante - 200.000,00 €»), não um
-        // sinal.
-        $text = preg_replace('/([\p{L})])\s*[\x{2012}\x{2013}-]\s+(?=\d)/u', '$1 ', (string) $v);
+        $text = (string) $v;
+
+        // Revisão P-1 / S-1: «rótulo – valor» («Spread – 0,85 %», «Montante -
+        // 200.000,00 €») — fica só o valor, a seguir ao último separador. O
+        // rótulo só pode ter algarismos entre parênteses («(Secção 4) – 0,85 %»);
+        // fora deles («3542.02 + IS – 1600») continuam a ser dois números.
+        if (preg_match_all('/[\p{L})]\s*[\x{2012}\x{2013}-]\s+(?=\d)/u', $text, $separators, PREG_OFFSET_CAPTURE)) {
+            $last = end($separators[0]);
+            preg_match('/[\x{2012}\x{2013}-]/u', $last[0], $dash, PREG_OFFSET_CAPTURE);
+            $label = substr($text, 0, $last[1] + $dash[0][1]);
+            if (! preg_match('/\d/', (string) preg_replace('/\([^)]*\)/u', '', $label))) {
+                $text = substr($text, $last[1] + strlen($last[0]));
+            }
+        }
+
+        // Revisão S-1: um traço tipográfico (U+2012 figura, U+2013 meia-risca)
+        // seguido de espaço é um separador, nunca um sinal («‒ 0,85 %» = 0,85).
+        // O sinal de menos (U+2212) e o hífen continuam a ser sinais.
+        $text = preg_replace('/[\x{2012}\x{2013}]\s+(?=\d)/u', ' ', $text);
 
         // Revisão L-8: o sinal «−» (U+2212, e os traços que os PDFs usam) e um
         // sinal separado do número («- 5») são negativos — «-5», não «5».
