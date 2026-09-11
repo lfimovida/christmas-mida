@@ -7350,6 +7350,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {!isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
+                                    rgpdWithdrawn={isRgpdRejected}
                                     proposalId={proposal?.id}
                                     categoryOptions={docCategoryOptions}
                                     holderOptions={docHolderOptions}
