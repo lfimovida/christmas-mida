@@ -35,8 +35,12 @@ class MarketingTagsGuard
      * Só fala em produção: num ambiente que não é produção, vazio é exatamente
      * o que se quer, e é o que os valores por omissão passaram a dar.
      */
-    public static function warningFor(?string $environment, ?string $googleAdsId, ?string $metaPixelId = null): ?string
-    {
+    public static function warningFor(
+        ?string $environment,
+        ?string $googleAdsId,
+        ?string $metaPixelId = null,
+        ?string $conversionLabel = null,
+    ): ?string {
         if ($environment !== 'production') {
             return null;
         }
@@ -51,6 +55,15 @@ class MarketingTagsGuard
             $missing[] = 'META_PIXEL_ID';
         }
 
+        // C1-11 — o rótulo é a terceira peça, e a mais silenciosa: com o ID e o
+        // pixel definidos o gtag carrega e tudo parece bem, mas googleAdsSendTo()
+        // devolve null e nenhuma conversão é reportada. Vale nos dois sentidos:
+        // um rótulo sem ID também não serve para nada (o ID em falta já é
+        // nomeado acima).
+        if (trim((string) $conversionLabel) === '') {
+            $missing[] = 'GOOGLE_ADS_CONVERSION_LABEL';
+        }
+
         if ($missing === []) {
             return null;
         }
@@ -61,7 +74,7 @@ class MarketingTagsGuard
             . 'staging nunca reporte para a conta real — por isso produção tem de os definir nas '
             . 'variáveis de ambiente. Assim, nenhuma conversão é medida e o banner de cookies '
             . 'pede consentimento para tags que não existem.',
-            implode(' e ', $missing),
+            implode(', ', $missing),
         );
     }
 
@@ -76,6 +89,7 @@ class MarketingTagsGuard
             app()->environment(),
             config('tracking.google_ads_id'),
             config('tracking.meta_pixel_id'),
+            config('tracking.google_ads_conversion_label'),
         );
 
         if ($warning === null) {
@@ -87,6 +101,7 @@ class MarketingTagsGuard
         Log::error($warning, [
             'google_ads_id_definido' => trim((string) config('tracking.google_ads_id')) !== '',
             'meta_pixel_id_definido' => trim((string) config('tracking.meta_pixel_id')) !== '',
+            'google_ads_conversion_label_definido' => trim((string) config('tracking.google_ads_conversion_label')) !== '',
             'task' => 'LF-1135',
         ]);
     }
