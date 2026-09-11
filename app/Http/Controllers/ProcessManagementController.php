@@ -6492,25 +6492,30 @@ class ProcessManagementController extends Controller
         // E reabre um fluxo virado ao cliente num processo morto.
         $this->assertNotRgpdWithdrawn($proposal);
 
-        $previous = $proposal->selected_bank_name;
-        $proposal->selected_bank_name = null;
-        $proposal->bank_selected_at = null;
-        $proposal->bank_selected_confirmed_ip = null;
-        $proposal->save();
+        // E a leitura acima é pré-bloqueio: uma retirada que termine entre ela e
+        // a escrita deixava a linha de histórico passar à mesma. A escrita relê a
+        // etapa debaixo do bloqueio da linha do processo, como os irmãos.
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $previous = $proposal->selected_bank_name;
+            $proposal->selected_bank_name = null;
+            $proposal->bank_selected_at = null;
+            $proposal->bank_selected_confirmed_ip = null;
+            $proposal->save();
 
-        try {
-            \App\Models\ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id() ?? $proposal->creator_id,
-                'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write bank-choice reopen history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
-        }
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write bank-choice reopen history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        });
 
         return redirect()->back()->with('success', 'Escolha do banco reaberta — o cliente pode escolher de novo.');
     }
@@ -6918,7 +6923,9 @@ class ProcessManagementController extends Controller
         }
 
         if ($bank || $scenarioChanged) {
-            $fine->save();
+            // A guarda acima é pré-bloqueio como as outras: relê a etapa debaixo
+            // do bloqueio da linha do processo antes de gravar.
+            $this->writeUnlessRgpdWithdrawn($proposal, fn () => $fine->save());
         }
 
         $scenarioLabel = \App\Support\SimulationScenarioType::label($fine->scenario_type) ?? 'sem cenário';

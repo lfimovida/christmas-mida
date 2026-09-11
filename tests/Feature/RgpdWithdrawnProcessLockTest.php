@@ -468,6 +468,59 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         );
     }
 
+    /**
+     * E a guarda de cima é uma leitura PRÉ-bloqueio: se a retirada terminar
+     * entre ela e a escrita, a linha de histórico com o nome do banco passava
+     * à mesma. A escrita tem de reler a etapa debaixo do bloqueio da linha.
+     */
+    public function test_a_withdrawal_that_lands_mid_request_still_stops_the_reopen_history(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'selected_bank_name' => 'BPI',
+            'bank_selected_at'   => now()->subDay(),
+        ]);
+        $historyBefore = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count();
+
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-choice.reopen', $proposal->id))
+            ->assertForbidden();
+
+        $this->assertSame(
+            $historyBefore,
+            \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count(),
+            'a retirada aterrou a meio do pedido: nenhuma linha nova pode nomear o banco do cliente',
+        );
+        $this->assertSame(
+            'BPI',
+            \Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id)->selected_bank_name,
+            'a transação tem de reverter inteira — nem o histórico nem a limpeza',
+        );
+    }
+
+    /** Controlo vivo: sem retirada nenhuma, o reabrir faz mesmo o seu trabalho. */
+    public function test_reopening_the_bank_choice_of_a_live_process_still_works(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'selected_bank_name' => 'BPI',
+            'bank_selected_at'   => now()->subDay(),
+        ]);
+        $historyBefore = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.bank-choice.reopen', $proposal->id))
+            ->assertRedirect();
+
+        $this->assertNull(\Illuminate\Support\Facades\DB::table('proposals')->find($proposal->id)->selected_bank_name);
+        $this->assertSame(
+            $historyBefore + 1,
+            \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->count(),
+        );
+    }
+
     /** Controlo: num processo vivo o mesmo link abre e serve a FINE — o 404 acima é do estado. */
     public function test_the_public_bank_choice_link_of_a_live_process_still_serves_the_fine(): void
     {
@@ -988,7 +1041,17 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $unlocked = [];
 
         foreach ($this->controllerMethods() as $name => $body) {
-            if (! str_contains($body, 'canEditProposal(') || array_key_exists($name, self::WRITES_WITHOUT_THE_LOCK)) {
+            // Dois sinais de que o método sabe da retirada: consultar o
+            // `canEditProposal()` (cuja leitura de etapa é pré-bloqueio) OU
+            // declarar a guarda terminal. O `reopenBankChoice` só tinha o
+            // segundo — não consulta o `canEditProposal()` — e por isso escapou
+            // a esta varredura enquanto escrevia a linha de histórico fora do
+            // bloqueio. Quem declara que a retirada lhe importa escreve
+            // debaixo do bloqueio, venha por onde vier.
+            $caresAboutWithdrawal = str_contains($body, 'canEditProposal(')
+                || str_contains($body, 'assertNotRgpdWithdrawn(');
+
+            if (! $caresAboutWithdrawal || array_key_exists($name, self::WRITES_WITHOUT_THE_LOCK)) {
                 continue;
             }
 
@@ -1010,7 +1073,10 @@ class RgpdWithdrawnProcessLockTest extends TestCase
 
         foreach (self::WRITES_WITHOUT_THE_LOCK as $name => $reason) {
             $this->assertArrayHasKey($name, $methods, "`{$name}` já não existe no controlador.");
-            $this->assertStringContainsString('canEditProposal(', $methods[$name], "`{$name}` já não é um endpoint de edição — tire-o da lista.");
+            $this->assertTrue(
+                str_contains($methods[$name], 'canEditProposal(') || str_contains($methods[$name], 'assertNotRgpdWithdrawn('),
+                "`{$name}` já não é um endpoint de edição — tire-o da lista.",
+            );
             $this->assertNotSame('', trim($reason), "`{$name}` está dispensado sem motivo.");
         }
     }
