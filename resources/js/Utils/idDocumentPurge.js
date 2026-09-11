@@ -30,11 +30,16 @@ export function wasCheckedBeforePurge(reason) {
  * nada — é preciso pedir uma entrega nova. Este é o beco sem saída que a purga
  * agendada cria e que, sem isto, ficava calado dos dois lados.
  */
-export function needsNewDelivery(status, reason) {
-    // Only an expired window is solved by delivering again: after 'user_deleted'
-    // there is no account left to deliver from, and after 'converted' the person
-    // is no longer a trainee.
-    return status === 'submitted' && reason === 'expired';
+export function needsNewDelivery(status, reason, contractPurged = false) {
+    // Só uma janela expirada se resolve entregando de novo: depois de
+    // 'user_deleted' não há conta de onde entregar, e depois de 'converted' a
+    // pessoa já não é formanda.
+    //
+    // E nunca quando o CONTRATO também já foi expurgado (LF-1159): aí não há
+    // minuta para assinar, o backend recusa a entrega, e pedi-la era mandar o
+    // formando fazer uma coisa impossível — era o que as duas páginas faziam
+    // quando as duas marcas coexistiam (revisão de 11/09).
+    return ! contractPurged && status === 'submitted' && reason === 'expired';
 }
 
 const PURGED_DELIVERY_COLOR = 'bg-amber-100 text-amber-800';
@@ -49,8 +54,10 @@ const ACADEMY_PURGED_DELIVERY_LABELS = {
  * Academy badge for a delivery that lost its ID copy before any decision — it
  * must not keep saying "aguarda validação". Null keeps the normal badge.
  */
-export function academyPurgedDeliveryBadge(status, reason) {
-    if (status !== 'submitted' || !ACADEMY_PURGED_DELIVERY_LABELS[reason]) {
+export function academyPurgedDeliveryBadge(status, reason, contractPurged = false) {
+    // Com o contrato expurgado, o selo da entrega não tem nada a dizer: quem
+    // manda na leitura do ecrã é a eliminação do contrato.
+    if (contractPurged || status !== 'submitted' || !ACADEMY_PURGED_DELIVERY_LABELS[reason]) {
         return null;
     }
 
@@ -58,14 +65,20 @@ export function academyPurgedDeliveryBadge(status, reason) {
 }
 
 /** Trainee badge when the delivery has to be sent again. Null keeps the normal badge. */
-export function traineePurgedDeliveryBadge(status, reason) {
-    return needsNewDelivery(status, reason)
+export function traineePurgedDeliveryBadge(status, reason, contractPurged = false) {
+    return needsNewDelivery(status, reason, contractPurged)
         ? { label: 'Entrega sem BI/CC — volte a entregar', color: PURGED_DELIVERY_COLOR }
         : null;
 }
 
 /** Frase para o formando, na sua área. */
-export function traineePurgeNotice(reason) {
+export function traineePurgeNotice(reason, contractPurged = false) {
+    // O contrato foi-se com ela: não se pede uma entrega nova, porque não há
+    // minuta para assinar (o texto do contrato explica o caminho real).
+    if (contractPurged) {
+        return 'só era guardada para conferir a assinatura do contrato, e foi eliminada com ele.';
+    }
+
     if (wasCheckedBeforePurge(reason)) {
         return 'só era guardada para conferir a assinatura do contrato. Fica registado que foi conferida, não o documento.';
     }
@@ -102,4 +115,16 @@ export function contractPurgeNotice() {
     // A minuta nova não se gera a pedido: é a aprovação num teste da Academia
     // que a gera (handleEvaluatedAttempt), tal como da primeira vez.
     return 'o contrato só era guardado enquanto o processo de recrutamento estava a decorrer. Para retomar, volte a fazer um teste da Academia: a aprovação gera uma minuta nova.';
+}
+
+/**
+ * A frase sobre o contrato assinado que acompanha a eliminação da cópia do
+ * BI/CC. Dizer «o contrato assinado mantém-se» a quem acabou de o ver expurgado
+ * é falso — e, do lado da Academia, diz a um diretor que a L&F ainda guarda um
+ * documento que já não tem (revisão de 11/09).
+ */
+export function signedContractFootnote(contractPurged = false) {
+    return contractPurged
+        ? 'O contrato assinado foi eliminado pelo prazo de retenção.'
+        : 'O contrato assinado mantém-se.';
 }

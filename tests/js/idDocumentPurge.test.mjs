@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const {
+    signedContractFootnote,
     CONTRACT_PURGE_REASONS,
     contractPurgeReasonLabel,
     contractPurgeNotice,
@@ -121,4 +122,30 @@ test('o selo deixa de dizer "aguarda validação" quando a entrega já não pode
     for (const badge of [traineePurgedDeliveryBadge('submitted', 'expired'), academyPurgedDeliveryBadge('submitted', 'expired')]) {
         assert.doesNotMatch(badge.label, /aguarda validação/);
     }
+});
+
+// LF-1159 — o estado que nada cobria: as DUAS marcas ao mesmo tempo (a cópia do
+// BI/CC expurgada por prazo e, depois, o contrato). As duas páginas continuavam
+// a pedir uma entrega nova e a dizer que o contrato assinado se mantinha — com
+// o formulário já fora do ecrã e o backend a recusar a entrega.
+test('com o contrato expurgado, nenhuma das páginas pede uma entrega nova', () => {
+    // Sem a marca do contrato, continua a pedir (é o caso do LF-100185).
+    assert.equal(needsNewDelivery('submitted', 'expired'), true);
+    assert.match(traineePurgedDeliveryBadge('submitted', 'expired').label, /volte a entregar/);
+    assert.match(academyPurgedDeliveryBadge('submitted', 'expired').label, /aguarda nova entrega/);
+
+    // Com a marca do contrato, nada disso se diz.
+    assert.equal(needsNewDelivery('submitted', 'expired', true), false);
+    assert.equal(traineePurgedDeliveryBadge('submitted', 'expired', true), null);
+    assert.equal(academyPurgedDeliveryBadge('submitted', 'expired', true), null);
+
+    const notice = traineePurgeNotice('expired', true);
+    assert.doesNotMatch(notice, /[Vv]olte a enviar/);
+    assert.match(notice, /eliminada com ele/);
+});
+
+test('e a frase sobre o contrato assinado deixa de mentir quando ele também foi eliminado', () => {
+    assert.match(signedContractFootnote(false), /mantém-se/);
+    assert.match(signedContractFootnote(true), /eliminado pelo prazo de retenção/);
+    assert.doesNotMatch(signedContractFootnote(true), /mantém-se/);
 });

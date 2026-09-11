@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge, contractPurgeReasonLabel } from '@/Utils/idDocumentPurge';
+import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge, contractPurgeReasonLabel, signedContractFootnote } from '@/Utils/idDocumentPurge';
 
 /**
  * LF-100170 — secção "Contrato de Consultor" na página do formando (Academia / CEO).
@@ -65,7 +65,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const fileUrl = (kind) => route('academy.trainees.contract.file', [trainee.id, kind]);
     const awaitsDecision = contract.status === 'submitted' && contract.has_signed_contract && contract.has_id_document;
     // A delivery that lost its ID copy before any decision is no longer "aguarda validação".
-    const statusBadge = academyPurgedDeliveryBadge(contract.status, contract.id_document_purge_reason) || STATUS[contract.status];
+    const statusBadge = academyPurgedDeliveryBadge(contract.status, contract.id_document_purge_reason, !! contract.contract_purged_at) || STATUS[contract.status];
 
     const validate = () => {
         if (!targetRole || !agentCode) return;
@@ -178,13 +178,13 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                             Entrega conferida e rejeitada por {contract.rejecter?.name || 'a Academia'} em {formatDate(contract.rejected_at)}.
                         </p>
                     )}
-                    {needsNewDelivery(contract.status, contract.id_document_purge_reason) && (
+                    {needsNewDelivery(contract.status, contract.id_document_purge_reason, !! contract.contract_purged_at) && (
                         <p className="mt-1 font-medium text-amber-800">
                             A entrega já não pode ser validada nem rejeitada sem a cópia do BI/CC: peça ao formando uma nova entrega.
                         </p>
                     )}
                     <p className="mt-1 text-xs text-gray-500">
-                        O documento de identificação só é guardado para conferir a assinatura do contrato (RGPD, LF-100185). O contrato assinado mantém-se.
+                        O documento de identificação só é guardado para conferir a assinatura do contrato (RGPD, LF-100185). {signedContractFootnote(!! contract.contract_purged_at)}
                     </p>
                 </div>
             )}
