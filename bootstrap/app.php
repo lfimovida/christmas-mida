@@ -261,6 +261,17 @@ return Application::configure(basePath: dirname(__DIR__))
                 $title = $titles[$status] ?? 'Ocorreu um Erro';
                 $message = $messages[$status] ?? 'Não foi possível processar o pedido.';
 
+                // Um 403 com mensagem escrita à mão é para ser LIDO. Trocá-la
+                // pela genérica fazia com que «o titular retirou o consentimento
+                // RGPD» (LF-100200) chegasse ao ecrã como «não tem permissão» —
+                // indistinguível de um problema de permissões, e a escolha das
+                // palavras não servia para nada. As mensagens de 403 desta
+                // aplicação são todas texto pt-PT para o utilizador (papéis,
+                // âmbito, estado do processo); nenhuma interpola dados.
+                if ($status === 403 && trim((string) $e->getMessage()) !== '') {
+                    $message = $e->getMessage();
+                }
+
                 if ($request->expectsJson() || $request->is('api/*')) {
                     return response()->json(['message' => $message], $status);
                 }

@@ -81,6 +81,49 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles(), 'nenhum PDF pode entrar no disco');
     }
 
+    /**
+     * A recusa tem de DIZER porquê. Todos os 403 eram reescritos para a genérica
+     * «Não tem permissão para aceder a este recurso» (bootstrap/app.php), o que
+     * tornava cada guarda do LF-100200 indistinguível de um problema de
+     * permissões — e a escolha das palavras inútil.
+     */
+    public function test_the_refusal_says_why_instead_of_a_generic_permissions_error(): void
+    {
+        $proposal = $this->makeProcess('Recusado RGPD');
+        $user = $this->makeUser('CreditManager');
+
+        $this->actingAs($user)
+            ->withHeader('Accept', 'application/json')
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE.pdf', 20, 'application/pdf'),
+            ])
+            ->assertForbidden()
+            ->assertJsonPath('message', 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.');
+
+        // E na página de erro, para quem lá chega pelo browser.
+        $this->actingAs($user)
+            ->post(route('process.fines.upload', $proposal->id), [
+                'bank_name' => 'BPI',
+                'file'      => UploadedFile::fake()->create('FINE.pdf', 20, 'application/pdf'),
+            ])
+            ->assertForbidden()
+            ->assertSee('retirou o consentimento RGPD', false);
+    }
+
+    /** E um 403 sem mensagem própria continua a mostrar a genérica. */
+    public function test_a_refusal_without_its_own_message_keeps_the_generic_one(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $this->actingAs($this->makeUser('Consultant'))
+            ->withHeader('Accept', 'application/json')
+            ->patch(route('process.update-funding-details', $proposal->id), [
+                'financing_type' => 'Nova Aquisição',
+            ])
+            ->assertForbidden();
+    }
+
     /** O controlo: o mesmo pedido num processo vivo passa — o 403 acima é do estado, não do pedido. */
     public function test_the_same_upload_on_a_live_process_still_works(): void
     {
