@@ -642,9 +642,8 @@ class TeamDirectorCommission implements CommissionInterface
             // Prefer the real number of paid months (RVS receipts); the old
             // date arithmetic remains only as a fallback for legacy policies
             // without imported receipt data.
-            $monthsCompleted = BaseCommissionCalculator::monthsPaidFromReceipts($policy)
-                ?? min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
-            $monthsRemaining = 12 - $monthsCompleted;
+            $monthsCompleted = BaseCommissionCalculator::monthsCompletedForCancellation($policy, $this->date);
+            $monthsRemaining = max(0, 12 - $monthsCompleted);
 
             // Use the team rate in force WHEN THE POLICY WAS SOLD so the refund matches
             // what was originally paid at that historical rate.

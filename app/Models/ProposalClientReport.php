@@ -19,5 +19,9 @@ class ProposalClientReport extends Model
         // simulation map. A separate column beside `body` — never over it.
         'ai_draft_generated_at' => 'datetime',
         'ai_draft_recommendation' => 'array',
+        // LF-1146: a simulação de seguro emitida pela Real Vida que a GC pode
+        // carregar para seguir no relatório em vez da nossa (LF-1099). O
+        // ficheiro está no disco PRIVADO; aqui fica só o ponteiro.
+        'insurance_pdf_uploaded_at' => 'datetime',
     ];
 }

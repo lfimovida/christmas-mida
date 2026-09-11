@@ -77,7 +77,10 @@ class BankCommunicationTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            // LF-1142: tipo sem banco exclusivo. O «Crédito Pessoal» passou a ser o
+            // produto exclusivo do Novo Banco (App\Support\BankEligibility) e este
+            // teste exercita envios/escolhas noutros bancos.
+            'financing_type'    => 'Nova Aquisição',
             'requested_capital' => 100000,
         ]);
 
@@ -95,7 +98,7 @@ class BankCommunicationTest extends TestCase
     /** A submitted slot document with a real file behind it. */
     private function makeDocument(Proposal $proposal): Document
     {
-        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+        $req = FundingRequiredDocument::where('financing_type', 'Nova Aquisição')
             ->where('title', 'Recibos de vencimento')->firstOrFail();
 
         $proposal->loadProposalDetails();
@@ -661,6 +664,10 @@ class BankCommunicationTest extends TestCase
     {
         $proposal = $this->makeProcess();
         $document = $this->makeDocument($proposal);
+
+        // The assertions are about props, not about the page's assets — and the
+        // built manifest is not in the repo (it is produced in the image).
+        $this->withoutVite();
 
         // Scheduled from the documents modal: carries document ids.
         $this->actingAs($this->creditManager)
@@ -1369,35 +1376,108 @@ class BankCommunicationTest extends TestCase
     // -- Repeated partial sends (LF-353) -------------------------------------
 
     /**
-     * The button in the documents panel used to disappear the moment the
-     * communication box appeared, which turned "Enviar para os bancos" into a
-     * one-shot. Documentation reaches the GC piecemeal — four papers to the BPI
-     * today, two to the CGD tomorrow — so it has to survive the first send and
-     * only leave once the simulations are in.
+     * Whether the process detail page offers the "Enviar para os bancos" button
+     * with the process parked in $stage.
      */
-    public function test_the_send_button_survives_the_first_send_and_leaves_after_the_simulations(): void
+    private function sendButtonOfferedAt(Proposal $proposal, string $stage): bool
     {
-        $proposal = $this->makeProcess();
-
         // The assertion is about a prop, not about the page's assets — and the
         // built manifest is not in the repo (it is produced in the image).
         $this->withoutVite();
 
-        $offered = function (Proposal $p): bool {
-            $response = $this->actingAs($this->creditManager)
-                ->get("/processos/detalhe/{$p->id}");
-            $response->assertOk();
+        $proposal->forceFill(['stage' => $stage])->save();
 
-            return (bool) $response->viewData('page')['props']['canSendDocumentsToBanks'];
-        };
+        $response = $this->actingAs($this->creditManager)
+            ->get("/processos/detalhe/{$proposal->fresh()->id}");
+        $response->assertOk();
 
-        $this->assertTrue($offered($proposal), 'Documentos Aprovados');
+        return (bool) $response->viewData('page')['props']['canSendDocumentsToBanks'];
+    }
 
-        $proposal->forceFill(['stage' => 'Simulação banco'])->save();
-        $this->assertTrue($offered($proposal->fresh()), 'Simulação banco — envios parciais seguintes');
+    /**
+     * The button in the documents panel used to disappear the moment the
+     * communication box appeared, which turned "Enviar para os bancos" into a
+     * one-shot. Documentation reaches the GC piecemeal — four papers to the BPI
+     * today, two to the CGD tomorrow — so it has to survive the first send.
+     */
+    public function test_the_send_button_survives_the_first_send(): void
+    {
+        $proposal = $this->makeProcess();
 
-        $proposal->forceFill(['stage' => 'Simulação de Bancos Enviada'])->save();
-        $this->assertFalse($offered($proposal->fresh()), 'simulações recebidas');
+        $this->assertTrue($this->sendButtonOfferedAt($proposal, 'Documentos Aprovados'), 'Documentos Aprovados');
+        $this->assertTrue($this->sendButtonOfferedAt($proposal, 'Simulação banco'), 'Simulação banco — envios parciais seguintes');
+    }
+
+    /**
+     * LF-1151 (processo 5009): the window used to end at "Simulação banco",
+     * which is one stage short of the normal flow — saveClientReport() moves the
+     * process to "Simulação de Bancos Enviada", so sending the report to the
+     * client took the button away by itself and documents that arrived
+     * afterwards (by WhatsApp, in the reported case) had no way out. The chosen
+     * bank keeps asking for papers up to the deed, so the button now lives for
+     * as long as the simulation map does: approved and still open.
+     */
+    public function test_the_send_button_stays_through_the_whole_bank_negotiation(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach ([
+            'Simulação de Bancos Enviada', // a etapa do 5009
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+        ] as $stage) {
+            $this->assertTrue($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    public function test_the_send_button_is_absent_before_the_documents_are_approved(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach ([
+            'Novo',
+            'RGPD enviado',
+            'RGPD Submetido',
+            'Documentos requisitados',
+            'Documentos em validação',
+        ] as $stage) {
+            $this->assertFalse($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    public function test_the_send_button_is_absent_on_a_closed_process(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'] as $stage) {
+            $this->assertFalse($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    /**
+     * Widening the window must not turn a late re-send into a stage change: the
+     * process moves to "Simulação banco" only on the first send out of
+     * "Documentos Aprovados". A process already at "Banco Selecionado" is being
+     * fed extra papers, not restarted.
+     */
+    public function test_a_late_re_send_does_not_move_the_stage_back(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $proposal->forceFill(['stage' => 'Banco Selecionado'])->save();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentos que chegaram por WhatsApp.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame('Banco Selecionado', $proposal->fresh()->stage);
     }
 
     public function test_a_second_partial_send_reaches_only_the_bank_chosen_this_time(): void
@@ -2584,5 +2664,394 @@ class BankCommunicationTest extends TestCase
             ->assertSessionHasErrors('recipients');
 
         Mail::assertNothingSent();
+    }
+
+    // -- LF-1119: the bank must never receive a silently incomplete dossier --
+
+    public function test_a_missing_file_blocks_the_send_and_names_it(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$ok->id, $gone->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Envio bloqueado', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error, 'the unavailable file must be NAMED to the GC');
+
+        // Blocked means blocked: nothing left, for ANY bank, and no history row
+        // claims otherwise.
+        Mail::assertNothingSent();
+        $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_all_files_missing_blocks_with_the_named_list_not_the_old_lie(): void
+    {
+        $proposal = $this->makeProcess();
+        $gone1 = $this->makeDocument($proposal);
+        $gone2 = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone1->path);
+        Storage::disk('private')->delete($gone2->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$gone1->id, $gone2->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        // The old message claimed she had selected nothing — she had; the
+        // server lost the files.
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('Envio bloqueado: 2', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_ids_matching_no_documents_get_a_truthful_message(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [999999],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('já não existem no processo', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_an_all_present_selection_still_sends_normally(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+    }
+
+    public function test_a_scheduled_send_with_missing_files_is_blocked_and_records_them(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [$ok->id, $gone->id],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('Envio bloqueado', $fresh->error);
+        $this->assertStringContainsString('Recibos de vencimento', $fresh->error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_a_failed_scheduled_send_reaches_the_page_with_its_error(): void
+    {
+        $proposal = $this->makeProcess();
+
+        // A blocked schedule (dossier incompleto) that already fired, and a
+        // pending one: the page must show BOTH — before, the failed row was
+        // filtered out and the block vanished without a trace.
+        $failed = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [1],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'failed',
+            'error'        => \App\Exceptions\BankDossierIncompleteException::messageFor(['Recibos de vencimento.pdf']),
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $pending = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        // The version is asked of the middleware directly: Inertia::getVersion()
+        // only knows it after a first request has run the middleware, and this
+        // test makes no other request before this one. Without a built manifest
+        // the version is null — sent as a null header it beats the middleware's
+        // '' default (the key exists) and null !== '' forces a spurious 409, so
+        // coalesce to the same '' the middleware would assume for a missing header.
+        $version = (new \App\Http\Middleware\HandleInertiaRequests())
+            ->version(\Illuminate\Http\Request::create('/')) ?? '';
+
+        $response = $this->actingAs($this->creditManager)
+            ->withHeaders([
+                'X-Inertia'                   => 'true',
+                'X-Inertia-Version'           => $version,
+                'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
+                'X-Inertia-Partial-Data'      => 'scheduledBankSends',
+            ])
+            ->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+
+        $rows = collect($response->json('props.scheduledBankSends'));
+        $this->assertCount(2, $rows);
+
+        $failedRow = $rows->firstWhere('id', $failed->id);
+        $this->assertSame('failed', $failedRow['status']);
+        $this->assertStringContainsString('Envio bloqueado', $failedRow['error']);
+        $this->assertStringContainsString('Recibos de vencimento.pdf', $failedRow['error']);
+        $this->assertNotNull($failedRow['created_at']);
+
+        // The pending row keeps its shape (and no error leaks onto it).
+        $pendingRow = $rows->firstWhere('id', $pending->id);
+        $this->assertSame('pending', $pendingRow['status']);
+        $this->assertNull($pendingRow['error']);
+    }
+
+    // -- LF-1118: a sender rejected by the relay must be named to the GC ----
+
+    /** Every bank email goes out From: this GC (decision 18/08, kept 28/08). */
+    private function assignGc(Proposal $proposal, string $email = 'gc2@lfimovida.pt'): User
+    {
+        $gc = User::factory()->create(['email' => $email]);
+        $gc->assignRole('CreditManager');
+        $proposal->forceFill(['credit_manager_id' => $gc->id])->save();
+
+        return $gc;
+    }
+
+    /** Make every Mail::to(...)->send(...) throw the given transport error. */
+    private function failEverySendWith(\Throwable $e): void
+    {
+        Mail::shouldReceive('to')->andReturnUsing(function () use ($e) {
+            $pending = \Mockery::mock();
+            $pending->shouldReceive('send')->andThrow($e);
+
+            return $pending;
+        });
+    }
+
+    public function test_a_sender_rejection_names_the_gc_address_in_the_error(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        // What the Exim relay actually said on process 240.
+        $this->failEverySendWith(new \RuntimeException(
+            'Expected response code "250" but got code "550", with message '
+            . '"550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed".'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $error);
+        $this->assertStringContainsString('mailbox da Gestora não existe ou está inválida', $error);
+    }
+
+    public function test_a_generic_transport_failure_keeps_the_generic_message(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal);
+
+        $this->failEverySendWith(new \RuntimeException('Connection could not be established'));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Falha no envio para: BPI', $error);
+        $this->assertStringNotContainsString('rejeitou o remetente', $error);
+    }
+
+    public function test_a_rejection_naming_the_recipient_is_not_blamed_on_the_gc(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        // Same relay wording, but about the RECIPIENT's mailbox — the GC's
+        // address is fine and must not be blamed.
+        $this->failEverySendWith(new \RuntimeException(
+            'Expected response code "250" but got code "550", with message '
+            . '"550-Verification failed for <gestor@bpi.pt> 550 Sender verify failed".'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Falha no envio para: BPI', $error);
+        $this->assertStringNotContainsString('rejeitou o remetente', $error);
+    }
+
+    public function test_a_failed_send_writes_a_visible_failure_row_not_a_contact(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        // The failure is a history row the GC sees…
+        $row = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->first();
+        $this->assertNotNull($row, 'the failed attempt must be on the process email history');
+        $this->assertSame('BPI', $row->recipient_name);
+        $context = json_decode((string) $row->context, true);
+        $this->assertTrue($context['failed']);
+        $this->assertStringContainsString('gc2@lfimovida.pt', $context['failure_reason']);
+
+        // …but never a "contacted bank": the cadence and the first-contact
+        // greeting read this key, and nothing left the building.
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->count());
+    }
+
+    public function test_a_failed_daily_reminder_writes_a_visible_failure_row(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $row = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->first();
+        $this->assertNotNull($row, 'a reminder that dies must leave a row the GC can see, not only a log line');
+        $context = json_decode((string) $row->context, true);
+        $this->assertTrue($context['failed']);
+        $this->assertTrue($context['daily_reminder']);
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $context['failure_reason']);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_a_failed_scheduled_send_records_the_actionable_reason(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [$document->id],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('BPI', $fresh->error);
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $fresh->error);
+
+        // And the history row the GC actually looks at exists too.
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->count());
     }
 }

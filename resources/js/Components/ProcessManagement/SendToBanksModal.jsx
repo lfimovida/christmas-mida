@@ -28,6 +28,7 @@ const SHORT = {
     // the design writes them.
     'BANKINTER': 'Bankinter',
     'SANTANDER': 'Santander',
+    'NOVOBANCO': 'Novobanco',
 };
 
 export default function SendToBanksModal({

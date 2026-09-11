@@ -57,7 +57,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border-radius: 12px;">
                 <tr>
                     <td style="padding: 14px 20px; color: #7A5B00; font-size: 13px; line-height: 1.6;">
-                        <span style="font-weight: 900;">📎 Em anexo:</span> o mapa de simulações e as FINEs {{ ($audience ?? 'client') === 'internal' ? 'do processo' : 'do seu processo' }}.
+                        <span style="font-weight: 900;">📎 Em anexo:</span> o mapa de simulações{{ !empty($withInsurancePdf) ? ', a simulação do Seguro de Vida' : '' }} e as FINEs {{ ($audience ?? 'client') === 'internal' ? 'do processo' : 'do seu processo' }}.
                     </td>
                 </tr>
             </table>

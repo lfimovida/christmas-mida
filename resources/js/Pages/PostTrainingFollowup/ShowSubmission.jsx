@@ -121,7 +121,29 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                                 <label className="block text-sm font-medium text-gray-700">Versão</label>
                                 <p className="text-sm text-gray-900">Versão {submission.version.version_number}</p>
                             </div>
+                            {submission.atendeu !== null && submission.atendeu !== undefined && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700">Atendeu?</label>
+                                    <div className="mt-1">
+                                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${submission.atendeu ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                                            {submission.atendeu ? 'Sim' : 'Não'}
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
+                            {submission.filled_by && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700">Registado por</label>
+                                    <p className="text-sm text-gray-900">{submission.filled_by.name}</p>
+                                </div>
+                            )}
                         </div>
+                        {submission.observacoes && (
+                            <div className="mt-2">
+                                <label className="block text-sm font-medium text-gray-700">Observações</label>
+                                <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-md whitespace-pre-wrap">{submission.observacoes}</p>
+                            </div>
+                        )}
                     </div>
 
                     {/* Questions and Answers */}

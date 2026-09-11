@@ -1,256 +1,206 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
-import { FaFile, FaFilePdf, FaFileImage, FaFileWord, FaFileExcel, FaDownload, FaCalendarAlt, FaTag } from 'react-icons/fa';
+import {
+    FaDownload,
+    FaExternalLinkAlt,
+    FaEye,
+    FaFileAlt,
+    FaFileExcel,
+    FaFileImage,
+    FaFilePdf,
+    FaFileWord,
+    FaFolder,
+    FaSearch,
+} from 'react-icons/fa';
 
-export default function Documents({ auth, documents }) {
-    const [filterCategory, setFilterCategory] = useState('');
+/**
+ * Área do Formando — "Documentos" (XD "Formando - Documentos"): sidebar de
+ * Categorias (Formações / Formação de Diretor / Marketing / Carrosseis / …) e
+ * grelha de documentos estilo pastas/ficheiros, reutilizando a biblioteca de
+ * documentos da Academia.
+ */
 
-    const isExternalLink = (doc) => {
-        // If there's no path, it's an external link
-        return !doc.path && doc.url && (doc.url.startsWith('http://') || doc.url.startsWith('https://'));
-    };
+const fileIcon = (doc) => {
+    const source = doc.path || doc.name || '';
+    const ext = source.split('.').pop()?.toLowerCase() || '';
+    if (!doc.path && doc.url) return <FaExternalLinkAlt className="w-7 h-7 text-white" />;
+    switch (ext) {
+        case 'pdf':
+            return <FaFilePdf className="w-7 h-7 text-white" />;
+        case 'jpg':
+        case 'jpeg':
+        case 'png':
+        case 'gif':
+        case 'webp':
+            return <FaFileImage className="w-7 h-7 text-white" />;
+        case 'doc':
+        case 'docx':
+            return <FaFileWord className="w-7 h-7 text-white" />;
+        case 'xls':
+        case 'xlsx':
+        case 'csv':
+            return <FaFileExcel className="w-7 h-7 text-white" />;
+        default:
+            return <FaFileAlt className="w-7 h-7 text-white" />;
+    }
+};
 
-    const formatFileSize = (bytes) => {
-        if (!bytes) return '-';
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    };
+const fileKind = (doc) => {
+    if (!doc.path && doc.url) return 'Link';
+    const ext = (doc.path || doc.name || '').split('.').pop()?.toLowerCase() || '';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) return 'Img';
+    if (ext === 'pdf') return 'Pdf';
+    if (['doc', 'docx'].includes(ext)) return 'Doc';
+    if (['xls', 'xlsx', 'csv'].includes(ext)) return 'Folha';
+    return ext ? ext.toUpperCase() : 'Ficheiro';
+};
 
-    const getFileIcon = (fileName) => {
-        const ext = fileName?.split('.').pop()?.toLowerCase() || '';
-        switch (ext) {
-            case 'pdf':
-                return <FaFilePdf className="w-5 h-5 text-red-600" />;
-            case 'jpg':
-            case 'jpeg':
-            case 'png':
-            case 'gif':
-            case 'webp':
-                return <FaFileImage className="w-5 h-5 text-blue-600" />;
-            case 'doc':
-            case 'docx':
-                return <FaFileWord className="w-5 h-5 text-blue-700" />;
-            case 'xls':
-            case 'xlsx':
-                return <FaFileExcel className="w-5 h-5 text-green-600" />;
-            default:
-                return <FaFile className="w-5 h-5 text-gray-600" />;
-        }
-    };
+// Ordem das categorias no XD; as restantes vêm a seguir.
+const XD_ORDER = ['Formações', 'Formação de Diretor', 'Marketing', 'Carrosseis'];
 
-    const filteredDocuments = filterCategory
-        ? documents.filter(doc => doc.category === filterCategory)
-        : documents;
+export default function Documents({ auth, documents = [], categories = [] }) {
+    const [selectedCategory, setSelectedCategory] = useState('');
+    const [search, setSearch] = useState('');
 
-    // Allowed categories for Trainees - always show these in the filter
-    const allowedCategories = [
-        'Formações',
-        'Acompanhamento',
-        'Documento Orientador',
-        'Diplomas'
-    ];
+    // Sidebar: categorias do XD primeiro, depois as outras que tenham documentos.
+    const sidebarCategories = useMemo(() => {
+        const withDocs = new Set(documents.map((d) => d.category).filter(Boolean));
+        const rest = categories.filter((c) => !XD_ORDER.includes(c) && withDocs.has(c));
+        return [...XD_ORDER, ...rest];
+    }, [categories, documents]);
 
-    // Always show all allowed categories in the filter (even if no documents exist)
-    const categories = allowedCategories;
+    const counts = useMemo(() => {
+        const map = {};
+        documents.forEach((d) => {
+            const key = d.category || 'Sem categoria';
+            map[key] = (map[key] || 0) + 1;
+        });
+        return map;
+    }, [documents]);
+
+    const filtered = useMemo(() => {
+        return documents.filter((d) => {
+            if (selectedCategory && (d.category || 'Sem categoria') !== selectedCategory) return false;
+            if (search && !(d.name || '').toLowerCase().includes(search.toLowerCase())) return false;
+            return true;
+        });
+    }, [documents, selectedCategory, search]);
 
     return (
-        <AuthenticatedLayout
-            user={auth.user}
-            header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Meus Documentos</h2>}
-        >
-            <Head title="Meus Documentos" />
+        <AuthenticatedLayout user={auth.user}>
+            <Head title="Documentos" />
 
-            <div className="py-12">
-                <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
-                    {/* Filters - Always show for Trainees */}
-                    <div className="mb-6 bg-white rounded-lg shadow-sm p-4">
-                        <div className="flex items-center gap-4 flex-wrap">
-                            <span className="text-sm font-medium text-gray-700">Filtrar por categoria:</span>
-                            <button
-                                onClick={() => setFilterCategory('')}
-                                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                                    !filterCategory
-                                        ? 'bg-blue-100 text-blue-800'
-                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                }`}
-                            >
-                                Todas
-                            </button>
-                            {categories.map((category) => (
+            <div className="py-6 sm:py-10">
+                <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div className="flex flex-col lg:flex-row gap-6 items-start">
+                        {/* Sidebar de categorias */}
+                        <aside className="w-full lg:w-64 shrink-0">
+                            <h2 className="font-extrabold text-sm text-gray-700 mb-3">Categorias</h2>
+                            <div className="flex flex-row lg:flex-col flex-wrap gap-2">
                                 <button
-                                    key={category}
-                                    onClick={() => setFilterCategory(category)}
-                                    className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                                        filterCategory === category
-                                            ? 'bg-blue-100 text-blue-800'
-                                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    type="button"
+                                    onClick={() => setSelectedCategory('')}
+                                    className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
+                                        selectedCategory === ''
+                                            ? 'bg-accent text-white'
+                                            : 'bg-white text-gray-700 hover:bg-accent-light'
                                     }`}
                                 >
-                                    {category}
+                                    <FaFolder className="shrink-0" /> Todos
+                                    <span className="ml-auto text-xs font-semibold opacity-70">{documents.length}</span>
                                 </button>
-                            ))}
-                        </div>
-                    </div>
+                                {sidebarCategories.map((cat) => (
+                                    <button
+                                        key={cat}
+                                        type="button"
+                                        onClick={() => setSelectedCategory(cat)}
+                                        className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
+                                            selectedCategory === cat
+                                                ? 'bg-accent text-white'
+                                                : 'bg-white text-gray-700 hover:bg-accent-light'
+                                        }`}
+                                    >
+                                        <FaFolder className="shrink-0" /> {cat}
+                                        <span className="ml-auto text-xs font-semibold opacity-70">{counts[cat] || 0}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </aside>
 
-                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
-                        {filteredDocuments && filteredDocuments.length > 0 ? (
-                            <>
-                                {/* Desktop Table View */}
-                                <div className="hidden md:block overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
-                                        <thead className="bg-gray-50">
-                                            <tr>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Documento</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Categoria</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tamanho</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
-                                            {filteredDocuments.map((doc) => (
-                                                <tr key={doc.id} className="hover:bg-gray-50 transition-colors">
-                                                    <td className="px-6 py-4 whitespace-nowrap">
-                                                        <div className="flex items-center gap-3">
-                                                            {getFileIcon(doc.name)}
-                                                            <span className="font-medium text-gray-900">{doc.name}</span>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap">
-                                                        {doc.category ? (
-                                                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                                                                <FaTag className="w-3 h-3" />
-                                                                {doc.category}
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-gray-400">-</span>
-                                                        )}
-                                                    </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                        {isExternalLink(doc) ? (
-                                                            <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded text-xs">
-                                                                Link Externo
-                                                            </span>
-                                                        ) : (
-                                                            formatFileSize(doc.size)
-                                                        )}
-                                                    </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                        <div className="flex items-center gap-1">
-                                                            <FaCalendarAlt className="w-3 h-3" />
-                                                            {new Date(doc.created_at).toLocaleDateString('pt-PT')}
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap">
-                                                        {isExternalLink(doc) ? (
-                                                            <a
-                                                                href={doc.url}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-purple-600 hover:text-purple-800 hover:bg-purple-50 rounded-md transition-colors"
-                                                            >
-                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                                                                </svg>
-                                                                Abrir Link
-                                                            </a>
-                                                        ) : (
-                                                            <a
-                                                                href={route('academy.documents.download', doc.id)}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
-                                                            >
-                                                                <FaDownload className="w-4 h-4" />
-                                                                Descarregar
-                                                            </a>
-                                                        )}
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
+                        {/* Grelha de documentos */}
+                        <div className="flex-1 w-full min-w-0">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+                                <h1 className="font-black text-2xl sm:text-3xl lg:text-4xl text-primary">Documentos</h1>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        placeholder="Procura um documento…"
+                                        className="rounded-full border border-neutral-200 bg-white pl-4 pr-9 py-2 text-sm w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-accent"
+                                    />
+                                    <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent" />
                                 </div>
+                            </div>
 
-                                {/* Mobile Card View */}
-                                <div className="md:hidden space-y-4">
-                                    {filteredDocuments.map((doc) => (
-                                        <div key={doc.id} className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition-colors">
-                                            <div className="flex items-start justify-between mb-3">
-                                                <div className="flex items-center gap-3 flex-1 min-w-0">
-                                                    {getFileIcon(doc.name)}
-                                                    <div className="flex-1 min-w-0">
-                                                        <h3 className="font-medium text-gray-900 truncate">{doc.name}</h3>
-                                                        {doc.category && (
-                                                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                                                                <FaTag className="w-2.5 h-2.5" />
-                                                                {doc.category}
-                                                            </span>
+                            <div className="bg-white rounded-2xl shadow-sm p-5 sm:p-6">
+                                {filtered.length === 0 ? (
+                                    <div className="text-center py-10">
+                                        <p className="text-sm text-gray-500 font-semibold mb-1">Nenhum documento encontrado</p>
+                                        <p className="text-xs text-gray-400">
+                                            {selectedCategory
+                                                ? `Ainda não há documentos na categoria "${selectedCategory}".`
+                                                : 'Quando forem partilhados documentos contigo, eles aparecem aqui.'}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+                                        {filtered.map((doc) => {
+                                            const isExternal = !doc.path && doc.url;
+                                            const viewHref = isExternal ? doc.url : route('academy.trainee.documents.view', doc.id);
+                                            return (
+                                                <div
+                                                    key={doc.id}
+                                                    className="group rounded-2xl border border-neutral-100 p-4 flex flex-col items-center text-center hover:border-accent hover:shadow-md transition-all"
+                                                >
+                                                    <div className="flex items-center justify-center h-16 w-16 rounded-2xl bg-accent mb-3">
+                                                        {fileIcon(doc)}
+                                                    </div>
+                                                    <p className="text-sm font-bold text-gray-800 line-clamp-2 break-words w-full mb-0.5">
+                                                        {doc.name}
+                                                    </p>
+                                                    <p className="text-[11px] text-gray-400 mb-3">{fileKind(doc)}</p>
+                                                    <div className="mt-auto flex items-center gap-2">
+                                                        <a
+                                                            href={viewHref}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            title="Ver"
+                                                            className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                        >
+                                                            <FaEye className="h-3.5 w-3.5" />
+                                                        </a>
+                                                        {!isExternal && (
+                                                            <a
+                                                                href={route('academy.trainee.documents.download', doc.id)}
+                                                                title="Descarregar"
+                                                                className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                            >
+                                                                <FaDownload className="h-3.5 w-3.5" />
+                                                            </a>
                                                         )}
                                                     </div>
                                                 </div>
-                                            </div>
-                                            <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-3">
-                                                <span className="flex items-center gap-1">
-                                                    <FaCalendarAlt className="w-3 h-3" />
-                                                    {new Date(doc.created_at).toLocaleDateString('pt-PT')}
-                                                </span>
-                                                {!isExternalLink(doc) && <span>{formatFileSize(doc.size)}</span>}
-                                                {isExternalLink(doc) && (
-                                                    <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded text-xs">
-                                                        Link Externo
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {isExternalLink(doc) ? (
-                                                <a
-                                                    href={doc.url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-purple-600 bg-purple-50 hover:bg-purple-100 rounded-md transition-colors"
-                                                >
-                                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                                                    </svg>
-                                                    Abrir Link
-                                                </a>
-                                            ) : (
-                                                <a
-                                                    href={route('academy.documents.download', doc.id)}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
-                                                >
-                                                    <FaDownload className="w-4 h-4" />
-                                                    Descarregar
-                                                </a>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            </>
-                        ) : (
-                            <div className="text-center py-12">
-                                <FaFile className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-                                <p className="text-gray-500 text-lg mb-2">
-                                    {filterCategory ? 'Nenhum documento nesta categoria' : 'Nenhum documento disponível'}
-                                </p>
-                                <p className="text-gray-400 text-sm">
-                                    {filterCategory
-                                        ? 'Tente selecionar outra categoria ou remover o filtro.'
-                                        : 'Os documentos atribuídos a si aparecerão aqui quando forem carregados.'}
-                                </p>
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
-                        )}
+                        </div>
                     </div>
                 </div>
             </div>
         </AuthenticatedLayout>
     );
 }
-
-
-
-

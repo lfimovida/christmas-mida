@@ -104,6 +104,10 @@ class DocsFlowPackageBTest extends TestCase
         foreach ($details->accountHolders()->get() as $holder) {
             (new ProposalRgpdConsent())->forceFill([
                 'proposal_id'  => $proposal->id,
+                // Sem o titular, a linha não cobre ninguém: o portão conta
+                // titulares, não linhas (LF-100147), e nenhuma via de criação
+                // em produção escreve um account_holder_id nulo.
+                'account_holder_id' => $holder->id,
                 'client_email' => $holder->email,
                 'client_name'  => $holder->name,
                 'token'        => Str::random(48),
