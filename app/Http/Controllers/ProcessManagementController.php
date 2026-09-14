@@ -3602,6 +3602,8 @@ class ProcessManagementController extends Controller
                     'documents_sent_to_bank' => 'Documentação enviada ao banco',
                     'client_report_sent'     => 'Relatório enviado ao cliente',
                     self::BANK_EMAIL_FAILED_TYPE => 'Envio ao banco falhou',
+                    self::PROCESS_NOTE_EMAIL_TYPE => 'Nota do processo enviada',
+                    self::PROCESS_NOTE_EMAIL_FAILED_TYPE => 'Nota do processo NÃO enviada',
                 ];
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
@@ -3631,7 +3633,12 @@ class ProcessManagementController extends Controller
                     // registo geral — sem isto a linha lia-se como mais um
                     // email enviado.
                     'failed'            => $log->email_type_key === self::BANK_EMAIL_FAILED_TYPE
+                        || $log->email_type_key === self::PROCESS_NOTE_EMAIL_FAILED_TYPE
                         || (bool) ($log->context['failed'] ?? false),
+                    // PORQUÊ não saiu. Um "Falhou" sem motivo manda a equipa
+                    // adivinhar; com o motivo, quem lê sabe logo se tem de
+                    // preencher o email do titular ou de ligar ao cliente.
+                    'failure_reason'    => $log->context['failure_reason'] ?? null,
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
@@ -5111,7 +5118,31 @@ class ProcessManagementController extends Controller
         $authorRole = Auth::user()?->getRoleNames()->first();
         $authorIsConsultant = $authorRole === 'Consultant';
         $noteEmailsEnabled = \App\Services\EmailNotificationService::isEnabled('process_note_added');
-        if ($noteEmailsEnabled && in_array('email', $channels, true) && !empty($targets)) {
+        // LF-100230: um envio que não sai tem de se ver. Estes dois acumuladores
+        // são a diferença entre "a nota foi para o cliente" e "a nota ficou no
+        // processo": alimentam o aviso devolvido a quem escreveu e as linhas de
+        // "Emails enviados" (incluindo as que falharam). Antes o email podia não
+        // sair por qualquer razão — tipo desligado nas Definições de Email,
+        // titular sem email, erro do servidor de mail — e o único sinal era um
+        // Log::warning que ninguém lê: a equipa via "Nota adicionada" e ficava a
+        // pensar que o cliente tinha sido contactado.
+        $emailProblems = [];
+        $emailWentOut = false;
+        $emailRequested = in_array('email', $channels, true) && !empty($targets);
+        $targetLabels = [
+            'consultor' => $authorIsConsultant ? 'Gestor(a) de Crédito' : 'Consultor responsável',
+            'cliente'   => 'Cliente',
+            'parceiro'  => 'Parceiro(a) de Negócio',
+        ];
+        if ($emailRequested && !$noteEmailsEnabled) {
+            foreach ($targets as $target) {
+                $emailProblems[] = [
+                    'target' => $targetLabels[$target] ?? $target,
+                    'reason' => 'o tipo "Nova nota em processo de financiamento" está desligado em Admin → Definições de Email',
+                ];
+            }
+        }
+        if ($noteEmailsEnabled && $emailRequested) {
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
                 // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
@@ -5153,6 +5184,13 @@ class ProcessManagementController extends Controller
                         : ($proposal->assignee ?? $proposal->creator);
                     if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
+                    } else {
+                        $emailProblems[] = [
+                            'target' => $targetLabels['consultor'],
+                            'reason' => $authorIsConsultant
+                                ? 'o processo não tem Gestor(a) de Crédito com email válido'
+                                : 'o processo não tem consultor responsável com email válido',
+                        ];
                     }
                 }
                 if (in_array('cliente', $targets, true)) {
@@ -5163,29 +5201,99 @@ class ProcessManagementController extends Controller
                         // GC atribuída no rodapé (LF-100134); internos/parceiro
                         // mantêm os contactos genéricos da empresa.
                         $recipients[] = ['email' => $holder->email, 'name' => $holder->name, 'is_client' => true];
+                    } else {
+                        $emailProblems[] = [
+                            'target' => $targetLabels['cliente'],
+                            'reason' => 'o 1.º titular do processo não tem email preenchido (ou o email é inválido)',
+                        ];
                     }
                 }
                 if (in_array('parceiro', $targets, true)) {
                     $partner = $proposal->businessPartner;
                     if ($partner && filter_var($partner->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $partner->email, 'name' => $partner->name];
+                    } else {
+                        $emailProblems[] = [
+                            'target' => $targetLabels['parceiro'],
+                            'reason' => 'o Parceiro(a) de Negócio do processo não tem email válido',
+                        ];
                     }
                 }
 
                 $clientFooterContact = $proposal->footerContact();
+                $subject = "Nova nota no seu processo de crédito {$processNumber}";
                 foreach ($recipients as $r) {
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
-                        noteText: $processNote->note,
-                        processNumber: $processNumber,
-                        recipientName: $r['name'],
-                        authorLabel: $authorLabel,
-                        authorPreposition: $authorPreposition,
-                        footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
-                    ));
+                    // Um destinatário que rebenta não pode levar os outros
+                    // atrás: com o try a envolver o ciclo inteiro, um endereço
+                    // recusado pelo servidor de mail cancelava os envios
+                    // seguintes (a nota ao cliente morria por causa da cópia
+                    // interna, e vice-versa).
+                    $failed = false;
+                    try {
+                        \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
+                            noteText: $processNote->note,
+                            processNumber: $processNumber,
+                            recipientName: $r['name'],
+                            authorLabel: $authorLabel,
+                            authorPreposition: $authorPreposition,
+                            footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
+                        ));
+                        $emailWentOut = true;
+                    } catch (\Throwable $e) {
+                        $failed = true;
+                        $emailProblems[] = [
+                            'target' => $r['name'] ?: $r['email'],
+                            'reason' => 'o servidor de email recusou a mensagem',
+                            // Já fica registado no ciclo (tem endereço real) —
+                            // a varredura abaixo não pode escrever outra linha.
+                            'logged' => true,
+                        ];
+                        Log::warning('Failed to send process note email alert', [
+                            'proposal_id' => $proposal->id,
+                            'recipient'   => $r['email'],
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
+
+                    // O alerta de nota é um Mailable directo, por isso não passa
+                    // pelo listener NotificationSent que alimenta "Emails
+                    // enviados" — era o único email do processo sem rasto no
+                    // registo. Sem esta linha, a equipa mandava uma nota ao
+                    // cliente e o painel só mostrava as cópias internas, o que
+                    // se lia como "o email ao cliente não funciona".
+                    $this->logProcessNoteEmail(
+                        $proposal,
+                        $processNote,
+                        $r['email'],
+                        $r['name'] ?? null,
+                        $subject,
+                        $failed ? 'o servidor de email recusou a mensagem' : null
+                    );
                 }
             } catch (\Throwable $e) {
+                $emailProblems[] = ['target' => 'Destinatários da nota', 'reason' => 'erro inesperado ao preparar o envio'];
                 Log::warning('Failed to send process note email alert: ' . $e->getMessage());
             }
+        }
+
+        // Cada destinatário que NÃO recebeu deixa a sua própria linha vermelha em
+        // "Emails enviados". O aviso no ecrã desaparece assim que a página muda;
+        // o registo é o que fica, e é ali que a equipa vai perguntar "o cliente
+        // foi contactado?". Sem esta linha o painel mostrava só as cópias
+        // internas geridas e lia-se como se o envio ao cliente tivesse falhado
+        // em silêncio — que era exactamente o que acontecia.
+        foreach ($emailProblems as $problem) {
+            if (!empty($problem['logged'])) {
+                continue;
+            }
+            $this->logProcessNoteEmail(
+                $proposal,
+                $processNote,
+                null,
+                $problem['target'],
+                'Nova nota no seu processo de crédito ' . ($proposal->number ?: ('GC ' . $proposal->id)),
+                $problem['reason']
+            );
         }
 
         // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
@@ -5224,15 +5332,31 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-100230: quem escolheu o canal "Email" tem de saber se o email saiu.
+        // A nota é sempre guardada (por isso não é um erro de validação), mas um
+        // "Nota adicionada" seco depois de um envio que não aconteceu leva a
+        // equipa a dar o cliente por contactado.
+        $emailWarning = null;
+        if ($emailRequested && !$emailWentOut) {
+            $emailWarning = 'A nota foi guardada, mas o email NÃO foi enviado: '
+                . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
+        } elseif ($emailRequested && !empty($emailProblems)) {
+            $emailWarning = 'A nota foi guardada e o email seguiu para uns destinatários mas não para outros: '
+                . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
+        }
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
-            return redirect()->back();
+            return $emailWarning
+                ? redirect()->back()->with('warning', $emailWarning)
+                : redirect()->back();
         }
 
         // Otherwise return JSON (for API calls)
         return response()->json([
             'success' => true,
             'message' => 'Process note added successfully',
+            'email_warning' => $emailWarning,
             'note' => [
                 'id' => $processNote->id,
                 'note' => $processNote->note,
@@ -5243,6 +5367,77 @@ class ProcessManagementController extends Controller
                 'created_at' => $processNote->created_at,
             ],
         ]);
+    }
+
+    /**
+     * "Cliente (o 1.º titular não tem email preenchido)" — um problema por
+     * destinatário, para o aviso dizer A QUEM não chegou e não só que algo
+     * correu mal. Com dois destinatários escolhidos, saber qual deles ficou
+     * por contactar é a diferença entre repetir o envio e telefonar.
+     *
+     * @param  list<array{target: string, reason: string}>  $problems
+     * @return list<string>
+     */
+    private function describeNoteEmailProblems(array $problems): array
+    {
+        if (empty($problems)) {
+            return ['não foi possível apurar um destinatário'];
+        }
+
+        return array_values(array_unique(array_map(
+            fn (array $p) => $p['target'] . ' (' . $p['reason'] . ')',
+            $problems
+        )));
+    }
+
+    /**
+     * Uma linha em "Emails enviados" por cada alerta de nota do processo.
+     *
+     * O alerta é um Mailable directo (Mail::to()->send()), não uma
+     * BaseNotification, por isso o listener LogProposalEmail — que escreve o
+     * registo para todo o resto do processo — nunca o vê. Sem esta escrita
+     * explícita o painel mostrava apenas as cópias internas geridas, e um email
+     * ao cliente ficava sem qualquer prova de ter saído.
+     *
+     * Best effort: o registo nunca pode quebrar o envio que o originou.
+     */
+    private function logProcessNoteEmail(
+        Proposal $proposal,
+        \App\Models\ProcessNote $processNote,
+        ?string $email,
+        ?string $name,
+        string $subject,
+        ?string $failureReason = null
+    ): void {
+        try {
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id'     => $proposal->id,
+                // Chave distinta para o que não saiu, como já se faz com os
+                // bancos (BANK_EMAIL_FAILED_TYPE): uma tentativa falhada não
+                // pode ler-se como mais um email enviado.
+                'email_type_key'  => $failureReason
+                    ? self::PROCESS_NOTE_EMAIL_FAILED_TYPE
+                    : self::PROCESS_NOTE_EMAIL_TYPE,
+                // Sem endereço válido não há "Para: alguém" — fica o destinatário
+                // que a nota pretendia ("Cliente", "Parceiro(a) de Negócio"), que
+                // é a informação que interessa a quem lê o registo.
+                'recipient_email' => $email ?: '—',
+                'recipient_name'  => $name,
+                'subject'         => $subject,
+                'context'         => [
+                    'body_preview'   => mb_substr($processNote->note, 0, 200),
+                    'is_manual'      => true,
+                    'failed'         => $failureReason !== null,
+                    'failure_reason' => $failureReason,
+                ],
+                'sent_at'         => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write process note email log', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -5844,6 +6039,25 @@ class ProcessManagementController extends Controller
      * checkbox defaults, and a failed attempt is none of those things.
      */
     public const BANK_EMAIL_FAILED_TYPE = 'bank_email_failed';
+
+    /**
+     * Ledger key of the note alert sent from the process chat ("Notas sobre o
+     * processo"). Distinct from 'process_note_added' — that key belongs to the
+     * managed notification that goes to the credit team, while this one is the
+     * email the author explicitly addressed to the client, the consultant or
+     * the business partner. Keeping them apart is the whole point: the two rows
+     * answer different questions ("was the team told" vs "was the client told").
+     */
+    public const PROCESS_NOTE_EMAIL_TYPE = 'process_note_alert';
+
+    /**
+     * Ledger key of a note alert that did NOT reach its addressee — no valid
+     * address, the type switched off in Definições de Email, or the mail server
+     * refusing the message. Same reasoning as BANK_EMAIL_FAILED_TYPE: the panel
+     * is where the team asks "was the client told?", and an attempt that never
+     * left must not sit there looking like an email that did.
+     */
+    public const PROCESS_NOTE_EMAIL_FAILED_TYPE = 'process_note_alert_failed';
 
     /**
      * Turn an SMTP sender rejection into something the Gestora can act on.
