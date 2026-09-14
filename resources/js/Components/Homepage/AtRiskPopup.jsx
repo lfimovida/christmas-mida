@@ -68,7 +68,10 @@ function levelConfig(p) {
 // como avaria e o cliente fica à espera de números que ninguém lhe dá
 // (LF-100229, que era exatamente o que acontecia com os literais vazios).
 function MbBox({ amount, entity, reference }) {
-    if (!reference) return null;
+    // Sem os DOIS números não há pagamento possível: a Real Vida manda "0" na
+    // entidade dos recibos de débito direto, e uma referência sem entidade não
+    // se marca no multibanco.
+    if (!reference || !entity) return null;
 
     const Row = ({ label, value }) => (
         <div className="flex items-center gap-2">

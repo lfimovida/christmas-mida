@@ -62,6 +62,20 @@ class RvsMbReferenceTest extends TestCase
         @unlink($path);
     }
 
+    public function test_an_entity_of_zero_is_stored_as_no_entity(): void
+    {
+        // A Real Vida escreve "0" na entidade dos recibos de débito direto:
+        // não é uma entidade, e o cliente não pode marcá-la no multibanco.
+        $path = $this->writeExport('em cobrança', '0', '123456789');
+
+        app(RvsSnapshotImporter::class)->import($path, 'cancellation-process');
+
+        $receipt = RvsSnapshotReceipt::firstOrFail();
+        $this->assertNull($receipt->entity_mb);
+
+        @unlink($path);
+    }
+
     public function test_the_reference_reaches_the_popup_props(): void
     {
         foreach (['CEO', 'Consultant'] as $role) {
