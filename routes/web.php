@@ -151,6 +151,20 @@ Route::group(['prefix' => 'simular'], function () {
 
 Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
+// DEV-ONLY: simulador dos pop-ups da homepage (aniversários e apólices em
+// risco). Não escreve nada na base de dados — guarda na sessão "por quem" e
+// "em que data" a homepage deve construir os pop-ups, e os serviços reais
+// correm com esses dois valores. Todas as rotas dão 404 em produção; o portão
+// está no controlador e também no HomepageController, não só aqui.
+Route::middleware(['auth', 'verified'])->prefix('dev/popups')->group(function () {
+    Route::post('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'apply'])
+        ->name('dev.popups.apply');
+    Route::delete('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'clear'])
+        ->name('dev.popups.clear');
+    Route::get('/ajuda', [\App\Http\Controllers\DevPopupSimulatorController::class, 'help'])
+        ->name('dev.popups.help');
+});
+
 // Public simulator routes (no auth required)
 Route::group(['prefix' => 'publico'], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');

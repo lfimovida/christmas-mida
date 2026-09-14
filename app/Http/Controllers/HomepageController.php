@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\AtRiskPolicyService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -13,6 +14,9 @@ class HomepageController extends Controller
 {
     public function __invoke()
     {
+        // Simulação DEV dos pop-ups: quem os vê e em que data. Null em produção.
+        $sim = $this->devSim();
+
         $user_role = Auth::user()->roles->first()?->name;
 
         if ($user_role == 'SuperAdmin') {
@@ -52,10 +56,12 @@ class HomepageController extends Controller
             'homepageNewsSection' => $homepageNewsSection,
             // Pop-ups de prioridade alta — clientes do utilizador que fazem anos
             // HOJE (para o pop-up de aniversário na homepage).
-            'birthdaysToday' => $this->birthdaysToday(),
+            'birthdaysToday' => $this->birthdaysToday($sim),
             // Pop-ups de prioridade alta — apólices do utilizador em risco de
             // cancelamento por atraso de pagamento (com o nível de gravidade).
-            'atRiskPolicies' => $this->atRiskPolicies(),
+            'atRiskPolicies' => $this->atRiskPolicies($sim),
+            // Simulador DEV dos pop-ups (nunca em produção) — ver devSimProps().
+            'devPopupSim' => $this->devSimProps($sim),
         ]);
     }
 
@@ -71,17 +77,21 @@ class HomepageController extends Controller
      * Clientes do utilizador autenticado cujo aniversário é hoje.
      * Reutiliza o BirthdayReminderService (mesma resolução de datas dos lembretes).
      */
-    private function birthdaysToday(): array
+    private function birthdaysToday(?array $sim = null): array
     {
         try {
             $role = Auth::user()?->roles->first()?->name;
-            if (!in_array($role, self::BIRTHDAY_POPUP_ROLES, true)) {
+            // Com simulação DEV ativa o portão de perfil não se aplica: é
+            // exatamente o que impede um CEO de ver o pop-up com a sua conta.
+            if (!$sim && !in_array($role, self::BIRTHDAY_POPUP_ROLES, true)) {
                 return []; // perfis de gestão não veem o pop-up
             }
 
-            $uid = (int) Auth::id();
+            $uid = (int) ($sim['viewer_user_id'] ?? Auth::id());
+            $from = !empty($sim['date']) ? Carbon::parse($sim['date'])->startOfDay() : null;
+
             return app(BirthdayReminderService::class)
-                ->upcoming(1)
+                ->upcoming(1, $from)
                 ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
                 ->map(fn ($c) => [
                     'name'   => $c['name'] ?? 'Cliente',
@@ -111,16 +121,17 @@ class HomepageController extends Controller
      *   4 = em processo de anulação (2º mês)
      *   5 = apólice cancelada
      */
-    private function atRiskPolicies(): array
+    private function atRiskPolicies(?array $sim = null): array
     {
         $role = Auth::user()?->roles->first()?->name;
-        if (!in_array($role, self::AT_RISK_POPUP_ROLES, true)) {
+        // Idem: a simulação DEV substitui o portão de perfil e o utilizador.
+        if (!$sim && !in_array($role, self::AT_RISK_POPUP_ROLES, true)) {
             return [];
         }
 
         try {
             $svc = app(AtRiskPolicyService::class);
-            $uid = (int) Auth::id();
+            $uid = (int) ($sim['viewer_user_id'] ?? Auth::id());
             $byPolicy = [];
 
             // Percorre do pior estado para o menos grave — a primeira ocorrência
@@ -147,5 +158,50 @@ class HomepageController extends Controller
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * Simulação DEV guardada na sessão, ou null. Nunca ativa em produção, mesmo
+     * que a sessão traga a chave: o portão está aqui e não só na rota.
+     *
+     * A data só afeta os aniversários; as apólices em risco vêm do snapshot da
+     * Real Vida (o nível sai do relatório e dos dias de atraso gravados), por
+     * isso nenhuma data as faz aparecer — muda-se de consultor.
+     */
+    private function devSim(): ?array
+    {
+        if (app()->environment('production')) {
+            return null;
+        }
+
+        $sim = session(\App\Http\Controllers\DevPopupSimulatorController::SESSION_KEY);
+        if (!is_array($sim)) {
+            return null;
+        }
+
+        // Uma simulação sem nada escolhido é o mesmo que não haver simulação,
+        // exceto no portão de perfil — que é metade do que se quer testar.
+        return [
+            'viewer_user_id' => isset($sim['viewer_user_id']) ? (int) $sim['viewer_user_id'] : null,
+            'date'           => $sim['date'] ?? null,
+        ];
+    }
+
+    /** Props do cartão DEV: existe fora de produção, ativo só quando simulado. */
+    private function devSimProps(?array $sim): array
+    {
+        if (app()->environment('production')) {
+            return ['enabled' => false];
+        }
+
+        $viewerId = $sim['viewer_user_id'] ?? null;
+
+        return [
+            'enabled'        => true,
+            'active'         => $sim !== null,
+            'viewer_user_id' => $viewerId,
+            'viewer_name'    => $viewerId ? (\App\Models\User::find($viewerId)?->name) : null,
+            'date'           => $sim['date'] ?? null,
+        ];
     }
 }
