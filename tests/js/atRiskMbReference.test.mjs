@@ -90,6 +90,13 @@ test('a entidade sozinha, sem referência, também não desenha a caixa', () => 
     assert.ok(!html.includes('MULTIBANCO'), 'meia referência não serve para pagar');
 });
 
+test('referência sem entidade também não desenha a caixa', () => {
+    // A Real Vida manda "0" na entidade dos recibos de débito direto; o
+    // importador guarda null, e sem entidade a referência não se paga.
+    const html = render(level4({ entity: null, reference: '123456789' }));
+    assert.ok(!html.includes('MULTIBANCO'), 'uma referência sem entidade não se marca no multibanco');
+});
+
 test('os outros níveis continuam sem caixa MB', () => {
     const html = render(level4({ level: 3, entity: '21800', reference: '123456789012345' }));
     assert.ok(!html.includes('MULTIBANCO'), 'a caixa MB é só do nível 4');
