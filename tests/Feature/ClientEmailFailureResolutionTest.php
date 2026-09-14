@@ -266,8 +266,12 @@ class ClientEmailFailureResolutionTest extends TestCase
 
         // O email que SAIU para o cliente tem de estar em «Emails enviados» —
         // sem isso o histórico só teria a falha, e ela nunca se resolveria.
+        // Chave PRÓPRIA da nota ao cliente, não a do aviso interno
+        // (`process_note_added`): são emails diferentes e partilhar a chave
+        // punha os dois no painel com o mesmo título. A falha regista-se com o
+        // mesmo `attempted_type_key`, senão pendingFor() nunca a resolveria.
         $sent = ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', 'process_note_added')
+            ->where('email_type_key', \App\Http\Controllers\ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
             ->where('recipient_email', 'cliente@teste.pt')
             ->get();
         $this->assertCount(1, $sent, 'A nota enviada ao cliente tem de deixar linha no histórico.');

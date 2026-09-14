@@ -156,20 +156,23 @@ class ProcessNoteClientEmailTest extends TestCase
 
         $response->assertSessionHasNoErrors();
         $response->assertSessionHas('warning', fn ($warning) => str_contains($warning, 'NÃO foi enviado')
-            && str_contains($warning, 'Cliente')
-            && str_contains($warning, '1.º titular'));
+            && str_contains($warning, 'não tem email registado'));
         Mail::assertNothingSent();
 
         // O aviso no ecrã desaparece com a próxima página; o registo é o que
         // fica, e é ali que a equipa pergunta "o cliente foi contactado?".
+        // A falha do CLIENTE usa a maquinaria da LF-1133, que além da linha
+        // alimenta o aviso persistente no topo do processo e se resolve
+        // sozinha quando o email corrigido sair.
         $log = ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE)
+            ->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
             ->first();
 
         $this->assertNotNull($log, 'Um envio que não saiu tem de deixar linha em "Emails enviados".');
-        $this->assertSame('Cliente', $log->recipient_name);
         $this->assertTrue((bool) $log->context['failed']);
-        $this->assertStringContainsString('1.º titular', $log->context['failure_reason']);
+        $this->assertSame(ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE, $log->context['attempted_type_key']);
+        $this->assertStringContainsString('não tem email registado', $log->context['error']);
+        $this->assertCount(1, ProposalEmailLog::pendingFor($proposal->fresh()));
 
         // E não pode existir nenhuma linha a dizer que o email seguiu.
         $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)
@@ -195,8 +198,12 @@ class ProcessNoteClientEmailTest extends TestCase
             ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE)
             ->first();
 
-        $this->assertNotNull($log);
-        $this->assertStringContainsString('Definições de Email', $log->context['failure_reason']);
+        $this->assertNotNull($log, 'O tipo desligado é o único caminho que a LF-1133 não registava.');
+        $this->assertStringContainsString('Definições de Email', $log->context['error']);
+
+        // Não é um problema de entrega: não pode acender o aviso persistente,
+        // que manda verificar o email do titular — aqui o titular está bem.
+        $this->assertSame([], ProposalEmailLog::pendingFor($proposal->fresh())->all());
     }
 
     public function test_a_failed_send_never_leaves_a_row_that_reads_as_delivered(): void
@@ -212,9 +219,12 @@ class ProcessNoteClientEmailTest extends TestCase
         // as duas têm de concordar, senão uma tentativa falhada lê-se como mais
         // um email enviado (foi assim que a queixa começou).
         foreach (ProposalEmailLog::where('proposal_id', $proposal->id)->get() as $log) {
-            if ($log->email_type_key === ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE) {
+            if (in_array($log->email_type_key, [
+                ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE,
+                ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE,
+            ], true)) {
                 $this->assertTrue((bool) $log->context['failed']);
-                $this->assertNotEmpty($log->context['failure_reason']);
+                $this->assertNotEmpty($log->context['error']);
             }
         }
     }
