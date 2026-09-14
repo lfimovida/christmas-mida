@@ -61,9 +61,15 @@ function levelConfig(p) {
     }
 }
 
-// Caixa de referência Multibanco (placeholder — entidade/referência ainda não
-// existem nos dados; o montante mostra o valor em dívida).
-function MbBox({ amount }) {
+// Caixa de referência Multibanco. A entidade e a referência vêm do snapshot da
+// Real Vida (colunas «Entidade MB» / «Referencia MB», que todos os relatórios
+// trazem). Sem referência a caixa NÃO é desenhada: uma caixa de pagamento com
+// os campos vazios é pior do que não haver caixa nenhuma — o consultor lê-a
+// como avaria e o cliente fica à espera de números que ninguém lhe dá
+// (LF-100229, que era exatamente o que acontecia com os literais vazios).
+function MbBox({ amount, entity, reference }) {
+    if (!reference) return null;
+
     const Row = ({ label, value }) => (
         <div className="flex items-center gap-2">
             <span className="w-20 shrink-0 text-[11px] font-semibold text-gray-500 text-left">{label}</span>
@@ -77,8 +83,8 @@ function MbBox({ amount }) {
                 <span className="text-[7px] font-bold text-gray-400 mt-0.5 tracking-wider">MULTIBANCO</span>
             </div>
             <div className="flex-1 space-y-1.5">
-                <Row label="Entidade" value="" />
-                <Row label="Referência" value="" />
+                <Row label="Entidade" value={entity} />
+                <Row label="Referência" value={reference} />
                 <Row label="Montante" value={eur(amount)} />
             </div>
         </div>
@@ -133,7 +139,7 @@ export default function AtRiskPopup() {
                     {cfg.body}
                 </p>
 
-                {cfg.mb && <MbBox amount={current.amount} />}
+                {cfg.mb && <MbBox amount={current.amount} entity={current.entity} reference={current.reference} />}
 
                 <div className="mt-8 flex flex-wrap justify-center gap-3">
                     <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">

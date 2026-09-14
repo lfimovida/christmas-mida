@@ -460,6 +460,8 @@ class AtRiskPolicyService
                     'days_overdue'   => (int) $worst->days_overdue,
                     'due_date'       => $worst->due_date,
                     'posicao_sdd'    => $worst->posicao_sdd,
+                    'entity_mb'      => $worst->entity_mb,
+                    'reference_mb'   => $worst->reference_mb,
                     'situacao'       => $worst->situacao,
                 ];
             })

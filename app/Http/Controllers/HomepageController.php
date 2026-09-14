@@ -150,6 +150,9 @@ class HomepageController extends Controller
                         'days'   => $days,
                         'amount' => $row['amount'] ?? null,
                         'level'  => $level,
+                        // Referência MB para o cliente regularizar (LF-100229).
+                        'entity'    => $row['entity_mb'] ?? null,
+                        'reference' => $row['reference_mb'] ?? null,
                     ];
                 }
             }
