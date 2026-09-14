@@ -160,6 +160,10 @@ class RvsSnapshotImporter
                 'situacao'           => $this->text($get($row, 'Situacao')),
                 'cobranca_type'      => $this->text($get($row, 'Cobranca')),
                 'posicao_sdd'        => $this->text($get($row, 'Posicao SDD')),
+                // A referência Multibanco que o cliente usa para regularizar.
+                // Vem em todos os cinco relatórios; era descartada (LF-100229).
+                'entity_mb'          => $this->text($get($row, 'Entidade MB')),
+                'reference_mb'       => $this->text($get($row, 'Referencia MB')),
             ];
         }
 
