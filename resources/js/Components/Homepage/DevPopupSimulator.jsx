@@ -56,19 +56,24 @@ export default function DevPopupSimulator() {
 
     // Ambos os pop-ups guardam no localStorage que já foram fechados hoje, por
     // isso sem isto só se consegue vê-los uma vez por dia e por navegador.
+    //
+    // Tem de ser um recarregamento a sério (`window.location.reload`) e não um
+    // `router.reload()`: o Inertia troca as props mas NÃO volta a montar os
+    // pop-ups, e o "já fechei este" vive no estado do componente (lido do
+    // localStorage uma única vez, quando monta). Com o reload do Inertia as
+    // chaves desapareciam e o pop-up continuava escondido — o botão parecia
+    // avariado, que é exatamente o que este cartão existe para evitar.
+    // Verificado na dev a 14/09/2026.
     const resetDismissed = () => {
-        let removed = 0;
         try {
             for (let i = localStorage.length - 1; i >= 0; i--) {
                 const k = localStorage.key(i);
                 if (k && (k.startsWith('bday-popup-dismissed-') || k.startsWith('atrisk-popup-dismissed-'))) {
                     localStorage.removeItem(k);
-                    removed++;
                 }
             }
         } catch { /* noop */ }
-        setNote(`${removed} registo(s) de "fechado hoje" apagados. A recarregar…`);
-        router.reload({ preserveScroll: true });
+        window.location.reload();
     };
 
     const pick = (d, ownerId) => {
