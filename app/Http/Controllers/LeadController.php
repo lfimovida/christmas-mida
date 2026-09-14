@@ -862,8 +862,12 @@ class LeadController extends Controller
 
                 $holder = new AccountHolder();
                 $holder->name = $lead->name;
-                $holder->email = $lead->email;
-                $holder->phone_number = $lead->phone;
+                // account_holders.email and .phone_number are NOT NULL with no default, but a lead is
+                // valid with only ONE of the two (see the contact guard above). Passing the missing one
+                // through as null made every phone-only lead fail conversion with the generic
+                // "Não foi possível gerar a proposta" — store an empty string for the absent contact.
+                $holder->email = $lead->email ?? '';
+                $holder->phone_number = $lead->phone ?? '';
                 $holder->first_holder = true;
                 $funding->accountHolders()->save($holder);
 

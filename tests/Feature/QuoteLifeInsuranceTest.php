@@ -94,6 +94,23 @@ class QuoteLifeInsuranceTest extends TestCase
         );
     }
 
+    /**
+     * Revisão L-19 (LF-100211): uma célula Duração com dois números não é «em
+     * falta» — diz à GC que a corrija, e não chama o segurador.
+     */
+    public function test_a_duration_cell_with_two_numbers_says_what_to_fix(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldNotReceive('quoteMonthly');
+        });
+
+        foreach (['35 anos (420 meses)', '2 anos e 6 meses'] as $duracao) {
+            $this->quote($this->makeProposal(), ['duracao' => $duracao])
+                ->assertStatus(422)
+                ->assertJson(['success' => false, 'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).']);
+        }
+    }
+
     public function test_a_successful_quote_returns_the_formatted_premium_and_our_provenance(): void
     {
         $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
