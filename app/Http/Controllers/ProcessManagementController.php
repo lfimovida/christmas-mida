@@ -538,7 +538,12 @@ class ProcessManagementController extends Controller
         );
 
         if ($consent->sent_at === null) {
-            return back()->withErrors(['rgpd_resend' => 'Falha ao enviar o email. Verifica a configuração.']);
+            // LF-1133: o motivo real (relay / endereço) quando o houver.
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['rgpd_resend' => $why ?: 'Falha ao enviar o email. Verifica a configuração.']);
         }
 
         // If the proposal was still in "Novo", advance to RGPD enviado now that
@@ -579,7 +584,14 @@ class ProcessManagementController extends Controller
         $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
 
         if (!$ok) {
-            return back()->withErrors(['docs_resend' => 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
+            // LF-1133: quando a falha foi do lado do cliente (endereço
+            // inválido, relay a recusar), diz-se qual — já está no histórico.
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['docs_resend' => $why
+                ?: 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
         }
 
         return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
@@ -772,9 +784,16 @@ class ProcessManagementController extends Controller
             $proposal->docs_last_rejection_note
         );
 
-        return $ok
-            ? back()->with('success', 'Email de devolução reenviado ao cliente.')
-            : back()->withErrors(['docs_validate' => 'Não foi possível reenviar — verifica o email do 1º titular.']);
+        if ($ok) {
+            return back()->with('success', 'Email de devolução reenviado ao cliente.');
+        }
+
+        // LF-1133: o motivo real (relay / endereço) quando o houver.
+        $why = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
+        return back()->withErrors(['docs_validate' => $why ?: 'Não foi possível reenviar — verifica o email do 1º titular.']);
     }
 
     /**
@@ -869,7 +888,16 @@ class ProcessManagementController extends Controller
         if (!$ok) {
             // Nothing went out — release the claim so it can be retried today.
             \Illuminate\Support\Facades\Cache::forget($claimKey);
-            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
+            // LF-1133: quando foi o CLIENTE que não foi alcançado (relay a
+            // recusar, endereço inválido) diz-se o motivo — já está no
+            // histórico; «verifica a configuração» só vale quando não houve
+            // falha registada (tipo desligado).
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['docs_reminder' => $why
+                ?: 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
 
         // Unlike the devolution resend, this one gets a history row: an email to
@@ -3592,8 +3620,13 @@ class ProcessManagementController extends Controller
                     ->orderByDesc('sent_at')
                     ->limit(200)
                     ->get();
-                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $logs->pluck('email_type_key')->unique())
-                    ->pluck('name', 'key');
+                // LF-1133: as linhas de falha guardam o tipo que TENTARAM ser
+                // em context.attempted_type_key — resolve-se o nome desse.
+                $attemptedKeys = $logs->map(fn ($l) => $l->context['attempted_type_key'] ?? null)->filter();
+                $typeNames = \App\Models\EmailNotificationType::whereIn(
+                    'key',
+                    $logs->pluck('email_type_key')->merge($attemptedKeys)->unique()
+                )->pluck('name', 'key')->all();
                 // Alguns emails são registados diretamente (não via
                 // email_notification_types), logo não têm nome nessa tabela.
                 // Damos-lhes um rótulo legível; qualquer outra key desconhecida
@@ -3602,15 +3635,34 @@ class ProcessManagementController extends Controller
                     'documents_sent_to_bank' => 'Documentação enviada ao banco',
                     'client_report_sent'     => 'Relatório enviado ao cliente',
                     self::BANK_EMAIL_FAILED_TYPE => 'Envio ao banco falhou',
+                    \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE => 'Envio ao cliente falhou',
+                    // As chaves da LF-100230 continuam mapeadas: as linhas que
+                    // ela já escreveu ficam na tabela e, sem rótulo, passariam
+                    // a aparecer em snake_case humanizado. Envios NOVOS usam a
+                    // maquinaria da LF-1133 (CLIENT_EMAIL_FAILED_TYPE).
                     self::PROCESS_NOTE_EMAIL_TYPE => 'Nota do processo enviada',
                     self::PROCESS_NOTE_EMAIL_FAILED_TYPE => 'Nota do processo NÃO enviada',
                 ];
+                $nameFor = fn (string $key) => $typeNames[$key]
+                    ?? $fallbackNames[$key]
+                    ?? \Illuminate\Support\Str::headline($key);
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
                     'type_key'          => $log->email_type_key,
-                    'type_name'         => $typeNames[$log->email_type_key]
-                        ?? $fallbackNames[$log->email_type_key]
-                        ?? \Illuminate\Support\Str::headline($log->email_type_key),
+                    // Um envio ao cliente que falhou lê-se pelo que devia ter
+                    // sido: «Envio ao cliente falhou — Pedido de Documentos».
+                    'type_name'         => $log->email_type_key === \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
+                        ? 'Envio ao cliente falhou — ' . \App\Models\ProposalEmailLog::attemptedTypeName(
+                            (string) ($log->context['attempted_type_key'] ?? ''),
+                            $typeNames
+                        )
+                        : $nameFor($log->email_type_key),
+                    // Porque não saiu (mensagem do relay / endereço inválido)
+                    // e quantas vezes se tentou — só nas linhas de falha.
+                    'error'             => $log->context['error']
+                        ?? $log->context['failure_reason']
+                        ?? null,
+                    'attempts'          => (int) ($log->context['attempts'] ?? 0) ?: null,
                     'recipient_email'   => $log->recipient_email,
                     'recipient_name'    => $log->recipient_name,
                     'subject'           => $log->subject,
@@ -3633,15 +3685,29 @@ class ProcessManagementController extends Controller
                     // registo geral — sem isto a linha lia-se como mais um
                     // email enviado.
                     'failed'            => $log->email_type_key === self::BANK_EMAIL_FAILED_TYPE
+                        || $log->email_type_key === \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
                         || $log->email_type_key === self::PROCESS_NOTE_EMAIL_FAILED_TYPE
                         || (bool) ($log->context['failed'] ?? false),
-                    // PORQUÊ não saiu. Um "Falhou" sem motivo manda a equipa
-                    // adivinhar; com o motivo, quem lê sabe logo se tem de
-                    // preencher o email do titular ou de ligar ao cliente.
-                    'failure_reason'    => $log->context['failure_reason'] ?? null,
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
+            // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
+            // envio posterior do mesmo tipo para o mesmo endereço resolveu. É o
+            // que alimenta o aviso vermelho no topo do processo, o equivalente
+            // do lado do cliente ao chip «bank_email_failed» (LF-1118).
+            'clientEmailFailures' => \App\Models\ProposalEmailLog::pendingFor($proposal)
+                ->map(fn ($log) => [
+                    'id'                => $log->id,
+                    'type_key'          => $log->context['attempted_type_key'] ?? null,
+                    'type_name'         => \App\Models\ProposalEmailLog::attemptedTypeName(
+                        (string) ($log->context['attempted_type_key'] ?? '')
+                    ),
+                    'recipient_email'   => $log->recipient_email,
+                    'recipient_name'    => $log->recipient_name,
+                    'error'             => $log->context['error'] ?? null,
+                    'attempts'          => (int) ($log->context['attempts'] ?? 1),
+                    'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
+                ])->values()->all(),
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
@@ -4238,7 +4304,9 @@ class ProcessManagementController extends Controller
                     'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
                 }
             }
@@ -4262,7 +4330,9 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
@@ -4279,7 +4349,9 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                 ];
                 \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
@@ -4287,14 +4359,24 @@ class ProcessManagementController extends Controller
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
 
+        // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
+        // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
+        // tem de o saber agora — não só no histórico.
+        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
-            return redirect()->back();
+            return $clientEmailWarning
+                ? redirect()->back()->with('warning', $clientEmailWarning)
+                : redirect()->back();
         }
 
         // Otherwise return JSON (for API calls)
         return response()->json([
             'success' => true,
+            'warning' => $clientEmailWarning,
             'message' => 'Stage updated successfully',
             'number' => $proposal->number,
         ]);
@@ -4414,7 +4496,9 @@ class ProcessManagementController extends Controller
                     'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
                 }
             }
@@ -4438,7 +4522,9 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
@@ -4455,12 +4541,25 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                 ];
                 \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
+        }
+
+        // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
+        // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
+        // tem de o saber agora — não só no histórico. 'warning' e não 'error':
+        // a gravação aconteceu; foi a notificação que falhou.
+        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+        if ($clientEmailWarning) {
+            return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
@@ -5202,10 +5301,21 @@ class ProcessManagementController extends Controller
                         // mantêm os contactos genéricos da empresa.
                         $recipients[] = ['email' => $holder->email, 'name' => $holder->name, 'is_client' => true];
                     } else {
-                        $emailProblems[] = [
-                            'target' => $targetLabels['cliente'],
-                            'reason' => 'o 1.º titular do processo não tem email preenchido (ou o email é inválido)',
-                        ];
+                        // O cliente é o único destinatário cuja falha alimenta o
+                        // aviso persistente no topo do processo e se resolve
+                        // sozinha quando o email corrigido sai (LF-1133) — por
+                        // isso não passa por $emailProblems, que serve os
+                        // destinatários sem essa maquinaria.
+                        //
+                        // Cobre também o processo SEM titulares ($holder null),
+                        // que a LF-1133 deixava passar em branco.
+                        \App\Models\ProposalEmailLog::recordClientFailure(
+                            $proposal,
+                            self::PROCESS_NOTE_EMAIL_TYPE,
+                            $holder?->email,
+                            $holder?->name,
+                            \App\Models\ProposalEmailLog::invalidAddressReason($holder?->email)
+                        );
                     }
                 }
                 if (in_array('parceiro', $targets, true)) {
@@ -5222,13 +5332,18 @@ class ProcessManagementController extends Controller
 
                 $clientFooterContact = $proposal->footerContact();
                 $subject = "Nova nota no seu processo de crédito {$processNumber}";
+                // Um destinatário de cada vez: a falha de um não pode calar os
+                // outros — com o try a envolver o ciclo inteiro, um endereço
+                // recusado cancelava os envios seguintes (a nota ao cliente
+                // morria por causa da cópia interna, e vice-versa).
+                //
+                // A falha do CLIENTE passa pela maquinaria da LF-1133 (aviso
+                // persistente no processo, resolução automática quando o email
+                // corrigido sai, toast); a do consultor e a do parceiro ficam
+                // no registo (LF-100230), que de outro modo não mostrava nada
+                // quando uma nota ao parceiro não saía.
                 foreach ($recipients as $r) {
-                    // Um destinatário que rebenta não pode levar os outros
-                    // atrás: com o try a envolver o ciclo inteiro, um endereço
-                    // recusado pelo servidor de mail cancelava os envios
-                    // seguintes (a nota ao cliente morria por causa da cópia
-                    // interna, e vice-versa).
-                    $failed = false;
+                    $isClient = !empty($r['is_client']);
                     try {
                         \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
                             noteText: $processNote->note,
@@ -5236,39 +5351,57 @@ class ProcessManagementController extends Controller
                             recipientName: $r['name'],
                             authorLabel: $authorLabel,
                             authorPreposition: $authorPreposition,
-                            footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
+                            footerContact: $isClient ? $clientFooterContact : null,
                         ));
                         $emailWentOut = true;
+
+                        // O alerta de nota é um Mailable directo: não passa pelo
+                        // listener NotificationSent que alimenta "Emails
+                        // enviados". Sem esta linha o email que SAIU não deixava
+                        // rasto — e, pior, nunca resolvia uma falha anterior,
+                        // porque pendingFor() procura um sucesso com a mesma
+                        // chave e o mesmo endereço.
+                        $this->logProcessNoteEmail(
+                            $proposal,
+                            $processNote,
+                            $r['email'],
+                            $r['name'] ?? null,
+                            $subject,
+                            null
+                        );
                     } catch (\Throwable $e) {
-                        $failed = true;
-                        $emailProblems[] = [
-                            'target' => $r['name'] ?: $r['email'],
-                            'reason' => 'o servidor de email recusou a mensagem',
-                            // Já fica registado no ciclo (tem endereço real) —
-                            // a varredura abaixo não pode escrever outra linha.
-                            'logged' => true,
-                        ];
+                        if ($isClient) {
+                            \App\Models\ProposalEmailLog::recordClientFailure(
+                                $proposal,
+                                self::PROCESS_NOTE_EMAIL_TYPE,
+                                $r['email'],
+                                $r['name'] ?? null,
+                                $e->getMessage(),
+                                $subject
+                            );
+                        } else {
+                            $this->logProcessNoteEmail(
+                                $proposal,
+                                $processNote,
+                                $r['email'],
+                                $r['name'] ?? null,
+                                $subject,
+                                'o servidor de email recusou a mensagem'
+                            );
+                            $emailProblems[] = [
+                                'target' => $r['name'] ?: $r['email'],
+                                'reason' => 'o servidor de email recusou a mensagem',
+                                // Já registado aqui — a varredura no fim não
+                                // pode escrever uma segunda linha.
+                                'logged' => true,
+                            ];
+                        }
                         Log::warning('Failed to send process note email alert', [
                             'proposal_id' => $proposal->id,
                             'recipient'   => $r['email'],
                             'error'       => $e->getMessage(),
                         ]);
                     }
-
-                    // O alerta de nota é um Mailable directo, por isso não passa
-                    // pelo listener NotificationSent que alimenta "Emails
-                    // enviados" — era o único email do processo sem rasto no
-                    // registo. Sem esta linha, a equipa mandava uma nota ao
-                    // cliente e o painel só mostrava as cópias internas, o que
-                    // se lia como "o email ao cliente não funciona".
-                    $this->logProcessNoteEmail(
-                        $proposal,
-                        $processNote,
-                        $r['email'],
-                        $r['name'] ?? null,
-                        $subject,
-                        $failed ? 'o servidor de email recusou a mensagem' : null
-                    );
                 }
             } catch (\Throwable $e) {
                 $emailProblems[] = ['target' => 'Destinatários da nota', 'reason' => 'erro inesperado ao preparar o envio'];
@@ -5332,18 +5465,28 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // LF-100230: quem escolheu o canal "Email" tem de saber se o email saiu.
-        // A nota é sempre guardada (por isso não é um erro de validação), mas um
-        // "Nota adicionada" seco depois de um envio que não aconteceu leva a
-        // equipa a dar o cliente por contactado.
-        $emailWarning = null;
-        if ($emailRequested && !$emailWentOut) {
-            $emailWarning = 'A nota foi guardada, mas o email NÃO foi enviado: '
-                . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
-        } elseif ($emailRequested && !empty($emailProblems)) {
-            $emailWarning = 'A nota foi guardada e o email seguiu para uns destinatários mas não para outros: '
+        // Quem escolheu o canal "Email" tem de saber se o email saiu. A nota é
+        // sempre guardada (por isso não é um erro de validação), mas um "Nota
+        // adicionada" seco depois de um envio que não aconteceu leva a equipa a
+        // dar o destinatário por contactado.
+        //
+        // Duas origens, um aviso só: as falhas do CLIENTE vêm do colector da
+        // LF-1133 (as mesmas que alimentam o aviso persistente no processo) e
+        // as dos restantes destinatários de $emailProblems (LF-100230).
+        $warningParts = array_filter([
+            \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            ),
+        ]);
+
+        if ($emailRequested && !empty($emailProblems)) {
+            $warningParts[] = ($emailWentOut
+                ? 'A nota foi guardada e o email seguiu para uns destinatários mas não para outros: '
+                : 'A nota foi guardada, mas o email NÃO foi enviado: ')
                 . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
         }
+
+        $emailWarning = $warningParts ? implode(' ', $warningParts) : null;
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -5355,8 +5498,8 @@ class ProcessManagementController extends Controller
         // Otherwise return JSON (for API calls)
         return response()->json([
             'success' => true,
+            'warning' => $emailWarning,
             'message' => 'Process note added successfully',
-            'email_warning' => $emailWarning,
             'note' => [
                 'id' => $processNote->id,
                 'note' => $processNote->note,
@@ -5428,7 +5571,9 @@ class ProcessManagementController extends Controller
                     'body_preview'   => mb_substr($processNote->note, 0, 200),
                     'is_manual'      => true,
                     'failed'         => $failureReason !== null,
-                    'failure_reason' => $failureReason,
+                    // `error` é o nome que a LF-1133 usa em todo o lado
+                    // (ProposalEmailLog, o painel, o aviso) — um campo só.
+                    'error'          => $failureReason,
                 ],
                 'sent_at'         => now(),
             ]);
@@ -7366,6 +7511,17 @@ class ProcessManagementController extends Controller
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            // LF-1133: fica no histórico como qualquer outra falha de entrega.
+            if ($firstHolder) {
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $proposal,
+                    'client_report_sent',
+                    $firstHolder->email,
+                    $firstHolder->name,
+                    \App\Models\ProposalEmailLog::invalidAddressReason($firstHolder->email)
+                );
+            }
+
             return redirect()->back()->withErrors(['body' => 'O cliente não tem um email válido para receber o relatório.']);
         }
 
@@ -7513,11 +7669,15 @@ class ProcessManagementController extends Controller
             array_filter($recipients, fn ($r) => $r['audience'] === 'internal')
         ));
 
-        try {
-            // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
-            // no rodapé; as cópias internas mantêm os contactos da empresa.
-            $clientFooterContact = $proposal->footerContact();
-            foreach ($recipients as $r) {
+        // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
+        // no rodapé; as cópias internas mantêm os contactos da empresa.
+        $clientFooterContact = $proposal->footerContact();
+        $reportSubject = "Relatório do seu processo de crédito {$processNumber}";
+        // Cópias internas que não saíram — o cliente recebeu, o relatório
+        // conta como enviado, mas quem enviou tem de saber quem ficou de fora.
+        $internalCopyFailures = [];
+        foreach ($recipients as $r) {
+            try {
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
                     bodyText: $report->body,
                     processNumber: $processNumber,
@@ -7533,19 +7693,46 @@ class ProcessManagementController extends Controller
                     // Seguro de Vida quando ela segue mesmo anexada.
                     withInsurancePdf: $withInsurancePdf,
                 ));
+            } catch (\Throwable $e) {
+                Log::error('Falha ao enviar relatório ao cliente', [
+                    'proposal_id' => $proposal->id,
+                    'recipient'   => $r['email'],
+                    'audience'    => $r['audience'],
+                    'error'       => $e->getMessage(),
+                ]);
+
+                if ($r['audience'] !== 'client') {
+                    $internalCopyFailures[] = $r['name'] ?: $r['email'];
+                    continue;
+                }
+
+                // LF-1133: a cópia do CLIENTE — a única que faz o processo
+                // andar — não saiu. Fica no histórico do processo (endereço,
+                // tipo e motivo do relay), o relatório continua por enviar e a
+                // GC vê o motivo, não um "tente novamente" cego. O cliente é o
+                // primeiro da lista, por isso nada foi ainda para as cópias
+                // internas.
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $proposal,
+                    'client_report_sent',
+                    $r['email'],
+                    $r['name'],
+                    $e->getMessage(),
+                    $reportSubject
+                );
+                if ($tempMapPath) {
+                    Storage::disk('local')->delete($tempMapPath);
+                }
+                if ($tempInsurancePath) {
+                    Storage::disk('local')->delete($tempInsurancePath);
+                }
+
+                return redirect()->back()->withErrors([
+                    'body' => 'O relatório NÃO foi enviado ao cliente (' . $r['email'] . '): '
+                        . $e->getMessage()
+                        . ' — a falha ficou registada em «Emails enviados». Verifica o email do 1.º titular e tenta de novo.',
+                ]);
             }
-        } catch (\Throwable $e) {
-            if ($tempMapPath) {
-                Storage::disk('local')->delete($tempMapPath);
-            }
-            if ($tempInsurancePath) {
-                Storage::disk('local')->delete($tempInsurancePath);
-            }
-            Log::error('Falha ao enviar relatório ao cliente', [
-                'proposal_id' => $proposal->id,
-                'error' => $e->getMessage(),
-            ]);
-            return redirect()->back()->withErrors(['body' => 'Falha no envio do relatório. Tente novamente.']);
         }
 
         if ($tempMapPath) {
@@ -7565,7 +7752,7 @@ class ProcessManagementController extends Controller
                 'email_type_key'  => 'client_report_sent',
                 'recipient_email' => $firstHolder->email,
                 'recipient_name'  => $firstHolder->name,
-                'subject'         => "Relatório do seu processo de crédito {$processNumber}",
+                'subject'         => $reportSubject,
                 // LF-1146: o histórico tem de dizer QUAL simulação de seguro
                 // seguiu — a carregada pela GC ou a gerada por nós. Sem isto,
                 // dois envios do mesmo processo liam-se exatamente da mesma

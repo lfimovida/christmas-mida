@@ -1513,7 +1513,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         router.post(route('process.docs-request.resend', { proposalId }), {}, {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
-            onError: () => handleToast({ message: 'Não foi possível reenviar o pedido', type: 'error' }),
+            // LF-1133: o servidor diz PORQUÊ (endereço inválido, relay…).
+            onError: (errors) => handleToast({ message: 'Não foi possível reenviar o pedido', description: errors?.docs_resend, type: 'error' }),
             onFinish: () => setResendingDocs(false),
         });
     };
@@ -2014,15 +2015,19 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 preserveState: false, // Reload the page data
                 onSuccess: (page) => {
                     resetForm();
-                    // LF-100230: a nota grava sempre, mas o email escolhido pode
-                    // não ter saído (tipo desligado nas Definições de Email,
-                    // titular sem email, falha do servidor de mail). Um
-                    // "Nota adicionada" seco nesses casos dava o cliente por
-                    // contactado — o aviso do servidor tem de aparecer aqui.
-                    const emailWarning = page?.props?.flash?.warning;
-                    handleToast(emailWarning
-                        ? { message: 'Nota adicionada', description: emailWarning, type: 'error' }
-                        : { message: 'Nota adicionada', type: 'success' });
+                    // A nota grava sempre, mas a cópia por email pode não ter
+                    // saído — titular sem email, relay a recusar, ou o tipo
+                    // desligado nas Definições de Email. Um "Nota adicionada"
+                    // seco nesses casos dava o destinatário por contactado.
+                    //
+                    // O título é neutro de propósito: o aviso já não é só sobre
+                    // o cliente, cobre também o consultor e o parceiro.
+                    const warning = page?.props?.flash?.warning;
+                    if (warning) {
+                        handleToast({ message: 'Nota adicionada, mas o email não saiu', description: warning, type: 'warning' });
+                    } else {
+                        handleToast({ message: 'Nota adicionada', type: 'success' });
+                    }
                 },
                 onError: (errors) => {
                     handleToast({
@@ -4468,13 +4473,16 @@ function EmailLogCard({ logs = [] }) {
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
-                                    {/* Um "Falhou" sem motivo obriga a equipa a
-                                        adivinhar. Dizer PORQUÊ é o que separa
-                                        "preenche o email do titular" de "liga
-                                        ao cliente". */}
-                                    {log.failure_reason && (
-                                        <p className="text-[11px] font-medium text-red-600" title={log.failure_reason}>
-                                            Não foi enviado: {log.failure_reason}
+                                    {/* Porque é que NÃO saiu — mensagem do relay,
+                                        endereço inválido, ou o tipo desligado nas
+                                        Definições de Email. Um "Falhou" sem motivo
+                                        obriga a GC a adivinhar; com o motivo ela
+                                        sabe se corrige o email do titular, se liga
+                                        ao cliente, ou se é configuração. */}
+                                    {log.failed && log.error && (
+                                        <p className="text-[11px] font-medium text-red-700 break-words" title={log.error}>
+                                            Não foi enviado: {log.error}
+                                            {log.attempts > 1 ? ` (${log.attempts} tentativas)` : ''}
                                         </p>
                                     )}
                                     {/* LF-1146 — no relatório ao cliente, qual
@@ -6628,8 +6636,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             ...extraPayload,
         }, {
             preserveScroll: true,
-            onSuccess: () => {
-                handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
+            // LF-1133: a etapa gravou, mas o email ao cliente que ela dispara
+            // (aprovado / escriturado / cancelado) pode não ter saído — o
+            // servidor diz-o no flash 'warning' e é isso que se mostra, em vez
+            // de um "sucesso" composto aqui às cegas.
+            onSuccess: (page) => {
+                const warning = page?.props?.flash?.warning;
+                if (warning) {
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente falhou', description: warning, type: 'warning' });
+                } else {
+                    handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
+                }
                 setCancelReasonModalOpen(false);
                 setCancelReason('');
             },
@@ -7050,6 +7067,43 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             >
                                                 Atribuir responsável
                                             </button>.
+                                        </p>
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
+                        {/* LF-1133 — emails ao CLIENTE que não chegaram e que nenhum
+                            envio posterior resolveu. O equivalente, do lado do cliente,
+                            ao chip vermelho dos bancos (LF-1118): enquanto isto estiver
+                            aqui, a GC sabe que está à espera de uma resposta a um email
+                            que o cliente nunca recebeu — e que os relógios (RGPD 7 dias,
+                            documentos 30 dias) correm na mesma. */}
+                        {(proposal?.clientEmailFailures || []).length > 0 && (
+                            <section className="mb-6 sm:mb-8" data-testid="client-email-failures">
+                                <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
+                                    <div className="text-2xl leading-none">⛔</div>
+                                    <div className="flex-1 min-w-0">
+                                        <h3 className="font-bold text-base sm:text-lg mb-1 text-red-800">
+                                            {proposal.clientEmailFailures.length === 1
+                                                ? 'Email ao cliente não entregue'
+                                                : `${proposal.clientEmailFailures.length} emails ao cliente não entregues`}
+                                        </h3>
+                                        <ul className="text-sm sm:text-base text-red-700 space-y-1">
+                                            {proposal.clientEmailFailures.map((f) => (
+                                                <li key={f.id} className="break-words">
+                                                    <span className="font-semibold">{f.type_name}</span>
+                                                    {' '}para <span className="font-mono">{f.recipient_email}</span>
+                                                    {f.sent_at_formatted ? ` em ${f.sent_at_formatted}` : ''}
+                                                    {f.attempts > 1 ? ` (${f.attempts} tentativas)` : ''}
+                                                    {f.error ? <> — {f.error}</> : null}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <p className="text-xs sm:text-sm text-red-700 mt-2">
+                                            O cliente <strong>não foi avisado</strong>. Confirma o email do titular (edita-o no cartão do
+                                            titular) e reenvia o email em causa — o aviso desaparece quando um envio do mesmo tipo
+                                            chegar ao cliente. O detalhe fica em «Emails enviados».
                                         </p>
                                     </div>
                                 </div>
