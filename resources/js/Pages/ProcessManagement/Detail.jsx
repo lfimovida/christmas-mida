@@ -2012,9 +2012,17 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
             }, {
                 preserveScroll: true,
                 preserveState: false, // Reload the page data
-                onSuccess: () => {
+                onSuccess: (page) => {
                     resetForm();
-                    handleToast({ message: 'Nota adicionada', type: 'success' });
+                    // LF-100230: a nota grava sempre, mas o email escolhido pode
+                    // não ter saído (tipo desligado nas Definições de Email,
+                    // titular sem email, falha do servidor de mail). Um
+                    // "Nota adicionada" seco nesses casos dava o cliente por
+                    // contactado — o aviso do servidor tem de aparecer aqui.
+                    const emailWarning = page?.props?.flash?.warning;
+                    handleToast(emailWarning
+                        ? { message: 'Nota adicionada', description: emailWarning, type: 'error' }
+                        : { message: 'Nota adicionada', type: 'success' });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -4442,7 +4450,9 @@ function EmailLogCard({ logs = [] }) {
                 <>
                     <div className="space-y-2">
                         {visibleLogs.map((log) => (
-                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                            <div key={log.id} className={`flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 rounded-lg px-3 py-2 ${
+                                log.failed ? 'bg-red-50 border border-red-200' : 'bg-gray-50'
+                            }`}>
                                 <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
@@ -4458,6 +4468,15 @@ function EmailLogCard({ logs = [] }) {
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
+                                    {/* Um "Falhou" sem motivo obriga a equipa a
+                                        adivinhar. Dizer PORQUÊ é o que separa
+                                        "preenche o email do titular" de "liga
+                                        ao cliente". */}
+                                    {log.failure_reason && (
+                                        <p className="text-[11px] font-medium text-red-600" title={log.failure_reason}>
+                                            Não foi enviado: {log.failure_reason}
+                                        </p>
+                                    )}
                                     {/* LF-1146 — no relatório ao cliente, qual
                                         simulação de seguro seguiu: a que a GC
                                         carregou (Real Vida) ou a que geramos a
