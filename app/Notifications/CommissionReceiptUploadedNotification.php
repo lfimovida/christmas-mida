@@ -33,7 +33,11 @@ class CommissionReceiptUploadedNotification extends BaseNotification
     protected function getSubject(): string
     {
         $consultant = !empty($this->data['consultant_name']) ? " — {$this->data['consultant_name']}" : '';
-        return "Novo Recibo de Comissão Inserido{$consultant}";
+        $what = !empty($this->data['is_replacement'])
+            ? 'Recibo de Comissão Substituído'
+            : 'Novo Recibo de Comissão Inserido';
+
+        return "{$what}{$consultant}";
     }
 
     protected function getView(): string

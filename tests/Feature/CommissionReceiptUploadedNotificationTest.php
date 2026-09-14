@@ -2,13 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Models\Commission;
+use App\Models\CommissionStatus;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\User;
 use App\Notifications\CommissionReceiptUploadedNotification;
 use App\Services\EmailNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use Database\Seeders\CommissionStatusSeeder;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -122,5 +127,90 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
         ]);
         $minimalHtml = $minimal->toMail($liliana)->render();
         $this->assertStringContainsString('Arlindo', $minimalHtml);
+    }
+
+    private function makePendingReceiptCommission(User $owner): Commission
+    {
+        $this->seed(CommissionStatusSeeder::class);
+        $status = CommissionStatus::where('slug', 'pending-receipt')->firstOrFail();
+
+        return Commission::create([
+            'user_id' => $owner->id,
+            'commission_status_id' => $status->id,
+            'month' => 7,
+            'year' => 2026,
+            'gross_commission' => 100,
+            'net_amount' => 100,
+            'retention_fund' => 0,
+            'commission_refund_total' => 0,
+            'total_api' => 0,
+            'total_charged' => 0,
+        ]);
+    }
+
+    /**
+     * The route is what the consultant actually uses, and until now nothing covered it:
+     * every other test in this file calls EmailNotificationService directly, so deleting
+     * the dispatch from CommissionReceiptController left the suite green (the mutation
+     * gap "M4" from the 10/09 review).
+     */
+    public function test_uploading_over_the_real_route_notifies_the_financial_director(): void
+    {
+        Storage::fake('private');
+        Notification::fake();
+
+        $liliana = $this->makeUser('FinancialDirector');
+        $consultant = $this->makeUser('Consultant');
+        $commission = $this->makePendingReceiptCommission($consultant);
+
+        $this->actingAs($consultant)
+            ->post("/api/commissions/{$commission->id}/receipt", [
+                'file' => UploadedFile::fake()->create('recibo.pdf', 10, 'application/pdf'),
+            ])
+            ->assertOk();
+
+        Notification::assertSentTo(
+            $liliana,
+            CommissionReceiptUploadedNotification::class,
+            fn ($notification) => $notification->toMail($liliana)->render()
+                && str_contains($notification->toMail($liliana)->subject, 'Novo Recibo de Comissão Inserido')
+        );
+    }
+
+    /**
+     * upload() is also the replace path, so a consultant fixing a wrong PDF sends a
+     * second email. The Direção Financeira should still be told — but the subject has
+     * to say it is a replacement, or the two reads as a duplicate of the first.
+     */
+    public function test_replacing_the_receipt_says_so_in_the_subject(): void
+    {
+        Storage::fake('private');
+
+        $liliana = $this->makeUser('FinancialDirector');
+        $consultant = $this->makeUser('Consultant');
+        $commission = $this->makePendingReceiptCommission($consultant);
+
+        $this->actingAs($consultant)
+            ->post("/api/commissions/{$commission->id}/receipt", [
+                'file' => UploadedFile::fake()->create('recibo.pdf', 10, 'application/pdf'),
+            ])
+            ->assertOk();
+
+        Notification::fake();
+
+        $this->actingAs($consultant)
+            ->post("/api/commissions/{$commission->id}/receipt", [
+                'file' => UploadedFile::fake()->create('recibo-corrigido.pdf', 10, 'application/pdf'),
+            ])
+            ->assertOk();
+
+        Notification::assertSentTo(
+            $liliana,
+            CommissionReceiptUploadedNotification::class,
+            fn ($notification) => str_contains(
+                $notification->toMail($liliana)->subject,
+                'Recibo de Comissão Substituído'
+            )
+        );
     }
 }

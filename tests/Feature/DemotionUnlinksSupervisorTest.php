@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\StaffController;
+use App\Models\RoleHistory;
 use App\Models\Supervision;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -143,5 +144,50 @@ class DemotionUnlinksSupervisorTest extends TestCase
         $this->assertTrue($miguel->fresh()->hasRole('Inactive'));
         $this->assertNull($arlindo->fresh()->supervisor_id);
         $this->assertNotNull($supervision->fresh()->end_date);
+    }
+
+    /**
+     * The role-history screens are archival bookkeeping, not a decision to dissolve a
+     * team. Recording "was a Consultant since <date>" with no end date makes that entry
+     * current and syncs the live role down — but it must NOT detach the team, because
+     * correcting the row afterwards ranks as a promotion and re-links nobody, so the
+     * structure would be gone for good over a typo.
+     */
+    public function test_recording_role_history_does_not_dissolve_the_team(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $miguel = $this->makeUser('TeamDirector');
+        $arlindo = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+
+        $supervision = Supervision::create([
+            'user_id' => $arlindo->id,
+            'supervisor_id' => $miguel->id,
+            'start_date' => now()->subMonths(2),
+            'end_date' => null,
+        ]);
+
+        RoleHistory::create([
+            'user_id' => $miguel->id,
+            'role_name' => 'TeamDirector',
+            'start_date' => now()->subYear()->format('Y-m-d'),
+            'end_date' => null,
+            'changed_by_user_id' => $ceo->id,
+        ]);
+
+        // An administrative user documents a past Consultant spell, open-ended.
+        $this->actingAs($ceo)
+            ->post(route('staff.role-history.store', $miguel->id), [
+                'role_name' => 'Consultant',
+                'start_date' => now()->subMonths(6)->format('Y-m-d'),
+                'end_date' => null,
+            ])
+            ->assertRedirect();
+
+        // The live role follows the history — that part is intended...
+        $this->assertTrue($miguel->fresh()->hasRole('Consultant'));
+
+        // ...but the team survives, so the mis-entry stays reversible.
+        $this->assertSame($miguel->id, $arlindo->fresh()->supervisor_id);
+        $this->assertNull($supervision->fresh()->end_date);
     }
 }

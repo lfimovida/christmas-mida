@@ -17,7 +17,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Inserido</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ !empty($data['is_replacement']) ? 'Substituído' : 'Inserido' }}</span>
                     </td>
                 </tr>
             </table>
@@ -35,7 +35,7 @@
                             @if($agentCode)
                                 (código <strong>{{ $agentCode }}</strong>)
                             @endif
-                            inseriu o recibo da sua comissão{{ $data['period_phrase'] ?? '' }}.
+                            {{ !empty($data['is_replacement']) ? 'substituiu' : 'inseriu' }} o recibo da sua comissão{{ $data['period_phrase'] ?? '' }}.
                         </p>
                     </td>
                 </tr>

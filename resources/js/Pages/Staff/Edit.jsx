@@ -766,7 +766,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false, teamSize = 0, demotingRoleIds = [] }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -829,6 +829,12 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
             setData("role", roleId);
         }
     };
+
+    // LF-336: true when confirming would also dissolve this user's team. The set of
+    // demoting roles is computed server-side from the same constants as the hook, so the
+    // rank table is never duplicated here.
+    const willDetachTeam = teamSize > 0
+        && demotingRoleIds.some(id => String(id) === String(data.role));
 
     const confirmSupervisor = () => {
         setData("supervisor", pendingSupervisor); // keep the form in sync for display
@@ -1051,6 +1057,20 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                                     Confirme quem é o seu supervisor — ao confirmar, as alterações são guardadas.
                                 </p>
                             </div>
+
+                            {willDetachTeam && (
+                                <div className="rounded-xl bg-red-50 border border-red-200 p-4">
+                                    <p className="text-sm text-red-800">
+                                        <span className="font-semibold">Esta despromoção desfaz a equipa.</span>{' '}
+                                        {teamSize === 1
+                                            ? '1 pessoa deixa de ter supervisor'
+                                            : `${teamSize} pessoas deixam de ter supervisor`}{' '}
+                                        e os registos internos de supervisão são fechados. Não sobem
+                                        para o superior acima, e voltar a pôr o cargo anterior não
+                                        refaz a equipa — teria de ser pessoa a pessoa.
+                                    </p>
+                                </div>
+                            )}
 
                             <div className="flex flex-col">
                                 <span className="text-sm text-gray-700 mb-1">Supervisor</span>

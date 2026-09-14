@@ -199,8 +199,11 @@ class StaffController extends Controller
      * SUPERVISOR_CAPABLE_ROLES (e.g. TeamDirector -> FinancialDirector, which
      * outranks a Coordinator) must NEVER wipe the team. Unknown roles rank
      * PHP_INT_MAX, so an unmapped target never detaches unless the source is also
-     * unmapped. Shared by every role-change path (staff update, archive, role
-     * history sync) so the hook can never be bypassed.
+     * unmapped.
+     *
+     * Reached only from applyRoleChange(), i.e. from the paths where someone
+     * deliberately changes a role: the staff form (update) and archive(). It is
+     * deliberately NOT wired into syncUserRoleFromHistory() — see the note there.
      */
     private function detachTeamIfDemoted(User $user, ?string $oldRoleName, string $newRoleName): void
     {
@@ -892,7 +895,43 @@ class StaffController extends Controller
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
             'readOnly' => $readOnly,
+            // LF-336: the confirmation popup only asks about this user's OWN supervisor,
+            // so nothing on screen warns that saving is about to detach their whole team
+            // — irreversibly, and traced only in the log. Both values are computed here
+            // from the same constants the hook uses, so the rank table is never mirrored
+            // in JavaScript.
+            'teamSize' => User::where('supervisor_id', $user->id)->count(),
+            'demotingRoleIds' => $this->demotingRoleIdsFor($user),
         ]);
+    }
+
+    /**
+     * LF-336: role ids that, FOR THIS USER'S CURRENT ROLE, would make
+     * detachTeamIfDemoted() dissolve their team. Used to warn in the UI before saving.
+     * Mirrors that method's condition exactly — change one, change the other.
+     */
+    private function demotingRoleIdsFor(User $user): array
+    {
+        $oldRoleName = $user->getRoleNames()->first();
+        if ($oldRoleName === null) {
+            return [];
+        }
+
+        $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
+
+        return Role::all()
+            ->filter(function ($role) use ($oldRoleName, $oldRank) {
+                if ($role->name === $oldRoleName) {
+                    return false;
+                }
+                $newRank = self::ROLE_RANKS[$role->name] ?? PHP_INT_MAX;
+
+                return $newRank > $oldRank
+                    && !in_array($role->name, self::SUPERVISOR_CAPABLE_ROLES, true);
+            })
+            ->pluck('id')
+            ->values()
+            ->all();
     }
 
     /**
@@ -1378,11 +1417,17 @@ class StaffController extends Controller
         if ($currentRoleHistory) {
             $currentRole = $user->getRoleNames()->first();
             if ($currentRole !== $currentRoleHistory->role_name) {
+                // LF-336: deliberately NOT routed through applyRoleChange (it would
+                // duplicate the history this path writes itself) and deliberately WITHOUT
+                // the team-detach hook. These are the role-history bookkeeping screens:
+                // recording that someone "was a Consultant from 2023" is an archival edit,
+                // not a decision to dissolve their team. With the hook here, that typo
+                // nulled every subordinate's supervisor_id and closed their supervision
+                // records — and correcting the row afterwards did NOT bring the team back,
+                // because moving back up ranks as a promotion and re-links nobody.
+                // The detach belongs to the paths that declare the intent: update() and
+                // archive().
                 $user->syncRoles([$currentRoleHistory->role_name]);
-                // LF-336: this path writes the role history itself, so we don't route
-                // through applyRoleChange (would duplicate history) — but the demotion
-                // team-detach hook must still run so it can't be bypassed here either.
-                $this->detachTeamIfDemoted($user, $currentRole, $currentRoleHistory->role_name);
             }
         }
     }

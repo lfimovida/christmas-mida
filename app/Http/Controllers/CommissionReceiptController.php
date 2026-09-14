@@ -229,6 +229,11 @@ class CommissionReceiptController extends Controller
                         'month' => $commission->month,
                         'year' => $commission->year,
                         'file_name' => $receipt->file_name,
+                        // upload() is also the replace path, so the same email fires again
+                        // when a consultant swaps a wrong PDF for the right one. Tell the
+                        // Direção Financeira which of the two it is — two identical "Novo
+                        // Recibo Inserido" subjects for one commission read as a duplicate.
+                        'is_replacement' => $existingReceipt !== null,
                     ], $commission);
                 } catch (\Exception $e) {
                     \Illuminate\Support\Facades\Log::warning('Failed to send commission receipt uploaded notification: ' . $e->getMessage());
