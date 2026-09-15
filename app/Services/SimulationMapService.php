@@ -441,14 +441,24 @@ class SimulationMapService
      */
     public static function selectableBanksInScenario(array $scenario): array
     {
-        $fines = $scenario['finesByBank'] ?? [];
+        // finesByBank is keyed by the RAW (untrimmed) bank_name column
+        // (finesForScenario() never trims it), so an exact-key lookup here
+        // would wrongly drop a fully-fined bank over incidental whitespace.
+        // Canonicalise both sides instead — the same comparison BankChoice.jsx
+        // already uses (simBankMatches) to build the warning note, so the two
+        // never disagree on which bank has a FINE.
+        $financedCanonical = [];
+        foreach (array_keys($scenario['finesByBank'] ?? []) as $financedBank) {
+            $financedCanonical[BankNameMatcher::canonical((string) $financedBank)] = true;
+        }
         $names = [];
         foreach ($scenario['banks'] ?? [] as $bank) {
             $raw = trim((string) ($bank['bank_name'] ?? ''));
-            if ($raw === '' || BankNameMatcher::canonical($raw) === BankNameMatcher::PSEUDO_BANK) {
+            $canonical = BankNameMatcher::canonical($raw);
+            if ($raw === '' || $canonical === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (self::bankColumnHasValue($bank) && array_key_exists($raw, $fines)) {
+            if (self::bankColumnHasValue($bank) && isset($financedCanonical[$canonical])) {
                 $names[mb_strtoupper($raw)] = true;
             }
         }

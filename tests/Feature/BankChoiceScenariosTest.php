@@ -691,6 +691,28 @@ class BankChoiceScenariosTest extends TestCase
         $this->assertNull($proposal->fresh()->selected_bank_name);
     }
 
+    public function test_a_bank_name_with_incidental_whitespace_still_matches_its_fine(): void
+    {
+        // O nome da coluna vem de texto livre digitado pela GC — "CGD " com um
+        // espaço a mais é a mesma FINE de "CGD", não um banco sem FINE.
+        // finesForScenario() guarda o mapa banco→FINE pela chave em BRUTO (sem
+        // trim); a comparação em selectableBanksInScenario() tem de ser
+        // canónica, não por igualdade exata da chave, ou um espaço incidental
+        // esconderia uma FINE que existe.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD ')]],
+        ], banksWithFine: ['CGD']);
+
+        $this->assertContains('CGD', SimulationMapService::selectableBankNames($proposal));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD ',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
     // -- Per-scenario per-bank money (the whole point of the card) ----------
 
     public function test_each_scenario_carries_its_own_per_bank_numbers(): void
