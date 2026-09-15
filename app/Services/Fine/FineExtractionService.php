@@ -752,12 +752,16 @@ PROMPT . $this->dpaCompositionBlock();
             $rows
         );
 
-        return "\n\nComposição do DPA conhecida por banco. Usa SÓ a linha do banco que é o\n"
-            ."mutuante desta FINE (ignora as linhas dos outros bancos) e devolve uma parcela\n"
-            ."por cada uma dessa linha que encontrares; uma parcela da linha do mutuante\n"
-            ."conta como DPA mesmo que o nome se pareça com uma comissão. Se o mutuante não\n"
-            ."estiver nesta lista, usa as despesas da escritura/registo que o documento\n"
-            ."indicar:\n"
+        // Wording measured on a real Bankinter FINE (unlisted bank): a stricter
+        // "use ONLY the lender's line" version left the DPA empty in 2 of 4 runs,
+        // where main read 375 € in 3 of 3. Keep the unlisted-bank rule explicit.
+        return "\n\nComposição do DPA conhecida por banco (procura estas parcelas na FINE do\n"
+            ."mutuante correspondente e devolve uma parcela por cada uma que encontrares;\n"
+            ."uma parcela desta lista conta como DPA mesmo que o nome se pareça com uma\n"
+            ."comissão). Se o mutuante NÃO estiver nesta lista, extrai despesas_escritura\n"
+            ."exatamente como sempre — as despesas da escritura/registo que o documento\n"
+            ."indicar, com ou sem parcelas; nunca a deixes vazia só por o banco não estar\n"
+            ."aqui:\n"
             .implode("\n", $lines)."\n";
     }
 
