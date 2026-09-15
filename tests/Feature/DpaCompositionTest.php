@@ -23,7 +23,7 @@ use Tests\TestCase;
  *  - L&F edits them in the simulator settings page (and a form without the
  *    section does not wipe them);
  *  - the process detail page receives them for the DPA cell hint;
- *  - the FINE extraction prompt carries them, so the model returns the parts.
+ *  - the FINE extraction prompt asks for the DPA parts, without the bank lists.
  */
 class DpaCompositionTest extends TestCase
 {
@@ -216,7 +216,13 @@ class DpaCompositionTest extends TestCase
         $this->assertArrayNotHasKey('CA', $compositions);
     }
 
-    public function test_the_fine_prompt_asks_for_the_dpa_parts_of_each_configured_bank(): void
+    /**
+     * The FINE prompt asks for the DPA parts generically and does NOT carry the
+     * per-bank lists: with every configured bank in the prompt, a real Bankinter
+     * FINE (unlisted) came back with an empty DPA in 2 of 4 runs and once
+     * truncated, where main read 375 € in 3 of 3 (15/09/2026).
+     */
+    public function test_the_fine_prompt_asks_for_dpa_parts_without_the_bank_lists(): void
     {
         CreditSimulatorSettings::put([
             'dpa_composicao' => [['bank' => 'UCI', 'parts' => ['Serviço de solicitadoria', 'Casa Pronta']]],
@@ -226,19 +232,8 @@ class DpaCompositionTest extends TestCase
             ->invoke(app(FineExtractionService::class));
 
         $this->assertStringContainsString('Despesas da escritura (DPA)', $prompt);
-        $this->assertStringContainsString('- UCI: Serviço de solicitadoria + Casa Pronta', $prompt);
-        // Only what is configured: the default Santander line is gone once L&F edits the list.
+        $this->assertStringContainsString('NÃO somes tu — junta a chave "parcelas" com o valor de cada parcela', $prompt);
+        $this->assertStringNotContainsString('Serviço de solicitadoria', $prompt);
         $this->assertStringNotContainsString('Molduramento de hipoteca', $prompt);
-    }
-
-    public function test_an_empty_composition_leaves_only_the_generic_dpa_rule(): void
-    {
-        CreditSimulatorSettings::put(['dpa_composicao' => []], null);
-
-        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))
-            ->invoke(app(FineExtractionService::class));
-
-        $this->assertStringContainsString('Despesas da escritura (DPA)', $prompt);
-        $this->assertStringNotContainsString('Composição do DPA conhecida por banco', $prompt);
     }
 }

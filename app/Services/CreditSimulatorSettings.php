@@ -354,7 +354,7 @@ class CreditSimulatorSettings
 
     /**
      * LF-100232 — the DPA parts per canonical bank code ("NOVOBANCO" => [...]),
-     * for the map editor and the FINE extractor. A bank that is not here keeps
+     * for the map editor. A bank that is not here keeps
      * the generic DPA row.
      *
      * @return array<string, list<string>>

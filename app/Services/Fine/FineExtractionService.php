@@ -2,7 +2,6 @@
 
 namespace App\Services\Fine;
 
-use App\Services\CreditSimulatorSettings;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Support\BankNameMatcher;
 use Illuminate\Support\Facades\Log;
@@ -726,43 +725,7 @@ Não incluas aqui comissões do banco (dossier, avaliação, formalização do
 crédito) — essas vão em comissoes_iniciais — nem impostos (IMT, Imposto do
 Selo), que vão em impostos_escritura. Nunca contes a mesma parcela em dois
 campos.
-PROMPT . $this->dpaCompositionBlock();
-    }
-
-    /**
-     * LF-100232 — the known DPA parts per bank, from the simulator settings.
-     * The bank is only known AFTER extraction (mutuante_nome), so the prompt
-     * carries every configured bank and the model uses the matching one.
-     * Without settings (no app/DB, e.g. a pure unit test) the prompt keeps
-     * the generic rule above.
-     */
-    private function dpaCompositionBlock(): string
-    {
-        try {
-            $rows = CreditSimulatorSettings::all()['dpa_composicao'] ?? [];
-        } catch (\Throwable) {
-            return '';
-        }
-        if ($rows === []) {
-            return '';
-        }
-
-        $lines = array_map(
-            fn (array $row) => '- '.$row['bank'].': '.implode(' + ', $row['parts']),
-            $rows
-        );
-
-        // Wording measured on a real Bankinter FINE (unlisted bank): a stricter
-        // "use ONLY the lender's line" version left the DPA empty in 2 of 4 runs,
-        // where main read 375 € in 3 of 3. Keep the unlisted-bank rule explicit.
-        return "\n\nComposição do DPA conhecida por banco (procura estas parcelas na FINE do\n"
-            ."mutuante correspondente e devolve uma parcela por cada uma que encontrares;\n"
-            ."uma parcela desta lista conta como DPA mesmo que o nome se pareça com uma\n"
-            ."comissão). Se o mutuante NÃO estiver nesta lista, extrai despesas_escritura\n"
-            ."exatamente como sempre — as despesas da escritura/registo que o documento\n"
-            ."indicar, com ou sem parcelas; nunca a deixes vazia só por o banco não estar\n"
-            ."aqui:\n"
-            .implode("\n", $lines)."\n";
+PROMPT;
     }
 
     private function userPrompt(string $text): string

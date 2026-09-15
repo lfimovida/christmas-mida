@@ -670,9 +670,9 @@ export default function CreditSimulatorSettings({
                                     </h3>
                                     <p className="text-sm text-gray-600 mb-4">
                                         O que cada banco inclui na linha «DPA (Documento particular autenticado)» do
-                                        Mapa de Simulações. A lista aparece por baixo da célula DPA desse banco e é usada
-                                        na análise automática da FINE, que lê cada parcela e soma-as. Separe as parcelas
-                                        com «+». Bancos que não estejam aqui continuam com a linha DPA genérica.
+                                        Mapa de Simulações. A lista aparece por baixo da célula DPA desse banco, para a
+                                        Gestora de Crédito saber o que somar. Separe as parcelas com «+». Bancos que não
+                                        estejam aqui continuam com a linha DPA genérica.
                                     </p>
                                     <div className="overflow-x-auto">
                                         <table className="w-full min-w-[560px] text-sm">

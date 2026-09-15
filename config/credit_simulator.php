@@ -53,8 +53,9 @@ return [
     ],
 
     // LF-100232 — what each bank bundles into the Mapa de Simulações "DPA" row
-    // (the post-escritura costs). Shown under the bank's DPA cell and handed to
-    // the FINE extractor so it returns those parts for the system to sum.
+    // (the post-escritura costs). Shown under the bank's DPA cell. Not sent to
+    // the FINE extractor: listing every bank in the prompt made a real
+    // unlisted-bank FINE unstable (15/09/2026); it returns generic parts instead.
     // Editable in /admin/definicoes-simulador-credito; banks not listed keep
     // the generic DPA row. "Ortogra" is spelled as L&F wrote it (unconfirmed).
     'dpa_composicao' => [
