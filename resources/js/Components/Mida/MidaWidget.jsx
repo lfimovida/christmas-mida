@@ -109,6 +109,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // even when the read-aloud toggle is off (you talk → she talks).
     const lastInputVoiceRef = useRef(false);
     const [open, setOpen] = useState(false);
+    const handleOpenChange = useCallback((nextOpen) => {
+        if (!nextOpen) setStage(false);
+        setOpen(nextOpen);
+    }, []);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
@@ -447,7 +451,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             {avatar && stage && open && typeof document !== "undefined" && createPortal(
                 // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
                 // own stacking context, so "full screen" was not full screen.
-                <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+                <div className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <span className="flex items-center gap-1">
@@ -467,10 +471,26 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                     <FaHeadset className="h-4 w-4" />
                                 </button>
                             )}
-                            {/* No voice on/off here: `speech` is a page prop (the backend has an Azure
-                                key), not state — there is no setter to call. The sheet header shows it
-                                as a read-only indicator and this used to call a setSpeech that does not
-                                exist, which threw on click. */}
+                            {ttsSupported && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSpeakReplies((v) => !v)}
+                                    aria-pressed={speakReplies}
+                                    aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
+                                    title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
+                                    className={`flex items-center justify-center h-9 w-9 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
+                                        speakReplies
+                                            ? "bg-neutral-900 text-white"
+                                            : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                    }`}
+                                >
+                                    {speakReplies ? (
+                                        <FaVolumeUp className="h-4 w-4" />
+                                    ) : (
+                                        <FaVolumeMute className="h-4 w-4" />
+                                    )}
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={() => setStage(false)}
@@ -498,7 +518,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         </div>
 
                         <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 flex flex-col max-h-[45vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
-                            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
                                 {messages.slice(-6).map((m) => (
                                     <MidaMessage key={m.id} role={m.role} content={m.content} />
@@ -516,10 +536,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 document.body
             )}
 
-            <Sheet open={open} onOpenChange={setOpen}>
+            <Sheet open={open} onOpenChange={handleOpenChange} modal={!stage}>
                 <SheetContent
                     side="right"
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh]"
+                    onInteractOutside={(event) => {
+                        if (stage) event.preventDefault();
+                    }}
+                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20"
                 >
                     <SheetHeader className="p-0 gap-0 border-b text-left">
                         <div
