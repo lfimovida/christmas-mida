@@ -792,7 +792,7 @@ class SimulateController extends Controller
             'type' => 'vp',
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
-            // LF-19 — o Multibanco foi retirado dos meios de pagamento; fica só
+            // LF-100238 — o Multibanco foi retirado dos meios de pagamento; fica só
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
@@ -1261,7 +1261,7 @@ class SimulateController extends Controller
             'isPublic' => true,
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
-            // LF-19 — o Multibanco foi retirado dos meios de pagamento; fica só
+            // LF-100238 — o Multibanco foi retirado dos meios de pagamento; fica só
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
