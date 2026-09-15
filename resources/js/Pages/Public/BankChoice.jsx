@@ -141,7 +141,13 @@ export default function BankChoice({
     // "Atual" ficaria clicável aqui e rejeitada do outro lado.
     const isPseudoBank = (bank) =>
         String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
-    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank);
+    // Um banco sem FINE não é uma opção a escolher (LF-100234) — a nota de
+    // "total incompleto" já avisa disso, mas até aqui continuava clicável.
+    // Mesmo predicado usado para construir essa nota (linha ~113); o servidor
+    // recusa a escolha pela mesma ausência em SimulationMapService::finesForScenario().
+    const bankHasFine = (bankName) =>
+        Object.keys(activeFines || {}).some((k) => simBankMatches(k, bankName));
+    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank) && bankHasFine(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);

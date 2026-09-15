@@ -21,9 +21,25 @@ const root = resolve(here, '..', '..');
 // hrefs, por isso um href inerte chega para renderizar.
 globalThis.route = (name, params) => `/__route__/${name}`;
 
+// LF-100167 acrescentou 'creditIntermediary' às props partilhadas do Inertia
+// (HandleInertiaRequests) e o GuestFooter passou a lê-lo — sem isto aqui, toda
+// a página pública deixa de renderizar neste harness (não é específico de
+// nenhuma página em particular).
 const INERTIA_STUB = `
 export const router = { post() {}, get() {}, visit() {} };
-export const usePage = () => ({ props: { errors: {} } });
+export const usePage = () => ({ props: {
+    errors: {},
+    creditIntermediary: {
+        entity: 'LIBERDADE FINANCEIRA, LDA',
+        nif: '517750201',
+        group: 'GRUPO LIBERDADE FINANCEIRA',
+        bdpRegistrationNumber: '0007611',
+        address: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        addressFull: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        lenders: [],
+        lendersSentence: '',
+    },
+} });
 export const Link = () => null;
 export const Head = () => null;
 `;
