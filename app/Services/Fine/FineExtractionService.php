@@ -752,11 +752,12 @@ PROMPT . $this->dpaCompositionBlock();
             $rows
         );
 
-        return "\n\nComposição do DPA conhecida por banco (procura estas parcelas na FINE do\n"
-            ."mutuante correspondente e devolve uma parcela por cada uma que encontrares;\n"
-            ."uma parcela desta lista conta como DPA mesmo que o nome se pareça com uma\n"
-            ."comissão. Para um banco que não esteja nesta lista, usa as despesas da\n"
-            ."escritura/registo que o documento indicar):\n"
+        return "\n\nComposição do DPA conhecida por banco. Usa SÓ a linha do banco que é o\n"
+            ."mutuante desta FINE (ignora as linhas dos outros bancos) e devolve uma parcela\n"
+            ."por cada uma dessa linha que encontrares; uma parcela da linha do mutuante\n"
+            ."conta como DPA mesmo que o nome se pareça com uma comissão. Se o mutuante não\n"
+            ."estiver nesta lista, usa as despesas da escritura/registo que o documento\n"
+            ."indicar:\n"
             .implode("\n", $lines)."\n";
     }
 

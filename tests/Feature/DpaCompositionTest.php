@@ -112,6 +112,31 @@ class DpaCompositionTest extends TestCase
         $this->assertSame(['UCI' => ['Casa Pronta']], CreditSimulatorSettings::dpaCompositionsByBank());
     }
 
+    public function test_a_cached_form_without_the_section_does_not_freeze_the_defaults(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload(['taeg_exemplo_representativo' => 'x']))
+            ->assertSessionHasNoErrors();
+
+        // Nobody chose a list, so a later config change (e.g. fixing "Ortogra") must still apply.
+        $this->assertFalse(
+            \App\Models\CreditSimulatorSetting::where('key', 'dpa_composicao')->exists()
+        );
+    }
+
+    public function test_a_bank_name_that_is_only_noise_is_refused(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [['bank' => 'Banco', 'parts' => ['DPA']]],
+            ]))
+            ->assertSessionHasErrors('dpa_composicao.0.bank');
+
+        $this->assertFalse(
+            \App\Models\CreditSimulatorSetting::where('key', 'dpa_composicao')->exists()
+        );
+    }
+
     public function test_two_rows_for_the_same_bank_are_refused(): void
     {
         $this->actingAs($this->admin())

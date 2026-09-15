@@ -245,6 +245,15 @@ class CreditSimulatorSettingsController extends Controller
 
         $this->assertDpaBanksAreDistinct($validated['dpa_composicao'] ?? []);
 
+        // LF-100232 — only written when the form sent it: a cached form without
+        // the section must not freeze the config defaults into the database.
+        $dpaComposition = array_key_exists('dpa_composicao', $validated)
+            ? ['dpa_composicao' => array_map(fn (array $row) => [
+                'bank' => trim($row['bank']),
+                'parts' => array_values(array_map('trim', $row['parts'])),
+            ], array_values($validated['dpa_composicao']))]
+            : [];
+
         CreditSimulatorSettings::put([
             'imt_hpp_continente' => $brackets,
             'imt_confirmed' => $confirmed,
@@ -264,13 +273,7 @@ class CreditSimulatorSettingsController extends Controller
             'taeg_exemplo_representativo' => (string) ($validated['taeg_exemplo_representativo'] ?? ''),
             'show_total_cost_public' => (bool) $validated['show_total_cost_public'],
             'simulador_publico_ativo' => (bool) $validated['simulador_publico_ativo'],
-            'dpa_composicao' => array_key_exists('dpa_composicao', $validated)
-                ? array_map(fn (array $row) => [
-                    'bank' => trim($row['bank']),
-                    'parts' => array_values(array_map('trim', $row['parts'])),
-                ], array_values($validated['dpa_composicao']))
-                : CreditSimulatorSettings::all()['dpa_composicao'],
-        ], $request->user()?->id, $summary);
+        ] + $dpaComposition, $request->user()?->id, $summary);
 
         if ($confirmationRevoked) {
             return redirect()->back()->with(
@@ -462,7 +465,14 @@ class CreditSimulatorSettingsController extends Controller
         $seen = [];
         foreach (array_values($rows) as $i => $row) {
             $code = BankNameMatcher::canonical($row['bank'] ?? '');
-            if ($code !== '' && isset($seen[$code])) {
+            // "Banco" or "SA" alone normalise to nothing: the row would be saved
+            // and then silently dropped on read.
+            if ($code === '') {
+                throw ValidationException::withMessages([
+                    "dpa_composicao.$i.bank" => 'Indique o nome do banco (por exemplo «UCI» ou «Novo Banco»).',
+                ]);
+            }
+            if (isset($seen[$code])) {
                 throw ValidationException::withMessages([
                     "dpa_composicao.$i.bank" => 'Este banco já tem uma linha na composição do DPA ('
                         .$rows[$seen[$code]]['bank'].'). Junte as parcelas numa só linha.',
