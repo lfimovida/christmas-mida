@@ -2,6 +2,7 @@
 
 namespace App\Services\Fine;
 
+use App\Models\BankFine;
 use App\Models\Proposal;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\SimulationMapService;
@@ -188,6 +189,28 @@ class FineReportWriter
             throw new RuntimeException('Nenhum banco deste cenário tem uma oferta no mapa (prestação, prazo, taxas ou custos) — não há nada para o relatório.');
         }
 
+        // LF-100233 — um banco cuja FINE de origem foi entretanto apagada
+        // (deleteFine nunca toca no mapa: a GC pode ter corrigido valores à
+        // mão) não pode seguir para o cliente como se essa FINE ainda a
+        // sustentasse. As células do mapa mantêm-se; o banco é excluído deste
+        // rascunho e o nome fica em $excludedBanks para o aviso na página.
+        $excludedBanks = [];
+        $liveFineIds = BankFine::where('proposal_id', $proposal->id)->pluck('id')->all();
+        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFineIds, &$excludedBanks) {
+            $sourceId = $bank['source_bank_fine_id'] ?? null;
+            if ($sourceId === null || $sourceId === '') {
+                return true; // nunca teve FINE rastreada (mapa preenchido à mão) — não é um órfão
+            }
+            if (in_array((int) $sourceId, $liveFineIds, true)) {
+                return true;
+            }
+            $excludedBanks[] = (string) ($bank['bank_name'] ?? '');
+            return false;
+        }));
+        if (empty($banks)) {
+            throw new RuntimeException('Todos os bancos deste cenário perderam a FINE que sustentava a oferta — reveja o mapa antes de gerar o relatório.');
+        }
+
         $isTransfer = $this->isTransfer($proposal, $current !== null);
 
         // Revisão M-5: o sentido de cada comparação que o prompt vai levar, para
@@ -261,6 +284,9 @@ class FineReportWriter
             'recommendation' => $recommendation,
             'scenario_index' => (int) ($scenario['index'] ?? 0),
             'model' => $this->provider->name(),
+            // LF-100233 — bancos excluídos por terem perdido a FINE de origem;
+            // o controlador devolve isto para o aviso na página do processo.
+            'excluded_banks' => $excludedBanks,
         ];
     }
 

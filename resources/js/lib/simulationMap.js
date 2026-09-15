@@ -147,6 +147,7 @@ const SIM_NOT_OFFER_EXPENSES = [
     "valorAquisicao",
     "valorEmprestimo",
     "seguroVidaFonte", // proveniência, não um valor
+    "sourceBankFineId", // proveniência (LF-100233), não um valor
     // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
     // impostosEscritura, que já conta.
     "impostosEscrituraProprio",
@@ -567,6 +568,9 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             // Proveniência do seguro de vida: "simulador_lf" quando foi o nosso
             // simulador a calculá-lo. Nunca vem da FINE do banco (linha 340).
             seguroVidaFonte: col(b => b.seguro_vida_fonte),
+            // LF-100233 — qual BankFine preencheu esta coluna, se alguma; usado
+            // só para o aviso de "FINE apagada" (a exclusão real é no servidor).
+            sourceBankFineId: col(b => b.source_bank_fine_id),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
@@ -612,6 +616,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
             seguroVidaFonte: Array(n).fill(""),
+            sourceBankFineId: Array(n).fill(""),
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),

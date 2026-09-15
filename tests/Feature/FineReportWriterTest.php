@@ -1860,6 +1860,95 @@ class FineReportWriterTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    // LF-100233 — deleteFine never touches the map (the GC may have corrected
+    // values by hand), so hasOffer() alone cannot tell a genuine offer from one
+    // whose supporting FINE is gone. writeFor() must exclude it instead of
+    // reporting it as if a FINE still backed it.
+
+    private function fine(Proposal $p, array $attrs = []): \App\Models\BankFine
+    {
+        return \App\Models\BankFine::create(array_merge([
+            'proposal_id' => $p->id,
+            'path'        => 'fines/test-' . uniqid() . '.pdf',
+        ], $attrs));
+    }
+
+    public function test_bank_whose_source_fine_was_deleted_is_excluded_from_the_draft(): void
+    {
+        $p = $this->makeProposal();
+        $fine = $this->fine($p, ['bank_name' => 'BPI']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '700,00', 'despesas_totais' => '700,00', 'source_bank_fine_id' => $fine->id]);
+        $fine->delete(); // deleteFine() never touches the map — BPI's cells survive
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo por banco.', $captured));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame(['BPI'], $result['excluded_banks']);
+        $this->assertStringNotContainsString('BPI', $captured->user);
+        $this->assertStringContainsString('CGD', $captured->user);
+    }
+
+    public function test_bank_whose_source_fine_still_exists_is_not_excluded(): void
+    {
+        $p = $this->makeProposal();
+        $fine = $this->fine($p, ['bank_name' => 'CGD']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00', 'source_bank_fine_id' => $fine->id]);
+
+        $writer = new FineReportWriter($this->fakeProvider('Resumo por banco.'));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame([], $result['excluded_banks']);
+    }
+
+    public function test_bank_never_tracked_by_a_fine_is_not_treated_as_orphaned(): void
+    {
+        // A manually-typed column (no source_bank_fine_id at all) is a
+        // legitimate map entry, per design — never a "deleted FINE" false
+        // positive.
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
+
+        $writer = new FineReportWriter($this->fakeProvider('Resumo por banco.'));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertSame([], $result['excluded_banks']);
+        $this->assertStringContainsString('CGD', $result['draft']);
+    }
+
+    public function test_all_banks_orphaned_rejects_with_a_specific_message(): void
+    {
+        $p = $this->makeProposal();
+        $fine = $this->fine($p, ['bank_name' => 'CGD']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00', 'source_bank_fine_id' => $fine->id]);
+        $fine->delete();
+
+        $writer = new FineReportWriter($this->fakeProvider('unused'));
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('perderam a FINE');
+        $writer->writeFor($p, 0);
+    }
+
+    public function test_endpoint_reports_excluded_banks_in_the_response(): void
+    {
+        config(['services.fine.enabled' => true]);
+
+        $gc = $this->userWithRole('CreditTeamManager');
+        $p = $this->makeProposal();
+        $p->forceFill(['credit_manager_id' => $gc->id])->save();
+        $fine = $this->fine($p, ['bank_name' => 'BPI']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00']);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '700,00', 'despesas_totais' => '700,00', 'source_bank_fine_id' => $fine->id]);
+        $fine->delete();
+
+        $this->app->instance(FineReportWriter::class, new FineReportWriter($this->fakeProvider('Resumo por banco.')));
+
+        $res = $this->actingAs($gc)->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0]);
+
+        $res->assertOk()->assertJson(['success' => true, 'excluded_banks' => ['BPI']]);
+    }
+
     public function test_endpoint_creates_a_report_row_when_none_exists(): void
     {
         config(['services.fine.enabled' => true]);

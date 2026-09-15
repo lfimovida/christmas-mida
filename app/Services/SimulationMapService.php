@@ -50,6 +50,11 @@ class SimulationMapService
                         ->first(fn ($v) => $v !== null && trim((string) $v) !== ''),
                     'banks' => $rows->map(fn ($m) => [
                         'bank_name' => $m->bank_name,
+                        // LF-100233 — qual BankFine preencheu esta coluna, se
+                        // alguma (nunca uma FK: ver a migração). O
+                        // FineReportWriter usa-o para excluir um banco cuja FINE
+                        // foi entretanto apagada.
+                        'source_bank_fine_id' => $m->source_bank_fine_id,
                         // "Valor do empréstimo" por banco (loan_amount da linha).
                         'loan_amount' => $m->loan_amount,
                         'valor_aquisicao' => $m->valor_aquisicao,
@@ -112,6 +117,7 @@ class SimulationMapService
             'loan_amount',
             'valor_credito',      // espelha loan_amount na coluna legada
             'seguro_vida_fonte',  // proveniência, não um valor
+            'source_bank_fine_id', // proveniência (LF-100233), não um valor
             // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
             // o valor está em impostos_escritura, que já conta acima.
             'impostos_escritura_proprio',
@@ -148,7 +154,7 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
@@ -412,7 +418,7 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($bank as $key => $value) {
             if (in_array($key, $inherited, true)) {

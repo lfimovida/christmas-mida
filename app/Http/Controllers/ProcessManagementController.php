@@ -7871,9 +7871,12 @@ class ProcessManagementController extends Controller
         }
 
         return response()->json([
-            'success'      => true,
-            'ai_draft'     => $report->ai_draft,
-            'generated_at' => $report->ai_draft_generated_at?->toIso8601String(),
+            'success'        => true,
+            'ai_draft'       => $report->ai_draft,
+            'generated_at'   => $report->ai_draft_generated_at?->toIso8601String(),
+            // LF-100233 — bancos cuja FINE de origem foi apagada, excluídos
+            // deste rascunho; a GC deve rever o mapa antes de enviar.
+            'excluded_banks' => $result['excluded_banks'] ?? [],
         ]);
     }
 
@@ -8357,6 +8360,14 @@ class ProcessManagementController extends Controller
                         'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                         'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
                         'bank_name' => $bankData['name'],
+                        // LF-100233 — qual BankFine preencheu esta coluna
+                        // (aplicada pela GC), se alguma. Nunca validado contra
+                        // bank_fines aqui: uma FINE apagada depois disto tem de
+                        // deixar o id "pendurado" para o FineReportWriter o
+                        // detetar — não é reposto a null neste pedido.
+                        'source_bank_fine_id' => is_numeric($expenses['sourceBankFineId'] ?? null)
+                            ? (int) $expenses['sourceBankFineId']
+                            : null,
                         // "Valor do crédito" is stored in the legacy "mensalidade" column.
                         'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
                         // "Mensalidade" (valor da prestação) — the monthly instalment.
