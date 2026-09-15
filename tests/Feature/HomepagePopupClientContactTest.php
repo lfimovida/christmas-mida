@@ -1,0 +1,210 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\Reminders\ClientContactResolver;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100239 — every homepage pop-up identifies the client by policy number, FULL
+ * name and phone; a cancelled client's phone stays on "Apólices em Risco".
+ *
+ * Real Vida sends no phone, so it comes from the in-app policyholder — by the
+ * policy's own proposal, or by NIF. The tests assert the props the pop-ups and
+ * the page render from.
+ */
+class HomepagePopupClientContactTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ceo;
+    private User $consultant;
+    private array $catalogs;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        $this->ceo = User::factory()->create(['email_verified_at' => now()]);
+        $this->ceo->assignRole('CEO');
+        $this->consultant = User::factory()->create(['email_verified_at' => now(), 'can_access_insurance' => true]);
+        $this->consultant->assignRole('Consultant');
+
+        $sectorId = DB::table('business_sectors')->insertGetId(['name' => 'Seguros', 'slug' => 'seguros']);
+        $this->catalogs = [
+            'sectorId' => $sectorId,
+            'typeId' => DB::table('insurance_types')->insertGetId([
+                'business_sector_id' => $sectorId, 'name' => 'Vida', 'slug' => 'vida', 'rv_code' => 'VD',
+            ]),
+            'statusId' => DB::table('policy_statuses')->insertGetId(['name' => 'Ativa']),
+            'splittingId' => DB::table('payment_splittings')->insertGetId(['name' => 'Anual', 'order' => 1]),
+            'proposalStatusId' => DB::table('proposal_statuses')->insertGetId([
+                'name' => 'Emitida', 'slug' => 'emitida', 'business_sector_id' => $sectorId,
+            ]),
+        ];
+    }
+
+    /** A proposal with one policyholder; returns the proposal id. */
+    private function seedPolicyholder(string $name, string $nif, ?string $phone, ?string $birthDate = null): int
+    {
+        $proposalId = DB::table('proposals')->insertGetId([
+            'business_sector_id' => $this->catalogs['sectorId'],
+            'proposal_status_id' => $this->catalogs['proposalStatusId'],
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $insuranceProposalId = DB::table('insurance_proposals')->insertGetId([
+            'proposal_id' => $proposalId,
+            'insurance_type_id' => $this->catalogs['typeId'],
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => $this->catalogs['splittingId'],
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('policyholders')->insert([
+            'insurance_proposal_id' => $insuranceProposalId,
+            'name' => $name,
+            'taxpayer_number' => $nif,
+            'birth_date' => $birthDate,
+            'email' => 'cliente@invalid.example',
+            'phone_number' => $phone ?? '',
+            'address' => 'Rua de Teste 1',
+            'zip_code' => '1000-000',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $proposalId;
+    }
+
+    private function seedPolicy(string $number, string $nif, string $holderName, ?int $proposalId = null): int
+    {
+        return DB::table('policies')->insertGetId([
+            'number' => $number,
+            'start_date' => now()->subYear()->toDateString(),
+            'cancel_date' => null,
+            'base_api' => 100, 'complementary_api' => 0,
+            'taxpayer_number' => $nif,
+            'holder_name' => $holderName,
+            'insurance_type_id' => $this->catalogs['typeId'],
+            'policy_status_id' => $this->catalogs['statusId'],
+            'user_id' => $this->consultant->id,
+            'proposal_id' => $proposalId,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function seedReceipt(string $report, string $policyNumber, string $holderName, ?string $nif, ?int $policyId = null): void
+    {
+        DB::table('rvs_snapshot_receipts')->insert([
+            'report' => $report,
+            'policy_number' => $policyNumber,
+            'policy_id' => $policyId,
+            'owner_user_id' => $this->consultant->id,
+            'holder_name' => $holderName,
+            'taxpayer_number' => $nif,
+            'premium_total' => 50,
+            'days_overdue' => 30,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** The homepage as the consultant would see it, through the DEV simulator. */
+    private function homepageProps(?string $date = null): array
+    {
+        $this->actingAs($this->ceo)->post(route('dev.popups.apply'), array_filter([
+            'viewer_user_id' => $this->consultant->id,
+            'date' => $date,
+        ]));
+
+        return $this->actingAs($this->ceo)->get(route('homepage'))->assertOk()->viewData('page')['props'];
+    }
+
+    public function test_a_cancelled_policy_popup_carries_the_full_name_and_the_phone_found_by_nif(): void
+    {
+        // The proposal was typed with the first name only; Real Vida has it all.
+        $this->seedPolicyholder('Ana', '123456789', '912345678');
+        $this->seedReceipt('cancelled', 'POL-CANC', 'ANA MARIA DOS SANTOS', '123456789');
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-CANC');
+
+        $this->assertSame(5, $policy['level']);
+        $this->assertSame('ANA MARIA DOS SANTOS', $policy['name']);
+        $this->assertSame('912345678', $policy['phone']);
+    }
+
+    public function test_the_phone_is_found_through_the_policys_own_proposal_when_the_nif_differs(): void
+    {
+        // The receipt NIF (a company) matches no policyholder; the proposal link does.
+        $proposalId = $this->seedPolicyholder('Rui Pedro Costa', '222222222', '934000111');
+        $policyId = $this->seedPolicy('POL-CHAIN', '500000000', 'RUI COSTA', $proposalId);
+        $this->seedReceipt('pending_cancellation', 'POL-CHAIN', 'RUI COSTA', '500000000', $policyId);
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-CHAIN');
+
+        $this->assertSame('934000111', $policy['phone']);
+        // Tie-breaker: more words wins, so the in-app name beats "RUI COSTA".
+        $this->assertSame('Rui Pedro Costa', $policy['name']);
+    }
+
+    public function test_a_client_unknown_to_the_platform_gets_a_null_phone_and_the_real_vida_name(): void
+    {
+        $this->seedReceipt('overdue', 'POL-SEM', 'JOAO SEM FICHA', '333333333');
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-SEM');
+
+        $this->assertNull($policy['phone'], 'no invented phone — the pop-up says "Sem contacto registado"');
+        $this->assertSame('JOAO SEM FICHA', $policy['name']);
+    }
+
+    public function test_a_blank_phone_on_a_newer_record_does_not_hide_an_older_one(): void
+    {
+        $this->seedPolicyholder('Carla Nunes', '444444444', '961222333');
+        DB::table('policyholders')->where('taxpayer_number', '444444444')->update(['updated_at' => now()->subYear()]);
+        $this->seedPolicyholder('Carla Nunes', '444444444', null);
+        $this->seedReceipt('overdue', 'POL-OLD', 'CARLA NUNES', '444444444');
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-OLD');
+
+        $this->assertSame('961222333', $policy['phone']);
+    }
+
+    public function test_the_birthday_popup_shows_the_fuller_real_vida_name_and_the_phone(): void
+    {
+        $proposalId = $this->seedPolicyholder('Marta', '555555555', '917777777', '1985-03-15');
+        $this->seedPolicy('POL-BDAY', '555555555', 'MARTA SOFIA LOPES', $proposalId);
+
+        $client = collect($this->homepageProps('2026-03-15')['birthdaysToday'])->firstWhere('number', 'POL-BDAY');
+
+        $this->assertNotNull($client, 'pré-condição: o aniversário é na data simulada');
+        $this->assertSame('MARTA SOFIA LOPES', $client['name']);
+        $this->assertSame('917777777', $client['phone']);
+    }
+
+    public function test_the_at_risk_page_lists_the_client_phone_on_the_cancelled_report(): void
+    {
+        $this->seedPolicyholder('Ana Maria dos Santos', '123456789', '912345678');
+        $this->seedReceipt('cancelled', 'POL-CANC', 'ANA MARIA DOS SANTOS', '123456789');
+
+        $rows = $this->actingAs($this->consultant)
+            ->get(route('reminders.at-risk', ['card' => 'cancelled']))
+            ->assertOk()
+            ->viewData('page')['props']['policies']['data'];
+
+        $row = collect($rows)->firstWhere('policy_number', 'POL-CANC');
+        $this->assertSame('912345678', $row['client_phone']);
+    }
+
+    public function test_fuller_name_prefers_more_words_and_keeps_the_first_on_a_tie(): void
+    {
+        $this->assertSame('ANA MARIA SILVA', ClientContactResolver::fullerName('Ana', 'ANA MARIA SILVA'));
+        $this->assertSame('Ana Silva', ClientContactResolver::fullerName('Ana Silva', 'ANA SILVA'));
+        $this->assertSame('Ana Silva', ClientContactResolver::fullerName(null, '  Ana   Silva '));
+        $this->assertNull(ClientContactResolver::fullerName(null, '', '   '));
+    }
+}

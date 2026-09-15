@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -94,7 +95,9 @@ class HomepageController extends Controller
                 ->upcoming(1, $from)
                 ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
                 ->map(fn ($c) => [
-                    'name'   => $c['name'] ?? 'Cliente',
+                    // Full name: the proposal may hold only "Ana" while Real
+                    // Vida has the whole name (LF-100239).
+                    'name'   => ClientContactResolver::fullerName($c['name'] ?? null, $c['holder_name'] ?? null) ?? 'Cliente',
                     'phone'  => $c['client_phone'] ?? null,
                     'number' => $c['policies'][0]['number'] ?? null,
                 ])
@@ -146,7 +149,10 @@ class HomepageController extends Controller
                     $level = $fixedLevel ?? ($days >= 21 ? 3 : ($days >= 11 ? 2 : 1));
                     $byPolicy[$num] = [
                         'number' => $num,
-                        'name'   => $row['holder_name'] ?? 'Cliente',
+                        'name'   => $row['client_name'] ?? 'Cliente',
+                        // Real Vida sends no phone; this one comes from the
+                        // client's record on the platform, when there is one.
+                        'phone'  => $row['client_phone'] ?? null,
                         'days'   => $days,
                         'amount' => $row['amount'] ?? null,
                         'level'  => $level,
