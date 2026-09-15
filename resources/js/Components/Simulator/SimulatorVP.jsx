@@ -721,7 +721,7 @@ export default function SimulatorVP({
                                         ></NumberInput>
                                     </div>
                                 </div>
-                                <div className="w-full pb-2 text-primary flex justify-between ">
+                                <div className="w-full mt-4 pb-2 text-primary flex justify-between ">
                                     <PaymentSplittingSelector
                                         name={formData.parcel}
                                         paymentSplittings={paymentSplittings}
