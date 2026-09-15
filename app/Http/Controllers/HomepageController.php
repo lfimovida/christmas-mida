@@ -112,6 +112,8 @@ class HomepageController extends Controller
                         'name'   => $contact['name'] ?? $c['name'] ?? 'Cliente',
                         'phone'  => $contact['phone'],
                         'number' => $c['policies'][0]['number'] ?? null,
+                        // «Acede ao processo» opens this policy directly (LF-100240).
+                        'process_url' => self::processUrl($c['policies'][0]['id'] ?? null, $c['policies'][0]['number'] ?? null),
                     ];
                 })
                 ->all();
@@ -171,6 +173,8 @@ class HomepageController extends Controller
                         // Referência MB para o cliente regularizar (LF-100229).
                         'entity'    => $row['entity_mb'] ?? null,
                         'reference' => $row['reference_mb'] ?? null,
+                        // «Acede ao processo» opens this policy, not the whole list (LF-100240).
+                        'process_url' => self::processUrl($row['policy_id'] ?? null, $num),
                     ];
                 }
             }
@@ -179,6 +183,23 @@ class HomepageController extends Controller
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * Where a pop-up's «Acede ao processo» lands (LF-100240): the policy's own
+     * page when the platform knows the policy; otherwise — a policy only Real
+     * Vida reports — "Apólices em Risco" already searched for that number, so
+     * the consultant still lands on that one client and never on the full list.
+     */
+    private static function processUrl(int|string|null $policyId, int|string|null $number): ?string
+    {
+        if ((int) $policyId > 0) {
+            return route('proposal.review-policy', ['id' => (int) $policyId]);
+        }
+
+        $number = trim((string) $number);
+
+        return $number !== '' ? route('reminders.at-risk', ['search' => $number]) : null;
     }
 
     /**

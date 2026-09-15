@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { usePage } from '@inertiajs/react';
-import PopupClientDetails, { PhoneLine } from './PopupClientDetails';
+import PopupClientDetails, { PhoneLine, ProcessLink } from './PopupClientDetails';
 
 // Pop-up de notificação de prioridade alta: aniversários de clientes hoje.
 // Aparece na homepage (só para perfis com carteira própria — o backend decide
@@ -59,14 +59,19 @@ export default function BirthdayPopup() {
                                         <p className="font-bold break-words">{c.name}</p>
                                         <PhoneLine phone={c.phone} className="text-xs" />
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => contact(c.phone)}
-                                        disabled={!c.phone}
-                                        className="shrink-0 bg-white text-gray-900 px-4 py-2 rounded-full text-xs font-bold hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                                    >
-                                        Entra em contacto
-                                    </button>
+                                    <div className="shrink-0 flex flex-col gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => contact(c.phone)}
+                                            disabled={!c.phone}
+                                            className="bg-white text-gray-900 px-4 py-2 rounded-full text-xs font-bold hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            Entra em contacto
+                                        </button>
+                                        {/* No onOpen: the list holds other clients still to contact,
+                                            so it comes back when the consultant returns. */}
+                                        <ProcessLink url={c.process_url} className="px-4 py-2 text-xs text-center" />
+                                    </div>
                                 </div>
                             ))}
                         </div>
@@ -100,6 +105,7 @@ export default function BirthdayPopup() {
                             >
                                 Entra em contacto
                             </button>
+                            <ProcessLink url={birthdaysToday[0].process_url} onOpen={close} className="px-8 py-3" />
                         </div>
                     </>
                 )}
