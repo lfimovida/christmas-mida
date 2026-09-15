@@ -1,0 +1,219 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\CreditSimulatorSettings;
+use App\Services\Fine\FineExtractionService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100232 — each bank bundles different costs into the Mapa de Simulações
+ * "DPA" row (UCI: solicitadoria + Casa Pronta; Santander: five registos…).
+ *
+ * What these tests pin:
+ *  - the five compositions L&F gave ship as defaults, keyed by canonical bank;
+ *  - L&F edits them in the simulator settings page (and a form without the
+ *    section does not wipe them);
+ *  - the process detail page receives them for the DPA cell hint;
+ *  - the FINE extraction prompt carries them, so the model returns the parts.
+ */
+class DpaCompositionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+    }
+
+    private function admin(string $role = 'CEO'): User
+    {
+        Role::findOrCreate($role, 'web');
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function settingsPayload(array $overrides = []): array
+    {
+        $defaults = CreditSimulatorSettings::defaults();
+
+        return array_merge([
+            'imt_hpp_continente' => $defaults['imt_hpp_continente'],
+            'imt_confirmed' => false,
+            'imt_confirmed_at' => null,
+            'selo' => $defaults['selo'],
+            'taeg_enabled' => $defaults['taeg_enabled'],
+            'taeg_charges' => $defaults['taeg_charges'],
+            'taeg_exemplo_representativo' => '',
+            'show_total_cost_public' => true,
+            'simulador_publico_ativo' => $defaults['simulador_publico_ativo'],
+            'version' => CreditSimulatorSettings::version(),
+        ], $overrides);
+    }
+
+    public function test_the_known_compositions_ship_as_defaults_keyed_by_canonical_bank(): void
+    {
+        $byBank = CreditSimulatorSettings::dpaCompositionsByBank();
+
+        $this->assertSame(['CGD', 'BPI', 'SANTANDER', 'UCI', 'NOVOBANCO'], array_keys($byBank));
+        $this->assertSame(['DPA'], $byBank['CGD']);
+        $this->assertSame(['Serviço de solicitadoria', 'Casa Pronta'], $byBank['UCI']);
+        $this->assertSame(['Formalização de escritura', 'Ortogra', 'DPA'], $byBank['NOVOBANCO']);
+        $this->assertCount(5, $byBank['SANTANDER']);
+        // Banks L&F has not described yet keep the generic DPA row.
+        $this->assertArrayNotHasKey('CA', $byBank);
+        $this->assertArrayNotHasKey('BANKINTER', $byBank);
+    }
+
+    public function test_the_ceo_edits_the_composition_and_it_is_matched_by_canonical_bank(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [
+                    ['bank' => ' Novo Banco ', 'parts' => ['Formalização de escritura', ' Ortografia ', 'DPA']],
+                    ['bank' => 'Crédito Agrícola', 'parts' => ['Registo predial']],
+                ],
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $byBank = CreditSimulatorSettings::dpaCompositionsByBank();
+
+        $this->assertSame(['NOVOBANCO', 'CA'], array_keys($byBank));
+        $this->assertSame(['Formalização de escritura', 'Ortografia', 'DPA'], $byBank['NOVOBANCO']);
+        $this->assertSame(['Registo predial'], $byBank['CA']);
+        $this->assertSame('Novo Banco', CreditSimulatorSettings::all()['dpa_composicao'][0]['bank']);
+    }
+
+    public function test_a_form_without_the_section_keeps_the_stored_composition(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [['bank' => 'UCI', 'parts' => ['Casa Pronta']]],
+            ]))
+            ->assertSessionHasNoErrors();
+
+        // An older cached form (no dpa_composicao key) saves the other sections.
+        $this->actingAs($admin)
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload(['taeg_exemplo_representativo' => 'x']))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(['UCI' => ['Casa Pronta']], CreditSimulatorSettings::dpaCompositionsByBank());
+    }
+
+    public function test_two_rows_for_the_same_bank_are_refused(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [
+                    ['bank' => 'NOVOBANCO', 'parts' => ['DPA']],
+                    ['bank' => 'Novo Banco', 'parts' => ['Ortogra']],
+                ],
+            ]))
+            ->assertSessionHasErrors('dpa_composicao.1.bank');
+
+        $this->assertSame(['DPA'], CreditSimulatorSettings::dpaCompositionsByBank()['CGD']);
+    }
+
+    public function test_a_bank_without_parts_is_refused(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [['bank' => 'UCI', 'parts' => []]],
+            ]))
+            ->assertSessionHasErrors('dpa_composicao.0.parts');
+    }
+
+    public function test_a_credit_manager_cannot_change_the_composition(): void
+    {
+        $this->actingAs($this->admin('CreditManager'))
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [['bank' => 'UCI', 'parts' => ['Outra coisa']]],
+            ]));
+
+        $this->assertSame(['Serviço de solicitadoria', 'Casa Pronta'], CreditSimulatorSettings::dpaCompositionsByBank()['UCI']);
+    }
+
+    public function test_the_process_detail_page_receives_the_compositions(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $manager = $this->admin('CreditManager');
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug' => 'funding-pending-validation',
+                'name' => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $manager->id,
+            'stage' => 'Documentos Aprovados',
+            'priority' => 'media',
+            'number' => 'TST-'.uniqid(),
+        ]);
+        $details = FundingProposal::create([
+            'proposal_id' => $proposal->id,
+            'financing_type' => 'Aquisição',
+            'requested_capital' => 180000,
+        ]);
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name' => 'João Silva',
+            'email' => 'joao@teste.pt',
+            'phone_number' => '912345678',
+            'first_holder' => true,
+        ])->save();
+
+        $props = $this->actingAs($manager)
+            ->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $compositions = (array) $props['dpaCompositions'];
+        $this->assertSame(['Serviço de solicitadoria', 'Casa Pronta'], $compositions['UCI']);
+        $this->assertArrayNotHasKey('CA', $compositions);
+    }
+
+    public function test_the_fine_prompt_asks_for_the_dpa_parts_of_each_configured_bank(): void
+    {
+        CreditSimulatorSettings::put([
+            'dpa_composicao' => [['bank' => 'UCI', 'parts' => ['Serviço de solicitadoria', 'Casa Pronta']]],
+        ], null);
+
+        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))
+            ->invoke(app(FineExtractionService::class));
+
+        $this->assertStringContainsString('Despesas da escritura (DPA)', $prompt);
+        $this->assertStringContainsString('- UCI: Serviço de solicitadoria + Casa Pronta', $prompt);
+        // Only what is configured: the default Santander line is gone once L&F edits the list.
+        $this->assertStringNotContainsString('Molduramento de hipoteca', $prompt);
+    }
+
+    public function test_an_empty_composition_leaves_only_the_generic_dpa_rule(): void
+    {
+        CreditSimulatorSettings::put(['dpa_composicao' => []], null);
+
+        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))
+            ->invoke(app(FineExtractionService::class));
+
+        $this->assertStringContainsString('Despesas da escritura (DPA)', $prompt);
+        $this->assertStringNotContainsString('Composição do DPA conhecida por banco', $prompt);
+    }
+}

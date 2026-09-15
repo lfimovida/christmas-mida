@@ -52,6 +52,19 @@ return [
         'dpa' => (float) env('CREDIT_SIM_DPA', 700.0),
     ],
 
+    // LF-100232 — what each bank bundles into the Mapa de Simulações "DPA" row
+    // (the post-escritura costs). Shown under the bank's DPA cell and handed to
+    // the FINE extractor so it returns those parts for the system to sum.
+    // Editable in /admin/definicoes-simulador-credito; banks not listed keep
+    // the generic DPA row. "Ortogra" is spelled as L&F wrote it (unconfirmed).
+    'dpa_composicao' => [
+        ['bank' => 'CGD', 'parts' => ['DPA']],
+        ['bank' => 'BPI', 'parts' => ['Registos prediais', 'Documentos particulares']],
+        ['bank' => 'SANTANDER', 'parts' => ['Certificado de cópia', 'Depósito Online', 'Registo Online', 'Registo de hipoteca', 'Molduramento de hipoteca']],
+        ['bank' => 'UCI', 'parts' => ['Serviço de solicitadoria', 'Casa Pronta']],
+        ['bank' => 'NOVOBANCO', 'parts' => ['Formalização de escritura', 'Ortogra', 'DPA']],
+    ],
+
     // Janela (minutos) em que uma nova submissão pública com o MESMO email e
     // telefone reaproveita o lead existente em vez de criar outra linha.
     'lead_dedupe_minutes' => (int) env('CREDIT_SIM_LEAD_DEDUPE_MINUTES', 30),

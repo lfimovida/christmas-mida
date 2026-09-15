@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CreditSimulatorSettingAudit;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
+use App\Support\BankNameMatcher;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -164,7 +165,17 @@ class CreditSimulatorSettingsController extends Controller
 
             'show_total_cost_public' => 'required|boolean',
             'simulador_publico_ativo' => 'required|boolean',
+
+            // LF-100232 — optional so a form without the section keeps what is stored.
+            'dpa_composicao' => 'sometimes|array|max:30',
+            'dpa_composicao.*.bank' => 'required|string|max:60',
+            'dpa_composicao.*.parts' => 'required|array|min:1|max:15',
+            'dpa_composicao.*.parts.*' => 'required|string|max:80',
         ]), array_merge($this->bracketMessages(), [
+            'dpa_composicao.*.bank.required' => 'Indique o banco em cada linha da composição do DPA.',
+            'dpa_composicao.*.parts.required' => 'Indique pelo menos uma parcela do DPA para cada banco.',
+            'dpa_composicao.*.parts.min' => 'Indique pelo menos uma parcela do DPA para cada banco.',
+            'dpa_composicao.*.parts.*.required' => 'Uma parcela do DPA ficou em branco — preencha-a ou remova-a.',
             'imt_confirmed_at.required_if' => 'Indique a data em que a L&F confirmou a tabela.',
             'imt_confirmed_at.before_or_equal' => 'A data de confirmação não pode ser no futuro.',
             'selo.aquisicao_pct.required' => 'A taxa de Imposto do Selo da aquisição é obrigatória.',
@@ -232,6 +243,8 @@ class CreditSimulatorSettingsController extends Controller
             ? 'Tabela alterada — a confirmação da L&F foi removida.'
             : null;
 
+        $this->assertDpaBanksAreDistinct($validated['dpa_composicao'] ?? []);
+
         CreditSimulatorSettings::put([
             'imt_hpp_continente' => $brackets,
             'imt_confirmed' => $confirmed,
@@ -251,6 +264,12 @@ class CreditSimulatorSettingsController extends Controller
             'taeg_exemplo_representativo' => (string) ($validated['taeg_exemplo_representativo'] ?? ''),
             'show_total_cost_public' => (bool) $validated['show_total_cost_public'],
             'simulador_publico_ativo' => (bool) $validated['simulador_publico_ativo'],
+            'dpa_composicao' => array_key_exists('dpa_composicao', $validated)
+                ? array_map(fn (array $row) => [
+                    'bank' => trim($row['bank']),
+                    'parts' => array_values(array_map('trim', $row['parts'])),
+                ], array_values($validated['dpa_composicao']))
+                : CreditSimulatorSettings::all()['dpa_composicao'],
         ], $request->user()?->id, $summary);
 
         if ($confirmationRevoked) {
@@ -432,6 +451,25 @@ class CreditSimulatorSettingsController extends Controller
             'imt_hpp_continente.*.rate.required' => 'Cada escalão precisa de uma taxa.',
             'imt_hpp_continente.*.rate.max' => 'Uma taxa de IMT acima de 30% é seguramente um engano.',
         ];
+    }
+
+    /**
+     * LF-100232 — two rows for the same bank ("Novo Banco" and "NOVOBANCO")
+     * would silently keep only the first; refuse instead of guessing.
+     */
+    private function assertDpaBanksAreDistinct(array $rows): void
+    {
+        $seen = [];
+        foreach (array_values($rows) as $i => $row) {
+            $code = BankNameMatcher::canonical($row['bank'] ?? '');
+            if ($code !== '' && isset($seen[$code])) {
+                throw ValidationException::withMessages([
+                    "dpa_composicao.$i.bank" => 'Este banco já tem uma linha na composição do DPA ('
+                        .$rows[$seen[$code]]['bank'].'). Junte as parcelas numa só linha.',
+                ]);
+            }
+            $seen[$code] = $i;
+        }
     }
 
     /**
