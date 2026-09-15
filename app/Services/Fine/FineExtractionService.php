@@ -2,6 +2,7 @@
 
 namespace App\Services\Fine;
 
+use App\Services\CreditSimulatorSettings;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Support\BankNameMatcher;
 use Illuminate\Support\Facades\Log;
@@ -679,7 +680,8 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
 - seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
   COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
-- despesas_escritura: despesas da escritura/registo suportadas pelo cliente
+- despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o
+  «DPA») — ver "Despesas da escritura (DPA)"
 - impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
 - comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
 
@@ -715,7 +717,47 @@ junta a chave "parcelas" com a lista dos valores de cada parcela, copiados do
 documento, e em "value" o total só se o próprio documento o indicar (ex.:
 { "value": null, "confidence": 0.9, "parcelas": [3542.02, 1600, 1080] }). O
 sistema soma as parcelas.
-PROMPT;
+
+Despesas da escritura (DPA): cada banco compõe esta despesa com parcelas
+diferentes (registos, certificados, solicitadoria, Casa Pronta…). Tal como nos
+impostos, NÃO somes tu — junta a chave "parcelas" com o valor de cada parcela
+copiado do documento, e em "value" o total só se o próprio documento o indicar.
+Não incluas aqui comissões do banco (dossier, avaliação, formalização do
+crédito) — essas vão em comissoes_iniciais — nem impostos (IMT, Imposto do
+Selo), que vão em impostos_escritura. Nunca contes a mesma parcela em dois
+campos.
+PROMPT . $this->dpaCompositionBlock();
+    }
+
+    /**
+     * LF-100232 — the known DPA parts per bank, from the simulator settings.
+     * The bank is only known AFTER extraction (mutuante_nome), so the prompt
+     * carries every configured bank and the model uses the matching one.
+     * Without settings (no app/DB, e.g. a pure unit test) the prompt keeps
+     * the generic rule above.
+     */
+    private function dpaCompositionBlock(): string
+    {
+        try {
+            $rows = CreditSimulatorSettings::all()['dpa_composicao'] ?? [];
+        } catch (\Throwable) {
+            return '';
+        }
+        if ($rows === []) {
+            return '';
+        }
+
+        $lines = array_map(
+            fn (array $row) => '- '.$row['bank'].': '.implode(' + ', $row['parts']),
+            $rows
+        );
+
+        return "\n\nComposição do DPA conhecida por banco (procura estas parcelas na FINE do\n"
+            ."mutuante correspondente e devolve uma parcela por cada uma que encontrares;\n"
+            ."uma parcela desta lista conta como DPA mesmo que o nome se pareça com uma\n"
+            ."comissão. Para um banco que não esteja nesta lista, usa as despesas da\n"
+            ."escritura/registo que o documento indicar):\n"
+            .implode("\n", $lines)."\n";
     }
 
     private function userPrompt(string $text): string
