@@ -737,14 +737,7 @@ export function simDpaCompositionFor(compositions, bankName) {
     return Array.isArray(parts) ? parts : [];
 }
 
-/** "Registos prediais + documentos particulares" → ["Registos prediais", "documentos particulares"]. */
-export function simDpaPartsFromText(text) {
-    return String(text ?? '')
-        .split('+')
-        .map(part => part.trim())
-        .filter(part => part !== '');
-}
-
+/** ["Registos prediais", "Documentos particulares"] → "Registos prediais + Documentos particulares" (split back on the server). */
 export function simDpaPartsToText(parts) {
     return (parts || []).join(' + ');
 }

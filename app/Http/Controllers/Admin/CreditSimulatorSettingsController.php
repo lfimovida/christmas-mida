@@ -145,6 +145,8 @@ class CreditSimulatorSettingsController extends Controller
 
     public function update(Request $request)
     {
+        $this->splitDpaPartsText($request);
+
         $validated = $request->validate(array_merge($this->bracketRules(), [
             'version' => 'nullable|string|max:128',
 
@@ -253,6 +255,15 @@ class CreditSimulatorSettingsController extends Controller
                 'parts' => array_values(array_map('trim', $row['parts'])),
             ], array_values($validated['dpa_composicao']))]
             : [];
+
+        // Nor must the current form, which always sends the list: while nothing is
+        // stored and the list is still the factory one, nobody chose it — a later
+        // config fix (e.g. "Ortogra") has to keep applying.
+        if ($dpaComposition !== []
+            && ! array_key_exists('dpa_composicao', CreditSimulatorSettings::storedOrNull() ?? [])
+            && json_encode($dpaComposition['dpa_composicao']) === json_encode(CreditSimulatorSettings::all()['dpa_composicao'] ?? null)) {
+            $dpaComposition = [];
+        }
 
         CreditSimulatorSettings::put([
             'imt_hpp_continente' => $brackets,
@@ -454,6 +465,30 @@ class CreditSimulatorSettingsController extends Controller
             'imt_hpp_continente.*.rate.required' => 'Cada escalão precisa de uma taxa.',
             'imt_hpp_continente.*.rate.max' => 'Uma taxa de IMT acima de 30% é seguramente um engano.',
         ];
+    }
+
+    /**
+     * LF-100232 — the page edits each bank's parts as "a + b" text; split it here.
+     * Not in the page: useForm's transform() (@inertiajs/react 1.2) is dropped when
+     * the form data did not change in the render that submits, so the text reached
+     * the server and every save was refused.
+     */
+    private function splitDpaPartsText(Request $request): void
+    {
+        $rows = $request->input('dpa_composicao');
+        if (! is_array($rows)) {
+            return;
+        }
+
+        $request->merge(['dpa_composicao' => array_map(
+            fn ($row) => is_array($row) && is_string($row['parts'] ?? null)
+                ? array_replace($row, ['parts' => array_values(array_filter(
+                    array_map('trim', explode('+', $row['parts'])),
+                    fn (string $part) => $part !== ''
+                ))])
+                : $row,
+            $rows
+        )]);
     }
 
     /**

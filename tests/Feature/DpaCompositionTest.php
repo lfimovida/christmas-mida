@@ -124,6 +124,56 @@ class DpaCompositionTest extends TestCase
         );
     }
 
+    public function test_the_page_sends_the_parts_as_text_and_they_are_split_on_the_server(): void
+    {
+        // What the settings page actually posts: useForm's transform() is not
+        // reliable in @inertiajs/react 1.2, so the "a + b" text reaches the server.
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [
+                    ['bank' => 'UCI', 'parts' => 'Serviço de solicitadoria + Casa Pronta'],
+                    ['bank' => 'Crédito Agrícola', 'parts' => ' Registo predial ++ Casa Pronta '],
+                ],
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame([
+            'UCI' => ['Serviço de solicitadoria', 'Casa Pronta'],
+            'CA' => ['Registo predial', 'Casa Pronta'],
+        ], CreditSimulatorSettings::dpaCompositionsByBank());
+    }
+
+    public function test_blank_parts_text_is_refused(): void
+    {
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'dpa_composicao' => [['bank' => 'UCI', 'parts' => ' + ']],
+            ]))
+            ->assertSessionHasErrors('dpa_composicao.0.parts');
+    }
+
+    public function test_saving_the_current_form_with_the_factory_list_does_not_freeze_it(): void
+    {
+        // The current page always sends the list it was given — the defaults
+        // while nothing is stored. Saving another section must not store them.
+        $factory = array_map(
+            fn (array $row) => ['bank' => $row['bank'], 'parts' => implode(' + ', $row['parts'])],
+            CreditSimulatorSettings::all()['dpa_composicao']
+        );
+
+        $this->actingAs($this->admin())
+            ->post(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'taeg_exemplo_representativo' => 'x',
+                'dpa_composicao' => $factory,
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse(
+            \App\Models\CreditSimulatorSetting::where('key', 'dpa_composicao')->exists()
+        );
+        $this->assertSame('x', CreditSimulatorSettings::all()['taeg_exemplo_representativo']);
+    }
+
     public function test_a_bank_name_that_is_only_noise_is_refused(): void
     {
         $this->actingAs($this->admin())

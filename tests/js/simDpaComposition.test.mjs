@@ -9,7 +9,6 @@
 
 import {
     simDpaCompositionFor,
-    simDpaPartsFromText,
     simDpaPartsToText,
 } from "../../resources/js/lib/simulationMap.js";
 
@@ -41,12 +40,9 @@ assert(eq(simDpaCompositionFor({}, "UCI"), []), "no compositions configured");
 assert(eq(simDpaCompositionFor(null, "UCI"), []), "missing prop");
 assert(eq(simDpaCompositionFor(compositions, ""), []), "blank column header");
 
-console.log("simDpaPartsFromText / simDpaPartsToText");
-assert(eq(simDpaPartsFromText("Registos prediais + documentos particulares"), ["Registos prediais", "documentos particulares"]), "splits on +");
-assert(eq(simDpaPartsFromText("  DPA  ++  "), ["DPA"]), "trims and drops empty parts");
-assert(eq(simDpaPartsFromText(""), []), "empty text → no parts");
+console.log("simDpaPartsToText");
 assert(simDpaPartsToText(["Casa Pronta", "Serviço de solicitadoria"]) === "Casa Pronta + Serviço de solicitadoria", "joins with +");
-assert(eq(simDpaPartsFromText(simDpaPartsToText(compositions.NOVOBANCO)), compositions.NOVOBANCO), "round-trips");
+assert(simDpaPartsToText(null) === "", "no parts → empty text");
 
 if (failures > 0) {
     console.error(`\n${failures} failure(s)`);

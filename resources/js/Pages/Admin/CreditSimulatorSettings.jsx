@@ -9,7 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import InputError from "@/Components/InputError";
 import { handleToast } from "@/Components/toast";
 import { Plus, Trash2 } from "lucide-react";
-import { simDpaPartsFromText, simDpaPartsToText } from "@/lib/simulationMap";
+import { simDpaPartsToText } from "@/lib/simulationMap";
 
 // LF-264 (A1/A2/A3) — os valores regulatórios do simulador de crédito,
 // editáveis sem deploy: escalões de IMT, taxas de Imposto do Selo, e a
@@ -237,10 +237,6 @@ export default function CreditSimulatorSettings({
                 abate: numberOrNull(b.abate),
             })),
             imt_confirmed_at: payload.imt_confirmed ? payload.imt_confirmed_at || null : null,
-            dpa_composicao: payload.dpa_composicao.map((row) => ({
-                bank: row.bank,
-                parts: simDpaPartsFromText(row.parts),
-            })),
         }));
         post(route("admin.credit-simulator-settings.update"), {
             preserveScroll: true,
