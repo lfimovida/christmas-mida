@@ -742,6 +742,30 @@ export function simBankColumnIndex(scenario, bankName) {
 }
 
 /**
+ * LF-100233 — nomes dos bancos cuja coluna aponta para uma FINE
+ * (`sourceBankFineId`) que já não existe em `fines` (a lista viva vinda do
+ * processo, a mesma que alimenta "FINEs submetidas"). Espelha em JS a mesma
+ * regra do FineReportWriter::writeFor() (PHP) — uma coluna sem
+ * sourceBankFineId nunca foi rastreada (preenchida à mão) e não conta.
+ * Derivado do estado já carregado na página, por isso fica sempre atual: ao
+ * recarregar, ou depois de apagar/reenviar uma FINE, o resultado reflete
+ * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
+ */
+export function simOrphanedBankNames(scenarios = [], fines = []) {
+    const liveIds = new Set((fines || []).map(f => String(f.id)));
+    const names = new Set();
+    for (const scenario of (scenarios || [])) {
+        const sourceIds = scenario?.expenses?.sourceBankFineId || [];
+        (scenario?.banks || []).forEach((name, i) => {
+            const sourceId = sourceIds[i];
+            if (!sourceId) return; // nunca rastreada — preenchida à mão
+            if (!liveIds.has(String(sourceId))) names.add(name);
+        });
+    }
+    return [...names];
+}
+
+/**
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */

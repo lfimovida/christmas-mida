@@ -61,6 +61,7 @@ import {
     simBankCanonical,
     simBankMatches,
     simBankIsCurrentLoan,
+    simOrphanedBankNames,
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -2483,7 +2484,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     };
 
     const handleBankNameChange = (index, value) => {
-        setActive(s => { s.banks[index] = value.toUpperCase(); });
+        const next = value.toUpperCase();
+        setActive(s => {
+            // LF-100233 — renomear a coluna troca-lhe a identidade: o
+            // sourceBankFineId apontava para a FINE de um banco que já não é
+            // este, e mantê-lo fazia o FineReportWriter tratar a coluna como
+            // ainda "herdada" de uma FINE que não lhe pertence.
+            if (s.banks[index] !== next && s.expenses.sourceBankFineId) {
+                s.expenses.sourceBankFineId[index] = "";
+            }
+            s.banks[index] = next;
+        });
     };
 
     const handleAddBank = () => {
@@ -3181,22 +3192,30 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     };
     doSaveRef.current = doSave;
 
-    // LF-100233 — "Gerar rascunho" chama isto antes de pedir o rascunho à
-    // Mida: sem esperar pelo autosave (debounce de ~1s), uma edição/limpeza
-    // feita mesmo antes de gerar podia ainda não estar gravada quando o
-    // servidor lê o mapa, e a Mida via os dados de ANTES da edição. Espera
+    // LF-100233 — "Gerar rascunho" e "Enviar" chamam isto antes de pedir dados
+    // ao servidor: sem esperar pelo autosave (debounce de ~1s), uma
+    // edição/limpeza feita mesmo antes podia ainda não estar gravada quando o
+    // servidor lê o mapa, e o pedido via os dados de ANTES da edição. Espera
     // primeiro por uma gravação já em curso (o debounce pode ter disparado
     // mesmo agora) e, se ainda houver alterações por gravar, grava-as já.
+    //
+    // Devolve `false` quando NÃO há garantia de que o mapa ficou gravado — um
+    // conflito de gravação concorrente (409), antes ou depois desta chamada —
+    // para quem chama poder abortar em vez de seguir sobre dados
+    // potencialmente desatualizados; `true` em qualquer outro caso (nada por
+    // gravar, ou gravado com sucesso).
     const flushPendingSave = async () => {
         while (savingRef.current) {
             await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (conflictRef.current || !canEdit || !proposalId) return;
-        if (simMapPayloadKey(scenariosRef.current) === savedKeyRef.current) return;
+        if (conflictRef.current) return false;
+        if (!canEdit || !proposalId) return true;
+        if (simMapPayloadKey(scenariosRef.current) === savedKeyRef.current) return true;
         await doSaveRef.current?.();
         while (savingRef.current) {
             await new Promise((resolve) => setTimeout(resolve, 100));
         }
+        return !conflictRef.current;
     };
 
     // Debounce: fire a save after the last change, and only while the map is
@@ -3309,6 +3328,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const filledScenarios = simFilledScenarioCount(scenarios);
     // Rótulos das abas, numerados quando dois cenários partilham o tipo.
     const scenarioLabels = simScenarioLabels(scenarios);
+    // LF-100233 — bancos cuja FINE de origem foi apagada, derivado do estado
+    // vivo (scenarios × bankFines, a mesma lista que "FINEs submetidas" usa).
+    // Alimenta o PDF (nota junto à tabela) e o aviso âmbar junto ao rascunho
+    // da Mida — sempre atual, mesmo depois de um reload ou de apagar/reenviar
+    // uma FINE, sem depender de ter clicado "Gerar rascunho".
+    const orphanedBankNames = simOrphanedBankNames(scenarios, bankFines);
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
@@ -3352,6 +3377,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         : [{ key: SIM_PDF_VIEW_ORDER[0], ...simBuildView(scen, SIM_PDF_VIEW_ORDER[0], { hasFine }) }],
                 };
             }),
+        orphanedBankNames,
     });
 
     // PDF da simulação do Seguro de Vida (LF-1099): gerado do cenário ATIVO, só
@@ -3400,7 +3426,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // so the public bank-choice page shows the scenario the GC sent.
         // LF-100233 — flushPendingSave rides along too, so "Gerar rascunho"
         // can flush the map's autosave before asking the Mida to read it.
-        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob, flushPendingSave);
+        // orphanedBankNames rides along as well, so the "Enviar" card can show
+        // the same warning without waiting for a "Gerar rascunho" click.
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob, flushPendingSave, orphanedBankNames);
     });
 
     // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
@@ -4873,7 +4901,7 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [] }) {
     const [showReport, setShowReport] = useState(false);
     // LF-100211 (R1): com o serviço de IA no limite, a análise pode esperar
     // até ~2 min pela quota — o botão di-lo em vez de um spinner mudo.
@@ -4908,9 +4936,6 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     // Revisão C-5: depois de um «Gerar de novo» rejeitado, o rascunho que fica
     // à vista é o ANTERIOR — marcado, para a GC não o inserir a julgar que é novo.
     const [aiDraftIsPrevious, setAiDraftIsPrevious] = useState(false);
-    // LF-100233 — nomes dos bancos excluídos da última geração por terem
-    // perdido a FINE que sustentava a oferta.
-    const [excludedBanks, setExcludedBanks] = useState([]);
     const [uploading, setUploading] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
@@ -5048,8 +5073,13 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             // LF-100233 — espera que o autosave do mapa (debounce ~1s) termine
             // antes de pedir o rascunho: sem isto, uma edição/limpeza feita
             // mesmo antes de gerar podia ainda não estar gravada no servidor,
-            // e a Mida lia o mapa como estava ANTES dessa edição.
-            if (flushMapSave) await flushMapSave();
+            // e a Mida lia o mapa como estava ANTES dessa edição. Um conflito
+            // de gravação concorrente (409) impede a garantia — aborta em vez
+            // de pedir o rascunho sobre dados possivelmente desatualizados.
+            if (flushMapSave && !(await flushMapSave())) {
+                setAiError('Há uma alteração no mapa por gravar devido a um conflito — resolve-o antes de gerar o rascunho.');
+                return;
+            }
             // O cenário ativo é o que o cliente vai ver na página de escolha do
             // banco — o relatório é escrito para ESSE cenário (como o "Enviar").
             const scenarioIndex = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
@@ -5070,11 +5100,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             if (data?.success) {
                 setAiDraft(data.ai_draft || "");
                 setAiDraftIsPrevious(false);
-                // LF-100233 — bancos que ficaram de fora por terem perdido a
-                // FINE que sustentava a oferta (o mapa mantém as células; a GC
-                // decide se as corrige ou as apaga). Fica visível junto ao
-                // rascunho, não só num toast que desaparece.
-                setExcludedBanks(data.excluded_banks || []);
+                // LF-100233 — bancos excluídos por terem perdido a FINE que
+                // sustentava a oferta: o aviso junto ao rascunho já vem de
+                // `orphanedBankNames` (prop, derivada de scenarios × fines),
+                // que fica visível mesmo depois de um reload — não precisa de
+                // ser guardado à parte a partir desta resposta.
                 handleToast({ message: 'Rascunho da Mida gerado.', type: 'success' });
             } else {
                 setAiDraftIsPrevious(true);
@@ -5106,6 +5136,22 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 
     const saveReport = async (action) => {
         setBusy(true);
+        // LF-100233 — a mesma corrida que "Gerar rascunho" já fecha: sem
+        // esperar o autosave do mapa terminar, uma edição mesmo antes de
+        // "Enviar" podia não estar gravada quando o servidor volta a ler o
+        // mapa (para validar o cenário e definir o que a página pública do
+        // cliente mostra) e quando o PDF anexado é gerado a seguir. Um
+        // conflito de gravação concorrente impede a garantia — aborta em vez
+        // de enviar sobre dados possivelmente desatualizados.
+        if (action === 'send' && flushMapSave && !(await flushMapSave())) {
+            handleToast({
+                message: 'Não foi possível enviar',
+                description: 'Há uma alteração no mapa por gravar devido a um conflito — resolve-o antes de enviar.',
+                type: 'error',
+            });
+            setBusy(false);
+            return;
+        }
         const payload = { body, action };
         // LF-1146 — qual das duas simulações de seguro vai seguir, para a
         // confirmação não prometer um anexo que não existe.
@@ -5483,9 +5529,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                                 Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
                                             </p>
                                         )}
-                                        {excludedBanks.length > 0 && (
+                                        {orphanedBankNames.length > 0 && (
                                             <p data-testid="ai-draft-excluded-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
-                                                Excluído(s) por não ter(em) FINE válida no mapa: {excludedBanks.join(', ')}. Confirma
+                                                Excluído(s) por não ter(em) FINE válida no mapa: {orphanedBankNames.join(', ')}. Confirma
                                                 os valores dessas colunas — ou remove-as — antes de enviar o relatório.
                                             </p>
                                         )}
@@ -6223,6 +6269,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const insurancePdfBlobRef = useRef(null);
     // LF-100233 — flush do autosave do mapa, exposto pelo SimulationMapCard.
     const mapFlushSaveRef = useRef(null);
+    // LF-100233 — nomes dos bancos órfãos (FINE apagada), também expostos pelo
+    // SimulationMapCard. Estado (não ref) porque alimenta o aviso âmbar do
+    // BanksProcessCard, que precisa de re-renderizar quando isto muda.
+    const [orphanedBankNames, setOrphanedBankNames] = useState([]);
     const fineAnalyzerRef = useRef(null);
     const fineActionsRef = useRef(null);
     const [fineAnalyzing, setFineAnalyzing] = useState(false);
@@ -7596,7 +7646,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     financingType={fundingProposal.financing_type || ""}
                                     exclusiveBankColumn={exclusiveBankColumn}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; insurancePdfBlobRef.current = insuranceFn || null; mapFlushSaveRef.current = flushSaveFn || null; }}
+                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned) => {
+                                        mapPdfBlobRef.current = fn;
+                                        mapScenarioIdxRef.current = idx;
+                                        insurancePdfBlobRef.current = insuranceFn || null;
+                                        mapFlushSaveRef.current = flushSaveFn || null;
+                                        // LF-100233 — só atualiza o estado quando o conjunto muda de facto,
+                                        // para não gerar um re-render a cada render do SimulationMapCard.
+                                        const next = orphaned || [];
+                                        setOrphanedBankNames(prev => (
+                                            prev.length === next.length && prev.every((v, i) => v === next[i])
+                                        ) ? prev : next);
+                                    }}
                                     fineExtractionEnabled={fineExtractionEnabled}
                                     lifeQuoteCoverages={lifeQuoteCoverages}
                                     bankContacts={bankContacts}
@@ -7615,7 +7676,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
                                         getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
                                         getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
-                                        flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve())}
+                                        flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
+                                        orphanedBankNames={orphanedBankNames}
                                         bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
                                         aiEnabled={fineExtractionEnabled}

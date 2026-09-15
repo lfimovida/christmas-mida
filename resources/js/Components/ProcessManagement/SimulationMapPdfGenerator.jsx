@@ -203,6 +203,15 @@ const styles = StyleSheet.create({
     color: '#555555',
     lineHeight: 1.25,
   },
+  // LF-100233 — mesmo padrão do tableCaveat, mas numa cor de aviso: sinaliza
+  // um banco cuja FINE de origem foi apagada, o mesmo aviso âmbar que a
+  // página do processo mostra junto ao rascunho da Mida.
+  tableCaveatWarning: {
+    fontSize: 7,
+    fontFamily: 'Helvetica-Bold',
+    color: '#B45309',
+    lineHeight: 1.25,
+  },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: GOLD,
@@ -427,8 +436,15 @@ const ViewPage = ({
   loanAmount,
   logoUrl,
   footerLegal,
+  orphanedBankNames = [],
 }) => {
   const banks = view.banks || [];
+  // LF-100233 — bancos desta página cuja FINE de origem já foi apagada (o
+  // mapa mantém as células; só o PDF que segue ao cliente precisa de o dizer).
+  // Mesmo padrão do "incompleteNote" logo abaixo: uma nota discreta por baixo
+  // da tabela, não uma coluna removida — a decisão de confirmar ou remover
+  // fica com a GC.
+  const orphanedInView = banks.filter((b) => orphanedBankNames.includes(b));
   const totalRows =
     view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }];
   // Transferência (XD artboards 09–11): the first column is the client's current
@@ -552,6 +568,11 @@ const ViewPage = ({
         {view.incompleteNote ? (
           <Text style={styles.tableCaveat}>{view.incompleteNote}</Text>
         ) : null}
+        {orphanedInView.length > 0 ? (
+          <Text style={styles.tableCaveatWarning}>
+            {`Sem FINE válida no mapa: ${orphanedInView.join(', ')}. Confirma os valores destas colunas — ou remove-as — antes de enviar.`}
+          </Text>
+        ) : null}
       </View>
 
       {/* Caveat for the "Até fim do empréstimo" view (#190 review H-2): the
@@ -599,6 +620,7 @@ const SimulationMapDocument = ({
   financingType,
   logoUrl = null,
   footerLegal = null,
+  orphanedBankNames = [],
 }) => (
   <Document>
     {scenarios.map((scenario, sIdx) =>
@@ -614,6 +636,7 @@ const SimulationMapDocument = ({
           loanAmount={loanAmount}
           logoUrl={logoUrl}
           footerLegal={footerLegal}
+          orphanedBankNames={orphanedBankNames}
         />
       ))
     )}
@@ -630,6 +653,10 @@ export const useSimulationMapPdfGenerator = ({
   // [{ label, views: [{ key, label, title, … }] }] — todos os cenários
   // preenchidos, cada um com as suas vistas.
   scenarios = [],
+  // LF-100233 — nomes dos bancos cuja FINE de origem foi apagada
+  // (simOrphanedBankNames), para o PDF assinalar as mesmas colunas que o
+  // aviso âmbar da página já assinala.
+  orphanedBankNames = [],
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   // A declaração legal vem da fonte única partilhada em todas as páginas Inertia
@@ -660,6 +687,7 @@ export const useSimulationMapPdfGenerator = ({
         financingType={financingType}
         logoUrl="/img/logo-black.png"
         footerLegal={footerLegal}
+        orphanedBankNames={orphanedBankNames}
       />
     ).toBlob();
 
