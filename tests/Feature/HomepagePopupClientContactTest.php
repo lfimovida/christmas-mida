@@ -174,6 +174,36 @@ class HomepagePopupClientContactTest extends TestCase
         $this->assertSame('961222333', $policy['phone']);
     }
 
+    public function test_name_and_phone_never_come_from_two_different_people(): void
+    {
+        // The policy's own proposal is Ana's; another record shares the NIF
+        // with a longer (company) name and another phone.
+        $proposalId = $this->seedPolicyholder('Ana Costa', '666666666', '912000001');
+        $this->seedPolicyholder('Construções Costa Unipessoal Lda', '666666666', '219000002');
+        $policyId = $this->seedPolicy('POL-MIX', '666666666', 'ANA COSTA', $proposalId);
+        $this->seedReceipt('cancelled', 'POL-MIX', 'ANA COSTA', '666666666', $policyId);
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-MIX');
+
+        $this->assertSame('Ana Costa', $policy['name']);
+        $this->assertSame('912000001', $policy['phone']);
+    }
+
+    public function test_the_birthday_popup_prefers_the_policys_own_proposal_over_the_nif(): void
+    {
+        // A record with the same NIF and no phone exists; the old lookup took
+        // it first and showed "Sem contacto registado".
+        $this->seedPolicyholder('Rita Alves', '777777777', null, '1990-03-15');
+        $proposalId = $this->seedPolicyholder('Rita Alves', '777777777', '936000003', '1990-03-15');
+        DB::table('policyholders')->where('phone_number', '')->update(['updated_at' => now()->addDay()]);
+        $this->seedPolicy('POL-BDAY2', '777777777', 'RITA ALVES', $proposalId);
+
+        $client = collect($this->homepageProps('2026-03-15')['birthdaysToday'])->firstWhere('number', 'POL-BDAY2');
+
+        $this->assertNotNull($client, 'pré-condição: o aniversário é na data simulada');
+        $this->assertSame('936000003', $client['phone']);
+    }
+
     public function test_the_birthday_popup_shows_the_fuller_real_vida_name_and_the_phone(): void
     {
         $proposalId = $this->seedPolicyholder('Marta', '555555555', '917777777', '1985-03-15');

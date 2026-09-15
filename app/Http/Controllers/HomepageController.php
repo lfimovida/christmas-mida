@@ -91,17 +91,29 @@ class HomepageController extends Controller
             $uid = (int) ($sim['viewer_user_id'] ?? Auth::id());
             $from = !empty($sim['date']) ? Carbon::parse($sim['date'])->startOfDay() : null;
 
-            return app(BirthdayReminderService::class)
+            $birthdays = app(BirthdayReminderService::class)
                 ->upcoming(1, $from)
                 ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
-                ->map(fn ($c) => [
-                    // Full name: the proposal may hold only "Ana" while Real
-                    // Vida has the whole name (LF-100239).
-                    'name'   => ClientContactResolver::fullerName($c['name'] ?? null, $c['holder_name'] ?? null) ?? 'Cliente',
-                    'phone'  => $c['client_phone'] ?? null,
-                    'number' => $c['policies'][0]['number'] ?? null,
-                ])
-                ->values()
+                ->values();
+
+            // Same resolution as the at-risk pop-ups (LF-100239): the policy's
+            // own proposal before the NIF, name and phone from one record, and
+            // the fuller of that name and Real Vida's.
+            $contacts = ClientContactResolver::for(
+                $birthdays->pluck('nif'),
+                $birthdays->map(fn ($c) => $c['policies'][0]['id'] ?? null),
+            );
+
+            return $birthdays
+                ->map(function ($c) use ($contacts) {
+                    $contact = $contacts->contact($c['nif'] ?? null, $c['policies'][0]['id'] ?? null, $c['holder_name'] ?? null);
+
+                    return [
+                        'name'   => $contact['name'] ?? $c['name'] ?? 'Cliente',
+                        'phone'  => $contact['phone'],
+                        'number' => $c['policies'][0]['number'] ?? null,
+                    ];
+                })
                 ->all();
         } catch (\Throwable $e) {
             return [];

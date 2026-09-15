@@ -75,13 +75,17 @@ class ClientContactResolver
     public function contact(?string $nif, ?int $policyId, ?string $holderName): array
     {
         // The policy's own proposal first: a NIF can be shared by records typed
-        // for someone else (a company, a spouse filling in the proposal).
-        $viaPolicy = $policyId ? ($this->byPolicy[$policyId] ?? null) : null;
-        $viaNif = $this->byNif[trim((string) $nif)] ?? null;
+        // for someone else (a company, a spouse filling in the proposal). Name
+        // and phone always come from ONE record, never mixed across people; the
+        // NIF match is used only when the policy has no record of its own.
+        $record = ($policyId ? ($this->byPolicy[$policyId] ?? null) : null)
+            ?? ($this->byNif[trim((string) $nif)] ?? null);
 
         return [
-            'name'  => self::fullerName($viaPolicy['name'] ?? null, $viaNif['name'] ?? null, $holderName),
-            'phone' => $viaPolicy['phone'] ?? $viaNif['phone'] ?? null,
+            // Real Vida's holder name is the same policy's holder, so it may
+            // compete with the record's name on completeness.
+            'name'  => self::fullerName($record['name'] ?? null, $holderName),
+            'phone' => $record['phone'] ?? null,
         ];
     }
 
@@ -110,8 +114,9 @@ class ClientContactResolver
     }
 
     /**
-     * Rows arrive freshest first: keep the first name and the first phone
-     * found, so an older record with a phone fills a newer one without it.
+     * Rows arrive freshest first: keep the freshest record, unless it has no
+     * phone and an older one does — then the older record wins WHOLE (name and
+     * phone together), so the two never belong to different people.
      *
      * @return array{name:?string,phone:?string}
      */
@@ -119,10 +124,12 @@ class ClientContactResolver
     {
         $name = trim((string) $name);
         $phone = trim((string) $phone);
+        $candidate = ['name' => $name !== '' ? $name : null, 'phone' => $phone !== '' ? $phone : null];
 
-        return [
-            'name'  => ($current['name'] ?? null) ?: ($name !== '' ? $name : null),
-            'phone' => ($current['phone'] ?? null) ?: ($phone !== '' ? $phone : null),
-        ];
+        if ($current === null || (($current['phone'] ?? null) === null && $candidate['phone'] !== null)) {
+            return $candidate;
+        }
+
+        return $current;
     }
 }
