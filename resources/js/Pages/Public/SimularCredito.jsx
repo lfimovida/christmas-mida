@@ -28,6 +28,7 @@ export default function SimularCredito({
         // Campo-armadilha (M-7): invisível e não focável, fica sempre vazio para
         // uma pessoa. Preenchido = robô, e o servidor recusa a submissão.
         website: "",
+        financing_type: "aquisicao",
         loan_amount: "",
         acquisition_value: "",
         term_years: "",

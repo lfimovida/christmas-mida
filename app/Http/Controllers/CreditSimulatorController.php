@@ -249,7 +249,7 @@ class CreditSimulatorController extends Controller
 
     public function internalSimulate(Request $request, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer)
     {
-        $validated = $request->validate($this->simulationRules($request), $this->simulationMessages());
+        $validated = $request->validate($this->simulationRules($request, includeIncome: true), $this->simulationMessages());
 
         $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
 
@@ -283,14 +283,15 @@ class CreditSimulatorController extends Controller
         ]);
     }
 
-    private function simulationRules(Request $request): array
+    private function simulationRules(Request $request, bool $includeIncome = false): array
     {
         $oldestBirthDate = now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d');
         // M-E — o piso do crédito à habitação. Ver config/credit_simulator.php.
         $minLoan = (float) config('credit_simulator.min_loan_amount', 25000);
         $minTerm = max(1, (int) config('credit_simulator.min_term_years', 5));
+        $maxAgeAtPayoff = (int) config('credit_simulator.max_age_at_payoff', 75);
 
-        return [
+        $rules = [
             'loan_amount' => [
                 'required', 'numeric', 'min:'.$minLoan, 'max:99999999',
                 // Um empréstimo maior do que o imóvel não é financiável e faz o
@@ -306,21 +307,65 @@ class CreditSimulatorController extends Controller
                 },
             ],
             'acquisition_value' => 'nullable|numeric|min:0|max:99999999',
-            'term_years' => 'required|integer|min:'.$minTerm.'|max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            // LF-14 — tipo de financiamento (aquisição por defeito). Governa se
+            // há IMT/Selo da aquisição — ver CreditSimulatorService.
+            'financing_type' => ['nullable', 'string', 'in:'.implode(',', CreditSimulatorService::financingTypes())],
+            'term_years' => [
+                'required', 'integer', 'min:'.$minTerm, 'max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+                // LF-14 — idade limite: o crédito tem de estar pago aos 75 (o
+                // prazo máximo sai da idade do proponente mais velho). Datas
+                // inválidas/ausentes não fazem falhar aqui — a regra própria da
+                // data trata disso.
+                function ($attribute, $value, $fail) use ($request, $maxAgeAtPayoff) {
+                    $maxByAge = CreditSimulatorService::maxTermYearsByAge(
+                        [$request->input('birth_date_1'), $request->input('birth_date_2')],
+                        $maxAgeAtPayoff,
+                        RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+                    );
+                    if ((int) $value > $maxByAge) {
+                        $fail(sprintf(
+                            'Com a idade indicada, o prazo máximo é de %d anos: o crédito tem de estar pago aos %d anos.',
+                            $maxByAge,
+                            $maxAgeAtPayoff
+                        ));
+                    }
+                },
+            ],
             // Limite inferior: sem ele passavam datas absurdas (1800) que só o
             // segurador recusaria, depois de um SOAP de 12 s.
             'birth_date_1' => 'required|date|before:today|after_or_equal:'.$oldestBirthDate,
             'birth_date_2' => 'nullable|date|before:today|after_or_equal:'.$oldestBirthDate,
         ];
+
+        // LF-14 — rendimento por tomador só no simulador INTERNO (a taxa de
+        // esforço é uma ferramenta da GC; no público é dado sensível). Opcional:
+        // sem rendimento, a simulação corre na mesma, só sem taxa de esforço.
+        if ($includeIncome) {
+            $rules['income_1'] = 'nullable|numeric|min:0|max:99999999';
+            $rules['income_2'] = 'nullable|numeric|min:0|max:99999999';
+        }
+
+        return $rules;
     }
 
     private function simulationInputs(array $validated): array
     {
+        $income = function (string $key) use ($validated): ?float {
+            return isset($validated[$key]) && $validated[$key] !== null && $validated[$key] !== ''
+                ? (float) $validated[$key]
+                : null;
+        };
+
         return [
             'loan_amount' => (float) $validated['loan_amount'],
             'acquisition_value' => isset($validated['acquisition_value']) && $validated['acquisition_value'] !== null
                 ? (float) $validated['acquisition_value']
                 : null,
+            // LF-14 — tipo de financiamento (aquisição por defeito) e rendimento
+            // por tomador (só o interno os envia; no público ficam null).
+            'financing_type' => $validated['financing_type'] ?? CreditSimulatorService::FINANCING_ACQUISITION,
+            'income_1' => $income('income_1'),
+            'income_2' => $income('income_2'),
             'term_years' => (int) $validated['term_years'],
             'birth_date_1' => $validated['birth_date_1'],
             'birth_date_2' => $validated['birth_date_2'] ?? null,
@@ -357,6 +402,17 @@ class CreditSimulatorController extends Controller
             'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
             'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
             'maxBirthDate' => now()->subDay()->format('Y-m-d'),
+            // LF-14 — o frontend usa a idade limite para calcular o prazo máximo
+            // a partir das datas de nascimento, e o limite de esforço para o
+            // aviso. Os tipos de financiamento e os seus rótulos vivem no
+            // servidor (uma só fonte de verdade com a validação).
+            'maxAgeAtPayoff' => (int) config('credit_simulator.max_age_at_payoff', 75),
+            'maxEffortRatePct' => (float) config('credit_simulator.max_effort_rate_pct', 45),
+            'financingTypes' => [
+                ['value' => CreditSimulatorService::FINANCING_ACQUISITION, 'label' => 'Aquisição'],
+                ['value' => CreditSimulatorService::FINANCING_TRANSFER, 'label' => 'Transferência (mudança de banco)'],
+                ['value' => CreditSimulatorService::FINANCING_MEASURE_100, 'label' => 'Medida 100%'],
+            ],
         ];
     }
 
@@ -611,12 +667,19 @@ class CreditSimulatorController extends Controller
         $quotes = $this->quoteScenarios($insurer, $inputs, $cached);
         $premiums = array_filter($quotes, fn ($v) => $v !== false);
 
+        // LF-14 — rendimento mensal dos tomadores (soma dos que vierem). null no
+        // público, onde não se pede rendimento → sem taxa de esforço.
+        $income = array_sum(array_filter([$inputs['income_1'] ?? null, $inputs['income_2'] ?? null]));
+        $monthlyIncome = $income > 0 ? (float) $income : null;
+
         return [
             'scenarios' => $simulator->buildScenarios(
                 $inputs['loan_amount'],
                 $inputs['acquisition_value'],
                 $inputs['term_years'],
-                $premiums
+                $premiums,
+                $inputs['financing_type'] ?? CreditSimulatorService::FINANCING_ACQUISITION,
+                $monthlyIncome
             ),
             'insurance_unavailable' => $premiums === [],
             'quotes' => $quotes,

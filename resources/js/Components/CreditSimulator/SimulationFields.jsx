@@ -32,14 +32,80 @@ const inputClass =
 const fieldRowClass = "grid grid-cols-1 gap-4 sm:gap-6 sm:gap-y-0 sm:grid-rows-3";
 const fieldClass = "sm:grid sm:grid-rows-subgrid sm:row-span-3";
 
-export default function SimulationFields({ data, setData, errors = {}, limits = {} }) {
+// LF-14 — idade (anos completos) a partir de uma data ISO; null se vazia/inválida.
+function ageFromBirthDate(value) {
+    if (!value) return null;
+    const birth = new Date(value);
+    if (Number.isNaN(birth.getTime())) return null;
+    const today = new Date();
+    let age = today.getFullYear() - birth.getFullYear();
+    const m = today.getMonth() - birth.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+    return age;
+}
+
+export default function SimulationFields({ data, setData, errors = {}, limits = {}, showIncome = false }) {
     // M-E — os pisos vêm do servidor (config/credit_simulator.php) como todos
     // os outros limites: este é um motor de crédito à HABITAÇÃO, e abaixo da
     // gama do crédito à habitação nenhum número da página quer dizer nada.
-    const { minLoanAmount = 25000, minTermYears = 5, maxTermYears, minBirthDate, maxBirthDate } = limits;
+    const {
+        minLoanAmount = 25000,
+        minTermYears = 5,
+        maxTermYears,
+        minBirthDate,
+        maxBirthDate,
+        // LF-14 — idade limite (crédito pago aos 75), limite de esforço e a
+        // lista de tipos de financiamento vêm todos do servidor.
+        maxAgeAtPayoff = 75,
+        financingTypes = [],
+    } = limits;
+
+    // LF-14 — prazo máximo pela idade do proponente MAIS VELHO (o servidor
+    // valida o mesmo). Sem datas ainda, mostra-se o teto do segurador.
+    const oldestAge = Math.max(
+        ...[ageFromBirthDate(data.birth_date_1), ageFromBirthDate(data.birth_date_2)]
+            .filter((a) => a !== null && a >= 0),
+        -Infinity
+    );
+    const maxTermByAge = Number.isFinite(oldestAge) ? Math.max(0, maxAgeAtPayoff - oldestAge) : null;
+    const effectiveMaxTerm =
+        maxTermByAge !== null ? Math.min(maxTermYears ?? maxTermByAge, maxTermByAge) : maxTermYears;
+    const ageLimitsTerm = maxTermByAge !== null && maxTermYears != null && maxTermByAge < maxTermYears;
+
+    const financingOptions = financingTypes.length
+        ? financingTypes
+        : [{ value: "aquisicao", label: "Aquisição" }];
 
     return (
         <div className="space-y-4 sm:space-y-6">
+            {/* LF-14 — tipo de financiamento: governa se há IMT/Selo da aquisição
+                (numa transferência ou medida 100% não há compra a tributar). */}
+            <div className={fieldClass}>
+                <label htmlFor="financing_type" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                    Tipo de financiamento *
+                </label>
+                <select
+                    id="financing_type"
+                    value={data.financing_type || "aquisicao"}
+                    onChange={(e) => setData("financing_type", e.target.value)}
+                    className={inputClass}
+                >
+                    {financingOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                        </option>
+                    ))}
+                </select>
+                <div>
+                    <p className="text-xs text-neutral-500 mt-1">
+                        {(data.financing_type || "aquisicao") === "aquisicao"
+                            ? "Aquisição: inclui IMT e Imposto do Selo da compra."
+                            : "Sem IMT nem Imposto do Selo da aquisição — não há compra de imóvel a tributar."}
+                    </p>
+                    <InputError message={errors.financing_type} />
+                </div>
+            </div>
+
             <div className={`${fieldRowClass} sm:grid-cols-2`}>
                 <div className={fieldClass}>
                     <label htmlFor="loan_amount" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
@@ -97,7 +163,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         type="number"
                         id="term_years"
                         min={minTermYears}
-                        max={maxTermYears}
+                        max={effectiveMaxTerm}
                         value={data.term_years}
                         onChange={(e) => setData("term_years", e.target.value)}
                         required
@@ -106,7 +172,10 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     />
                     <div>
                         <p className="text-xs text-neutral-500 mt-1">
-                            Entre {minTermYears} e {maxTermYears} anos.
+                            Entre {minTermYears} e {effectiveMaxTerm} anos.
+                            {ageLimitsTerm
+                                ? ` Máximo ${effectiveMaxTerm} pela idade — o crédito tem de estar pago aos ${maxAgeAtPayoff}.`
+                                : ""}
                         </p>
                         <InputError message={errors.term_years} />
                     </div>
@@ -150,6 +219,54 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     </div>
                 </div>
             </div>
+
+            {/* LF-14 — rendimento por tomador (só no simulador interno da GC):
+                dá a taxa de esforço nos resultados. Opcional — sem rendimento, a
+                simulação corre na mesma, só sem esse número. */}
+            {showIncome && (
+                <div className={`${fieldRowClass} sm:grid-cols-2`}>
+                    <div className={fieldClass}>
+                        <label htmlFor="income_1" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                            Rendimento mensal (1.º tomador) (€)
+                        </label>
+                        <input
+                            type="number"
+                            id="income_1"
+                            min="0"
+                            step="0.01"
+                            value={data.income_1 ?? ""}
+                            onChange={(e) => setData("income_1", e.target.value)}
+                            className={inputClass}
+                            placeholder="Ex: 1500"
+                        />
+                        <div>
+                            <p className="text-xs text-neutral-500 mt-1">
+                                Para a taxa de esforço (limite {limits.maxEffortRatePct ?? 45}%). Opcional.
+                            </p>
+                            <InputError message={errors.income_1} />
+                        </div>
+                    </div>
+                    <div className={fieldClass}>
+                        <label htmlFor="income_2" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                            Rendimento mensal (2.º tomador) (€)
+                        </label>
+                        <input
+                            type="number"
+                            id="income_2"
+                            min="0"
+                            step="0.01"
+                            value={data.income_2 ?? ""}
+                            onChange={(e) => setData("income_2", e.target.value)}
+                            className={inputClass}
+                            placeholder="Ex: 1200"
+                        />
+                        <div>
+                            <p className="text-xs text-neutral-500 mt-1">Opcional — só com dois titulares.</p>
+                            <InputError message={errors.income_2} />
+                        </div>
+                    </div>
+                </div>
+            )}
 
             <p className="text-xs text-neutral-500 leading-relaxed">
                 As datas de nascimento servem apenas para cotar o seguro de vida no nosso simulador.

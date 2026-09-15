@@ -17,6 +17,66 @@ class CreditSimulatorService
 {
     public const COLUMN_LABEL = 'Estimativa L&F';
 
+    // LF-14 — tipo de financiamento. O cálculo dos impostos da ESCRITURA varia:
+    //  - aquisição: paga IMT + Selo verba 1.1 sobre o valor de aquisição;
+    //  - transferência (mudança de banco) e medida 100%: NÃO há compra de imóvel
+    //    a tributar, logo não há IMT nem Selo da aquisição (decisão LF: na medida
+    //    100% ficam de fora exatamente os dois impostos da compra). O Selo do
+    //    CRÉDITO (verba 17.1, sobre o capital mutuado) e os custos de escritura
+    //    continuam em todos os tipos.
+    public const FINANCING_ACQUISITION = 'aquisicao';
+    public const FINANCING_TRANSFER = 'transferencia';
+    public const FINANCING_MEASURE_100 = 'medida_100';
+
+    /** @return array<int, string> */
+    public static function financingTypes(): array
+    {
+        return [self::FINANCING_ACQUISITION, self::FINANCING_TRANSFER, self::FINANCING_MEASURE_100];
+    }
+
+    /** Só a aquisição paga os impostos da compra (IMT + Selo verba 1.1). */
+    public static function paysAcquisitionTaxes(string $financingType): bool
+    {
+        return $financingType === self::FINANCING_ACQUISITION;
+    }
+
+    /**
+     * LF-14 — prazo máximo (anos) para o crédito estar pago à idade limite,
+     * partindo da idade ATUAL do proponente MAIS VELHO (decisão LF): dois
+     * titulares com 40 e 55 → manda o de 55, e o máximo é `maxAge − 55`.
+     *
+     * Devolve 0 quando já não há prazo possível (proponente com a idade limite
+     * ou mais); o chamador limita ainda pelo teto do segurador e pelo piso do
+     * crédito à habitação. Datas vazias/inválidas são ignoradas; sem nenhuma
+     * data válida, o limite de idade não se aplica e devolve `$ceiling`.
+     *
+     * @param  array<int, ?string>  $birthDates
+     */
+    public static function maxTermYearsByAge(array $birthDates, int $maxAgeAtPayoff, int $ceiling): int
+    {
+        $oldestAge = null;
+        foreach ($birthDates as $birthDate) {
+            if (! $birthDate) {
+                continue;
+            }
+            try {
+                // Anos COMPLETOS: o diffInYears do Carbon devolve um float (as
+                // horas desde a meia-noite da data), e sem truncar aqui o
+                // `maxAge − idade` acabava a perder um ano no cast final a int.
+                $age = (int) \Carbon\Carbon::parse($birthDate)->diffInYears(now());
+            } catch (\Throwable $e) {
+                continue;
+            }
+            $oldestAge = $oldestAge === null ? $age : max($oldestAge, $age);
+        }
+
+        if ($oldestAge === null) {
+            return $ceiling;
+        }
+
+        return max(0, min($ceiling, $maxAgeAtPayoff - $oldestAge));
+    }
+
     /**
      * Prestação mensal por anuidade (sistema francês).
      *
@@ -91,12 +151,20 @@ class CreditSimulatorService
      *
      * @return array{imt: float, selo_aquisicao: float, selo_credito: float}
      */
-    public static function deedTaxesBreakdown(float $loanAmount, ?float $acquisitionValue, int $years): array
-    {
+    public static function deedTaxesBreakdown(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        string $financingType = self::FINANCING_ACQUISITION
+    ): array {
         $selo = config('credit_simulator.selo');
         $parts = ['imt' => 0.0, 'selo_aquisicao' => 0.0, 'selo_credito' => 0.0];
 
-        if ($acquisitionValue !== null && $acquisitionValue > 0) {
+        // LF-14 — numa transferência ou na medida 100% não há compra a tributar:
+        // nem IMT nem Selo verba 1.1, mesmo que um valor de aquisição venha
+        // preenchido (a medida 100% financia a compra, mas esses impostos ficam
+        // de fora do cálculo). O Selo do crédito, abaixo, mantém-se.
+        if ($acquisitionValue !== null && $acquisitionValue > 0 && self::paysAcquisitionTaxes($financingType)) {
             $parts['imt'] = self::imt($acquisitionValue);
             $parts['selo_aquisicao'] = $acquisitionValue * $selo['aquisicao_pct'] / 100;
         }
@@ -307,9 +375,13 @@ class CreditSimulatorService
      *    crédito curto paga selo — a versão anterior devolvia 0 € abaixo de 5
      *    anos, o que subestimava a escritura.
      */
-    public static function deedTaxes(float $loanAmount, ?float $acquisitionValue, int $years): float
-    {
-        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years)), 2);
+    public static function deedTaxes(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        string $financingType = self::FINANCING_ACQUISITION
+    ): float {
+        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType)), 2);
     }
 
     /** Percentagem no formato PT do mapa ("3,65"). */
@@ -412,21 +484,38 @@ class CreditSimulatorService
      *   a ausência da chave) deixa a linha vazia — nunca 0,00 €.
      * @return array<int, array<string, mixed>>
      */
-    public function buildScenarios(float $loanAmount, ?float $acquisitionValue, int $years, float|array|null $lifeInsurance): array
-    {
+    public function buildScenarios(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        float|array|null $lifeInsurance,
+        string $financingType = self::FINANCING_ACQUISITION,
+        ?float $monthlyIncome = null
+    ): array {
         $onetime = config('credit_simulator.onetime');
         $months = $years * 12;
-        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years);
+        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType);
         $taxes = round(array_sum($breakdown), 2);
         $taegUpfront = self::taegUpfrontCharges($breakdown, $onetime);
         $taegChargesLife = (bool) (config('credit_simulator.taeg_charges.seguro_vida') ?? false);
+        // LF-14 — taxa de esforço (só quando há rendimento, i.e. simulador
+        // interno da GC): prestação ÷ rendimento mensal dos tomadores. É por
+        // cenário, porque cada tipo de taxa tem a sua prestação. O limite (45%)
+        // não bloqueia — assinala-se a vermelho no frontend (decisão LF).
+        $effortLimit = (float) config('credit_simulator.max_effort_rate_pct', 45);
+        $hasIncome = $monthlyIncome !== null && $monthlyIncome > 0;
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $monthlyIncome, $effortLimit) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
+
+            // LF-14 — taxa de esforço sobre a prestação do crédito (o seguro de
+            // vida não entra: pode faltar por o segurador estar em baixo, e o
+            // esforço não pode oscilar com isso). null quando não há rendimento.
+            $effortRate = $hasIncome ? round($prestacao / $monthlyIncome * 100, 1) : null;
 
             // M-A — o prémio só entra na TAEG deste cenário se a cotação DESTE
             // cenário existir. A cotação é por cenário e pode falhar em uns e
@@ -460,6 +549,12 @@ class CreditSimulatorService
                 'taeg_note' => $taeg === null
                     ? self::taegUnavailableNote($loanAmount, $taegUpfront)
                     : null,
+                // LF-14 — taxa de esforço deste cenário (null no público, onde
+                // não se pede rendimento). `excede` diz se passa o limite dos
+                // 45%; a página mostra na mesma, a vermelho.
+                'taxa_esforco' => $effortRate,
+                'taxa_esforco_excede' => $effortRate !== null && $effortRate > $effortLimit,
+                'taxa_esforco_limite' => $effortLimit,
                 'banks' => [[
                     'bank_name' => self::COLUMN_LABEL,
                     'valor_aquisicao' => $acquisitionValue ? $money($acquisitionValue) : '',

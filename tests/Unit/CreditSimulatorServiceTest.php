@@ -789,4 +789,169 @@ class CreditSimulatorServiceTest extends TestCase
             );
         }
     }
+
+    // ------------------------------------------------ LF-14: tipo de financiamento
+
+    public function test_an_acquisition_pays_the_purchase_taxes(): void
+    {
+        // Aquisição (por defeito): IMT + Selo verba 1.1 sobre o valor de compra.
+        $parts = CreditSimulatorService::deedTaxesBreakdown(180000, 200000, 30);
+
+        $this->assertGreaterThan(0, $parts['imt']);
+        $this->assertGreaterThan(0, $parts['selo_aquisicao']);
+        $this->assertGreaterThan(0, $parts['selo_credito']);
+    }
+
+    public function test_a_transfer_pays_no_purchase_taxes_even_with_an_acquisition_value(): void
+    {
+        // LF-14 — numa transferência não há compra a tributar: nem IMT nem Selo
+        // da aquisição, mesmo que um valor de aquisição venha preenchido. O Selo
+        // do CRÉDITO mantém-se — continua a haver um crédito a escriturar.
+        $parts = CreditSimulatorService::deedTaxesBreakdown(
+            180000,
+            200000,
+            30,
+            CreditSimulatorService::FINANCING_TRANSFER
+        );
+
+        $this->assertSame(0.0, $parts['imt']);
+        $this->assertSame(0.0, $parts['selo_aquisicao']);
+        $this->assertGreaterThan(0, $parts['selo_credito']);
+    }
+
+    public function test_the_100_percent_measure_drops_the_purchase_taxes_too(): void
+    {
+        // Medida 100%: mesmo tratamento da transferência (decisão LF) — fora IMT
+        // e Selo da aquisição, dentro o Selo do crédito.
+        $parts = CreditSimulatorService::deedTaxesBreakdown(
+            200000,
+            200000,
+            30,
+            CreditSimulatorService::FINANCING_MEASURE_100
+        );
+
+        $this->assertSame(0.0, $parts['imt']);
+        $this->assertSame(0.0, $parts['selo_aquisicao']);
+        $this->assertGreaterThan(0, $parts['selo_credito']);
+    }
+
+    public function test_scenarios_drop_the_deed_taxes_for_a_transfer(): void
+    {
+        $this->pinFixtureConfig();
+
+        $acquisition = collect((new CreditSimulatorService)->buildScenarios(180000, 200000, 30, null))
+            ->firstWhere('type', 'fixa');
+        $transfer = collect((new CreditSimulatorService)->buildScenarios(
+            180000,
+            200000,
+            30,
+            null,
+            CreditSimulatorService::FINANCING_TRANSFER
+        ))->firstWhere('type', 'fixa');
+
+        // Só muda o que os impostos da aquisição pesam: a transferência mostra
+        // menos impostos de escritura do que a aquisição, para os mesmos inputs.
+        $taxOf = fn ($sc) => (float) str_replace(['.', ','], ['', '.'], $sc['banks'][0]['impostos_escritura']);
+        $this->assertLessThan($taxOf($acquisition), $taxOf($transfer));
+    }
+
+    // ------------------------------------------------ LF-14: taxa de esforço
+
+    public function test_the_effort_rate_is_absent_without_income(): void
+    {
+        // Sem rendimento (o caso do simulador público) não há taxa de esforço.
+        foreach ((new CreditSimulatorService)->buildScenarios(150000, 200000, 30, null) as $scenario) {
+            $this->assertNull($scenario['taxa_esforco']);
+            $this->assertFalse($scenario['taxa_esforco_excede']);
+        }
+    }
+
+    public function test_the_effort_rate_is_the_payment_over_income(): void
+    {
+        config()->set('credit_simulator.max_effort_rate_pct', 45);
+
+        $scenario = collect((new CreditSimulatorService)->buildScenarios(
+            150000,
+            200000,
+            30,
+            null,
+            CreditSimulatorService::FINANCING_ACQUISITION,
+            2000.0
+        ))->firstWhere('type', 'fixa');
+
+        $expected = round($scenario['prestacao'] / 2000.0 * 100, 1);
+        $this->assertSame($expected, $scenario['taxa_esforco']);
+    }
+
+    public function test_the_effort_rate_flags_when_it_exceeds_the_limit(): void
+    {
+        config()->set('credit_simulator.max_effort_rate_pct', 45);
+
+        // Rendimento baixo para o capital → prestação muito acima de 45%.
+        $scenario = collect((new CreditSimulatorService)->buildScenarios(
+            200000,
+            250000,
+            30,
+            null,
+            CreditSimulatorService::FINANCING_ACQUISITION,
+            800.0
+        ))->firstWhere('type', 'fixa');
+
+        $this->assertGreaterThan(45, $scenario['taxa_esforco']);
+        $this->assertTrue($scenario['taxa_esforco_excede']);
+        $this->assertSame(45.0, $scenario['taxa_esforco_limite']);
+    }
+
+    public function test_a_comfortable_effort_rate_is_not_flagged(): void
+    {
+        config()->set('credit_simulator.max_effort_rate_pct', 45);
+
+        // Rendimento folgado → esforço bem abaixo do limite.
+        $scenario = collect((new CreditSimulatorService)->buildScenarios(
+            150000,
+            200000,
+            30,
+            null,
+            CreditSimulatorService::FINANCING_ACQUISITION,
+            6000.0
+        ))->firstWhere('type', 'fixa');
+
+        $this->assertLessThan(45, $scenario['taxa_esforco']);
+        $this->assertFalse($scenario['taxa_esforco_excede']);
+    }
+
+    // ------------------------------------------------ LF-14: prazo pela idade
+
+    public function test_the_max_term_comes_from_the_oldest_borrower(): void
+    {
+        // Alguém com 50 anos: 75 − 50 = 25 anos de prazo máximo.
+        $birth50 = now()->subYears(50)->format('Y-m-d');
+        $this->assertSame(25, CreditSimulatorService::maxTermYearsByAge([$birth50], 75, 40));
+
+        // Com dois titulares manda o mais velho (55) → 75 − 55 = 20.
+        $birth40 = now()->subYears(40)->format('Y-m-d');
+        $birth55 = now()->subYears(55)->format('Y-m-d');
+        $this->assertSame(20, CreditSimulatorService::maxTermYearsByAge([$birth40, $birth55], 75, 40));
+    }
+
+    public function test_the_max_term_is_capped_by_the_insurer_ceiling(): void
+    {
+        // Alguém com 25 anos daria 50 pela idade, mas o teto do segurador (40)
+        // manda: nunca se propõe mais do que o segurador aceita.
+        $birth25 = now()->subYears(25)->format('Y-m-d');
+        $this->assertSame(40, CreditSimulatorService::maxTermYearsByAge([$birth25], 75, 40));
+    }
+
+    public function test_no_birth_date_leaves_the_age_limit_out(): void
+    {
+        // Sem datas, o limite de idade não se aplica: devolve o teto recebido.
+        $this->assertSame(40, CreditSimulatorService::maxTermYearsByAge([null, null], 75, 40));
+        $this->assertSame(40, CreditSimulatorService::maxTermYearsByAge([''], 75, 40));
+    }
+
+    public function test_a_borrower_at_the_age_limit_has_no_term_left(): void
+    {
+        $birth76 = now()->subYears(76)->format('Y-m-d');
+        $this->assertSame(0, CreditSimulatorService::maxTermYearsByAge([$birth76], 75, 40));
+    }
 }
