@@ -1,6 +1,8 @@
 // Shared markdown → speech text for both Mida voice tiers (browser and Azure).
 // Replies are markdown meant to be READ; speaking the source verbatim is useless.
 
+import { expandPortugueseNumbersForSpeech } from "./speechSsml.js";
+
 // A markdown table read aloud is unbearable: the voice recites every cell of every
 // row. On screen the table is already there, so the spoken version just announces it.
 function replaceTables(md) {
@@ -36,11 +38,36 @@ function replaceTables(md) {
 }
 
 /**
+ * Return the completed part of a streaming reply without cutting a Portuguese
+ * formatted number in two. A trailing dot after a digit remains buffered until
+ * the next character reveals whether it is punctuation or a thousands group.
+ */
+export function splitSpeakableBuffer(buffer) {
+    const source = String(buffer ?? "");
+    let lastEnd = -1;
+
+    for (let index = 0; index < source.length; index += 1) {
+        const character = source[index];
+        if (character === ".") {
+            const previousIsDigit = /\d/.test(source[index - 1] ?? "");
+            const next = source[index + 1];
+            if (previousIsDigit && (next === undefined || /\d/.test(next))) continue;
+            lastEnd = index + 1;
+        } else if (/[!?…:\n]/.test(character)) {
+            lastEnd = index + 1;
+        }
+    }
+
+    if (lastEnd < 0) return [null, source];
+    return [source.slice(0, lastEnd), source.slice(lastEnd)];
+}
+
+/**
  * Flatten a markdown reply into something worth listening to.
  * Order matters: tables first (they are line-based), then inline syntax.
  */
 export function stripMarkdownForSpeech(md) {
-    return replaceTables(String(md ?? ""))
+    const plain = replaceTables(String(md ?? ""))
         // fenced code blocks → mention, never spell out
         .replace(/```[\s\S]*?```/g, " Mostro um bloco de código no ecrã. ")
         .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
@@ -74,6 +101,8 @@ export function stripMarkdownForSpeech(md) {
         .replace(/([.!?…])(?=[A-Za-zÀ-ÿ])/g, "$1 ")
         .replace(/\s+/g, " ")
         .trim();
+
+    return expandPortugueseNumbersForSpeech(plain);
 }
 
 export default stripMarkdownForSpeech;

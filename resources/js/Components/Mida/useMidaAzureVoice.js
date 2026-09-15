@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
+import { speechTextToSsml } from "./speechSsml";
 
 // Tier-2 voice for Mida: Azure Speech (neural pt-PT voice + cloud recognition),
 // used when the backend reports `midaSpeech: true`. The browser talks to Azure
@@ -16,9 +17,6 @@ import { stripMarkdownForSpeech } from "./speechText";
 
 export const AZURE_LANG = "pt-PT";
 
-const escapeXml = (s) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
 /**
  * SSML for one utterance.
  * - `<lang>` is added only for a voice whose own locale is not pt-PT: the high-definition
@@ -30,7 +28,7 @@ const escapeXml = (s) =>
 export function buildSsml(text, voice, style = null, rate = "0%", pitch = "0%") {
     // Rate and pitch are the only expressive controls the pt-PT voices accept; the catalogue in
     // config/services.php pairs a voice with the values that make it sound less mechanical.
-    const body = `<prosody rate="${rate}" pitch="${pitch}">${escapeXml(text)}</prosody>`;
+    const body = `<prosody rate="${rate}" pitch="${pitch}">${speechTextToSsml(text)}</prosody>`;
     const isNative = String(voice).startsWith("pt-PT");
     const localised = isNative ? body : `<lang xml:lang="${AZURE_LANG}">${body}</lang>`;
     const expressive = style ? `<mstts:express-as style="${style}">${localised}</mstts:express-as>` : localised;

@@ -12,7 +12,7 @@ use Illuminate\Database\Migrations\Migration;
  * Default `fernanda_warm`. Microsoft's natural-sounding new-generation voices speak Brazilian
  * Portuguese, which is wrong for L&F, and its only native pt-PT voice of that generation is
  * male — so the catalogue is limited to the two native female voices, each offered plain and
- * with the rhythm slowed / pitch lifted, which is all the expressiveness they accept.
+ * with tuned prosody, which is all the expressiveness they accept.
  */
 return new class extends Migration
 {

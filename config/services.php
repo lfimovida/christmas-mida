@@ -115,7 +115,7 @@ return [
                 'fernanda_warm' => [
                     'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
                     'voice' => 'pt-PT-FernandaNeural',
-                    'rate' => '-4%',
+                    'rate' => '0%',
                     'pitch' => '+6%',
                     'styles' => [],
                 ],
@@ -129,7 +129,7 @@ return [
                 'raquel_warm' => [
                     'label' => 'Raquel — ritmo e tom ajustados',
                     'voice' => 'pt-PT-RaquelNeural',
-                    'rate' => '-4%',
+                    'rate' => '0%',
                     'pitch' => '+8%',
                     'styles' => [],
                 ],
