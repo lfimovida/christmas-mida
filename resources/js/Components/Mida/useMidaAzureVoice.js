@@ -65,6 +65,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     // { token, region, voice, expiresAt } — Azure tokens live 10 min; refresh at 9.
     const tokenRef = useRef(null);
     const recognizerRef = useRef(null);
+    const microphoneStreamRef = useRef(null);
+    const listeningGenerationRef = useRef(0);
     const synthRef = useRef(null);
     const playerRef = useRef(null);
     // Azure delivers every viseme up-front with an audio offset, long before the
@@ -137,21 +139,37 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         onVisemeRef.current?.(0, 0);
     }, []);
 
+    const releaseMicrophone = useCallback((stream = microphoneStreamRef.current) => {
+        if (microphoneStreamRef.current === stream) microphoneStreamRef.current = null;
+        stream?.getTracks().forEach((track) => track.stop());
+    }, []);
+
     const stopListening = useCallback(() => {
+        listeningGenerationRef.current += 1;
         const r = recognizerRef.current;
+        const stream = microphoneStreamRef.current;
         if (r) {
+            const closeRecognizer = () => {
+                try {
+                    r.close();
+                } finally {
+                    releaseMicrophone(stream);
+                }
+            };
             try {
                 r.stopContinuousRecognitionAsync(
-                    () => r.close(),
-                    () => r.close()
+                    closeRecognizer,
+                    closeRecognizer
                 );
             } catch {
-                /* not running */
+                closeRecognizer();
             }
             recognizerRef.current = null;
+        } else {
+            releaseMicrophone(stream);
         }
         setListening(false);
-    }, []);
+    }, [releaseMicrophone]);
 
     // `continuous` keeps the microphone open across turns (hands-free mode) and enables BARGE-IN:
     // while Mida is speaking, the first words the user says cut her off, the way a person would be
@@ -164,11 +182,31 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
 
     const startListening = useCallback(async () => {
         if (recognizerRef.current) return;
+        const generation = ++listeningGenerationRef.current;
         if (!continuousRef.current) cancelSpeech(); // push-to-talk: never talk over her
         setError(null);
+        let stream = null;
         try {
             const { sdk, cfg } = await makeConfig();
-            const audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
+            let audio;
+            if (navigator.mediaDevices?.getUserMedia) {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true,
+                    },
+                    video: false,
+                });
+                if (generation !== listeningGenerationRef.current) {
+                    releaseMicrophone(stream);
+                    return;
+                }
+                microphoneStreamRef.current = stream;
+                audio = sdk.AudioConfig.fromStreamInput(stream);
+            } else {
+                audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
+            }
             const recognizer = new sdk.SpeechRecognizer(cfg, audio);
             recognizerRef.current = recognizer;
             setListening(true);
@@ -217,11 +255,12 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 stopListening();
             });
         } catch (e) {
+            releaseMicrophone(stream);
             setError(e?.response?.data?.message || e?.message || "Voz indisponível.");
             setListening(false);
             recognizerRef.current = null;
         }
-    }, [makeConfig, cancelSpeech, stopListening]);
+    }, [makeConfig, cancelSpeech, stopListening, releaseMicrophone]);
 
     // startListening refers to itself through this ref (session restart above).
     const startListeningRef = useRef(null);
@@ -236,7 +275,6 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         async (text) => {
             const clean = stripMarkdownForSpeech(text);
             if (!clean) return;
-            cancelSpeech();
             setError(null);
             const gen = ++speakGenRef.current;
             try {
@@ -351,7 +389,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 setSpeaking(false);
             }
         },
-        [makeConfig, cancelSpeech]
+        [makeConfig]
     );
 
     const speakOneRef = useRef(null);
@@ -360,11 +398,11 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     /** Speak a complete answer now, replacing anything queued or playing. */
     const speak = useCallback(
         (text) => {
-            queueRef.current = [];
+            cancelSpeech();
             playingRef.current = true;
             return speakOne(text);
         },
-        [speakOne]
+        [cancelSpeech, speakOne]
     );
 
     /**

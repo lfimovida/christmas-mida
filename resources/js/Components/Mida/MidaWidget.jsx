@@ -162,7 +162,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     apiUrl(`/web-api/mida/conversations/${id}/messages`),
                     { message: text }
                 );
-                setMessages((m) => [...m, res.data.message]);
+                const assistant = res.data.message;
+                setMessages((m) => [...m, assistant]);
+                const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+                if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
+                    voiceRef.current?.speak?.(assistant.content);
+                }
             }
         } catch (e) {
             const msg =
@@ -173,6 +178,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 { id: `e-${Date.now()}`, role: "assistant", content: `⚠️ ${msg}` },
             ]);
         } finally {
+            lastInputVoiceRef.current = false;
             setLoading(false);
         }
     }, [input, loading, ensureConversation]);
@@ -300,7 +306,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const voiceTier = !voice ? NO_VOICE : speech ? azureVoice : browserVoice;
     const voiceRef = useRef(null);
     voiceRef.current = voiceTier;
-    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voiceTier;
+    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, cancelSpeech } = voiceTier;
     const startListeningRef = useRef(null);
     startListeningRef.current = voiceTier.startListening;
 
@@ -334,16 +340,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [conversation]);
-
-    useEffect(() => {
-        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
-        lastInputVoiceRef.current = false;
-        if (!wantSpoken) return;
-        const last = messages[messages.length - 1];
-        if (last?.role === "assistant" && !String(last.content).startsWith("⚠️")) {
-            speak(last.content);
-        }
-    }, [messages, speak]);
 
     // Leaving the conversation shouldn't leave the mic hot or a reply talking.
     useEffect(() => {
