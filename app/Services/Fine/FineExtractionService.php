@@ -725,6 +725,12 @@ Não incluas aqui comissões do banco (dossier, avaliação, formalização do
 crédito) — essas vão em comissoes_iniciais — nem impostos (IMT, Imposto do
 Selo), que vão em impostos_escritura. Nunca contes a mesma parcela em dois
 campos.
+
+Comissões iniciais: da mesma forma, se a FINE apresentar várias comissões do
+banco (ex.: avaliação, dossier, formalização do crédito), NÃO somes tu — junta
+a chave "parcelas" com o valor de cada comissão copiado do documento (já com o
+imposto que o documento lhe acrescenta), e em "value" o total só se o próprio
+documento o indicar.
 PROMPT;
     }
 

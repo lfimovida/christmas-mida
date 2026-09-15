@@ -76,9 +76,11 @@ class FineFieldMapper
     /**
      * Fields the model returns as a `parcelas` list that the system sums:
      * the escritura taxes (LF-100211 N2) and, since LF-100232, the DPA —
-     * each bank bundles a different set of post-escritura costs into it.
+     * each bank bundles a different set of post-escritura costs into it —
+     * and the bank's initial commissions, which the model started returning
+     * as parts too (a real Santander FINE lost its Custos Contratuais 3/3).
      */
-    public const PARCEL_FIELDS = ['impostos_escritura', 'despesas_escritura'];
+    public const PARCEL_FIELDS = ['impostos_escritura', 'despesas_escritura', 'comissoes_iniciais'];
 
     /**
      * Map columns that must NEVER be auto-filled from a FINE, whatever the

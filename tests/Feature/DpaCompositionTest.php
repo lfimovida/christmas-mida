@@ -283,6 +283,7 @@ class DpaCompositionTest extends TestCase
 
         $this->assertStringContainsString('Despesas da escritura (DPA)', $prompt);
         $this->assertStringContainsString('NÃO somes tu — junta a chave "parcelas" com o valor de cada parcela', $prompt);
+        $this->assertStringContainsString('Comissões iniciais: da mesma forma', $prompt);
         $this->assertStringNotContainsString('Serviço de solicitadoria', $prompt);
         $this->assertStringNotContainsString('Molduramento de hipoteca', $prompt);
     }

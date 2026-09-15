@@ -127,6 +127,22 @@ class FineTaxParcelsTest extends TestCase
         $this->assertSame(0.5, $result['confidence']['despesas_escritura']);
     }
 
+    /**
+     * LF-100232 — once the DPA and the taxes asked for parts, the model returned
+     * the bank's commissions as parts too (value null). Unsummed, a real
+     * Santander FINE left Custos Contratuais empty in 3 of 3 runs.
+     */
+    public function test_the_commission_parts_are_summed_into_custos_contratuais(): void
+    {
+        $result = (new FineFieldMapper())->normalize([
+            'comissoes_iniciais' => ['value' => null, 'confidence' => 1, 'parcelas' => [239.2, '754,00']],
+        ]);
+
+        $this->assertSame(993.2, $result['extracted']['comissoes_iniciais']['value']);
+        $this->assertSame('993,20€', $result['mapped']['outrasObrigacoes']['value']);
+        $this->assertSame(1.0, (float) $result['confidence']['comissoes_iniciais']);
+    }
+
     public function test_the_prompt_asks_for_parcels_not_a_sum(): void
     {
         $provider = new class implements MidaProvider {
