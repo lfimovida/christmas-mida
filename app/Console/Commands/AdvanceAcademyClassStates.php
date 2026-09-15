@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\AcademyClass;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * LF-16 — transição automática do estado das turmas.
+ *
+ * Uma turma nasce "Agendada" (scheduled) e SÓ mudava de estado se alguém a
+ * editasse à mão. Não havia nada que a fizesse arrancar sozinha na data de
+ * início, por isso uma turma cuja data de início já passou ficava presa em
+ * "Agendada" — e tudo o que depende do estado "Em Curso" (in_progress), como o
+ * acesso e a entrega dos testes na área do formador, ficava bloqueado.
+ *
+ * Este comando fecha essa costura: corre uma vez por dia e passa a "Em Curso"
+ * todas as turmas agendadas cuja data de início já chegou. É idempotente (só
+ * toca em turmas ainda "scheduled") e não mexe em turmas canceladas/concluídas.
+ *
+ * A transição "Em Curso" → "Concluída" continua a ser feita à mão (fecho de
+ * turma pelo Diretor de Academia), como hoje — não é o que este ponto pede.
+ */
+class AdvanceAcademyClassStates extends Command
+{
+    protected $signature = 'academy:advance-class-states {--dry-run : Mostra o que seria alterado sem escrever}';
+
+    protected $description = 'Passa as turmas Agendadas a Em Curso quando a data de início chega (LF-16). Sem isto, os testes na área do formador ficam bloqueados.';
+
+    public function handle(): int
+    {
+        $dryRun = (bool) $this->option('dry-run');
+
+        $due = AcademyClass::where('status', 'scheduled')
+            ->whereNotNull('start_date')
+            ->whereDate('start_date', '<=', now()->toDateString())
+            ->get();
+
+        if ($due->isEmpty()) {
+            $this->info('Nenhuma turma Agendada com data de início já passada — nada a transitar.');
+
+            return self::SUCCESS;
+        }
+
+        $this->info("A transitar {$due->count()} turma(s) de Agendada → Em Curso.".($dryRun ? ' [DRY RUN]' : ''));
+
+        foreach ($due as $class) {
+            $tag = $dryRun ? 'DRY' : 'OK';
+            $this->line("  [{$tag}] Turma #{$class->id} «{$class->nome}» (início {$class->start_date?->toDateString()}) → Em Curso");
+
+            if (! $dryRun) {
+                $class->update(['status' => 'in_progress']);
+            }
+        }
+
+        if (! $dryRun) {
+            Log::info('LF-16: turmas transitadas para Em Curso pela data de início.', [
+                'count' => $due->count(),
+                'class_ids' => $due->pluck('id')->all(),
+            ]);
+        }
+
+        return self::SUCCESS;
+    }
+}

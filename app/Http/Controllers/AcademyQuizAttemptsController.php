@@ -157,6 +157,15 @@ class AcademyQuizAttemptsController extends Controller
 
         $totalScore = 0;
         $maxScore = 0;
+        // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
+        // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
+        // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
+        // distinção a tentativa ficava presa em "Submetido" à espera de uma
+        // avaliação que nunca podia acontecer (o formulário de avaliação só
+        // aparece quando há perguntas manuais), e o formando nunca via a nota —
+        // que, no entanto, já estava calculada. A mesma regra do frontend
+        // (questionsNeedingManualGrading: pergunta de texto OU opção "Outra").
+        $needsManualGrading = false;
 
         // Process each answer
         foreach ($validated['answers'] as $answerData) {
@@ -176,11 +185,15 @@ class AcademyQuizAttemptsController extends Controller
                 if ($selectedOption && $selectedOption->is_other_option) {
                     $isCorrect = null; // Requires manual grading
                     $pointsObtained = 0; // No points until trainer grades
+                    $needsManualGrading = true;
                 } else {
                     $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
                     $pointsObtained = $isCorrect ? $question->pontuacao : 0;
                     $totalScore += $pointsObtained;
                 }
+            } elseif ($question->tipo === 'text') {
+                // Resposta aberta: só o formador a pode pontuar.
+                $needsManualGrading = true;
             }
 
             // Create answer record
@@ -193,11 +206,15 @@ class AcademyQuizAttemptsController extends Controller
             ]);
         }
 
-        // Update attempt
+        // Update attempt. Sem perguntas de correção manual, a tentativa é
+        // finalizada já como "Avaliado" (nota automática) e o formando vê o
+        // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
+        // formador.
         $attempt->update([
             'completed_at' => now(),
             'score' => $totalScore,
-            'status' => 'completed',
+            'status' => $needsManualGrading ? 'completed' : 'graded',
+            'evaluated_at' => $needsManualGrading ? null : now(),
         ]);
 
         // Determine the correct route based on user role

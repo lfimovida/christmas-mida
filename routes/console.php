@@ -82,6 +82,21 @@ Schedule::command('academy:auto-send-tests')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-16 — arranque automático das turmas: uma turma "Agendada" passa a "Em
+// Curso" na data de início. Sem isto, a turma ficava presa em "Agendada" mesmo
+// depois de a data de início passar, e o acesso/entrega dos testes na área do
+// formador ficava bloqueado. Idempotente (só toca em turmas ainda "scheduled").
+// Corre logo após a meia-noite para a turma estar "Em Curso" desde o início do
+// seu primeiro dia.
+// NOTE (prod): como o academy:auto-send-tests e os banks:send-*, em produção o
+// schedule:run não dispara (proc_open desativado) — esta entrada TEM de ser
+// espelhada como cron direto de artisan no host. Ver o checklist de deploy do PR.
+Schedule::command('academy:advance-class-states')
+    ->dailyAt('00:10')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // O índice único em proposals.number é o que faz o token [LF-n] de um email a um
 // banco resolver para UM processo. A migração não o cria quando já há duplicados
 // — e não pode rebentar, porque a produção migra à mão e o contentor migra em
