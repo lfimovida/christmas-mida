@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { usePage, router } from '@inertiajs/react';
+import PopupClientDetails from './PopupClientDetails';
 
 // Pop-up de prioridade alta: apólices em risco de cancelamento por atraso de
 // pagamento. Cinco níveis de gravidade, cada um com o seu design/mensagem:
@@ -18,8 +19,9 @@ const eur = (v) => {
 };
 
 // Configuração visual + textual por nível.
+// The client's number, name and phone sit above the text (PopupClientDetails),
+// so the text itself says "o cliente" rather than repeating the name.
 function levelConfig(p) {
-    const name = p.name || 'o cliente';
     const days = p.days ?? 0;
     switch (Number(p.level)) {
         case 5:
@@ -40,14 +42,14 @@ function levelConfig(p) {
             return {
                 gradient: 'linear-gradient(135deg, #EC9E28 0%, #E07E14 60%, #D06A0C 100%)',
                 title: 'Atraso de Pagamento',
-                body: <>Já se passaram <strong>{days} dias</strong> desde que o cliente <strong>{name}</strong> recebeu a primeira notificação de atraso de pagamento.</>,
+                body: <>Já se passaram <strong>{days} dias</strong> desde que o cliente recebeu a primeira notificação de atraso de pagamento.</>,
                 mb: false,
             };
         case 2:
             return {
                 gradient: 'linear-gradient(135deg, #F4B72E 0%, #E89A1E 60%, #DD8412 100%)',
                 title: 'Atraso de Pagamento',
-                body: <>Já se passaram <strong>{days} dias</strong> desde que o cliente <strong>{name}</strong> recebeu a primeira notificação de atraso de pagamento.</>,
+                body: <>Já se passaram <strong>{days} dias</strong> desde que o cliente recebeu a primeira notificação de atraso de pagamento.</>,
                 mb: false,
             };
         case 1:
@@ -132,11 +134,9 @@ export default function AtRiskPopup() {
                 className="relative w-full max-w-xl rounded-[36px] px-8 sm:px-12 py-12 text-center text-white shadow-2xl"
                 style={{ background: cfg.gradient }}
             >
-                <p className="text-base sm:text-lg font-medium">
-                    Cliente n° <span className="font-semibold">{current.number || '—'}</span>
-                </p>
+                <h2 className="text-4xl sm:text-5xl font-black leading-tight">{cfg.title}</h2>
 
-                <h2 className="mt-2 text-4xl sm:text-5xl font-black leading-tight">{cfg.title}</h2>
+                <PopupClientDetails number={current.number} name={current.name} phone={current.phone} />
 
                 <p className="mt-4 text-sm sm:text-base max-w-md mx-auto opacity-95">
                     {cfg.body}
