@@ -61,6 +61,20 @@ class SimulatorsPageEntryTest extends TestCase
         $this->actingAs($user)->get(route('credit-simulator.internal'))->assertOk();
     }
 
+    /** Trainees simulate in practice mode: no link out to the real agent portal. */
+    public function test_a_trainee_does_not_get_the_agent_portal(): void
+    {
+        $trainee = User::factory()->create(['can_access_insurance' => true]);
+        $trainee->assignRole(\Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Trainee', 'guard_name' => 'web']));
+
+        $this->actingAs($trainee)->get(route('simulate'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('canAccessInsurance', true)
+                ->where('realVidaPortalUrl', null)
+            );
+    }
+
     public function test_a_guest_never_gets_the_agent_portal(): void
     {
         $this->get(route('simulate'))

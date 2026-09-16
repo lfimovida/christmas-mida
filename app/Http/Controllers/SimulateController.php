@@ -796,11 +796,13 @@ class SimulateController extends Controller
      * used to redirect to. Only for signed-in users who can reach insurance, and
      * only when the setting holds an external http(s) address — a route name
      * (the setting's factory value, "simulate") means there is no portal to offer.
+     * Trainees simulate in practice mode and are never sent to the real agent
+     * portal (the old homepage card kept them on the internal route too).
      */
     private function realVidaPortalUrl(): ?string
     {
         $user = Auth::user();
-        if (!$user || !$user->can_access_insurance) {
+        if (!$user || !$user->can_access_insurance || $user->hasRole('Trainee')) {
             return null;
         }
 
