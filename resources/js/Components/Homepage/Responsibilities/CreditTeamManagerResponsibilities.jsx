@@ -14,7 +14,6 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import EquipaCard from "../ResponsibilityCards/Equipa";
 import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
@@ -49,7 +48,6 @@ export default function CreditTeamManagerResponsibilities() {
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            <CreditSimulatorCard invertColors />
             {/* LF-1131 — só aparece a quem o servidor deixa entrar
                 (creditLeadsVisible): a Super Gestor(a) de Crédito por papel,
                 os restantes só quando têm leads atribuídas. */}

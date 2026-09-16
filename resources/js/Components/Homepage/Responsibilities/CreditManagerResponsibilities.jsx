@@ -10,7 +10,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 
 export default function CreditManagerResponsibilities() {
@@ -27,7 +27,7 @@ export default function CreditManagerResponsibilities() {
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            <CreditSimulatorCard invertColors />
+            <SimulateCard invertColors />
             {/* LF-1131 — só aparece a quem o servidor deixa entrar
                 (creditLeadsVisible): a Super Gestor(a) de Crédito por papel,
                 os restantes só quando têm leads atribuídas. */}

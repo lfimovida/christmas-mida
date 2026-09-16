@@ -26,10 +26,6 @@ class HomepageController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will be DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
         
-        // Get homepage simulate URL settings
-        $homepageSimulateUrlNormal = GeneralSetting::getValue('homepage_simulate_url_normal', 'simulate');
-        $homepageSimulateUrlGod = GeneralSetting::getValue('homepage_simulate_url_god', 'simulate');
-        
         // Get homepage welcome section settings
         $homepageWelcomeSection = [
             'tags' => GeneralSetting::getValue('homepage_welcome_tags', ''),
@@ -50,8 +46,6 @@ class HomepageController extends Controller
         
         return Inertia::render('Homepage/' . $user_role, [
             'userRole' => $user_role,
-            'homepageSimulateUrlNormal' => $homepageSimulateUrlNormal,
-            'homepageSimulateUrlGod' => $homepageSimulateUrlGod,
             'homepageWelcomeSection' => $homepageWelcomeSection,
             'homepageNewsSection' => $homepageNewsSection,
             // Pop-ups de prioridade alta — clientes do utilizador que fazem anos
