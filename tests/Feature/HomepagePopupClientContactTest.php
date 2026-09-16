@@ -204,6 +204,21 @@ class HomepagePopupClientContactTest extends TestCase
         $this->assertSame('936000003', $client['phone']);
     }
 
+    public function test_the_birthday_popup_never_names_someone_not_born_that_day(): void
+    {
+        // The birthday is found by the policy NIF (Joana, born 15/03); the
+        // policy's own proposal holds someone else, born in July.
+        $this->seedPolicyholder('Joana Pereira', '888888888', '911111111', '1980-03-15');
+        $proposalId = $this->seedPolicyholder('Miguel Ferreira Pereira', '999999999', '922222222', '1978-07-20');
+        $this->seedPolicy('POL-DIV', '888888888', 'JOANA PEREIRA', $proposalId);
+
+        $client = collect($this->homepageProps('2026-03-15')['birthdaysToday'])->firstWhere('number', 'POL-DIV');
+
+        $this->assertNotNull($client, 'pré-condição: o aniversário é na data simulada');
+        $this->assertSame('Joana Pereira', $client['name']);
+        $this->assertSame('911111111', $client['phone']);
+    }
+
     public function test_the_birthday_popup_shows_the_fuller_real_vida_name_and_the_phone(): void
     {
         $proposalId = $this->seedPolicyholder('Marta', '555555555', '917777777', '1985-03-15');
