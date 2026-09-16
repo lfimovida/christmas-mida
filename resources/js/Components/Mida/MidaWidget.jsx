@@ -7,7 +7,6 @@ import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
-import { splitSpeakableBuffer } from "./speechText";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
 
@@ -138,6 +137,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
     // `dictated` lets voice input bypass the `input` state (which would be stale
     // in this closure); typed sends call send() with no argument.
+    // Split a growing reply into speakable chunks: everything up to the last sentence end.
+    // Speaking sentence by sentence as the answer streams in is what removes the long silence.
+    const splitSpeakable = (buffer) => {
+        const m = buffer.match(/^[\s\S]*[.!?…:\n]/);
+        if (!m) return [null, buffer];
+        return [m[0], buffer.slice(m[0].length)];
+    };
+
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
@@ -225,7 +232,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 setMessages((m) => m.map((x) => (x.id === liveId ? { ...x, content: full } : x)));
                 if (wantSpoken && speech) {
                     pending += data.text ?? "";
-                    const [speakable, rest] = splitSpeakableBuffer(pending);
+                    const [speakable, rest] = splitSpeakable(pending);
                     if (speakable && speakable.trim().length > 1) {
                         pending = rest;
                         voiceRef.current?.speakNext?.(speakable);
