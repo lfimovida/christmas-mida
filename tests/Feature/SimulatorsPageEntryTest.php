@@ -90,6 +90,26 @@ class SimulatorsPageEntryTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('realVidaPortalUrl', 'http://portal.example.com/login'));
     }
 
+    /** The settings help text promises that emptying the address removes the link. */
+    public function test_emptying_the_portal_address_in_the_settings_removes_the_link(): void
+    {
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole(\Spatie\Permission\Models\Role::firstOrCreate(['name' => 'CEO', 'guard_name' => 'web']));
+
+        $this->actingAs($ceo)->put(route('admin.general-settings.update'), [
+            'cc_upload_mandatory' => false,
+            'cc_upload_mandatory_funding' => false,
+            'life_quote_itp60' => true,
+            'life_quote_doencas_graves' => true,
+            'life_quote_update_capital' => true,
+            'homepage_simulate_url_normal' => '',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('', GeneralSetting::getValue('homepage_simulate_url_normal'));
+        $this->actingAs($ceo)->get(route('simulate'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('realVidaPortalUrl', null));
+    }
+
     /** The homepage no longer ships the redirect setting — «Simular» has one destination. */
     public function test_the_homepage_no_longer_carries_the_simulate_redirect(): void
     {
