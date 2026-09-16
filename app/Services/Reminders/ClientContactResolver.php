@@ -17,10 +17,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ClientContactResolver
 {
-    /** @var array<string,array{name:?string,phone:?string}> */
+    /** @var array<string,array{name:?string,phone:?string,birth_date:?string}> */
     private array $byNif = [];
 
-    /** @var array<int,array{name:?string,phone:?string}> */
+    /** @var array<int,array{name:?string,phone:?string,birth_date:?string}> */
     private array $byPolicy = [];
 
     /**
@@ -39,12 +39,13 @@ class ClientContactResolver
                 ->whereIn('taxpayer_number', $nifs->all())
                 ->orderByDesc('updated_at')
                 ->orderByDesc('id')
-                ->get(['taxpayer_number', 'name', 'phone_number'])
+                ->get(['taxpayer_number', 'name', 'phone_number', 'birth_date'])
                 ->each(function ($ph) use ($resolver) {
                     $resolver->byNif[trim((string) $ph->taxpayer_number)] = self::merge(
                         $resolver->byNif[trim((string) $ph->taxpayer_number)] ?? null,
                         $ph->name,
                         $ph->phone_number,
+                        $ph->birth_date,
                     );
                 });
         }
@@ -56,12 +57,13 @@ class ClientContactResolver
                 ->whereIn('policies.id', $policyIds->all())
                 ->orderByDesc('policyholders.updated_at')
                 ->orderByDesc('policyholders.id')
-                ->get(['policies.id as policy_id', 'policyholders.name', 'policyholders.phone_number'])
+                ->get(['policies.id as policy_id', 'policyholders.name', 'policyholders.phone_number', 'policyholders.birth_date'])
                 ->each(function ($row) use ($resolver) {
                     $resolver->byPolicy[(int) $row->policy_id] = self::merge(
                         $resolver->byPolicy[(int) $row->policy_id] ?? null,
                         $row->name,
                         $row->phone_number,
+                        $row->birth_date,
                     );
                 });
         }
@@ -70,7 +72,10 @@ class ClientContactResolver
     }
 
     /**
-     * @return array{name:?string,phone:?string}
+     * birth_date is the chosen record's raw value, so a caller that already
+     * picked a person by birth date can check it is the same record.
+     *
+     * @return array{name:?string,phone:?string,birth_date:?string}
      */
     public function contact(?string $nif, ?int $policyId, ?string $holderName): array
     {
@@ -86,6 +91,7 @@ class ClientContactResolver
             // compete with the record's name on completeness.
             'name'  => self::fullerName($record['name'] ?? null, $holderName),
             'phone' => $record['phone'] ?? null,
+            'birth_date' => $record['birth_date'] ?? null,
         ];
     }
 
@@ -118,13 +124,18 @@ class ClientContactResolver
      * phone and an older one does — then the older record wins WHOLE (name and
      * phone together), so the two never belong to different people.
      *
-     * @return array{name:?string,phone:?string}
+     * @return array{name:?string,phone:?string,birth_date:?string}
      */
-    private static function merge(?array $current, ?string $name, ?string $phone): array
+    private static function merge(?array $current, ?string $name, ?string $phone, ?string $birthDate): array
     {
         $name = trim((string) $name);
         $phone = trim((string) $phone);
-        $candidate = ['name' => $name !== '' ? $name : null, 'phone' => $phone !== '' ? $phone : null];
+        $birthDate = trim((string) $birthDate);
+        $candidate = [
+            'name' => $name !== '' ? $name : null,
+            'phone' => $phone !== '' ? $phone : null,
+            'birth_date' => $birthDate !== '' ? $birthDate : null,
+        ];
 
         if ($current === null || (($current['phone'] ?? null) === null && $candidate['phone'] !== null)) {
             return $candidate;

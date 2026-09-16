@@ -206,7 +206,7 @@ class BirthdayReminderService
         return [$nifMap, $proposalMap];
     }
 
-    protected function parseBirthDate(?string $value): ?Carbon
+    public function parseBirthDate(?string $value): ?Carbon
     {
         $value = trim((string) $value);
         if ($value === '') {
