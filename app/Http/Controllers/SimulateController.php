@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
+use App\Models\GeneralSetting;
 use App\Models\MarketingConsent;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
@@ -781,7 +782,31 @@ class SimulateController extends Controller
             // cartão volta ao caminho antigo, em vez de convidar o visitante
             // para uma página "temporariamente indisponível".
             'creditSimulatorEnabled' => (bool) CreditSimulatorSettings::all()['simulador_publico_ativo'],
+            // LF-100246 — the homepage «Simular» card always lands here now.
+            // Credit-only users only get the credit section (the insurance
+            // simulators 404 for them), and the Real Vida agent portal the card
+            // used to redirect to is offered as a fallback link.
+            'canAccessInsurance' => (bool) (Auth::user()?->can_access_insurance ?? true),
+            'realVidaPortalUrl' => $this->realVidaPortalUrl(),
         ]);
+    }
+
+    /**
+     * The Real Vida agent portal, from the setting the homepage «Simular» button
+     * used to redirect to. Only for signed-in users who can reach insurance, and
+     * only when the setting holds an external http(s) address — a route name
+     * (the setting's factory value, "simulate") means there is no portal to offer.
+     */
+    private function realVidaPortalUrl(): ?string
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can_access_insurance) {
+            return null;
+        }
+
+        $url = trim((string) GeneralSetting::getValue('homepage_simulate_url_normal', ''));
+
+        return preg_match('#^https?://#i', $url) && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
     }
 
     public function vp()
