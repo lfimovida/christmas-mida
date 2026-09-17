@@ -39,6 +39,14 @@ class Lead extends Model
     public const INTERESTS = ['seguro', 'financiamento', 'imobiliario'];
 
     /**
+     * LF-100248 — `capture_channel` for leads created by the public financing
+     * form (/financiamento). Metadata only; does not affect visibility
+     * (LF-100251 unified every unowned public-site lead under the general pool
+     * rule — see isUnowned()).
+     */
+    public const CHANNEL_SITE_FINANCING = 'site_financiamento';
+
+    /**
      * Pool lifecycle for Centro de Leads da L&F:
      *   - none        → not a pool lead (pessoal / microsite owned directly)
      *   - pool        → sitting in the central pool, awaiting distribution
@@ -58,6 +66,9 @@ class Lead extends Model
 
     protected $fillable = [
         'source',
+        'capture_channel',
+        'requested_capital',
+        'financing_type',
         'name',
         'email',
         'phone',
@@ -89,6 +100,7 @@ class Lead extends Model
         'priority_flag' => 'boolean',
         'rating' => 'integer',
         'attempt_count' => 'integer',
+        'requested_capital' => 'decimal:2',
     ];
 
     /**
