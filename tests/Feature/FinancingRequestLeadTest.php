@@ -213,6 +213,8 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertContains($lead->id, $this->boardLeadIds($consultant));
         $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
 
+        // Nothing exists yet: the process is born from the conversion.
+        $this->assertSame(0, Proposal::count());
         $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect();
 
         $lead->refresh();
