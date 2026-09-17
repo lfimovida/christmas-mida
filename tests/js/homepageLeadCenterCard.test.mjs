@@ -12,10 +12,17 @@ import { loadPage, renderPage } from './renderPage.mjs';
 globalThis.window = { Laravel: {}, location: { origin: 'http://localhost' } };
 
 let passed = 0;
+let failed = 0;
+// Every profile is checked even after a failure, so a run shows the whole picture.
 function test(name, fn) {
-    fn();
-    passed++;
-    console.log('  ok -', name);
+    try {
+        fn();
+        passed++;
+        console.log('  ok -', name);
+    } catch (e) {
+        failed++;
+        console.log('  FAIL -', name, '\n        ', e.message.split('\n')[0]);
+    }
 }
 
 // Link renders a real anchor so the card's target and order are visible in HTML.
@@ -73,4 +80,5 @@ for (const file of ['CreditManagerResponsibilities.jsx', 'MarketingDirectorRespo
     });
 }
 
-console.log(`\n${passed} passed`);
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failed) process.exit(1);
