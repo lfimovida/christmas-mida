@@ -118,7 +118,8 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                             </div>
 
                             <p className="text-xs text-neutral-500 leading-relaxed text-center max-w-2xl mx-auto">
-                                As datas de nascimento servem apenas para cotar o seguro de vida e não ficam guardadas.
+                                As datas de nascimento servem para cotar o seguro de vida. Só ficam guardadas se nos
+                                pedir contacto.
                                 Depois de ver os resultados pode, se quiser, pedir a simulação por email ou o contacto
                                 de um gestor de crédito.
                             </p>
