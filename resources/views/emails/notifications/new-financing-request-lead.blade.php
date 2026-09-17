@@ -26,9 +26,15 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            @if(!empty($data['assigned_name']))
+                            Uma pessoa voltou a enviar um pedido de financiamento no site. A lead dela
+                            já está atribuída a {{ $data['assigned_name'] }}; o tipo e o capital da lead
+                            foram atualizados com os valores abaixo.
+                            @else
                             Uma pessoa enviou um pedido de financiamento no site.
                             Entrou como lead no Centro de Leads, por atribuir. O processo de crédito
                             só é criado quando a lead for convertida.
+                            @endif
                         </p>
                     </td>
                 </tr>

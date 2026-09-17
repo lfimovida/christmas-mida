@@ -306,6 +306,49 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertSame(0, Proposal::count());
     }
 
+    public function test_a_repeat_request_on_an_assigned_lead_tells_the_assignee_and_not_por_atribuir(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $manager = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->submit(['requested_capital' => 120000]);
+        $lead = Lead::sole();
+        $this->actingAs($manager)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+        auth()->logout();
+
+        Notification::fake();
+        $this->submit(['requested_capital' => 150000, 'financing_type' => 'Transferência'])->assertSessionHasNoErrors();
+
+        $this->assertSame('150000.00', $lead->fresh()->requested_capital);
+        Notification::assertSentTo($consultant, NewFinancingRequestLeadNotification::class,
+            fn ($n) => ($n->toArray($consultant)['data']['assigned_name'] ?? null) === $consultant->name);
+        // Management still hears about it, once each, as a repeat on an assigned lead.
+        Notification::assertSentToTimes($ceo, NewFinancingRequestLeadNotification::class, 1);
+        Notification::assertSentTo($ceo, NewFinancingRequestLeadNotification::class,
+            fn ($n) => str_starts_with($n->toArray($ceo)['title'], 'Pedido de Financiamento Repetido'));
+
+        $html = view('emails.notifications.new-financing-request-lead', ['data' => [
+            'lead_name' => 'Visitante', 'requested_capital' => 150000, 'assigned_name' => $consultant->name,
+        ]])->render();
+        $this->assertStringNotContainsString('por atribuir', $html);
+        $this->assertStringContainsString('já está atribuída a ' . e($consultant->name), $html);
+    }
+
+    public function test_a_repeat_request_on_an_unassigned_lead_keeps_the_por_atribuir_alert(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->submit();
+
+        Notification::fake();
+        $this->submit(['requested_capital' => 200000]);
+
+        Notification::assertNotSentTo($consultant, NewFinancingRequestLeadNotification::class);
+        $html = view('emails.notifications.new-financing-request-lead', ['data' => ['lead_name' => 'Visitante']])->render();
+        $this->assertStringContainsString('por atribuir', $html);
+    }
+
     public function test_a_request_after_the_lead_was_closed_opens_a_new_lead(): void
     {
         $this->submit();

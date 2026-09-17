@@ -13,6 +13,13 @@ class NewFinancingRequestLeadNotification extends BaseNotification
     {
         $name = $this->data['lead_name'] ?? null;
 
+        // Repeat request on a lead someone already works (see FinanciamentoController::store).
+        if (! empty($this->data['assigned_name'])) {
+            return $name
+                ? "Pedido de Financiamento Repetido — {$name}"
+                : 'Pedido de Financiamento Repetido';
+        }
+
         return $name
             ? "Novo Pedido de Financiamento — {$name}"
             : 'Novo Pedido de Financiamento';

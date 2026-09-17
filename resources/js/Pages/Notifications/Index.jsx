@@ -105,7 +105,9 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'new_credit_simulation_lead':
                 return `Nova lead do simulador de crédito${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'new_financing_request_lead':
-                return `Novo pedido de financiamento no site${data.lead_name ? ` — ${data.lead_name}` : ''}`;
+                return data.assigned_name
+                    ? `Pedido de financiamento repetido no site${data.lead_name ? ` — ${data.lead_name}` : ''} (lead de ${data.assigned_name})`
+                    : `Novo pedido de financiamento no site${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'credit_simulation_lead_assigned':
                 return `Foi-lhe atribuída uma lead do simulador${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'new_insurance_proposal':

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\MarketingConsent;
+use App\Models\User;
+use App\Notifications\NewFinancingRequestLeadNotification;
 use App\Services\EmailNotificationService;
 use App\Services\LeadCaptureService;
 use Illuminate\Http\Request;
@@ -96,7 +98,14 @@ class FinanciamentoController extends Controller
             ]);
         }
 
-        EmailNotificationService::send('new_financing_request_lead', [
+        // A returning visitor whose open lead is already being worked: capture()
+        // updated its capital/type in place, so the alert must not say the lead
+        // is waiting to be assigned, and the assignee has to hear about it.
+        $assignee = ! $lead->wasRecentlyCreated && $lead->assigned_consultant_id
+            ? User::find($lead->assigned_consultant_id)
+            : null;
+
+        $alert = [
             'lead_id' => $lead->id,
             'lead_name' => $validated['client_name'],
             'lead_email' => $validated['client_email'],
@@ -105,7 +114,22 @@ class FinanciamentoController extends Controller
             'financing_type' => $validated['financing_type'],
             'marketing_consent' => $marketingConsent,
             'detail_url' => route('leads.show', $lead->id),
-        ], $lead);
+            'assigned_name' => $assignee?->name,
+        ];
+
+        // The assignee is excluded from the role recipients so a manager who
+        // holds the lead is not told twice.
+        EmailNotificationService::send('new_financing_request_lead', $alert, $lead, null, $assignee?->id);
+
+        if ($assignee) {
+            try {
+                $assignee->notify(new NewFinancingRequestLeadNotification($alert, $lead));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify the assignee of a repeat financing request: ' . $e->getMessage(), [
+                    'lead_id' => $lead->id,
+                ]);
+            }
+        }
 
         return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
     }
