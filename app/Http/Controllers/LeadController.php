@@ -836,7 +836,8 @@ class LeadController extends Controller
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.
         try {
-            $proposal = DB::transaction(function () use ($lead, $user) {
+            $gcFromWebsiteRule = false;
+            $proposal = DB::transaction(function () use ($lead, $user, &$gcFromWebsiteRule) {
                 // The responsible follows the lead: whoever the lead was assigned
                 // to, else its owner, else the acting user.
                 $responsibleId = $lead->assigned_consultant_id ?: ($lead->owner_id ?: $user->id);
@@ -854,6 +855,14 @@ class LeadController extends Controller
                 $proposal->creator_id = $responsible->id;
                 $proposal->assigned_id = $responsible->id;
                 $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate($responsible);
+                // LF-100248 — a lead from the public financing form keeps the
+                // website rule (29/07): when the responsible has no GC of her
+                // own/default, the process goes to the Super Gestor(a) instead
+                // of the «Por atribuir» queue.
+                if (! $proposal->credit_manager_id && $lead->capture_channel === Lead::CHANNEL_SITE_FINANCING) {
+                    $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
+                    $gcFromWebsiteRule = (bool) $proposal->credit_manager_id;
+                }
                 $proposal->proposal_status_id = $status->id;
                 $proposal->stage = 'Novo';
                 $proposal->priority = 'media';
@@ -910,7 +919,11 @@ class LeadController extends Controller
         // invisible to GC triage. All best-effort — a failure must not lose the
         // process that is already committed.
         try {
-            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            if ($gcFromWebsiteRule) {
+                ProcessAssignmentService::recordWebsiteLeadGcAssignment($proposal, $lead->name);
+            } else {
+                ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            }
         } catch (\Throwable $e) {
             Log::warning('Lead convert: failed to record default-GC assignment for proposal ' . $proposal->id . ': ' . $e->getMessage());
         }

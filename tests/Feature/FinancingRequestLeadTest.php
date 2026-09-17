@@ -226,6 +226,73 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertSame(1, ProposalRgpdConsent::where('proposal_id', $lead->proposal_id)->count());
     }
 
+    // --- GC on conversion (option A, 17/09) ----------------------------------
+
+    /** Assign the unassigned site lead to $consultant and convert it as them. */
+    private function convertAs(User $consultant, User $manager): Proposal
+    {
+        $lead = Lead::latest('id')->first();
+        $this->actingAs($manager)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect();
+
+        return Proposal::findOrFail($lead->fresh()->proposal_id);
+    }
+
+    public function test_without_a_default_gc_the_converted_site_lead_goes_to_the_super_gc(): void
+    {
+        $superGc = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->submit();
+
+        $proposal = $this->convertAs($consultant, $superGc);
+
+        $this->assertSame($superGc->id, (int) $proposal->credit_manager_id);
+        $this->assertTrue(\App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', '%atribuição automática (lead do formulário público do website)%')
+            ->exists());
+    }
+
+    public function test_the_consultants_default_gc_wins_over_the_super_gc(): void
+    {
+        $superGc = $this->makeUser('CreditManager');
+        $gc = $this->makeUser('CreditTeamManager');
+        $consultant = $this->makeUser('Consultant');
+        $consultant->forceFill(['default_credit_manager_id' => $gc->id])->save();
+        $this->submit();
+
+        $proposal = $this->convertAs($consultant, $superGc);
+
+        $this->assertSame($gc->id, (int) $proposal->credit_manager_id);
+    }
+
+    public function test_with_no_single_super_gc_the_process_waits_in_por_atribuir(): void
+    {
+        $superGc = $this->makeUser('CreditManager');
+        $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->submit();
+
+        $proposal = $this->convertAs($consultant, $superGc);
+
+        $this->assertNull($proposal->credit_manager_id);
+    }
+
+    public function test_leads_from_other_origins_keep_the_por_atribuir_rule(): void
+    {
+        $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $lead = Lead::create([
+            'source' => 'pessoal', 'name' => 'Cliente próprio', 'phone' => '914000000',
+            'interest' => 'financiamento', 'status' => 'novo', 'owner_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect();
+
+        $this->assertNull(Proposal::findOrFail($lead->fresh()->proposal_id)->credit_manager_id);
+    }
+
     // --- Returning visitor ---------------------------------------------------
 
     public function test_a_second_request_while_the_lead_is_open_updates_the_same_lead(): void
