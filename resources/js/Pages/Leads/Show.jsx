@@ -7,6 +7,7 @@ import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
+import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { PriorityFlag, StarRating } from "./Index";
 
 const STATUS_COLORS = {
@@ -39,6 +40,11 @@ const EVENT_LABEL = {
     note: "Nota",
     contacted: "Contacto registado",
     converted: "Conversão em proposta",
+    // LF-1137 — cada simulação no Simulador de Crédito é uma entrada própria.
+    // Uma pessoa que volta a simular com a lead fechada ganha uma lead NOVA
+    // ligada à mesma pessoa (André, 05/09, tarde) — ver «Outras leads desta
+    // pessoa».
+    simulation: "Simulação de crédito",
 };
 
 function formatDateTime(iso) {
@@ -50,9 +56,160 @@ function formatDateTime(iso) {
     }
 }
 
-export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {} }) {
-    const { flash = {} } = usePage().props;
+function formatDate(iso) {
+    if (!iso) return "—";
+    try {
+        return new Date(iso).toLocaleDateString("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric" });
+    } catch {
+        return iso;
+    }
+}
+
+function formatMoney(value) {
+    if (value === null || value === undefined) return "—";
+    return `${Number(value).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
+// LF-1137 — a simulação que trouxe uma lead do Simulador de Crédito público,
+// com os consentimentos dados nesse passo. A evidência é honesta: o formulário
+// público não recolhe assinatura nem dados de dispositivo, por isso a única
+// prova é o momento da submissão.
+function CreditSimulationCard({ lead }) {
+    const sim = lead.credit_simulation;
+    if (!sim) return null;
+
+    const requested = [
+        sim.request_call ? "Contacto de um gestor de crédito" : null,
+        sim.request_email ? "Receber a simulação por email" : null,
+    ].filter(Boolean);
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Simulação de crédito</span>
+                <span className="text-xs text-gray-500">
+                    {sim.submission_count > 1 ? `${sim.submission_count} simulações · última ` : ""}
+                    {formatDateTime(sim.last_submitted_at || sim.created_at)}
+                </span>
+            </div>
+            <dl className="mt-3 text-sm flex flex-col gap-2">
+                <Row label="Pediu" value={requested.join(" · ") || "—"} />
+                <Row label="Montante do crédito" value={formatMoney(sim.loan_amount)} />
+                <Row label="Valor de aquisição" value={formatMoney(sim.acquisition_value)} />
+                <Row label="Prazo" value={sim.term_years ? `${sim.term_years} anos` : "—"} />
+                <Row label="Nascimento 1.º titular" value={formatDate(sim.birth_date_1)} />
+                <Row label="Nascimento 2.º titular" value={formatDate(sim.birth_date_2)} />
+            </dl>
+            <div className="mt-4 border-t border-gray-100 pt-3">
+                <span className="text-xs font-semibold text-gray-500 uppercase">Consentimentos</span>
+                <dl className="mt-2 text-sm flex flex-col gap-2">
+                    <Row label="Tratamento de dados" value={sim.data_consent ? "Aceite" : "Não"} />
+                    <Row label="Política de privacidade" value={sim.privacy_consent ? "Aceite" : "Não"} />
+                    <Row label="Comunicações comerciais" value={lead.marketing_state_label || (sim.marketing_consent ? "Pendente de confirmação" : "Não")} />
+                </dl>
+                <p className="mt-3 text-[11px] text-gray-400">
+                    Evidência: o tratamento de dados e a política de privacidade foram aceites na submissão do
+                    formulário público, em {formatDateTime(sim.created_at)}. As comunicações comerciais seguem o
+                    registo de marketing (confirmação por email e eventual retirada).
+                </p>
+            </div>
+        </div>
+    );
+}
+
+// LF-1137 (André, 05/09, tarde) — a PESSOA por trás da lead: o que ela tem
+// (email, telefone) e qual das leads dela trouxe cada contacto. Uma lead é um
+// cartão; a pessoa liga os cartões.
+function PersonCard({ person }) {
+    if (!person) return null;
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Pessoa</span>
+                <span className="text-xs text-gray-500">
+                    {person.leads_count === 1 ? "1 lead" : `${person.leads_count} leads`}
+                </span>
+            </div>
+            <dl className="mt-3 text-sm flex flex-col gap-2">
+                <Row label="Nome" value={person.name || "— (não indicado)"} />
+                <Row label="Email" value={<span className="break-all">{person.email ? `${person.email}${person.email_from ? ` (via ${person.email_from})` : ""}` : "—"}</span>} />
+                <Row label="Telefone" value={person.phone ? `${person.phone}${person.phone_from ? ` (via ${person.phone_from})` : ""}` : "—"} />
+            </dl>
+            {person.hidden_contacts > 0 && (
+                <p className="mt-2 text-[11px] text-gray-400">
+                    {person.hidden_contacts === 1 ? "1 contacto" : `${person.hidden_contacts} contactos`} noutra lead fora do seu âmbito (não mostrado).
+                </p>
+            )}
+            <p className="mt-3 text-[11px] text-gray-400">
+                A pessoa junta os contactos de todas as leads dela (encontrada por email ou telefone); cada lead guarda os
+                contactos que foram indicados nessa lead.
+            </p>
+        </div>
+    );
+}
+
+// LF-1137 (André, 05/09, tarde) — as outras leads da mesma pessoa, da mais
+// recente para a mais antiga. Só se liga o que quem vê pode abrir; o total
+// diz sempre quantas há.
+function PersonLeadsCard({ person, leads, total }) {
+    if (!person || total === 0) return null;
+    const hidden = total - leads.length;
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Outras leads desta pessoa</span>
+                <span className="text-xs text-gray-500">{total === 1 ? "1 lead" : `${total} leads`}</span>
+            </div>
+            <ul className="mt-3 flex flex-col gap-2">
+                {leads.map((other) => (
+                    <li key={other.id} className="text-sm border border-gray-100 rounded-xl px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <Link href={route("leads.show", other.id)} className="font-semibold text-primary hover:underline">
+                                {other.reference}
+                            </Link>
+                            <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${STATUS_COLORS[other.status] || "bg-gray-100 text-gray-700"}`}>
+                                {other.status_label}
+                            </span>
+                        </div>
+                        <div className="mt-0.5 text-xs text-gray-500">
+                            {other.origin_label} · {other.assigned_consultant?.name ? `responsável ${other.assigned_consultant.name}` : "sem responsável"}
+                        </div>
+                        <div className="text-[11px] text-gray-400">
+                            Criada {formatDate(other.created_at)}
+                            {other.is_closed ? ` · fechada ${formatDate(other.closed_at)}` : ""}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+            {hidden > 0 && (
+                <p className="mt-2 text-[11px] text-gray-400">
+                    {hidden === 1 ? "1 lead fora do seu âmbito" : `${hidden} leads fora do seu âmbito`} (sem acesso ao detalhe).
+                </p>
+            )}
+        </div>
+    );
+}
+
+export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {}, person = null, personLeads = [], personLeadsTotal = 0 }) {
+    const { flash = {}, errors = {} } = usePage().props;
     const [editing, setEditing] = useState(false);
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const displayName = lead.display_name || lead.name || lead.email || lead.phone || lead.reference;
+
+    // LF-1137 — apagamento RGPD: leva a simulação, os consentimentos de
+    // marketing e as notificações internas; fica só a linha de auditoria.
+    const confirmDelete = () => {
+        setDeleting(true);
+        router.delete(route("leads.destroy", lead.id), {
+            onFinish: () => {
+                setDeleting(false);
+                setConfirmingDelete(false);
+            },
+        });
+    };
 
     const userOptions = [
         { id: "", name: "— Sem atribuição —" },
@@ -125,7 +282,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 
     return (
         <AuthenticatedLayout user={auth.user} news={false}>
-            <Head title={`Lead — ${lead.name}`} />
+            <Head title={`Lead — ${displayName}`} />
             <div className="pt-4 sm:pt-6 lg:pt-10 px-4 sm:px-6 lg:px-12 xl:px-20 pb-10">
                 <Link href={route("leads.index")} className="text-sm text-primary hover:underline">
                     ← Voltar às leads
@@ -137,10 +294,17 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                     </div>
                 )}
 
+                {/* Why a conversion was refused (e.g. the lead has no name yet) — #286 validation 17/09, A8. */}
+                {errors?.convert && (
+                    <div className="mt-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 px-4 py-2 text-sm">
+                        {errors.convert}
+                    </div>
+                )}
+
                 <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="text-2xl sm:text-3xl font-black text-primary uppercase">{lead.name}</h1>
+                            <h1 className="text-2xl sm:text-3xl font-black text-primary uppercase">{displayName}</h1>
                             {lead.priority_flag && <PriorityFlag />}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -184,6 +348,11 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                 Converter em proposta
                             </PrimaryButton>
                         )}
+                        {can.delete && (
+                            <SecondaryButton onClick={() => setConfirmingDelete(true)} type="button" className="!text-red-600 !border-red-200">
+                                Apagar lead
+                            </SecondaryButton>
+                        )}
                     </div>
                 </div>
 
@@ -206,6 +375,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 
                             {!editing ? (
                                 <dl className="text-sm flex flex-col gap-2">
+                                    {!lead.name && <Row label="Nome" value="— (não indicado)" />}
                                     <Row label="Telefone" value={lead.phone || "—"} />
                                     <Row label="Email" value={lead.email || "—"} />
                                     <Row label="Origem" value={lead.source_label} />
@@ -233,7 +403,15 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                     <TextInput title="Nome" value={editForm.data.name} onChange={(e) => editForm.setData("name", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.name} />
                                     <TextInput title="Telefone" optional value={editForm.data.phone} onChange={(e) => editForm.setData("phone", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.phone} />
                                     <TextInput title="Email" optional type="email" value={editForm.data.email} onChange={(e) => editForm.setData("email", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.email} />
-                                    <SelectInput title="Origem" options={sources} value={editForm.data.source} onChange={(e) => editForm.setData("source", e.target.value)} errorMessage={editForm.errors.source} />
+                                    {/* Revisão #286 — a origem de uma lead do simulador é um facto, não se edita. */}
+                                    {lead.source === "simulador_credito" ? (
+                                        <div className="text-sm">
+                                            <div className="font-semibold text-gray-700">Origem</div>
+                                            <div className="text-gray-500">Simulador de Crédito (não editável)</div>
+                                        </div>
+                                    ) : (
+                                        <SelectInput title="Origem" options={sources} value={editForm.data.source} onChange={(e) => editForm.setData("source", e.target.value)} errorMessage={editForm.errors.source} />
+                                    )}
                                     <SelectInput title="Interesse" options={interests} value={editForm.data.interest} onChange={(e) => editForm.setData("interest", e.target.value)} errorMessage={editForm.errors.interest} />
                                     <SelectInput title="Estado" options={statuses} value={editForm.data.status} onChange={(e) => editForm.setData("status", e.target.value)} errorMessage={editForm.errors.status} />
                                     <TextAreaInput title="Notas" optional value={editForm.data.notes} onChange={(e) => editForm.setData("notes", e.target.value)} />
@@ -242,6 +420,10 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                             )}
                         </div>
 
+                        <CreditSimulationCard lead={lead} />
+
+                        <PersonCard person={person} />
+                        <PersonLeadsCard person={person} leads={personLeads} total={personLeadsTotal} />
                         {/* Public insurance simulations behind this lead (LF-100249) */}
                         {lead.simulations?.length > 0 && (
                             <div className="bg-white rounded-2xl border border-gray-100 p-5">
@@ -400,6 +582,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         {entry.event === "assigned" && entry.meta && (
                                             <p className="text-xs text-gray-600">
                                                 Atribuída a {entry.meta.to || "ninguém"}
+                                                {entry.meta.from ? ` (antes: ${entry.meta.from})` : ""}
                                             </p>
                                         )}
                                         {entry.event === "attempt" && entry.meta && (
@@ -417,7 +600,38 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 Devolvida ao centro de leads{entry.meta?.attempts ? ` após ${entry.meta.attempts} tentativas` : ""}
                                             </p>
                                         )}
-                                        {entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
+                                        {entry.event === "simulation" && entry.meta && (
+                                            <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-gray-600">
+                                                {entry.meta.submission && (
+                                                    <div className="col-span-2 text-[11px] uppercase tracking-wide text-gray-400">
+                                                        {entry.meta.submission}ª simulação
+                                                    </div>
+                                                )}
+                                                <dt className="text-gray-400">Montante</dt>
+                                                <dd className="text-right">{formatMoney(entry.meta.loan_amount)}</dd>
+                                                <dt className="text-gray-400">Valor de aquisição</dt>
+                                                <dd className="text-right">{formatMoney(entry.meta.acquisition_value)}</dd>
+                                                <dt className="text-gray-400">Prazo</dt>
+                                                <dd className="text-right">{entry.meta.term_years ? `${entry.meta.term_years} anos` : "—"}</dd>
+                                                <dt className="text-gray-400">Nascimento 1.º titular</dt>
+                                                <dd className="text-right">{formatDate(entry.meta.birth_date_1)}</dd>
+                                                {entry.meta.birth_date_2 && (
+                                                    <>
+                                                        <dt className="text-gray-400">Nascimento 2.º titular</dt>
+                                                        <dd className="text-right">{formatDate(entry.meta.birth_date_2)}</dd>
+                                                    </>
+                                                )}
+                                                <dt className="text-gray-400">Pedido</dt>
+                                                <dd className="text-right">{entry.meta.request_label || "—"}</dd>
+                                                {Array.isArray(entry.meta.submitted_contacts) && entry.meta.submitted_contacts.length > 0 && (
+                                                    <>
+                                                        <dt className="text-gray-400">Contacto indicado</dt>
+                                                        <dd className="text-right">{entry.meta.submitted_contacts.join(" · ")} (a lead mantém os seus)</dd>
+                                                    </>
+                                                )}
+                                            </dl>
+                                        )}
+                                        {entry.event === "simulation" ? null : entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
                                         {entry.author && <p className="text-[11px] text-gray-400 mt-0.5">por {entry.author}</p>}
                                     </li>
                                 ))}
@@ -429,6 +643,18 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                     </div>
                 </div>
             </div>
+
+            <DeleteConfirmationDialog
+                isOpen={confirmingDelete}
+                onClose={() => setConfirmingDelete(false)}
+                onConfirm={confirmDelete}
+                loading={deleting}
+                title="Apagar lead"
+                itemName={displayName}
+                itemType="lead"
+                confirmText="Apagar Definitivamente"
+                description={`Vai apagar definitivamente a lead de "${displayName}"${lead.email ? ` (${lead.email})` : ""}, incluindo a cronologia, os dados da simulação e os consentimentos de marketing. Fica registado quem apagou e quando, sem guardar os dados pessoais. Esta ação não pode ser desfeita.`}
+            />
         </AuthenticatedLayout>
     );
 }

@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\CreditSimulationLead;
+use App\Models\Lead;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -251,7 +251,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         $this->assertNull($row->confirmed_at, 'o duplo opt-in confirma-se pelo email, não à nascença');
 
         // E o resto do registo continua correto.
-        $lead = CreditSimulationLead::firstOrFail();
+        $lead = Lead::firstOrFail();
         $this->assertSame('maria@example.com', $row->email);
         $this->assertSame('simulator', $row->source);
         $this->assertSame($lead->id, (int) $row->consentable_id);

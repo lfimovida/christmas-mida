@@ -63,8 +63,9 @@ return [
     // existe prazo decidido para guardar leads do simulador, e por isso este
     // código NÃO apaga nada sozinho. O que existe é a costura:
     //   - esta chave (null = sem política de retenção definida);
-    //   - o scope CreditSimulationLead::retentionDue(), que devolve VAZIO
-    //     enquanto a chave for null.
+    //   - o scope Lead::creditSimulatorRetentionDue() (LF-1137: as leads do
+    //     simulador vivem no Centro de Leads), que devolve VAZIO enquanto a
+    //     chave for null.
     // Quando a LF-100135 fixar o prazo, basta pôr aqui o número de meses e
     // ligar-lhe um comando/agendamento — nada mais deste ficheiro muda.
     'lead_retention_months' => env('CREDIT_SIM_LEAD_RETENTION_MONTHS') !== null
