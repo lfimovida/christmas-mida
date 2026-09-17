@@ -45,6 +45,18 @@ class Lead extends Model
     public const CHANNEL_SITE_FINANCING = 'site_financiamento';
 
     /**
+     * LF-100249 — `capture_channel` for leads created by the public insurance
+     * simulators (Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).
+     */
+    public const CHANNEL_SITE_INSURANCE_SIMULATOR = 'site_simulador_seguro';
+
+    /** Capture channels whose leads are management-only while unassigned. */
+    public const MANAGEMENT_ONLY_CHANNELS = [
+        self::CHANNEL_SITE_FINANCING,
+        self::CHANNEL_SITE_INSURANCE_SIMULATOR,
+    ];
+
+    /**
      * Who sees, takes and assigns a management-only lead (LF-100248, same rule
      * André set for simulator leads on 05/09): SuperAdmin plus the Lead Centre's
      * company-wide roles. Kept in sync with LeadController::COMPANY_WIDE_ROLES.
@@ -215,6 +227,12 @@ class Lead extends Model
         return $this->belongsTo(Proposal::class, 'proposal_id');
     }
 
+    /** LF-100249 — public insurance simulations that created or updated this lead. */
+    public function simulations()
+    {
+        return $this->hasMany(Simulation::class, 'lead_id')->latest();
+    }
+
     public function realEstateLead()
     {
         return $this->belongsTo(RealEstateLead::class, 'real_estate_lead_id');
@@ -354,13 +372,14 @@ class Lead extends Model
     }
 
     /**
-     * LF-100248 — an unassigned lead from the public financing form: only
-     * management (MANAGEMENT_ROLES) may see, take or assign it. Once assigned it
+     * LF-100248 — an unassigned lead from the public financing form (and, since
+     * LF-100249, the public insurance simulators): only management
+     * (MANAGEMENT_ROLES) may see, take or assign it. Once assigned it
      * is an ordinary lead for the assignee and their structure.
      */
     public function isManagementOnly(): bool
     {
-        return $this->capture_channel === self::CHANNEL_SITE_FINANCING
+        return in_array($this->capture_channel, self::MANAGEMENT_ONLY_CHANNELS, true)
             && $this->assigned_consultant_id === null;
     }
 
@@ -369,7 +388,7 @@ class Lead extends Model
     {
         return $query->where(function ($q) {
             $q->whereNull('capture_channel')
-                ->orWhere('capture_channel', '!=', self::CHANNEL_SITE_FINANCING)
+                ->orWhereNotIn('capture_channel', self::MANAGEMENT_ONLY_CHANNELS)
                 ->orWhereNotNull('assigned_consultant_id');
         });
     }

@@ -397,6 +397,7 @@ class LeadController extends Controller
             'createdBy:id,name',
             'activities.author:id,name',
             'proposal:id,number',
+            'simulations:id,lead_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
@@ -405,6 +406,15 @@ class LeadController extends Controller
             'lead' => array_merge($this->transform($lead), [
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
+                // LF-100249 — the public insurance simulations behind this lead.
+                'simulations' => $lead->simulations->map(fn ($s) => [
+                    'id' => $s->id,
+                    'simulation_type' => $s->simulation_type,
+                    'premium_total' => $s->premium_total,
+                    'capital' => $s->capital,
+                    'wants_contact' => (bool) $s->wants_contact,
+                    'created_at' => $s->created_at?->toIso8601String(),
+                ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
                     'id' => $a->id,
                     'event' => $a->event,

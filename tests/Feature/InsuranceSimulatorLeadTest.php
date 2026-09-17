@@ -1,0 +1,289 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lead;
+use App\Models\Simulation;
+use App\Models\User;
+use App\Services\LeadCaptureService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100249 — a public insurance simulation feeds the Lead Centre.
+ *
+ * Client report: an insurance simulation submitted on the site created no lead;
+ * only the credit simulator and the financing form did. Every public insurance
+ * simulator (Vida Pleno, Vida Habitação, Saúde, Saúde RVS, Acidentes Pessoais)
+ * now creates — or, for a returning visitor, updates — a lead, management-only
+ * while unassigned (same rule as LF-100248), linked to its simulation(s).
+ */
+class InsuranceSimulatorLeadTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const EMAIL = 'visitante.seguro@exemplo.pt';
+    private const PHONE = '912 345 678';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach ([
+            'SuperAdmin', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+
+        // Real Vida is never called: authentication and every quote are faked.
+        Http::fake([
+            '*authentication/authenticate*' => Http::response(['token' => 'fake-token'], 200),
+            '*' => Http::response([
+                'sucesso' => true,
+                'premioTotalAnual' => 123.45,
+                'premiumTotal' => 123.45,
+            ], 200),
+        ]);
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function contact(array $overrides = []): array
+    {
+        return array_merge(['email' => self::EMAIL, 'phone' => self::PHONE], $overrides);
+    }
+
+    private function simulateVp(array $overrides = [])
+    {
+        return $this->postJson(route('simulate-vp-public'), array_merge([
+            'numberOfInsurances' => 1,
+            'birthDay1Insurance' => '1980-05-01',
+            'capital' => 100000,
+            'deadLine' => 30,
+        ], $this->contact($overrides)));
+    }
+
+    private function boardLeadIds(User $user): array
+    {
+        $response = $this->actingAs($user)->get(route('leads.index'));
+        $response->assertOk();
+
+        return collect($response->viewData('page')['props']['leads'])->pluck('id')->all();
+    }
+
+    // --- The submission ---------------------------------------------------
+
+    public function test_a_public_vp_simulation_creates_a_lead_linked_to_the_simulation(): void
+    {
+        $this->simulateVp()->assertOk()->assertJson(['success' => true]);
+
+        $simulation = Simulation::sole();
+        $lead = Lead::sole();
+
+        $this->assertSame($lead->id, (int) $simulation->lead_id);
+        $this->assertSame('microsite', $lead->source);
+        $this->assertSame(Lead::CHANNEL_SITE_INSURANCE_SIMULATOR, $lead->capture_channel);
+        $this->assertSame('seguro', $lead->interest);
+        $this->assertSame('novo', $lead->status);
+        $this->assertSame(self::EMAIL, $lead->email);
+        $this->assertSame('912345678', $lead->phone_normalized);
+        $this->assertNull($lead->assigned_consultant_id);
+        $this->assertStringContainsString('Vida Pleno', (string) $lead->notes);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('publicInsuranceSimulators')]
+    public function test_every_public_insurance_simulator_creates_a_lead(string $route, string $type, array $payload): void
+    {
+        $this->postJson(route($route), array_merge($payload, $this->contact()))->assertOk();
+
+        $simulation = Simulation::sole();
+        $this->assertSame($type, $simulation->simulation_type);
+        $this->assertTrue((bool) $simulation->is_public);
+
+        $lead = Lead::sole();
+        $this->assertSame($lead->id, (int) $simulation->lead_id);
+        $this->assertSame(Lead::CHANNEL_SITE_INSURANCE_SIMULATOR, $lead->capture_channel);
+        $this->assertSame('seguro', $lead->interest);
+    }
+
+    public static function publicInsuranceSimulators(): array
+    {
+        return [
+            'Vida Pleno' => ['simulate-vp-public', 'vp', [
+                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 100000, 'deadLine' => 30,
+            ]],
+            'Vida Habitação' => ['simulate-vh-public', 'vh', [
+                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 150000, 'deadLine' => 30,
+            ]],
+            'Saúde' => ['simulate-health-public', 'health', [
+                'birthDate' => '1980-05-01', 'policyHolderAge' => 46, 'amount' => 25000,
+            ]],
+            'Saúde RVS' => ['simulate-health-rvs-public', 'health', [
+                'birthDate' => '1980-05-01', 'policyHolderAge' => 46, 'amount' => 25000,
+            ]],
+            'Acidentes Pessoais' => ['simulate-personal-accidents-public', 'personal-accidents', [
+                'birthday' => '1980-05-01', 'professionCode' => 42, 'payment' => 65, 'version' => 29,
+            ]],
+        ];
+    }
+
+    public function test_a_staff_simulation_creates_no_lead(): void
+    {
+        $staff = $this->makeUser('CEO');
+        $staff->forceFill(['can_access_insurance' => true])->save();
+
+        $this->actingAs($staff)
+            ->postJson(route('simulate-vp'), [
+                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 100000, 'deadLine' => 30,
+            ])
+            ->assertOk();
+
+        $this->assertSame(1, Simulation::count());
+        $this->assertSame(0, Lead::count());
+    }
+
+    // --- Returning visitor: one person, one lead ---------------------------
+
+    public function test_a_repeat_simulation_by_the_same_person_updates_the_same_lead(): void
+    {
+        $this->simulateVp()->assertOk();
+        // Same phone written differently, email in another case.
+        $this->simulateVp(['email' => 'Visitante.Seguro@Exemplo.pt', 'phone' => '+351 912345678'])->assertOk();
+
+        $lead = Lead::sole();
+        $this->assertSame(2, Simulation::where('lead_id', $lead->id)->count());
+        $this->assertTrue(
+            $lead->activities()->where('event', 'note')->where('note', 'like', '%Simulação de seguro no site: Vida Pleno%')->exists(),
+            'The repeat simulation must be a timeline note on the existing lead.'
+        );
+    }
+
+    public function test_a_consultants_own_lead_with_the_same_contact_is_never_touched(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $personal = Lead::create([
+            'source' => 'pessoal', 'name' => 'Cliente do Rui', 'email' => self::EMAIL,
+            'interest' => 'seguro', 'status' => 'contactado', 'owner_id' => $consultant->id,
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->simulateVp()->assertOk();
+
+        $this->assertSame(2, Lead::count());
+        $this->assertSame(0, $personal->activities()->count());
+        $this->assertSame('contactado', $personal->fresh()->status);
+        $this->assertNotSame($personal->id, (int) Simulation::sole()->lead_id);
+    }
+
+    public function test_asking_to_be_contacted_is_noted_on_the_lead(): void
+    {
+        $token = $this->simulateVp()->assertOk()->json('simulation_token');
+
+        $this->postJson(route('simulations.update-contact', $token), ['wants_contact' => true])->assertOk();
+
+        $this->assertTrue(
+            Lead::sole()->activities()->where('note', 'like', 'Pediu para ser contactado%Vida Pleno%')->exists()
+        );
+    }
+
+    // --- Visibility: management-only while unassigned ----------------------
+
+    public function test_management_sees_the_unassigned_lead_and_nobody_else_does(): void
+    {
+        $this->simulateVp()->assertOk();
+        $lead = Lead::sole();
+
+        foreach (['CEO', 'MarketingDirector', 'OperationsDirector'] as $role) {
+            $user = $this->makeUser($role);
+            $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
+            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
+        }
+
+        foreach (['Consultant', 'TeamDirector', 'Trainee'] as $role) {
+            $user = $this->makeUser($role);
+            $this->assertNotContains($lead->id, $this->boardLeadIds($user), "{$role} must not see it");
+            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertForbidden();
+            $this->actingAs($user)->post(route('leads.claim', $lead->id))->assertForbidden();
+        }
+    }
+
+    public function test_once_assigned_the_consultant_sees_it(): void
+    {
+        $manager = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+        $this->simulateVp()->assertOk();
+        $lead = Lead::sole();
+
+        $this->actingAs($manager)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertContains($lead->id, $this->boardLeadIds($consultant));
+        $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
+    }
+
+    public function test_the_financing_rule_still_holds_and_other_site_leads_stay_open(): void
+    {
+        $contact = LeadCaptureService::capture([
+            'source' => 'microsite', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
+        ]);
+
+        $this->assertFalse($contact->isManagementOnly());
+        $this->assertContains($contact->id, $this->boardLeadIds($this->makeUser('Consultant')));
+        $this->assertTrue((new Lead([
+            'capture_channel' => Lead::CHANNEL_SITE_FINANCING,
+        ]))->isManagementOnly());
+    }
+
+    // --- Readers ------------------------------------------------------------
+
+    public function test_the_lead_detail_lists_its_simulations(): void
+    {
+        $this->simulateVp()->assertOk();
+        $lead = Lead::sole();
+
+        $props = $this->actingAs($this->makeUser('CEO'))
+            ->get(route('leads.show', $lead->id))
+            ->assertOk()
+            ->viewData('page')['props']['lead'];
+
+        $this->assertCount(1, $props['simulations']);
+        $this->assertSame('vp', $props['simulations'][0]['simulation_type']);
+        $this->assertSame(Simulation::sole()->id, $props['simulations'][0]['id']);
+        $this->assertArrayNotHasKey('public_token', $props['simulations'][0]);
+        $this->assertArrayNotHasKey('form_data', $props['simulations'][0]);
+    }
+
+    public function test_the_new_lead_email_links_to_the_lead(): void
+    {
+        $html = view('emails.notifications.new-lead-created', ['data' => [
+            'simulation_type' => 'vp', 'email' => self::EMAIL, 'phone' => self::PHONE,
+            'premium_total' => 123.45, 'capital' => 100000,
+            'detail_url' => 'https://app.example/leads/7',
+        ]])->render();
+
+        $this->assertStringContainsString('https://app.example/leads/7', $html);
+        $this->assertStringContainsString('Ver Lead', $html);
+    }
+
+    public function test_deleting_the_lead_keeps_the_simulation(): void
+    {
+        $this->simulateVp()->assertOk();
+
+        Lead::sole()->delete();
+
+        $this->assertNull(Simulation::sole()->lead_id);
+    }
+}

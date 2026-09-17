@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Services\CreditSimulatorSettings;
+use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
 
 class SimulateController extends Controller
@@ -767,6 +769,59 @@ class SimulateController extends Controller
         return app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
     }
 
+    /** Customer-facing names of the insurance simulators, for lead notes. */
+    private const SIMULATION_TYPE_LABELS = [
+        'vp' => 'Vida Pleno',
+        'vh' => 'Vida Habitação',
+        'health' => 'Saúde',
+        'personal-accidents' => 'Acidentes Pessoais',
+    ];
+
+    private function simulationTypeLabel(?string $type): string
+    {
+        return self::SIMULATION_TYPE_LABELS[$type] ?? (string) $type;
+    }
+
+    /**
+     * LF-100249 — find-or-create the Lead Centre lead for a public insurance
+     * simulation and link the simulation to it. A returning visitor lands on
+     * their open simulator lead (same email or phone) and the new simulation is
+     * a timeline note there. Never throws.
+     */
+    private function captureSimulationLead(Simulation $simulation, ?string $email, ?string $phone): ?Lead
+    {
+        try {
+            $note = 'Simulação de seguro no site: ' . $this->simulationTypeLabel($simulation->simulation_type);
+            if ($simulation->premium_total !== null && $simulation->premium_total !== '') {
+                $note .= ' · prémio ' . number_format((float) $simulation->premium_total, 2, ',', ' ') . ' €';
+            }
+            if ($simulation->capital !== null && $simulation->capital !== '') {
+                $note .= ' · capital ' . $simulation->capital;
+            }
+
+            $lead = LeadCaptureService::capture([
+                'source' => 'microsite',
+                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                'interest' => 'seguro',
+                'email' => $email,
+                'phone' => $phone,
+                'notes' => $note,
+            ]);
+
+            if ($lead) {
+                $simulation->forceFill(['lead_id' => $lead->id])->save();
+            }
+
+            return $lead;
+        } catch (\Throwable $e) {
+            Log::warning('Failed to capture a lead from a public simulation: ' . $e->getMessage(), [
+                'simulation_id' => $simulation->id,
+            ]);
+
+            return null;
+        }
+    }
+
     // Public route methods
     public function index()
     {
@@ -1225,6 +1280,14 @@ class SimulateController extends Controller
                 );
             }
 
+            // LF-100249 — every public simulation with a contact feeds the Lead
+            // Centre (management-only while unassigned). Best-effort: capture()
+            // swallows its own failures and the visitor still gets the result.
+            $lead = null;
+            if ($isPublic && ($email || $phone)) {
+                $lead = $this->captureSimulationLead($simulation, $email, $phone);
+            }
+
             // Send email notification if this is a public simulation with contact info
             if ($isPublic && ($email || $phone)) {
                 try {
@@ -1234,6 +1297,7 @@ class SimulateController extends Controller
                         'phone' => $phone,
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
+                        'detail_url' => $lead ? route('leads.show', $lead->id) : null,
                     ], $simulation);
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
@@ -1857,6 +1921,21 @@ class SimulateController extends Controller
 
         // Send email notification if wants_contact changed to true
         if (!$oldWantsContact && $simulation->wants_contact) {
+            // LF-100249 — the request lands on the lead as well, where the team
+            // works it.
+            try {
+                $simulation->lead?->logActivity(
+                    'note',
+                    null,
+                    'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
+                    ['source' => 'microsite', 'simulation_id' => $simulation->id],
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
+                    'simulation_id' => $simulation->id,
+                ]);
+            }
+
             try {
                 \App\Services\EmailNotificationService::send('lead_wants_contact', [
                     'simulation_type' => $simulation->simulation_type,
