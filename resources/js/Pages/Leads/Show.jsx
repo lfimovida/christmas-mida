@@ -251,9 +251,11 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         <li key={simulation.id} className="flex flex-col gap-0.5 border-b border-gray-100 last:border-0 pb-2 last:pb-0">
                                             <div className="flex items-center justify-between gap-2">
                                                 <span className="font-semibold text-gray-800">{SIMULATION_TYPE_LABEL[simulation.simulation_type] || simulation.simulation_type}</span>
-                                                <Link href={route("simulation.view", simulation.id)} className="text-xs text-accent font-semibold shrink-0">
-                                                    Ver simulação
-                                                </Link>
+                                                {simulation.can_view && (
+                                                    <Link href={route("simulation.view", simulation.id)} className="text-xs text-accent font-semibold shrink-0">
+                                                        Ver simulação
+                                                    </Link>
+                                                )}
                                             </div>
                                             {simulation.premium_total !== null && simulation.premium_total !== undefined && simulation.premium_total !== "" && (
                                                 <span className="text-gray-600">Prémio: {formatEuro(simulation.premium_total)}</span>

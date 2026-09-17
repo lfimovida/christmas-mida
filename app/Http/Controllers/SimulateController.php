@@ -822,6 +822,19 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * LF-100249 — the consultant already working an existing lead, if any. A
+     * freshly created lead has nobody yet (management is told by role).
+     */
+    private function leadAssignee(?Lead $lead): ?\App\Models\User
+    {
+        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+
+        return \App\Models\User::find($lead->assigned_consultant_id);
+    }
+
     // Public route methods
     public function index()
     {
@@ -1291,14 +1304,19 @@ class SimulateController extends Controller
             // Send email notification if this is a public simulation with contact info
             if ($isPublic && ($email || $phone)) {
                 try {
-                    \App\Services\EmailNotificationService::send('new_lead_created', [
+                    $alert = [
                         'simulation_type' => $simulationType,
                         'email' => $email,
                         'phone' => $phone,
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
                         'detail_url' => $lead ? route('leads.show', $lead->id) : null,
-                    ], $simulation);
+                    ];
+                    // A returning visitor whose lead is already being worked:
+                    // the assignee hears about it directly, not twice.
+                    $assignee = $this->leadAssignee($lead);
+                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -1937,13 +1955,19 @@ class SimulateController extends Controller
             }
 
             try {
-                \App\Services\EmailNotificationService::send('lead_wants_contact', [
+                $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
                     'phone' => $simulation->phone,
                     'premium_total' => $simulation->premium_total,
                     'capital' => $simulation->capital,
-                ], $simulation);
+                ];
+                $lead = $simulation->lead;
+                $assignee = $lead && $lead->assigned_consultant_id
+                    ? \App\Models\User::find($lead->assigned_consultant_id)
+                    : null;
+                \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
+                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

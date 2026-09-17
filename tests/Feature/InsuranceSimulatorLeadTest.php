@@ -5,9 +5,12 @@ namespace Tests\Feature;
 use App\Models\Lead;
 use App\Models\Simulation;
 use App\Models\User;
+use App\Notifications\LeadWantsContactNotification;
+use App\Notifications\NewLeadCreatedNotification;
 use App\Services\LeadCaptureService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -198,6 +201,42 @@ class InsuranceSimulatorLeadTest extends TestCase
         );
     }
 
+    private function assignSoleLeadTo(User $consultant): Lead
+    {
+        $lead = Lead::sole();
+        $this->actingAs($this->makeUser('CEO'))
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+        auth()->logout();
+
+        return $lead;
+    }
+
+    public function test_a_repeat_simulation_on_an_assigned_lead_tells_the_assignee(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->simulateVp()->assertOk();
+        $this->assignSoleLeadTo($consultant);
+
+        Notification::fake();
+        $this->simulateVp()->assertOk();
+
+        Notification::assertSentTo($consultant, NewLeadCreatedNotification::class, fn ($n) => true);
+        $this->assertSame(1, Lead::count());
+    }
+
+    public function test_a_contact_request_on_an_assigned_lead_tells_the_assignee(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $token = $this->simulateVp()->assertOk()->json('simulation_token');
+        $this->assignSoleLeadTo($consultant);
+
+        Notification::fake();
+        $this->postJson(route('simulations.update-contact', $token), ['wants_contact' => true])->assertOk();
+
+        Notification::assertSentTo($consultant, LeadWantsContactNotification::class, fn ($n) => true);
+    }
+
     // --- Visibility: management-only while unassigned ----------------------
 
     public function test_management_sees_the_unassigned_lead_and_nobody_else_does(): void
@@ -264,6 +303,24 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->assertSame(Simulation::sole()->id, $props['simulations'][0]['id']);
         $this->assertArrayNotHasKey('public_token', $props['simulations'][0]);
         $this->assertArrayNotHasKey('form_data', $props['simulations'][0]);
+    }
+
+    public function test_the_simulation_link_is_only_offered_to_who_can_open_it(): void
+    {
+        $this->simulateVp()->assertOk();
+        $lead = Lead::sole();
+
+        $simulationsFor = fn (User $u) => $this->actingAs($u)->get(route('leads.show', $lead->id))
+            ->assertOk()->viewData('page')['props']['lead']['simulations'];
+
+        $withInsurance = $this->makeUser('CEO');
+        $withInsurance->forceFill(['can_access_insurance' => true])->save();
+        $this->assertTrue($simulationsFor($withInsurance)[0]['can_view']);
+        $this->actingAs($withInsurance)->get(route('simulation.view', Simulation::sole()->id))->assertOk();
+
+        $creditOnly = $this->makeUser('CreditManager');
+        $creditOnly->forceFill(['can_access_insurance' => false])->save();
+        $this->assertFalse($simulationsFor($creditOnly)[0]['can_view']);
     }
 
     public function test_the_new_lead_email_links_to_the_lead(): void

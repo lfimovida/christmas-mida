@@ -397,7 +397,7 @@ class LeadController extends Controller
             'createdBy:id,name',
             'activities.author:id,name',
             'proposal:id,number',
-            'simulations:id,lead_id,simulation_type,premium_total,capital,wants_contact,created_at',
+            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
@@ -413,6 +413,10 @@ class LeadController extends Controller
                     'premium_total' => $s->premium_total,
                     'capital' => $s->capital,
                     'wants_contact' => (bool) $s->wants_contact,
+                    // Same gate as simulation.view: insurance access, and the
+                    // simulation is ownerless or the viewer's own.
+                    'can_view' => (bool) $user->can_access_insurance
+                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
                     'created_at' => $s->created_at?->toIso8601String(),
                 ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
