@@ -96,7 +96,8 @@ class InsuranceSimulatorLeadTest extends TestCase
         $lead = Lead::sole();
 
         $this->assertSame($lead->id, (int) $simulation->lead_id);
-        $this->assertSame('microsite', $lead->source);
+        // Public website, no login → Centro de Leads da L&F, never «Microsite».
+        $this->assertSame('centro_lf', $lead->source);
         $this->assertSame(Lead::CHANNEL_SITE_INSURANCE_SIMULATOR, $lead->capture_channel);
         $this->assertSame('seguro', $lead->interest);
         $this->assertSame('novo', $lead->status);
@@ -248,6 +249,11 @@ class InsuranceSimulatorLeadTest extends TestCase
             $user = $this->makeUser($role);
             $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
             $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
+
+            $counts = collect($this->actingAs($user)->get(route('leads.index'))->viewData('page')['props']['origins'])
+                ->pluck('count', 'id');
+            $this->assertSame(1, $counts['centro_lf'], "{$role}: counted under «Centro de Leads da L&F»");
+            $this->assertSame(0, $counts['microsite'], "{$role}: never under «Leads da Microsite»");
         }
 
         foreach (['Consultant', 'TeamDirector', 'Trainee'] as $role) {
@@ -276,7 +282,7 @@ class InsuranceSimulatorLeadTest extends TestCase
     public function test_the_financing_rule_still_holds_and_other_site_leads_stay_open(): void
     {
         $contact = LeadCaptureService::capture([
-            'source' => 'microsite', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
+            'source' => 'centro_lf', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
         ]);
 
         $this->assertFalse($contact->isManagementOnly());
@@ -284,6 +290,50 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->assertTrue((new Lead([
             'capture_channel' => Lead::CHANNEL_SITE_FINANCING,
         ]))->isManagementOnly());
+    }
+
+    // --- Origin: the public website is the Lead Centre (Ricardo, 17/09) -----
+
+    public function test_the_public_contact_form_lead_is_a_lead_centre_lead(): void
+    {
+        config(['mail.contact.contact' => 'geral@lfimovida.pt', 'mail.default' => 'array']);
+
+        $this->post(route('contact.store'), [
+            'name' => 'Ana Silva', 'phone' => '912345678', 'email' => 'ana.silva@example.com',
+            'message' => 'Gostaria de mais informações.',
+        ])->assertSessionHasNoErrors();
+
+        $lead = Lead::sole();
+        $this->assertSame('centro_lf', $lead->source);
+        $this->assertSame('centro_lf', $lead->origin());
+    }
+
+    public function test_existing_ownerless_site_leads_move_to_the_lead_centre_and_agent_microsite_leads_stay(): void
+    {
+        $agent = $this->makeUser('Consultant');
+        $site = Lead::create(['source' => 'microsite', 'name' => 'Do site', 'phone' => '930000001', 'interest' => 'seguro', 'status' => 'novo']);
+        $legacy = Lead::create(['source' => 'site_simulador', 'name' => 'Antiga', 'phone' => '930000002', 'interest' => 'seguro', 'status' => 'novo']);
+        $agentMicrosite = Lead::create([
+            'source' => 'microsite', 'name' => 'Do microsite', 'phone' => '930000003', 'interest' => 'seguro',
+            'status' => 'novo', 'owner_id' => $agent->id, 'assigned_consultant_id' => $agent->id,
+        ]);
+        $manualCentre = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Manual', 'phone' => '930000004', 'interest' => 'seguro',
+            'status' => 'novo', 'owner_id' => $agent->id, 'created_by_id' => $agent->id,
+        ]);
+
+        $migration = require database_path('migrations/2026_09_17_120000_move_public_site_leads_to_lead_centre_source.php');
+        $migration->up();
+
+        $this->assertSame('centro_lf', $site->fresh()->source);
+        $this->assertSame('centro_lf', $legacy->fresh()->source);
+        $this->assertSame('microsite', $agentMicrosite->fresh()->source);
+
+        $migration->down();
+
+        $this->assertSame('microsite', $site->fresh()->source);
+        $this->assertSame('microsite', $agentMicrosite->fresh()->source);
+        $this->assertSame('centro_lf', $manualCentre->fresh()->source);
     }
 
     // --- Readers ------------------------------------------------------------

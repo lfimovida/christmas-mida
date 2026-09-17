@@ -62,7 +62,8 @@ class FinanciamentoController extends Controller
         // RGPD request goes out. No Proposal, no RGPD, no GC assignment here.
         $capital = number_format((float) $validated['requested_capital'], 2, ',', ' ');
         $lead = LeadCaptureService::capture([
-            'source' => 'microsite',
+            // LF-100249 — a public-website capture is a Lead Centre lead.
+            'source' => 'centro_lf',
             'capture_channel' => Lead::CHANNEL_SITE_FINANCING,
             'interest' => 'financiamento',
             'name' => $validated['client_name'],

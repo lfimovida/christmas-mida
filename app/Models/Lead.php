@@ -19,8 +19,12 @@ class Lead extends Model
      * of these three TRUE origins; "Resgatadas" is a state (resgatada_at set),
      * not a source, so it is derived, not stored here.
      *   - pessoal    → Pessoais (a consultant's own / referral / manual lead)
-     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool)
-     *   - microsite  → Leads da Microsite (public site / simulador capture)
+     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool;
+     *                  also every capture from the public website without
+     *                  login — contact form, financing form, simulators.
+     *                  LF-100249, Ricardo 17/09/2026)
+     *   - microsite  → Leads da Microsite (ONLY the per-agent microsite,
+     *                  /consultor/{slug})
      */
     public const SOURCES = ['pessoal', 'centro_lf', 'microsite'];
 
@@ -30,7 +34,7 @@ class Lead extends Model
      * default. Kept in sync with the taxonomy migration's data backfill.
      */
     public const LEGACY_SOURCE_MAP = [
-        'site_simulador' => 'microsite',
+        'site_simulador' => 'centro_lf',
         'imobiliario' => 'pessoal',
         'manual' => 'pessoal',
         'indicacao' => 'pessoal',

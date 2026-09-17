@@ -1304,7 +1304,7 @@ class MidaToolRegistry
         if ($form = $this->collectFields('create_lead', [
             'name' => ['label' => 'Nome da lead (pessoa ou empresa)', 'required' => true],
             'interest' => ['label' => 'Interesse', 'required' => true, 'type' => 'enum', 'allowed' => Lead::INTERESTS],
-            'source' => ['label' => 'Origem da lead', 'required' => true, 'type' => 'enum', 'allowed' => Lead::SOURCES, 'hint' => 'pessoal = lead própria/referência; centro_lf = Centro de Leads da L&F; microsite = site público.'],
+            'source' => ['label' => 'Origem da lead', 'required' => true, 'type' => 'enum', 'allowed' => Lead::SOURCES, 'hint' => 'pessoal = lead própria/referência; centro_lf = Centro de Leads da L&F (inclui tudo o que chega do site público sem login); microsite = microsite do consultor.'],
             'phone' => ['label' => 'Telefone', 'hint' => 'Obrigatório se não indicar email.'],
             'email' => ['label' => 'Email', 'hint' => 'Obrigatório se não indicar telefone.'],
             'status' => ['label' => 'Estado inicial', 'type' => 'enum', 'allowed' => Lead::STATUSES, 'hint' => 'Por omissão «novo».'],
@@ -3199,7 +3199,7 @@ class MidaToolRegistry
                         'properties' => [
                             'name' => ['type' => 'string', 'description' => 'Nome da lead.'],
                             'interest' => ['type' => 'string', 'enum' => Lead::INTERESTS],
-                            'source' => ['type' => 'string', 'enum' => Lead::SOURCES, 'description' => 'pessoal (lead própria), centro_lf (Centro de Leads da L&F) ou microsite.'],
+                            'source' => ['type' => 'string', 'enum' => Lead::SOURCES, 'description' => 'pessoal (lead própria), centro_lf (Centro de Leads da L&F, incl. site público) ou microsite (microsite do consultor).'],
                             'phone' => ['type' => 'string'],
                             'email' => ['type' => 'string'],
                             'status' => ['type' => 'string', 'enum' => Lead::STATUSES],

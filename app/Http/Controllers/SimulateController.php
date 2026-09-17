@@ -800,7 +800,9 @@ class SimulateController extends Controller
             }
 
             $lead = LeadCaptureService::capture([
-                'source' => 'microsite',
+                // Public website, no login → Centro de Leads da L&F (not the
+                // per-agent microsite).
+                'source' => 'centro_lf',
                 'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
                 'interest' => 'seguro',
                 'email' => $email,
@@ -1946,7 +1948,7 @@ class SimulateController extends Controller
                     'note',
                     null,
                     'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
-                    ['source' => 'microsite', 'simulation_id' => $simulation->id],
+                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
                 );
             } catch (\Throwable $e) {
                 Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
