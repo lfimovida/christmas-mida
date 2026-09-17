@@ -165,6 +165,50 @@ class MidaChatLoopTest extends TestCase
         $this->assertArrayHasKey('error', $this->provider->toolResults(1)[0]);
     }
 
+    public function test_marketing_director_with_insurance_access_cannot_navigate_to_policies_directly(): void
+    {
+        $user = $this->user('MarketingDirector');
+        $user->can_access_insurance = true;
+
+        $reply = $this->service()->send($this->conversation(), $user, 'Abre as apólices.');
+
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $this->assertSame(0, $this->provider->turns());
+    }
+
+    public function test_marketing_director_with_insurance_access_cannot_navigate_to_policies_via_model(): void
+    {
+        $user = $this->user('MarketingDirector');
+        $user->can_access_insurance = true;
+        $this->provider
+            ->willCallTool('navigate_platform', ['destination' => 'policies'])
+            ->willAnswer('Não tem acesso a esta página com o seu perfil.');
+
+        $reply = $this->service()->send($this->conversation(), $user, 'Podes levar-me até às apólices?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $this->assertSame('Não tem acesso a esta página com o seu perfil.', $this->provider->toolResults(1)[0]['error']);
+        $this->assertSame(2, $this->provider->turns());
+    }
+
+    public function test_policies_navigation_preserves_every_role_allowed_by_the_destination(): void
+    {
+        $registry = app(MidaToolRegistry::class);
+        foreach ([
+            'CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator',
+            'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee',
+        ] as $role) {
+            $user = $this->user($role);
+            $user->can_access_insurance = true;
+            $result = $registry->execute('navigate_platform', ['destination' => 'policies'], $user);
+
+            $this->assertTrue($result['ok'], $role);
+            $this->assertSame('/proposta/revisao?view=policies', $result['navigation']['url'], $role);
+        }
+    }
+
     public function test_explicit_commands_navigate_even_when_the_model_would_only_promise(): void
     {
         $this->provider->willAnswer('A abrir o calendário…');

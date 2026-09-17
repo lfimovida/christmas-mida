@@ -71,6 +71,13 @@ class MidaNavigation
         if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
             return $this->failure('Não tem acesso a esta página: a área de seguros não está disponível para o seu perfil.');
         }
+        // Match ProposalsController::reviewProposals: insurance access alone is not enough.
+        if ($destination === 'policies' && !in_array($user->getRoleNames()->first(), [
+            'CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator',
+            'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee',
+        ], true)) {
+            return $this->failure('Não tem acesso a esta página com o seu perfil.');
+        }
         if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
             return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
         }
