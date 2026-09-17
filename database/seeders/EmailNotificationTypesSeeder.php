@@ -92,6 +92,23 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100171 — a pessoa pediu, no passo opcional de contacto do
+                // simulador público, para receber a sua simulação por email.
+                // Vai para o endereço do formulário (form_email).
+                'key' => 'credit_simulation_sent',
+                'name' => 'Simulação de Crédito Enviada ao Cliente',
+                'description' => 'Quando alguém pede, no simulador de crédito público, para receber a sua simulação por email.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 // LF-100248 — the public financing form creates a lead, not a
                 // process; this is its internal alert to management.
                 'key' => 'new_financing_request_lead',

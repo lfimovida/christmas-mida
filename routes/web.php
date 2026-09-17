@@ -89,8 +89,11 @@ Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('fi
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
 
-// LF-264 — simulador de crédito público: lead ANTES dos resultados (o POST
-// guarda o lead e só então a página de resultados calcula os cenários).
+// LF-264 / LF-100171 — simulador de crédito público: resultados SEM dados do
+// cliente (o POST guarda só os inputs em sessão; a página de resultados
+// calcula os cenários). A lead nasce num passo OPCIONAL, depois dos
+// resultados — /simular-credito/contacto — que é o único que escreve em
+// credit_simulation_leads.
 Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
 Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
     ->middleware('throttle:credit-simulator-store')
@@ -100,6 +103,11 @@ Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController
 Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])
     ->middleware('throttle:credit-simulator-results')
     ->name('credit-simulator.public.results');
+// O passo de contacto pode cotar o seguro (se a sessão ainda não o tiver) e
+// manda email: mesmo balde do POST da simulação.
+Route::post('/simular-credito/contacto', [\App\Http\Controllers\CreditSimulatorController::class, 'publicContact'])
+    ->middleware('throttle:credit-simulator-store')
+    ->name('credit-simulator.public.contact');
 
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
