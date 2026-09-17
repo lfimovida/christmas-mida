@@ -29,8 +29,12 @@ class Lead extends Model
      * of these three TRUE origins; "Resgatadas" is a state (resgatada_at set),
      * not a source, so it is derived, not stored here.
      *   - pessoal    → Pessoais (a consultant's own / referral / manual lead)
-     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool)
-     *   - microsite  → Leads da Microsite (per-agent lead-gen microsite)
+     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool;
+     *                  also every capture from the public website without
+     *                  login — contact form, financing form, simulators.
+     *                  LF-100249, Ricardo 17/09/2026)
+     *   - microsite  → Leads da Microsite (ONLY the per-agent microsite,
+     *                  /consultor/{slug})
      *   - simulador_credito → Simulador de Crédito público (/simular-credito),
      *     LF-1137: a pessoa que simulou e pediu contacto. A simulação em si
      *     vive em lead_credit_simulations (1:1, ver creditSimulation()).
@@ -66,13 +70,28 @@ class Lead extends Model
      * default. Kept in sync with the taxonomy migration's data backfill.
      */
     public const LEGACY_SOURCE_MAP = [
-        'site_simulador' => 'microsite',
+        'site_simulador' => 'centro_lf',
         'imobiliario' => 'pessoal',
         'manual' => 'pessoal',
         'indicacao' => 'pessoal',
     ];
 
     public const INTERESTS = ['seguro', 'financiamento', 'imobiliario'];
+
+    /**
+     * LF-100248 — `capture_channel` for leads created by the public financing
+     * form (/financiamento). Metadata only; does not affect visibility
+     * (LF-100251 unified every unowned public-site lead under the general pool
+     * rule — see isUnowned()).
+     */
+    public const CHANNEL_SITE_FINANCING = 'site_financiamento';
+
+    /**
+     * LF-100249 — `capture_channel` for leads created by the public insurance
+     * simulators (Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).
+     * Metadata only; does not affect visibility (LF-100251).
+     */
+    public const CHANNEL_SITE_INSURANCE_SIMULATOR = 'site_simulador_seguro';
 
     /**
      * Pool lifecycle for Centro de Leads da L&F:
@@ -94,6 +113,9 @@ class Lead extends Model
 
     protected $fillable = [
         'source',
+        'capture_channel',
+        'requested_capital',
+        'financing_type',
         'name',
         'email',
         'phone',
@@ -125,6 +147,7 @@ class Lead extends Model
         'priority_flag' => 'boolean',
         'rating' => 'integer',
         'attempt_count' => 'integer',
+        'requested_capital' => 'decimal:2',
     ];
 
     /**
@@ -247,6 +270,12 @@ class Lead extends Model
     public function proposal()
     {
         return $this->belongsTo(Proposal::class, 'proposal_id');
+    }
+
+    /** LF-100249 — public insurance simulations that created or updated this lead. */
+    public function simulations()
+    {
+        return $this->hasMany(Simulation::class, 'lead_id')->latest();
     }
 
     public function realEstateLead()

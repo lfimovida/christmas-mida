@@ -431,6 +431,7 @@ class LeadController extends Controller
             'proposal:id,number',
             'creditSimulation',
             'person',
+            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
@@ -476,6 +477,19 @@ class LeadController extends Controller
                 // retirada) só no detalhe: é uma query por lead.
                 'marketing_state' => $lead->isFromCreditSimulator() ? $lead->marketingState() : null,
                 'marketing_state_label' => $lead->isFromCreditSimulator() ? Lead::marketingStateLabel($lead->marketingState()) : null,
+                // LF-100249 — the public insurance simulations behind this lead.
+                'simulations' => $lead->simulations->map(fn ($s) => [
+                    'id' => $s->id,
+                    'simulation_type' => $s->simulation_type,
+                    'premium_total' => $s->premium_total,
+                    'capital' => $s->capital,
+                    'wants_contact' => (bool) $s->wants_contact,
+                    // Same gate as simulation.view: insurance access, and the
+                    // simulation is ownerless or the viewer's own.
+                    'can_view' => (bool) $user->can_access_insurance
+                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
+                    'created_at' => $s->created_at?->toIso8601String(),
+                ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
                     'id' => $a->id,
                     'event' => $a->event,
@@ -962,7 +976,8 @@ class LeadController extends Controller
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.
         try {
-            $proposal = DB::transaction(function () use ($lead, $user) {
+            $gcFromWebsiteRule = false;
+            $proposal = DB::transaction(function () use ($lead, $user, &$gcFromWebsiteRule) {
                 // The responsible follows the lead: whoever the lead was assigned
                 // to, else its owner, else the acting user.
                 $responsibleId = $lead->assigned_consultant_id ?: ($lead->owner_id ?: $user->id);
@@ -980,6 +995,14 @@ class LeadController extends Controller
                 $proposal->creator_id = $responsible->id;
                 $proposal->assigned_id = $responsible->id;
                 $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate($responsible);
+                // LF-100248 — a lead from the public financing form keeps the
+                // website rule (29/07): when the responsible has no GC of her
+                // own/default, the process goes to the Super Gestor(a) instead
+                // of the «Por atribuir» queue.
+                if (! $proposal->credit_manager_id && $lead->capture_channel === Lead::CHANNEL_SITE_FINANCING) {
+                    $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
+                    $gcFromWebsiteRule = (bool) $proposal->credit_manager_id;
+                }
                 $proposal->proposal_status_id = $status->id;
                 $proposal->stage = 'Novo';
                 $proposal->priority = 'media';
@@ -993,15 +1016,22 @@ class LeadController extends Controller
                 ]));
 
                 $funding = new FundingProposal();
-                $funding->requested_capital = 0; // column is NOT NULL; filled in the detail flow
-                $funding->loan_capital = 0;
+                // What the client asked for on the public form (LF-100248);
+                // 0 otherwise — the column is NOT NULL, filled in the detail flow.
+                $funding->requested_capital = $lead->requested_capital ?? 0;
+                $funding->loan_capital = $lead->requested_capital ?? 0;
+                $funding->financing_type = $lead->financing_type;
                 $funding->notes = $lead->notes;
                 $proposal->proposalDetails()->save($funding);
 
                 $holder = new AccountHolder();
                 $holder->name = $lead->name;
-                $holder->email = $lead->email;
-                $holder->phone_number = $lead->phone;
+                // account_holders.email and .phone_number are NOT NULL with no default, but a lead is
+                // valid with only ONE of the two (see the contact guard above). Passing the missing one
+                // through as null made every phone-only lead fail conversion with the generic
+                // "Não foi possível gerar a proposta" — store an empty string for the absent contact.
+                $holder->email = $lead->email ?? '';
+                $holder->phone_number = $lead->phone ?? '';
                 $holder->first_holder = true;
                 $funding->accountHolders()->save($holder);
 
@@ -1029,7 +1059,11 @@ class LeadController extends Controller
         // invisible to GC triage. All best-effort — a failure must not lose the
         // process that is already committed.
         try {
-            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            if ($gcFromWebsiteRule) {
+                ProcessAssignmentService::recordWebsiteLeadGcAssignment($proposal, $lead->name);
+            } else {
+                ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            }
         } catch (\Throwable $e) {
             Log::warning('Lead convert: failed to record default-GC assignment for proposal ' . $proposal->id . ': ' . $e->getMessage());
         }
@@ -1492,6 +1526,8 @@ class LeadController extends Controller
             'first_attempt_at' => $lead->first_attempt_at?->toIso8601String(),
             'resgatada_at' => $lead->resgatada_at?->toIso8601String(),
             'notes' => $lead->notes,
+            'requested_capital' => $lead->requested_capital,
+            'financing_type' => $lead->financing_type,
             'assigned_consultant_id' => $lead->assigned_consultant_id,
             'assigned_consultant' => $lead->assignedConsultant?->only(['id', 'name']),
             'owner' => $lead->owner?->only(['id', 'name']),

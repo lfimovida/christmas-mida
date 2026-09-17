@@ -17,6 +17,9 @@ use Illuminate\Support\Str;
  */
 class LeadCaptureService
 {
+    /** LF-100248 — start of the automatic note the public financing form writes on its lead. */
+    public const FINANCING_NOTE_PREFIX = 'Pedido de financiamento no site:';
+
     /**
      * Find-or-create a Lead from a public submission.
      *
@@ -48,7 +51,16 @@ class LeadCaptureService
             // própria lead. Capturas anónimas (sem owner_id) mantêm o dedupe
             // global de sempre.
             $ownerId = ! empty($data['owner_id']) ? (int) $data['owner_id'] : null;
-            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId);
+            // LF-100248 — a capture channel (e.g. the public financing form)
+            // only ever reuses an OPEN lead of the same channel: a returning
+            // visitor must not land on a consultant's personal lead, nor revive
+            // a won/lost one.
+            $channel = ! empty($data['capture_channel']) ? (string) $data['capture_channel'] : null;
+            $financing = array_filter([
+                'requested_capital' => $data['requested_capital'] ?? null,
+                'financing_type' => $data['financing_type'] ?? null,
+            ], fn ($v) => $v !== null && $v !== '');
+            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
@@ -79,6 +91,38 @@ class LeadCaptureService
                     $existing->assigned_consultant_id = $data['assigned_consultant_id'];
                     $dirty = true;
                 }
+                // A simulator lead has no name; a later entry that asks for one fills it.
+                $incomingName = trim((string) ($data['name'] ?? ''));
+                if ($incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
+                    $existing->name = $incomingName;
+                    $dirty = true;
+                }
+                // LF-100249 fix — a financing request reusing an existing Lead
+                // Centre lead (contact form or an insurance simulator — both
+                // interest=seguro, no financing channel) takes over that lead's
+                // own identity, not just the financing fields below. Without
+                // this it stayed interest=seguro and never triggered the
+                // website GC rule nor converted into a credit process. Scoped
+                // to the financing channel only: a simulation touching an
+                // already-assigned lead of another channel must not relabel it.
+                $switchedToFinancing = false;
+                if ($channel === Lead::CHANNEL_SITE_FINANCING && $existing->capture_channel !== $channel) {
+                    $existing->capture_channel = $channel;
+                    $existing->interest = $interest;
+                    $dirty = true;
+                    $switchedToFinancing = true;
+                }
+                // The latest request is what the lead is about now; the previous
+                // one stays in the timeline note of that earlier capture.
+                $existing->fill($financing);
+                // The automatic summary note follows the latest request too, or the
+                // process born on conversion would carry the old values next to the
+                // new ones. A note someone wrote by hand is left alone.
+                if ($financing && ! empty($data['notes'])
+                    && ($switchedToFinancing || str_starts_with((string) $existing->notes, self::FINANCING_NOTE_PREFIX))) {
+                    $existing->notes = $data['notes'];
+                }
+                $dirty = $dirty || $existing->isDirty(array_merge(array_keys($financing), ['notes']));
                 if ($dirty) {
                     $existing->save();
                 }
@@ -88,7 +132,8 @@ class LeadCaptureService
                     $existing->person->addContacts($email, $phone, $data['name'] ?? null);
                 }
                 // Keep the fresh submission's content: the message would be
-                // lost otherwise because the card's own notes are not touched.
+                // lost otherwise because the card's own notes are not touched
+                // (bar the automatic financing summary above).
                 $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';
                 if (! empty($data['notes'])) {
                     $touchNote .= "\n" . $data['notes'];
@@ -111,7 +156,8 @@ class LeadCaptureService
                 'assigned_consultant_id' => $data['assigned_consultant_id'] ?? null,
                 'real_estate_lead_id' => $data['real_estate_lead_id'] ?? null,
                 'proposal_id' => $data['proposal_id'] ?? null,
-            ]);
+                'capture_channel' => $channel,
+            ] + $financing);
             // A captured lead nobody is responsible for goes into the central
             // pool, so every user sees it on the board and any consultant can
             // take it (capped like any other pool lead). Without this it sat at
@@ -165,7 +211,7 @@ class LeadCaptureService
      * de outro agente ou no centro (pool) ficam de fora e dão origem a uma lead
      * nova. Sem $ownerId (captura anónima) mantém-se o dedupe global.
      */
-    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null): ?Lead
+    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null, ?string $channel = null): ?Lead
     {
         if ($realEstateLeadId) {
             // Ligação 1:1 explícita a uma lead imobiliária — match direto,
@@ -196,6 +242,16 @@ class LeadCaptureService
             })
             // Owner-scoping: só considera duplicado uma lead do mesmo dono.
             ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
+            // Channel-scoping (LF-100248): only an open, not yet converted lead
+            // — a converted lead belongs to its process, and a new request there
+            // would never reach anyone. LF-100249: any public-website lead
+            // qualifies (ownerless Lead Centre lead, whatever its channel), so
+            // one person keeps one lead across the contact form, the financing
+            // form and the simulators; a consultant's own lead is never reused.
+            ->when($channel, fn ($q) => $q->where('source', 'centro_lf')
+                ->whereNull('owner_id')
+                ->whereNotIn('status', ['ganho', 'perdido'])
+                ->whereNull('proposal_id'))
             ->latest('id')
             ->first();
     }
