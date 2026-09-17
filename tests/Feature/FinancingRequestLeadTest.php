@@ -93,7 +93,8 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertSame(0, AccountHolder::count());
 
         $lead = Lead::sole();
-        $this->assertSame('microsite', $lead->source);
+        // LF-100249 — public website, no login → Centro de Leads da L&F.
+        $this->assertSame('centro_lf', $lead->source);
         $this->assertSame(Lead::CHANNEL_SITE_FINANCING, $lead->capture_channel);
         $this->assertSame('financiamento', $lead->interest);
         $this->assertSame('novo', $lead->status);
@@ -170,7 +171,7 @@ class FinancingRequestLeadTest extends TestCase
         // The 26/08 rule (an ownerless lead is visible to every user) still holds
         // for every capture, financing form included since LF-100251.
         $contact = LeadCaptureService::capture([
-            'source' => 'microsite', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
+            'source' => 'centro_lf', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
         ]);
 
         $this->assertContains($contact->id, $this->boardLeadIds($this->makeUser('Consultant')));
