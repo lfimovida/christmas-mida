@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\FundingProposal;
+use App\Models\Lead;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\User;
+use App\Notifications\NewFinancingRequestLeadNotification;
+use App\Services\LeadCaptureService;
+use App\Services\Mida\MidaToolRegistry;
+use Database\Seeders\ProposalStatusSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100248 — the public financing form (/financiamento) creates a LEAD, not a
+ * credit process.
+ *
+ * Client report: the submission created a process straight away and sent the
+ * RGPD request to the visitor. A contact left on the site is commercial
+ * interest: it enters the Lead Centre, management-only while unassigned (same
+ * rule as the simulator leads, 05/09), and becomes a process only when someone
+ * converts it — which is when the RGPD request goes out.
+ */
+class FinancingRequestLeadTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach ([
+            'SuperAdmin', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+
+        // Conversion creates a funding process: it needs the sector and its
+        // entry status (see MidaToolScopingTest for why the ids are pinned).
+        \App\Models\BusinessSector::insert([
+            ['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances'],
+            ['id' => 2, 'name' => 'Financiamentos', 'slug' => 'fundings'],
+        ]);
+        $this->seed(ProposalStatusSeeder::class);
+    }
+
+    private function makeUser(string $role, array $attributes = []): User
+    {
+        $user = User::factory()->create($attributes);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function submit(array $overrides = [])
+    {
+        return $this->post(route('financiamento.store'), array_merge([
+            'requested_capital' => 150000,
+            'financing_type' => 'Nova Aquisição',
+            'client_name' => 'Visitante do Site',
+            'client_email' => 'visitante@exemplo.pt',
+            'client_phone' => '912 000 111',
+        ], $overrides));
+    }
+
+    private function boardLeadIds(User $user): array
+    {
+        $response = $this->actingAs($user)->get(route('leads.index'));
+        $response->assertOk();
+
+        return collect($response->viewData('page')['props']['leads'])->pluck('id')->all();
+    }
+
+    // --- The submission ---------------------------------------------------
+
+    public function test_the_financing_form_creates_a_lead_and_no_process(): void
+    {
+        $this->submit()->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $this->assertSame(0, Proposal::count());
+        $this->assertSame(0, FundingProposal::count());
+        $this->assertSame(0, AccountHolder::count());
+
+        $lead = Lead::sole();
+        $this->assertSame('microsite', $lead->source);
+        $this->assertSame(Lead::CHANNEL_SITE_FINANCING, $lead->capture_channel);
+        $this->assertSame('financiamento', $lead->interest);
+        $this->assertSame('novo', $lead->status);
+        $this->assertSame('pool', $lead->pool_state);
+        $this->assertNull($lead->proposal_id);
+        $this->assertSame('150000.00', $lead->requested_capital);
+        $this->assertSame('Nova Aquisição', $lead->financing_type);
+        $this->assertSame('912000111', $lead->phone_normalized);
+    }
+
+    public function test_the_visitor_gets_no_rgpd_request(): void
+    {
+        $this->submit()->assertSessionHasNoErrors();
+
+        $this->assertSame(0, ProposalRgpdConsent::count());
+    }
+
+    public function test_management_is_told_and_the_alert_points_to_the_lead(): void
+    {
+        Notification::fake();
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+
+        $this->submit()->assertSessionHasNoErrors();
+
+        $lead = Lead::sole();
+        Notification::assertSentTo($ceo, NewFinancingRequestLeadNotification::class,
+            fn ($n) => ($n->toArray($ceo)['data']['detail_url'] ?? null) === route('leads.show', $lead->id));
+        Notification::assertNotSentTo($consultant, NewFinancingRequestLeadNotification::class);
+    }
+
+    public function test_the_alert_email_renders(): void
+    {
+        $html = view('emails.notifications.new-financing-request-lead', ['data' => [
+            'lead_name' => 'Visitante', 'lead_email' => 'v@exemplo.pt', 'lead_phone' => '912000111',
+            'requested_capital' => 150000, 'financing_type' => 'Nova Aquisição',
+            'marketing_consent' => false, 'detail_url' => 'https://app.example/leads/1',
+        ]])->render();
+
+        $this->assertStringContainsString('Novo Pedido de Financiamento', $html);
+        $this->assertStringContainsString('150.000,00 €', $html);
+        $this->assertStringContainsString('https://app.example/leads/1', $html);
+    }
+
+    // --- Visibility: management-only while unassigned ----------------------
+
+    public function test_management_sees_the_unassigned_lead(): void
+    {
+        $this->submit();
+        $lead = Lead::sole();
+
+        foreach (['SuperAdmin', 'CEO', 'CreditManager', 'Coordinator'] as $role) {
+            $user = $this->makeUser($role);
+            $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
+            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
+        }
+    }
+
+    public function test_nobody_else_sees_takes_or_assigns_the_unassigned_lead(): void
+    {
+        $this->submit();
+        $lead = Lead::sole();
+
+        foreach (['Consultant', 'TeamDirector', 'CreditTeamManager', 'Trainee'] as $role) {
+            $user = $this->makeUser($role);
+
+            $this->assertNotContains($lead->id, $this->boardLeadIds($user), "{$role} must not see it");
+            $counts = collect($this->actingAs($user)->get(route('leads.index'))->viewData('page')['props']['origins'])
+                ->pluck('count', 'id');
+            $this->assertSame(0, $counts['microsite'], "{$role} origin badge must not count it");
+
+            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertForbidden();
+            $this->actingAs($user)->post(route('leads.claim', $lead->id))->assertForbidden();
+            $this->actingAs($user)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $user->id])->assertForbidden();
+        }
+
+        $this->assertNull($lead->fresh()->assigned_consultant_id);
+    }
+
+    public function test_other_ownerless_site_leads_stay_visible_to_everyone(): void
+    {
+        // The 26/08 rule (an ownerless lead is visible to every user) still holds
+        // for every capture that is not the financing form.
+        $contact = LeadCaptureService::capture([
+            'source' => 'microsite', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
+        ]);
+
+        $this->assertContains($contact->id, $this->boardLeadIds($this->makeUser('Consultant')));
+    }
+
+    public function test_mida_hides_the_unassigned_lead_from_non_management(): void
+    {
+        $this->submit();
+        $lead = Lead::sole();
+        $registry = app(MidaToolRegistry::class);
+
+        $ids = fn (User $u) => collect(json_decode($registry->execute('list_leads', [], $u)['content'], true)['leads'] ?? [])
+            ->pluck('id')->all();
+
+        $this->assertNotContains($lead->id, $ids($this->makeUser('Consultant')));
+        $this->assertNotContains($lead->id, $ids($this->makeUser('TeamDirector')));
+        $this->assertContains($lead->id, $ids($this->makeUser('CEO')));
+    }
+
+    // --- Assign → work → convert ------------------------------------------
+
+    public function test_once_assigned_the_consultant_works_and_converts_it_carrying_the_request(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->submit(['financing_type' => 'Transferência', 'requested_capital' => 98500.5]);
+        $lead = Lead::sole();
+
+        $this->actingAs($manager)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertContains($lead->id, $this->boardLeadIds($consultant));
+        $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
+
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect();
+
+        $lead->refresh();
+        $this->assertNotNull($lead->proposal_id);
+        $funding = FundingProposal::where('proposal_id', $lead->proposal_id)->sole();
+        $this->assertEquals(98500.5, (float) $funding->requested_capital);
+        $this->assertSame('Transferência', $funding->financing_type);
+        // Conversion is where the RGPD request belongs.
+        $this->assertSame(1, ProposalRgpdConsent::where('proposal_id', $lead->proposal_id)->count());
+    }
+
+    // --- Returning visitor ---------------------------------------------------
+
+    public function test_a_second_request_while_the_lead_is_open_updates_the_same_lead(): void
+    {
+        $this->submit();
+        $this->submit(['client_phone' => '+351912000111', 'requested_capital' => 200000, 'financing_type' => 'Transferência']);
+
+        $lead = Lead::sole();
+        $this->assertSame('200000.00', $lead->requested_capital);
+        $this->assertSame('Transferência', $lead->financing_type);
+        $this->assertSame(0, Proposal::count());
+    }
+
+    public function test_a_request_after_the_lead_was_closed_opens_a_new_lead(): void
+    {
+        $this->submit();
+        Lead::sole()->update(['status' => 'perdido']);
+
+        $this->submit();
+
+        $this->assertSame(2, Lead::count());
+        $this->assertSame('novo', Lead::latest('id')->first()->status);
+    }
+
+    public function test_a_request_never_lands_on_a_consultants_personal_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $personal = Lead::create([
+            'source' => 'pessoal', 'name' => 'Cliente do consultor', 'phone' => '912000111',
+            'interest' => 'seguro', 'status' => 'contactado', 'owner_id' => $consultant->id,
+        ]);
+
+        $this->submit();
+
+        $this->assertSame(2, Lead::count());
+        $this->assertNull($personal->fresh()->requested_capital);
+        $this->assertSame(Lead::CHANNEL_SITE_FINANCING, Lead::latest('id')->first()->capture_channel);
+    }
+}

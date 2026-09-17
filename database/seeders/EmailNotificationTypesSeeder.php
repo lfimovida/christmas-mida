@@ -92,6 +92,22 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100248 — the public financing form creates a lead, not a
+                // process; this is its internal alert (management only).
+                'key' => 'new_financing_request_lead',
+                'name' => 'Novo Pedido de Financiamento (site)',
+                'description' => 'Quando alguém envia o formulário de financiamento do site. Entra como lead no Centro de Leads.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
                 // alguém. O destinatário muda a cada atribuição, por isso é
                 // user_related sobre assigned_user_id e não uma lista de papéis.
