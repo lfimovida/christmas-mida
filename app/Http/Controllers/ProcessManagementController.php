@@ -4010,6 +4010,8 @@ class ProcessManagementController extends Controller
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
+            // LF-100232 — each bank's DPA parts, shown under its DPA cell.
+            'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
                 ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])

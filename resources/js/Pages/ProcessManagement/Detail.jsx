@@ -61,6 +61,8 @@ import {
     simBankCanonical,
     simBankMatches,
     simBankIsCurrentLoan,
+    simDpaCompositionFor,
+    simDpaPartsToText,
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -2359,7 +2361,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [] }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2467,6 +2469,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const visibleExpenseRows = simRowsForView(view);
     const rowEditable = (expense) =>
         canEdit && (expense.kind === "onetime" ? view === "primeiroMes" : view === "mensal");
+
+    // LF-100232 — what this bank bundles into its DPA, under the DPA cell. A plain
+    // function returning JSX (not an inline component), so inputs keep focus.
+    const dpaCompositionHint = (bank) => {
+        const parts = simDpaCompositionFor(dpaCompositions, bank);
+        if (parts.length === 0) return null;
+        const text = simDpaPartsToText(parts);
+        return (
+            <span
+                className="text-[9px] sm:text-[10px] text-gray-500 leading-tight text-center"
+                title={`O DPA deste banco é a soma de: ${text}. Composição definida pela L&F nas definições do simulador.`}
+            >
+                {text}
+            </span>
+        );
+    };
 
     // Mutate the active scenario immutably (data is tiny — clone is cheap).
     const setActive = (mutator) => {
@@ -3615,6 +3633,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             copiar para as outras colunas
                                         </button>
                                     )}
+                                    {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
                                         Vida), nunca copiado da FINE do banco (linha 340).
                                         LF-1099: a simulação corre sozinha quando uma FINE
@@ -3643,8 +3662,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     )}
                                     </div>
                                 ) : (
+                                    <div key={bankIndex} className="flex flex-col gap-1">
                                     <div
-                                        key={bankIndex}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
                                         {expense.kind === 'duration'
@@ -3654,6 +3673,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 const v = simCellValueOrNull(activeScenario, expense.key, expense.kind, bankIndex, view);
                                                 return v === null ? '—' : simFmtMoney(v);
                                             })()}
+                                    </div>
+                                    {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     </div>
                                 )
                             ))}
@@ -5713,7 +5734,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -7543,6 +7564,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onFineAnalyzingChange={setFineAnalyzing}
                                     onFineErrorChange={setFineAnalyzeError}
                                     bankFines={bankFines}
+                                    dpaCompositions={dpaCompositions}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard

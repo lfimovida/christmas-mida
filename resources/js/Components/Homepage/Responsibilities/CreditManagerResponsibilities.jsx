@@ -1,4 +1,3 @@
-import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import DocumentsCard from "../ResponsibilityCards/Documents";
@@ -11,10 +10,8 @@ import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
-import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 
 export default function CreditManagerResponsibilities() {
-    const creditLeadsVisible = usePage().props.creditLeadsVisible;
 
     return (
         <ResponsibilityContainer isOpen>
@@ -28,10 +25,6 @@ export default function CreditManagerResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <SimulateCard invertColors />
-            {/* LF-1131 — só aparece a quem o servidor deixa entrar
-                (creditLeadsVisible): a Super Gestor(a) de Crédito por papel,
-                os restantes só quando têm leads atribuídas. */}
-            {creditLeadsVisible && <CreditLeadsCard invertColors />}
         </ResponsibilityContainer>
     );
 }

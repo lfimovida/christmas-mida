@@ -14,7 +14,6 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import EquipaCard from "../ResponsibilityCards/Equipa";
 import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
 // (Simular / Ver Simulações / Rever / Emitir) self-hide when the Gestora is flagged
@@ -23,7 +22,6 @@ import CreditLeadsCard from "../ResponsibilityCards/CreditLeads";
 // inverse: it shows ONLY in the credit-only case, so she never sees two entries
 // into the same wizard. Data scoping to her own team is enforced server-side.
 export default function CreditTeamManagerResponsibilities() {
-    const creditLeadsVisible = usePage().props.creditLeadsVisible;
 
     // Exact inverse of the EmitProposals guard, so the two are mutually
     // exclusive: whichever way in she has, she has exactly one. `=== false`
@@ -48,10 +46,6 @@ export default function CreditTeamManagerResponsibilities() {
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            {/* LF-1131 — só aparece a quem o servidor deixa entrar
-                (creditLeadsVisible): a Super Gestor(a) de Crédito por papel,
-                os restantes só quando têm leads atribuídas. */}
-            {creditLeadsVisible && <CreditLeadsCard invertColors />}
         </ResponsibilityContainer>
     );
 }
