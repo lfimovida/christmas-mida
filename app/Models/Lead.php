@@ -39,6 +39,29 @@ class Lead extends Model
     public const INTERESTS = ['seguro', 'financiamento', 'imobiliario'];
 
     /**
+     * LF-100248 — `capture_channel` for leads created by the public financing
+     * form (/financiamento). Such a lead is management-only while unassigned.
+     */
+    public const CHANNEL_SITE_FINANCING = 'site_financiamento';
+
+    /**
+     * Who sees, takes and assigns a management-only lead (LF-100248, same rule
+     * André set for simulator leads on 05/09): SuperAdmin plus the Lead Centre's
+     * company-wide roles. Kept in sync with LeadController::COMPANY_WIDE_ROLES.
+     */
+    public const MANAGEMENT_ROLES = [
+        'SuperAdmin',
+        'CEO',
+        'AdministrativeCoordinator',
+        'Coordinator',
+        'NationalCoordinator',
+        'OperationsDirector',
+        'FinancialDirector',
+        'MarketingDirector',
+        'CreditManager',
+    ];
+
+    /**
      * Pool lifecycle for Centro de Leads da L&F:
      *   - none        → not a pool lead (pessoal / microsite owned directly)
      *   - pool        → sitting in the central pool, awaiting distribution
@@ -58,6 +81,9 @@ class Lead extends Model
 
     protected $fillable = [
         'source',
+        'capture_channel',
+        'requested_capital',
+        'financing_type',
         'name',
         'email',
         'phone',
@@ -89,6 +115,7 @@ class Lead extends Model
         'priority_flag' => 'boolean',
         'rating' => 'integer',
         'attempt_count' => 'integer',
+        'requested_capital' => 'decimal:2',
     ];
 
     /**
@@ -324,6 +351,32 @@ class Lead extends Model
     public function scopeUnowned($query)
     {
         return $query->whereNull('owner_id')->whereNull('assigned_consultant_id');
+    }
+
+    /**
+     * LF-100248 — an unassigned lead from the public financing form: only
+     * management (MANAGEMENT_ROLES) may see, take or assign it. Once assigned it
+     * is an ordinary lead for the assignee and their structure.
+     */
+    public function isManagementOnly(): bool
+    {
+        return $this->capture_channel === self::CHANNEL_SITE_FINANCING
+            && $this->assigned_consultant_id === null;
+    }
+
+    /** Query scope: drop the management-only leads (see isManagementOnly()). */
+    public function scopeWithoutManagementOnly($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('capture_channel')
+                ->orWhere('capture_channel', '!=', self::CHANNEL_SITE_FINANCING)
+                ->orWhereNotNull('assigned_consultant_id');
+        });
+    }
+
+    public static function isManagementRole(?string $role): bool
+    {
+        return in_array($role, self::MANAGEMENT_ROLES, true);
     }
 
     /** How many active (not won/lost) pool leads a consultant currently holds. */

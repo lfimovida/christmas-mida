@@ -48,7 +48,16 @@ class LeadCaptureService
             // própria lead. Capturas anónimas (sem owner_id) mantêm o dedupe
             // global de sempre.
             $ownerId = ! empty($data['owner_id']) ? (int) $data['owner_id'] : null;
-            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId);
+            // LF-100248 — a capture channel (e.g. the public financing form)
+            // only ever reuses an OPEN lead of the same channel: a returning
+            // visitor must not land on a consultant's personal lead, nor revive
+            // a won/lost one.
+            $channel = ! empty($data['capture_channel']) ? (string) $data['capture_channel'] : null;
+            $financing = array_filter([
+                'requested_capital' => $data['requested_capital'] ?? null,
+                'financing_type' => $data['financing_type'] ?? null,
+            ], fn ($v) => $v !== null && $v !== '');
+            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
@@ -79,6 +88,10 @@ class LeadCaptureService
                     $existing->assigned_consultant_id = $data['assigned_consultant_id'];
                     $dirty = true;
                 }
+                // The latest request is what the lead is about now; the previous
+                // one stays in the timeline note of that earlier capture.
+                $existing->fill($financing);
+                $dirty = $dirty || $existing->isDirty(array_keys($financing));
                 if ($dirty) {
                     $existing->save();
                 }
@@ -106,7 +119,8 @@ class LeadCaptureService
                 'assigned_consultant_id' => $data['assigned_consultant_id'] ?? null,
                 'real_estate_lead_id' => $data['real_estate_lead_id'] ?? null,
                 'proposal_id' => $data['proposal_id'] ?? null,
-            ]);
+                'capture_channel' => $channel,
+            ] + $financing);
             // A captured lead nobody is responsible for goes into the central
             // pool, so every user sees it on the board and any consultant can
             // take it (capped like any other pool lead). Without this it sat at
@@ -160,7 +174,7 @@ class LeadCaptureService
      * de outro agente ou no centro (pool) ficam de fora e dão origem a uma lead
      * nova. Sem $ownerId (captura anónima) mantém-se o dedupe global.
      */
-    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null): ?Lead
+    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null, ?string $channel = null): ?Lead
     {
         if ($realEstateLeadId) {
             // Ligação 1:1 explícita a uma lead imobiliária — match direto,
@@ -191,6 +205,9 @@ class LeadCaptureService
             })
             // Owner-scoping: só considera duplicado uma lead do mesmo dono.
             ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
+            // Channel-scoping (LF-100248): only an open lead of the same channel.
+            ->when($channel, fn ($q) => $q->where('capture_channel', $channel)
+                ->whereNotIn('status', ['ganho', 'perdido']))
             ->latest('id')
             ->first();
     }

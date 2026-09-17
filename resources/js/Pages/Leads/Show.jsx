@@ -199,6 +199,10 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                     <Row label="Email" value={lead.email || "—"} />
                                     <Row label="Origem" value={lead.source_label} />
                                     <Row label="Interesse" value={lead.interest_label} />
+                                    {lead.financing_type && <Row label="Tipo de financiamento" value={lead.financing_type} />}
+                                    {lead.requested_capital !== null && lead.requested_capital !== undefined && (
+                                        <Row label="Capital requisitado" value={`${Number(lead.requested_capital).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`} />
+                                    )}
                                     <Row label="Responsável" value={lead.assigned_consultant?.name || "—"} />
                                     <Row label="Proprietário" value={lead.owner?.name || "—"} />
                                     <Row label="Criada por" value={lead.created_by?.name || "—"} />

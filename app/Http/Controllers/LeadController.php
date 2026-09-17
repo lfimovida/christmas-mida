@@ -105,8 +105,14 @@ class LeadController extends Controller
      * also means no lead can ever fall out of every board — releasing an
      * assignment leaves the lead visible instead of stranding it.
      */
-    private function applyScope($query, ?array $scopeIds)
+    private function applyScope($query, ?array $scopeIds, string $role)
     {
+        // LF-100248 — an unassigned lead from the public financing form is
+        // management-only, whatever the structure scope says.
+        if (! Lead::isManagementRole($role)) {
+            $query->withoutManagementOnly();
+        }
+
         if ($scopeIds === null) {
             return $query;
         }
@@ -209,6 +215,12 @@ class LeadController extends Controller
         $lead = Lead::findOrFail($id);
         $scopeIds = $this->scopeIds($user, $role);
 
+        // LF-100248 — management-only leads: not viewable, claimable,
+        // assignable or rescuable by anyone else.
+        if ($lead->isManagementOnly() && ! Lead::isManagementRole($role)) {
+            abort(403, 'Esta lead não pertence à sua estrutura.');
+        }
+
         if ($scopeIds !== null
             && ! in_array($lead->owner_id, $scopeIds, true)
             && ! in_array($lead->assigned_consultant_id, $scopeIds, true)
@@ -262,12 +274,12 @@ class LeadController extends Controller
     }
 
     /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
-    private function originCounts(?array $scopeIds): array
+    private function originCounts(?array $scopeIds, string $role): array
     {
         $counts = ['todas' => 0, 'pessoais' => 0, 'centro_lf' => 0, 'microsite' => 0, 'resgatadas' => 0];
 
         foreach (array_keys($counts) as $origin) {
-            $q = $this->applyScope(Lead::query(), $scopeIds);
+            $q = $this->applyScope(Lead::query(), $scopeIds, $role);
             $this->applyOrigin($q, $origin);
             $counts[$origin] = (int) $q->count();
         }
@@ -315,13 +327,13 @@ class LeadController extends Controller
         ];
 
         // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
-        $originCounts = $this->originCounts($scopeIds);
+        $originCounts = $this->originCounts($scopeIds, $role);
 
         $query = Lead::query()
             ->with(['assignedConsultant:id,name', 'owner:id,name'])
             ->latest('updated_at');
 
-        $query = $this->applyScope($query, $scopeIds);
+        $query = $this->applyScope($query, $scopeIds, $role);
         $this->applyOrigin($query, $origin);
 
         if ($filters['interest']) {
@@ -855,8 +867,11 @@ class LeadController extends Controller
                 ]));
 
                 $funding = new FundingProposal();
-                $funding->requested_capital = 0; // column is NOT NULL; filled in the detail flow
-                $funding->loan_capital = 0;
+                // What the client asked for on the public form (LF-100248);
+                // 0 otherwise — the column is NOT NULL, filled in the detail flow.
+                $funding->requested_capital = $lead->requested_capital ?? 0;
+                $funding->loan_capital = $lead->requested_capital ?? 0;
+                $funding->financing_type = $lead->financing_type;
                 $funding->notes = $lead->notes;
                 $proposal->proposalDetails()->save($funding);
 
@@ -1061,6 +1076,8 @@ class LeadController extends Controller
             'first_attempt_at' => $lead->first_attempt_at?->toIso8601String(),
             'resgatada_at' => $lead->resgatada_at?->toIso8601String(),
             'notes' => $lead->notes,
+            'requested_capital' => $lead->requested_capital,
+            'financing_type' => $lead->financing_type,
             'assigned_consultant_id' => $lead->assigned_consultant_id,
             'assigned_consultant' => $lead->assignedConsultant?->only(['id', 'name']),
             'owner' => $lead->owner?->only(['id', 'name']),
