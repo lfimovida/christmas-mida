@@ -63,6 +63,28 @@ class MidaChatService
             'content' => $userText,
         ]);
 
+        // Clear navigation commands must execute, not rely on the model
+        // choosing a tool instead of merely saying "A abrir…".
+        $command = app(MidaNavigation::class)->explicitCommand($userText);
+        if ($command !== null) {
+            $this->tools->forConversation($conversation->id);
+            $result = $this->tools->execute('navigate_platform', $command, $user);
+            $navigation = $result['ok'] ? ($result['navigation'] ?? null) : null;
+            $content = $navigation
+                ? 'A abrir ' . $navigation['label'] . '…'
+                : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
+            $assistant = $conversation->messages()->create([
+                'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
+            ]);
+            $assistant->navigation = $navigation;
+            $this->maybeAutoTitle($conversation, $userText);
+            if ($emit) {
+                $emit('delta', ['text' => $content]);
+            }
+
+            return $assistant;
+        }
+
         $history = $conversation->messages()
             ->orderBy('created_at')->orderBy('id')
             ->get()
@@ -89,6 +111,7 @@ class MidaChatService
 
         $totalTokens = 0;
         $final = null;
+        $navigation = null;
 
         for ($i = 0; $i < $maxIterations; $i++) {
             if (microtime(true) > $deadline) {
@@ -129,6 +152,15 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
+                if ($tc['name'] === 'navigate_platform' && $result['ok'] && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $final = ['content' => 'A abrir ' . $navigation['label'] . '…'];
+                    if ($emit) {
+                        $emit('delta', ['text' => $final['content']]);
+                    }
+                    // One navigation per turn; no extra model round-trip or subsequent action.
+                    break 2;
+                }
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $tc['id'],
@@ -151,6 +183,8 @@ class MidaChatService
         ]);
 
         $this->maybeAutoTitle($conversation, $userText);
+
+        $assistant->navigation = $navigation;
 
         return $assistant;
     }

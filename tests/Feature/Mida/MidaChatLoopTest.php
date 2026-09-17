@@ -103,6 +103,131 @@ class MidaChatLoopTest extends TestCase
 
     // ------------------------------------------------------ request shape --
 
+    public function test_navigation_returns_an_action_without_another_provider_call(): void
+    {
+        $this->provider->willCallTool('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 9, 'year' => 2026]);
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'Quero ver o meu recibo de setembro de 2026');
+        $this->assertSame('/comissoes?month=9&year=2026', $reply->navigation['url']);
+        $this->assertStringStartsWith('A abrir ', $reply->content);
+        $this->assertSame(1, $this->provider->turns());
+        $this->assertNull($reply->fresh()->navigation, 'History must not replay actions.');
+    }
+
+    public function test_streaming_navigation_keeps_the_action_on_the_completed_message(): void
+    {
+        $this->provider->willCallTool('navigate_platform', ['destination' => 'documents']);
+        $events = [];
+        $reply = $this->service()->stream($this->conversation(), $this->user(), 'Podes levar-me até aos documentos?', function ($event, $data) use (&$events) {
+            $events[] = [$event, $data];
+        });
+        $this->assertSame('/documentos', $reply->navigation['url']);
+        $this->assertSame(['delta', ['text' => $reply->content]], end($events));
+        $this->assertSame(1, $this->provider->turns());
+    }
+
+    public function test_navigation_rejects_unknown_destinations_and_disallowed_profiles(): void
+    {
+        $registry = app(MidaToolRegistry::class);
+        foreach (['https://evil.example', 'missing_page'] as $destination) {
+            $result = $registry->execute('navigate_platform', ['destination' => $destination], $this->user());
+            $this->assertFalse($result['ok']);
+            $this->assertArrayNotHasKey('navigation', $result);
+        }
+        $result = $registry->execute('navigate_platform', ['destination' => 'processes'], $this->user('MarketingDirector'));
+        $this->assertFalse($result['ok']);
+        $user = $this->user('CEO');
+        $user->can_access_insurance = false;
+        $result = $registry->execute('navigate_platform', ['destination' => 'policies'], $user);
+        $this->assertFalse($result['ok']);
+    }
+
+    public function test_navigation_validates_dates_and_defaults_receipts_to_this_month(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-09-17'));
+        $registry = app(MidaToolRegistry::class);
+        $result = $registry->execute('navigate_platform', ['destination' => 'monthly_receipts'], $this->user());
+        $this->assertSame('/comissoes?month=9&year=2026', $result['navigation']['url']);
+        $result = $registry->execute('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 13], $this->user());
+        $this->assertFalse($result['ok']);
+        $this->travelBack();
+    }
+
+    public function test_denied_navigation_answers_without_a_browser_action(): void
+    {
+        $this->provider
+            ->willCallTool('navigate_platform', ['destination' => 'processes'])
+            ->willAnswer('Não tem acesso a esta página com o seu perfil.');
+
+        $reply = $this->service()->send($this->conversation(), $this->user('MarketingDirector'), 'Podes levar-me até aos processos?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $this->assertArrayHasKey('error', $this->provider->toolResults(1)[0]);
+    }
+
+    public function test_explicit_commands_navigate_even_when_the_model_would_only_promise(): void
+    {
+        $this->provider->willAnswer('A abrir o calendário…');
+        $conversation = $this->conversation();
+        $user = $this->user();
+        $user->can_access_insurance = true;
+        $user->email_verified_at = now();
+        $cases = [
+            'Abre os processos' => '/processos',
+            'Mostra as apólices em risco' => '/lembretes/apolices-em-risco',
+            'abrir o calendário' => '/calendario',
+            'Abre as notificações.' => '/notificacoes',
+            'MIDA, abre o calendário, por favor!' => '/calendario',
+            'Abre as minhas apólices' => '/apolices',
+            'Abre os documentos' => '/documentos',
+            'Abre as leads' => '/leads',
+            'Abre as comissões' => '/comissoes',
+        ];
+        foreach ($cases as $text => $url) {
+            $events = [];
+            $reply = $this->service()->stream($conversation->fresh(), $user, $text, function ($event, $data) use (&$events) {
+                $events[] = [$event, $data];
+            });
+            $this->assertSame($url, $reply->navigation['url'], $text);
+            $this->assertSame(['delta', ['text' => $reply->content]], end($events));
+            $this->assertSame(0, $reply->tokens_used);
+            $this->assertNull($reply->fresh()->navigation);
+        }
+        $this->assertSame(0, $this->provider->turns());
+        $this->assertSame(count($cases) * 2, $conversation->messages()->count());
+    }
+
+    public function test_explicit_commands_still_enforce_access_without_a_model_call(): void
+    {
+        $reply = $this->service()->send($this->conversation(), $this->user('MarketingDirector'), 'Abre os processos');
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $user = $this->user();
+        $user->can_access_insurance = false;
+        $reply = $this->service()->send($this->conversation(), $user, 'Mostra as apólices em risco');
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $this->assertSame(0, $this->provider->turns());
+    }
+
+    public function test_command_matching_does_not_swallow_negations_explanations_or_filters(): void
+    {
+        $navigation = app(\App\Services\Mida\MidaNavigation::class);
+        foreach ([
+            'Não abras o calendário', 'Não quero abrir as notificações',
+            'Explica como abrir o calendário', 'O que é uma comissão?',
+            'Ela disse "Abre o calendário"', 'Abre o calendário e cria um evento',
+            'Abre os processos pendentes', 'Abre os recibos de agosto de 2026',
+            'Abre a página dos unicórnios', 'Abre https://example.com',
+        ] as $text) {
+            $this->assertNull($navigation->explicitCommand($text), $text);
+        }
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-09-17'));
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'Abre os recibos deste mês');
+        $this->assertSame('/comissoes?month=9&year=2026', $reply->navigation['url']);
+        $this->travelBack();
+    }
+
     public function test_the_request_carries_the_system_prompt_and_the_user_turn(): void
     {
         $this->provider->willAnswer('Olá, Ana. Em que posso ajudar?');
@@ -117,6 +242,7 @@ class MidaChatLoopTest extends TestCase
         $this->assertSame('olá', $userTurns[0]['content']);
 
         $this->assertSame('Olá, Ana. Em que posso ajudar?', $reply->content);
+        $this->assertNull($reply->navigation);
         $this->assertSame('assistant', $reply->role);
         $this->assertSame(130, $reply->tokens_used, 'Token usage must be recorded for observability.');
     }

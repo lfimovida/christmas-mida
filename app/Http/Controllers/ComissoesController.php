@@ -163,7 +163,21 @@ class ComissoesController extends Controller
         $retentionFundTotal = (float) ($user->opening_retention_fund ?? 0)
             + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
 
+        // Optional deep link used by Mida; keep the existing visibility/publication scope.
+        $period = null;
+        if (request()->hasAny(['month', 'year'])) {
+            $period = request()->validate([
+                'month' => 'required|integer|between:1,12',
+                'year' => 'required|integer|between:2000,2100',
+            ]);
+            $monthlySummaries = $monthlySummaries->filter(fn ($summary) =>
+                (int) $summary['month'] === (int) $period['month'] &&
+                (int) $summary['year'] === (int) $period['year']
+            )->values();
+        }
+
         return Inertia::render('Comissoes/Consultor', [
+            'period' => $period,
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
             'pendingPayment' => $pendingPayment,
