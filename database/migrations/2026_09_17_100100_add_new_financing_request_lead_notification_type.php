@@ -10,8 +10,7 @@ use Illuminate\Database\Migrations\Migration;
  * The public financing form used to create a process and announce it with
  * new_funding_proposal. It now creates a lead, so the internal alert points to
  * the lead instead. Default recipients: the roles new_funding_proposal already
- * reached for website requests, plus the CEO — all of them management, the
- * only people who see an unassigned site financing lead.
+ * reached for website requests, plus the CEO (editable in Definições de Email).
  *
  * Registered by migration as well as the seeder because production is already
  * seeded and the seeder uses firstOrCreate (same as 2026_08_29_100100).

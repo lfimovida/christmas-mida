@@ -299,6 +299,32 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertSame(0, Proposal::count());
     }
 
+    public function test_a_repeat_request_refreshes_the_automatic_note_the_process_inherits(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->submit(['requested_capital' => 150000, 'financing_type' => 'Nova Aquisição']);
+        $this->submit(['requested_capital' => 200000, 'financing_type' => 'Transferência']);
+
+        $proposal = $this->convertAs($consultant, $manager);
+
+        $notes = FundingProposal::where('proposal_id', $proposal->id)->sole()->notes;
+        $this->assertStringContainsString('Transferência · 200 000,00 €', $notes);
+        $this->assertStringNotContainsString('150 000,00', $notes);
+    }
+
+    public function test_a_repeat_request_keeps_a_note_written_by_hand(): void
+    {
+        $this->submit();
+        Lead::sole()->update(['notes' => 'Cliente prefere contacto à tarde.']);
+
+        $this->submit(['requested_capital' => 200000, 'financing_type' => 'Transferência']);
+
+        $lead = Lead::sole();
+        $this->assertSame('Cliente prefere contacto à tarde.', $lead->notes);
+        $this->assertSame('200000.00', $lead->requested_capital);
+    }
+
     public function test_a_repeat_request_on_an_assigned_lead_tells_the_assignee_and_not_por_atribuir(): void
     {
         $ceo = $this->makeUser('CEO');

@@ -17,6 +17,9 @@ use Illuminate\Support\Str;
  */
 class LeadCaptureService
 {
+    /** LF-100248 — start of the automatic note the public financing form writes on its lead. */
+    public const FINANCING_NOTE_PREFIX = 'Pedido de financiamento no site:';
+
     /**
      * Find-or-create a Lead from a public submission.
      *
@@ -91,12 +94,20 @@ class LeadCaptureService
                 // The latest request is what the lead is about now; the previous
                 // one stays in the timeline note of that earlier capture.
                 $existing->fill($financing);
-                $dirty = $dirty || $existing->isDirty(array_keys($financing));
+                // The automatic summary note follows the latest request too, or the
+                // process born on conversion would carry the old values next to the
+                // new ones. A note someone wrote by hand is left alone.
+                if ($financing && ! empty($data['notes'])
+                    && str_starts_with((string) $existing->notes, self::FINANCING_NOTE_PREFIX)) {
+                    $existing->notes = $data['notes'];
+                }
+                $dirty = $dirty || $existing->isDirty(array_merge(array_keys($financing), ['notes']));
                 if ($dirty) {
                     $existing->save();
                 }
                 // Keep the fresh submission's content: the message would be
-                // lost otherwise because the card's own notes are not touched.
+                // lost otherwise because the card's own notes are not touched
+                // (bar the automatic financing summary above).
                 $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';
                 if (! empty($data['notes'])) {
                     $touchNote .= "\n" . $data['notes'];
