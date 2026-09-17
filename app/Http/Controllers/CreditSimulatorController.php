@@ -319,7 +319,11 @@ class CreditSimulatorController extends Controller
         // O estado de consentimento ANTES desta submissão — `null` = a pessoa
         // ainda não tinha lead do simulador com ESTE email: o registo canónico
         // é por endereço, por isso um email que entra agora começa do zero.
-        $effectiveEmail = $email ?? $lead?->email;
+        // #286 validation 17/09 (A3) — only the email TYPED in this submission
+        // counts. The lead may have been matched by phone alone and carry
+        // someone else's email; touching that address's marketing record would
+        // grant or withdraw consent on behalf of a person who never typed it.
+        $effectiveEmail = $email;
         $consentSource = $effectiveEmail === null ? null : (
             ($lead && $lead->email === $effectiveEmail)
                 ? $lead
@@ -343,8 +347,8 @@ class CreditSimulatorController extends Controller
                     'interest' => 'financiamento',
                     'status' => 'novo',
                 ]);
-                // Sem responsável → no centro (pool): só a direção a vê e é a
-                // direção que a atribui (decisão do André, 05/09).
+                // No assignee → in the pool, visible to any consultant like
+                // any other lead (LF-100251).
                 $lead->pool_state = 'pool';
                 $lead->person_id = $person?->id;
                 // Pelo mutator: phone (E.164) + phone_normalized (dedupe).
@@ -433,7 +437,7 @@ class CreditSimulatorController extends Controller
         // endereço — sem email não há duplo opt-in nem link de cancelamento, e
         // a caixa da simulação é a única prova (marketingState() já lê assim).
         if ($effectiveEmail !== null && ($previousConsent === null || $previousConsent !== $consented)) {
-            $this->recordMarketingConsent($lead, $consented);
+            $this->recordMarketingConsent($lead, $effectiveEmail, $name, $consented);
         } elseif ($effectiveEmail === null && $consented) {
             Log::info('Simulador de crédito: consentimento de marketing sem email — fica só na lead, sem registo canónico.', [
                 'lead_id' => $lead->id,
@@ -1021,7 +1025,7 @@ class CreditSimulatorController extends Controller
      * nenhuma é dispensável — a transição decide SE se escreve (LF-1131), o
      * modelo decide COMO se escreve (H-D, LF-264).
      */
-    private function recordMarketingConsent(Lead $lead, bool $consented): void
+    private function recordMarketingConsent(Lead $lead, string $email, ?string $name, bool $consented): void
     {
         try {
             if (! Schema::hasTable('marketing_consents')) {
@@ -1034,8 +1038,9 @@ class CreditSimulatorController extends Controller
             }
 
             $attributes = [
-                'email' => $lead->email,
-                'name' => $lead->name,
+                // This submission's address and name, never the lead's (A3).
+                'email' => $email,
+                'name' => $name,
                 'source' => $this->marketingConsentSource(),
                 'consented' => $consented,
                 'consented_at' => $consented ? now() : null,

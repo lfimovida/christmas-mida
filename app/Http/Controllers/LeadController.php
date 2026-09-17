@@ -375,8 +375,12 @@ class LeadController extends Controller
             $query->where(function ($q) use ($term) {
                 $q->where('name', 'like', "%{$term}%")
                     ->orWhere('email', 'like', "%{$term}%")
-                    ->orWhere('phone', 'like', "%{$term}%")
-                    ->orWhere('phone_normalized', 'like', '%' . Lead::normalisePhone($term) . '%');
+                    ->orWhere('phone', 'like', "%{$term}%");
+                // A non-numeric term normalises to null, and LIKE '%%' would
+                // match every lead with a phone (#286 validation 17/09, A6).
+                if ($phoneKey = Lead::normalisePhone($term)) {
+                    $q->orWhere('phone_normalized', 'like', '%' . $phoneKey . '%');
+                }
             });
         }
 
@@ -596,7 +600,8 @@ class LeadController extends Controller
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            // Simulator leads may have no name (#286 validation 17/09, A5).
+            'name' => 'nullable|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:32',
             // Revisão #286 — a origem de uma lead do simulador é um facto, não
@@ -999,7 +1004,10 @@ class LeadController extends Controller
                 // website rule (29/07): when the responsible has no GC of her
                 // own/default, the process goes to the Super Gestor(a) instead
                 // of the «Por atribuir» queue.
-                if (! $proposal->credit_manager_id && $lead->capture_channel === Lead::CHANNEL_SITE_FINANCING) {
+                // #286 validation 17/09 (A1) — a public credit-simulator lead is a
+                // website request too and follows the same rule.
+                if (! $proposal->credit_manager_id
+                    && ($lead->capture_channel === Lead::CHANNEL_SITE_FINANCING || $lead->isFromCreditSimulator())) {
                     $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
                     $gcFromWebsiteRule = (bool) $proposal->credit_manager_id;
                 }
@@ -1018,8 +1026,11 @@ class LeadController extends Controller
                 $funding = new FundingProposal();
                 // What the client asked for on the public form (LF-100248);
                 // 0 otherwise — the column is NOT NULL, filled in the detail flow.
-                $funding->requested_capital = $lead->requested_capital ?? 0;
-                $funding->loan_capital = $lead->requested_capital ?? 0;
+                // A credit-simulator lead carries the simulated loan amount instead
+                // (A1, #286 validation 17/09).
+                $requestedCapital = $lead->requested_capital ?? $lead->creditSimulation?->loan_amount ?? 0;
+                $funding->requested_capital = $requestedCapital;
+                $funding->loan_capital = $requestedCapital;
                 $funding->financing_type = $lead->financing_type;
                 $funding->notes = $lead->notes;
                 $proposal->proposalDetails()->save($funding);
@@ -1266,8 +1277,11 @@ class LeadController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('phone_normalized', 'like', '%' . Lead::normalisePhone($search) . '%');
+                    ->orWhere('phone', 'like', "%{$search}%");
+                // Same guard as index(): no phone clause for a non-numeric term (A6).
+                if ($phoneKey = Lead::normalisePhone($search)) {
+                    $q->orWhere('phone_normalized', 'like', '%' . $phoneKey . '%');
+                }
             });
         }
 
@@ -1380,6 +1394,7 @@ class LeadController extends Controller
 
             $this->purgeMarketingConsents($lead);
             $this->purgeStaffNotifications($lead);
+            $this->purgeLinkedSimulations($lead);
 
             $lead->delete();
 
@@ -1412,6 +1427,13 @@ class LeadController extends Controller
     {
         $email = mb_strtolower(trim((string) $lead->email));
 
+        // #286 validation 17/09 (A4) — the marketing record is per address. While
+        // another lead still carries this email, that lead relies on it (opt-in
+        // or opt-out), so only this lead's own morph rows go.
+        if ($email !== '' && Lead::query()->where('id', '!=', $lead->id)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            $email = '';
+        }
+
         MarketingConsent::query()
             ->where(function ($q) use ($email, $lead) {
                 if ($email !== '') {
@@ -1438,6 +1460,28 @@ class LeadController extends Controller
             ->where('data->related_model_type', $lead->getMorphClass())
             ->where('data->related_model_id', $lead->getKey())
             ->delete();
+    }
+
+    /**
+     * #286 validation 17/09 (A2) — the insurance simulations linked to this lead
+     * (LF-100249) hold the person's email, phone and NIF (columns, form_data and
+     * the insurer response), and the staff notifications about them point at the
+     * Simulation, not the Lead. `simulations.lead_id` is nullOnDelete, so without
+     * this the rows would survive the erasure, detached and untraceable. Both go.
+     */
+    private function purgeLinkedSimulations(Lead $lead): void
+    {
+        $simulationIds = $lead->simulations()->pluck('id');
+        if ($simulationIds->isEmpty()) {
+            return;
+        }
+
+        DB::table('notifications')
+            ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())
+            ->whereIn('data->related_model_id', $simulationIds->all())
+            ->delete();
+
+        DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
     }
 
     // Transform / option helpers ------------------------------------------

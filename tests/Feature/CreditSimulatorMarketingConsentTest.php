@@ -83,8 +83,8 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         //
         // The underlying fragility is the service's, not this test's: a public
         // submission should not log an error because a role was renamed. That
-        // is [[LF-100169]] — the same trap CreditSimulationLeadController
-        // documents in assignableUsers(), where it uses whereHas instead.
+        // is [[LF-100169]] — the same trap LeadController::assignableUsers()
+        // avoids by using whereHas instead.
         foreach (['CEO', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }

@@ -1176,4 +1176,152 @@ class CreditSimulatorLeadCentreTest extends TestCase
             ->get(route('leads.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('sources', fn ($s) => ! collect($s)->contains('id', Lead::SOURCE_CREDIT_SIMULATOR)));
     }
+
+    // ------------------------------------------------ #286 validation 17/09
+
+    /** A1 — a credit-simulator lead is a website request: Super GC fallback and the simulated amount. */
+    public function test_converting_a_simulator_lead_follows_the_website_gc_rule_and_carries_the_simulated_amount(): void
+    {
+        \App\Models\BusinessSector::insert([
+            ['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances'],
+            ['id' => 2, 'name' => 'Financiamentos', 'slug' => 'fundings'],
+        ]);
+        $this->seed(\Database\Seeders\ProposalStatusSeeder::class);
+
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+        $lead = $this->makeSimulatorLead([], ['loan_amount' => 175000]);
+
+        $this->actingAs($superGc)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect();
+
+        $proposal = \App\Models\Proposal::findOrFail($lead->fresh()->proposal_id);
+        $this->assertSame($superGc->id, (int) $proposal->credit_manager_id);
+
+        $funding = \App\Models\FundingProposal::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertEquals(175000, (float) $funding->requested_capital);
+        $this->assertEquals(175000, (float) $funding->loan_capital);
+    }
+
+    /** A2 — erasing a lead also erases the public insurance simulations linked to it (LF-100249) and their notices. */
+    public function test_deleting_a_lead_also_erases_its_linked_insurance_simulations_and_their_notifications(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead();
+
+        $linked = \App\Models\Simulation::create([
+            'simulation_type' => 'personal-accidents', 'is_public' => true,
+            'email' => 'ana@example.com', 'phone' => '911111111',
+            'form_data' => json_encode(['policyHolderNIF' => '123456789', 'email' => 'ana@example.com']),
+            'lead_id' => $lead->id,
+        ]);
+        $other = \App\Models\Simulation::create([
+            'simulation_type' => 'health', 'is_public' => true, 'email' => 'outra@example.com',
+            'form_data' => json_encode(['email' => 'outra@example.com']),
+        ]);
+
+        $notice = fn (string $id, int $simulationId) => [
+            'id' => $id,
+            'type' => \App\Notifications\NewLeadCreatedNotification::class,
+            'notifiable_type' => User::class,
+            'notifiable_id' => $ceo->id,
+            'data' => json_encode([
+                'type' => 'new_lead_created',
+                'data' => ['email' => 'ana@example.com'],
+                'related_model_type' => \App\Models\Simulation::class,
+                'related_model_id' => $simulationId,
+            ]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+        $keep = (string) Str::uuid();
+        DB::table('notifications')->insert([$notice((string) Str::uuid(), $linked->id), $notice($keep, $other->id)]);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseMissing('simulations', ['id' => $linked->id]);
+        $this->assertDatabaseHas('simulations', ['id' => $other->id]);
+        $this->assertSame(1, DB::table('notifications')->count());
+        $this->assertDatabaseHas('notifications', ['id' => $keep]);
+    }
+
+    /** A3 — a submission matched by phone never writes marketing consent on the email stored on the lead. */
+    public function test_a_submission_matched_by_phone_never_touches_the_marketing_record_of_the_leads_email(): void
+    {
+        $this->simulate();
+        $this->requestContact(['marketing_consent' => true]);
+        $this->assertSame(1, MarketingConsent::where('email', 'maria@example.com')->count());
+
+        // Same phone, no email, box left unticked: nothing may be recorded for maria@.
+        $this->simulate();
+        $this->requestContact(['client_name' => null, 'client_email' => '', 'marketing_consent' => false]);
+        // Same phone, someone else's email, box ticked: only the typed address is recorded.
+        $this->simulate();
+        $this->requestContact(['client_name' => 'Intruso', 'client_email' => 'intruso@example.com', 'marketing_consent' => true]);
+
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(1, MarketingConsent::where('email', 'maria@example.com')->count());
+        $this->assertTrue((bool) MarketingConsent::where('email', 'maria@example.com')->value('consented'));
+        $this->assertSame(1, MarketingConsent::where('email', 'intruso@example.com')->count());
+    }
+
+    /** A4 — erasing one lead keeps the marketing record another lead with the same email relies on. */
+    public function test_deleting_one_lead_keeps_the_marketing_record_another_lead_with_the_same_email_relies_on(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $old = $this->makeSimulatorLead(['status' => 'perdido']);
+        $current = $this->makeSimulatorLead();
+
+        MarketingConsent::create([
+            'email' => 'ana@example.com', 'name' => 'Ana Silva', 'source' => MarketingConsent::SOURCE_CONTACT,
+            'consented' => true, 'consented_at' => now(), 'consent_text' => 'x',
+            'consentable_type' => $current->getMorphClass(), 'consentable_id' => $current->id,
+        ]);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $old->id))->assertRedirect();
+
+        $this->assertDatabaseMissing('leads', ['id' => $old->id]);
+        $this->assertSame(1, MarketingConsent::where('email', 'ana@example.com')->count());
+
+        // With the last lead gone the address's record goes too.
+        $this->actingAs($ceo)->delete(route('leads.destroy', $current->id))->assertRedirect();
+        $this->assertSame(0, MarketingConsent::where('email', 'ana@example.com')->count());
+    }
+
+    /** A5 — a simulator lead without a name can be saved from the edit form. */
+    public function test_a_nameless_simulator_lead_can_be_edited(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead(['name' => null]);
+
+        $this->actingAs($ceo)
+            ->put(route('leads.update', $lead->id), [
+                'name' => '', 'email' => 'ana@example.com', 'phone' => '911111111',
+                'interest' => 'financiamento', 'status' => 'contactado',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('contactado', $lead->fresh()->status);
+    }
+
+    /** A6 — a text search never matches every lead that has a phone (index and export). */
+    public function test_a_text_search_does_not_match_every_lead_with_a_phone(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $ana = $this->makeSimulatorLead();
+        $this->makeSimulatorLead(['name' => 'Bruno Costa', 'email' => 'bruno@example.com', 'phone' => '922222222']);
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['search' => 'Ana', 'view' => 'list']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('leads', 1)->where('leads.0.id', $ana->id));
+
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['search' => 'Ana']))->streamedContent();
+        $this->assertCount(2, $this->csvLines($csv));
+
+        // A numeric term still searches the normalised phone.
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['search' => '+351 922 222 222']))->streamedContent();
+        $this->assertCount(2, $this->csvLines($csv));
+    }
 }
