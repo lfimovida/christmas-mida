@@ -402,6 +402,9 @@ class LeadController extends Controller
             'origins' => $this->originOptions($originCounts, $origins),
             'assignableUsers' => $this->assignableUsers($user, $scopeIds),
             'filters' => $filters,
+            // #286 validation 17/09 (A9) — the GDPR deletion log the old
+            // simulator list showed; only for whoever may delete leads.
+            'deletionLog' => $this->canManageLeads($user) ? $this->recentDeletions() : [],
             'pool' => [
                 'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
                 'active_count' => Lead::activePoolLeadCount($user->id),
@@ -1424,6 +1427,28 @@ class LeadController extends Controller
         return redirect()
             ->route('leads.index', ['origin' => $lead->isFromCreditSimulator() ? 'simulador' : 'todas'])
             ->with('success', 'Lead apagada. O apagamento ficou registado.');
+    }
+
+    /**
+     * The most recent GDPR deletions (#286 validation 17/09, A9) — proof that an
+     * erasure request was served. Masked email only, never the erased data.
+     */
+    private function recentDeletions(): array
+    {
+        return LeadDeletion::query()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->map(fn (LeadDeletion $row) => [
+                'id' => $row->id,
+                'lead_id' => $row->lead_id,
+                'lead_email_masked' => $row->lead_email_masked,
+                'deleted_by_name' => $row->deleted_by_name,
+                'reason' => $row->reason,
+                'created_at' => $row->created_at?->toIso8601String(),
+            ])
+            ->all();
     }
 
     /**

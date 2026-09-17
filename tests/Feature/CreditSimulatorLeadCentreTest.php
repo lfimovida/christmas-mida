@@ -1205,6 +1205,28 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertEquals(175000, (float) $funding->loan_capital);
     }
 
+    /** A9 — the Lead Centre shows the GDPR deletion log to lead admins only. */
+    public function test_the_deletion_log_is_shown_to_lead_admins_only(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $consultant = $this->userWithRole('Consultant');
+        $lead = $this->makeSimulatorLead();
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular'])->assertRedirect();
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('deletionLog', 1)
+                ->where('deletionLog.0.lead_email_masked', 'a***a@example.com')
+                ->where('deletionLog.0.deleted_by_name', $ceo->name)
+                ->where('deletionLog.0.reason', 'Pedido do titular'));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('deletionLog', 0));
+    }
+
     /** A8 — a nameless lead asks for the name instead of failing the conversion. */
     public function test_converting_a_nameless_simulator_lead_asks_for_the_name_first(): void
     {
