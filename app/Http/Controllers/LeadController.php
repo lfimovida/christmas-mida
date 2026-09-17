@@ -86,35 +86,6 @@ class LeadController extends Controller
     private const LEAD_ADMIN_ROLES = ['CEO', 'SuperAdmin', 'CreditManager'];
 
     /**
-     * LF-1137 (decisão do André, 05/09) — quem vê as leads do simulador de
-     * crédito ENQUANTO NÃO TÊM RESPONSÁVEL, e quem as atribui: a direção.
-     * É exatamente o conjunto que o Centro de Leads já trata como direção —
-     * COMPANY_WIDE_ROLES, os papéis que veem tudo e distribuem do centro
-     * (canDistribute) — mais o SuperAdmin. Não se inventa papel novo.
-     *
-     * Para todos os outros, uma lead do simulador só existe depois de lhe ser
-     * atribuída (ou à sua estrutura): não aparece no centro, não se apanha,
-     * não conta nos separadores. Depois de atribuída é uma lead como as outras
-     * para quem a recebeu. A regra vive nas queries (applyScope) e nas guardas
-     * (findScopedLead); o separador «Simulador de Crédito» só segue.
-     */
-    private const SIMULATOR_MANAGEMENT_ROLES = ['SuperAdmin', ...self::COMPANY_WIDE_ROLES];
-
-    /** Ver SIMULATOR_MANAGEMENT_ROLES. */
-    private function managesSimulatorLeads(User $user): bool
-    {
-        return $user->hasAnyRole(self::SIMULATOR_MANAGEMENT_ROLES);
-    }
-
-    /** Os separadores de origem que este utilizador pode ver (o do simulador só para a direção). */
-    private function originsFor(bool $simulatorManagement): array
-    {
-        return $simulatorManagement
-            ? self::ORIGINS
-            : array_values(array_filter(self::ORIGINS, fn ($o) => $o !== 'simulador'));
-    }
-
-    /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
      * (company-wide). A consultant sees only leads they own or are assigned;
      * a manager sees their whole structure plus themselves.
@@ -150,33 +121,20 @@ class LeadController extends Controller
      * also means no lead can ever fall out of every board — releasing an
      * assignment leaves the lead visible instead of stranding it.
      *
-     * EXCEÇÃO (LF-1137, decisão do André, 05/09): as leads do simulador de
-     * crédito. Sem responsável só a direção as vê (ver
-     * SIMULATOR_MANAGEMENT_ROLES) — para os outros, as cláusulas do centro e
-     * das leads sem dono deixam-nas de fora, e só entram pela atribuição.
-     * Para a direção com estrutura (SuperAdmin, que não é company-wide) a
-     * origem inteira é visível, atribuída ou não.
+     * Credit-simulator leads (LF-1137) follow this same rule as any other
+     * origin since LF-100251 — no per-origin carve-out.
      */
-    private function applyScope($query, ?array $scopeIds, bool $simulatorManagement = false)
+    private function applyScope($query, ?array $scopeIds)
     {
         if ($scopeIds === null) {
             return $query;
         }
 
-        return $query->where(function ($q) use ($scopeIds, $simulatorManagement) {
+        return $query->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)
-                ->orWhereIn('assigned_consultant_id', $scopeIds);
-
-            if ($simulatorManagement) {
-                $q->orWhere(fn ($p) => $p->availableInPool())
-                    ->orWhere(fn ($p) => $p->unowned())
-                    ->orWhere('source', Lead::SOURCE_CREDIT_SIMULATOR);
-
-                return;
-            }
-
-            $q->orWhere(fn ($p) => $p->availableInPool()->where('source', '!=', Lead::SOURCE_CREDIT_SIMULATOR))
-                ->orWhere(fn ($p) => $p->unowned()->where('source', '!=', Lead::SOURCE_CREDIT_SIMULATOR));
+                ->orWhereIn('assigned_consultant_id', $scopeIds)
+                ->orWhere(fn ($p) => $p->availableInPool())
+                ->orWhere(fn ($p) => $p->unowned());
         });
     }
 
@@ -290,13 +248,6 @@ class LeadController extends Controller
             return true;
         }
 
-        // LF-1137 — uma lead do simulador fora da estrutura: só a direção a
-        // vê (com ou sem responsável). O centro / «sem dono» não a abre a mais
-        // ninguém — é a mesma regra do applyScope().
-        if ($lead->isFromCreditSimulator()) {
-            return $this->managesSimulatorLeads($user);
-        }
-
         return $lead->isAvailableInPool() || $lead->isUnowned();
     }
 
@@ -349,12 +300,12 @@ class LeadController extends Controller
     }
 
     /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
-    private function originCounts(?array $scopeIds, bool $simulatorManagement, array $origins): array
+    private function originCounts(?array $scopeIds, array $origins): array
     {
         $counts = [];
 
         foreach ($origins as $origin) {
-            $q = $this->applyScope(Lead::query(), $scopeIds, $simulatorManagement);
+            $q = $this->applyScope(Lead::query(), $scopeIds);
             $this->applyOrigin($q, $origin);
             $counts[$origin] = (int) $q->count();
         }
@@ -391,8 +342,7 @@ class LeadController extends Controller
         $user = Auth::user();
         $role = $this->currentRole($user);
         $scopeIds = $this->scopeIds($user, $role);
-        $simulatorManagement = $this->managesSimulatorLeads($user);
-        $origins = $this->originsFor($simulatorManagement);
+        $origins = self::ORIGINS;
 
         $origin = in_array($request->get('origin'), $origins, true) ? $request->get('origin') : 'todas';
 
@@ -405,13 +355,13 @@ class LeadController extends Controller
         ];
 
         // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
-        $originCounts = $this->originCounts($scopeIds, $simulatorManagement, $origins);
+        $originCounts = $this->originCounts($scopeIds, $origins);
 
         $query = Lead::query()
             ->with(['assignedConsultant:id,name', 'owner:id,name', 'creditSimulation'])
             ->latest('updated_at');
 
-        $query = $this->applyScope($query, $scopeIds, $simulatorManagement);
+        $query = $this->applyScope($query, $scopeIds);
         $this->applyOrigin($query, $origin);
 
         if ($filters['interest']) {
@@ -457,8 +407,6 @@ class LeadController extends Controller
                 'seeAll' => $scopeIds === null,
                 'assign' => true,
                 'distribute' => $this->canDistribute($role),
-                // LF-1137 — direção: vê e atribui as leads do simulador.
-                'manageSimulatorLeads' => $simulatorManagement,
                 // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
                 // origem) e o apagamento RGPD vivem aqui.
                 'export' => $this->canManageLeads($user),
@@ -1245,8 +1193,7 @@ class LeadController extends Controller
 
         $role = $this->currentRole($user);
         $scopeIds = $this->scopeIds($user, $role);
-        $simulatorManagement = $this->managesSimulatorLeads($user);
-        $origin = in_array($request->get('origin'), $this->originsFor($simulatorManagement), true) ? $request->get('origin') : 'todas';
+        $origin = in_array($request->get('origin'), self::ORIGINS, true) ? $request->get('origin') : 'todas';
         $search = trim((string) $request->get('search'));
         $withSimulation = $origin === 'simulador';
 
@@ -1279,7 +1226,7 @@ class LeadController extends Controller
         ]);
 
         $query = Lead::query()->with(['assignedConsultant:id,name', 'creditSimulation']);
-        $query = $this->applyScope($query, $scopeIds, $simulatorManagement);
+        $query = $this->applyScope($query, $scopeIds);
         $this->applyOrigin($query, $origin);
         if ($search !== '') {
             $query->where(function ($q) use ($search) {

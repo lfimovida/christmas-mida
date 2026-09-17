@@ -32,9 +32,14 @@ use Tests\TestCase;
  * LF-1131 continuam a existir — agora no Centro de Leads, com o apagamento a
  * levar a simulação, o consentimento de marketing e as notificações internas.
  *
- * Decisões do André (05/09): (1) sem responsável, uma lead do simulador só a
- * direção a vê e é a direção que a atribui — até lá não está no centro de
- * ninguém nem se apanha; (2) (tarde) «leads separadas, ligadas a uma pessoa»:
+ * Visibilidade (LF-100251, 17/09, mais tarde): sem responsável, uma lead do
+ * simulador segue a regra geral do pool do Centro de Leads — visível a
+ * qualquer utilizador, que a pode apanhar — como qualquer outra origem.
+ * Substitui a decisão do André (05/09) de "só a direção vê e atribui", que
+ * era um carve-out específico desta origem.
+ *
+ * Decisão do André (05/09, tarde) mantida: «leads separadas, ligadas a uma
+ * pessoa»:
  * uma pessoa que volta a simular com a lead ABERTA acrescenta-lhe a
  * simulação; com todas as leads dela FECHADAS ganha uma lead NOVA ligada à
  * mesma pessoa (LeadPerson) — a antiga, e o consultor que a tinha, não se
@@ -269,55 +274,16 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame(1, LeadPerson::count());
     }
 
-    // ------------------------------------------ visibilidade (André, 05/09)
+    // ------------------------------------- visibilidade: pool geral (LF-100251)
 
     /**
-     * Sem responsável, uma lead do simulador não existe para quem não é
-     * direção: não está na listagem nem nos separadores, o detalhe é 403 e
-     * não se apanha do centro. Pedir o separador à mão cai em «Todas».
+     * Sem responsável, uma lead do simulador segue a regra geral do pool:
+     * visível a qualquer utilizador, na listagem, no separador «Simulador de
+     * Crédito» e no detalhe, e qualquer um a pode apanhar do centro.
      *
-     * @dataProvider nonManagementRoles
+     * @dataProvider everyRole
      */
-    public function test_an_unassigned_simulator_lead_is_invisible_outside_the_management(string $roleName): void
-    {
-        $lead = $this->makeSimulatorLead();
-        $user = $this->userWithRole($roleName);
-
-        $this->actingAs($user)
-            ->get(route('leads.index'))
-            ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page
-                ->has('leads', 0)
-                ->where('can.manageSimulatorLeads', false)
-                ->where('origins', fn ($origins) => ! collect($origins)->contains('id', 'simulador'))
-                ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'todas')['count'] === 0));
-
-        $this->actingAs($user)
-            ->get(route('leads.index', ['origin' => 'simulador']))
-            ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('filters.origin', 'todas')->has('leads', 0));
-
-        $this->actingAs($user)->get(route('leads.show', $lead->id))->assertForbidden();
-        $this->actingAs($user)->post(route('leads.claim', $lead->id))->assertForbidden();
-        $this->actingAs($user)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $user->id])->assertForbidden();
-
-        $this->assertNull($lead->fresh()->assigned_consultant_id);
-        $this->assertSame('pool', $lead->fresh()->pool_state);
-    }
-
-    public static function nonManagementRoles(): array
-    {
-        return [['Consultant'], ['Trainee'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent']];
-    }
-
-    /**
-     * A direção — o conjunto que o Centro de Leads já trata como direção
-     * (quem vê tudo e distribui do centro) mais o SuperAdmin — vê a lead sem
-     * responsável, tem o separador e abre o detalhe.
-     *
-     * @dataProvider managementRoles
-     */
-    public function test_the_management_sees_the_unassigned_simulator_lead_and_its_tab(string $roleName): void
+    public function test_an_unassigned_simulator_lead_is_visible_to_everyone(string $roleName): void
     {
         $lead = $this->makeSimulatorLead();
         $user = $this->userWithRole($roleName);
@@ -330,18 +296,30 @@ class CreditSimulatorLeadCentreTest extends TestCase
                 ->has('leads', 1)
                 ->where('leads.0.id', $lead->id)
                 ->where('leads.0.in_pool', true)
-                ->where('can.manageSimulatorLeads', true)
                 ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'simulador')['count'] === 1));
 
         $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
     }
 
-    public static function managementRoles(): array
+    public static function everyRole(): array
     {
         return [
+            ['Consultant'], ['Trainee'], ['TeamDirector'], ['JuniorDistrictDirector'], ['CreditTeamManager'], ['RealEstateAgent'],
             ['CEO'], ['SuperAdmin'], ['CreditManager'], ['MarketingDirector'], ['OperationsDirector'],
             ['FinancialDirector'], ['NationalCoordinator'], ['Coordinator'], ['AdministrativeCoordinator'],
         ];
+    }
+
+    public function test_a_consultant_can_claim_the_unassigned_simulator_lead_directly(): void
+    {
+        $lead = $this->makeSimulatorLead();
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($consultant)->post(route('leads.claim', $lead->id))->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
     }
 
     /** Depois de a direção atribuir, quem a recebeu vê-a e trabalha-a como qualquer lead; mais ninguém. */
@@ -377,21 +355,33 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->actingAs($other)->get(route('leads.show', $lead->id))->assertForbidden();
     }
 
-    /** A exportação segue o mesmo âmbito: a direção com estrutura (SuperAdmin) leva a origem inteira, atribuída ou não. */
-    public function test_the_simulator_export_follows_the_management_scope(): void
+    /** A exportação segue o mesmo âmbito geral (LF-100251): pool/sem dono + a própria estrutura, como qualquer origem. */
+    public function test_the_simulator_export_follows_the_general_pool_scope(): void
     {
         $consultant = $this->userWithRole('Consultant');
         $this->makeSimulatorLead(['name' => 'Ana Silva', 'email' => 'ana@example.com', 'phone' => '911111111']);
         $assigned = $this->makeSimulatorLead(['name' => 'Bruno Costa', 'email' => 'bruno@example.com', 'phone' => '922222222']);
         $assigned->forceFill(['assigned_consultant_id' => $consultant->id, 'pool_state' => 'distributed'])->save();
 
+        // SuperAdmin with no structure: the pool lead, not a lead assigned to
+        // an unrelated consultant outside their structure (same rule every
+        // other origin already follows).
         $csv = $this->actingAs($this->userWithRole('SuperAdmin'))
             ->get(route('leads.export', ['origin' => 'simulador']))
             ->assertOk()
             ->streamedContent();
 
-        $this->assertCount(3, $this->csvLines($csv));
+        $this->assertCount(2, $this->csvLines($csv));
         $this->assertStringContainsString('Ana Silva', $csv);
+        $this->assertStringNotContainsString('Bruno Costa', $csv);
+
+        // The consultant's own manager exports the assigned lead too.
+        $csv = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('leads.export', ['origin' => 'simulador']))
+            ->assertOk()
+            ->streamedContent();
+
+        $this->assertCount(3, $this->csvLines($csv));
         $this->assertStringContainsString('Bruno Costa', $csv);
     }
 
@@ -402,7 +392,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
      * pessoa». Lead fechada (ganha OU perdida) + nova simulação = lead NOVA
      * ligada à mesma pessoa. A antiga não se toca — estado, responsável,
      * simulação, cronologia, tudo igual (uma lead ganha fica ganha, com quem
-     * a ganhou). A nova nasce em «Novo», no centro, só para a direção, com
+     * a ganhou). A nova nasce em «Novo», no centro (pool geral), com
      * os contactos submetidos agora. A cronologia e o aviso interno dizem
      * «pessoa já conhecida» (quantas leads, a última, o estado, o
      * responsável) — nunca «reaberta». O detalhe de cada uma lista a outra
@@ -503,9 +493,10 @@ class CreditSimulatorLeadCentreTest extends TestCase
                 && $data['detail_url'] === route('leads.show', $new->id);
         });
 
-        // A nova só existe para a direção; o consultor continua a ver a sua
-        // (fechada) — a outra é contada, mas sem link.
-        $this->actingAs($consultant)->get(route('leads.show', $new->id))->assertForbidden();
+        // A nova é uma lead comum do pool geral (LF-100251): o consultor
+        // também a vê, além da sua (fechada) — e a lista «Outras leads desta
+        // pessoa» liga as duas.
+        $this->actingAs($consultant)->get(route('leads.show', $new->id))->assertOk();
         $this->actingAs($consultant)
             ->get(route('leads.show', $old->id))
             ->assertOk()
@@ -513,7 +504,8 @@ class CreditSimulatorLeadCentreTest extends TestCase
                 ->where('lead.status', $closedStatus)
                 ->where('lead.assigned_consultant.id', $consultant->id)
                 ->where('personLeadsTotal', 1)
-                ->has('personLeads', 0)
+                ->has('personLeads', 1)
+                ->where('personLeads.0.id', $new->id)
                 ->where('person.email', 'maria@example.com')
                 ->where('person.phone', '+351912345678'));
 

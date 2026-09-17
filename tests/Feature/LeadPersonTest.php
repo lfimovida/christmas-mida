@@ -359,25 +359,28 @@ class LeadPersonTest extends TestCase
                 ->where('person.phone_from', $personal->reference())
                 ->where('person.leads_count', 3));
 
-        // A Mara vê a sua (fechada): sabe que há mais duas, mas não pode abrir nenhuma
-        // (a nova é só da direção; a pessoal é do Rui).
+        // A Mara vê a sua (fechada) e a nova (pool geral, LF-100251), mas não
+        // a pessoal do Rui (dona de outro consultor).
         $this->actingAs($mara)
             ->get(route('leads.show', $closed->id))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('personLeadsTotal', 2)
-                ->has('personLeads', 0)
+                ->has('personLeads', 1)
+                ->where('personLeads.0.id', $fresh->id)
                 ->where('person.email', 'maria@example.com'));
-        $this->actingAs($mara)->get(route('leads.show', $fresh->id))->assertForbidden();
+        $this->actingAs($mara)->get(route('leads.show', $fresh->id))->assertOk();
         $this->actingAs($mara)->get(route('leads.show', $personal->id))->assertForbidden();
 
-        // O Rui, idem, a partir da sua.
+        // O Rui não vê a fechada da Mara (owned por outro consultor), mas vê a
+        // nova (pool geral, LF-100251).
         $this->actingAs($rui)
             ->get(route('leads.show', $personal->id))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('personLeadsTotal', 2)
-                ->has('personLeads', 0));
+                ->has('personLeads', 1)
+                ->where('personLeads.0.id', $fresh->id));
 
         // Depois de a direção atribuir a nova à Mara, ela passa a ver a nova a partir da fechada (e vice-versa).
         $this->actingAs($ceo)->patch(route('leads.assign', $fresh->id), ['assigned_consultant_id' => $mara->id])->assertSessionHasNoErrors();
