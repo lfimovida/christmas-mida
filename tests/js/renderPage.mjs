@@ -30,16 +30,17 @@ export const Head = () => null;
 
 /**
  * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
+ * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
  * @returns {Promise<Function>} o componente da página
  */
-export async function loadPage(pagePath) {
+export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
     mkdirSync(cache, { recursive: true });
     const dir = mkdtempSync(join(cache, 'page-'));
     const stub = join(dir, 'inertia-stub.js');
-    writeFileSync(stub, INERTIA_STUB);
+    writeFileSync(stub, inertiaStub);
     const out = join(dir, 'page.mjs');
 
     await build({
@@ -56,6 +57,9 @@ export async function loadPage(pagePath) {
         // instância; o resto (incluindo @/lib/simulationMap) é empacotado, que é
         // exatamente o que se quer verificar.
         external: ['react', 'react-dom', 'react/jsx-runtime'],
+        // Bundled CJS deps (e.g. lucide-react) call require('react'); ESM output
+        // has no require, so give it one that resolves from the project.
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
         alias: {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
