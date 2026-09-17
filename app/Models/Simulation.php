@@ -74,14 +74,14 @@ class Simulation extends Model
     /**
      * Get the user this simulation is assigned to.
      */
+    public function assignedTo()
+    {
+        return $this->belongsTo(User::class, 'assigned_id');
+    }
+
     /** LF-100249 — the Lead Centre lead this public simulation created or updated. */
     public function lead()
     {
         return $this->belongsTo(Lead::class, 'lead_id');
-    }
-
-    public function assignedTo()
-    {
-        return $this->belongsTo(User::class, 'assigned_id');
     }
 }

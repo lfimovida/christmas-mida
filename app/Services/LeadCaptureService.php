@@ -88,6 +88,22 @@ class LeadCaptureService
                     $existing->assigned_consultant_id = $data['assigned_consultant_id'];
                     $dirty = true;
                 }
+                // LF-100249 — an unassigned lead picked up by a management-only
+                // channel becomes management-only too, so the request never
+                // reaches consultants through a lead another entry created.
+                if ($channel
+                    && ! $existing->assigned_consultant_id
+                    && in_array($channel, Lead::MANAGEMENT_ONLY_CHANNELS, true)
+                    && ! in_array($existing->capture_channel, Lead::MANAGEMENT_ONLY_CHANNELS, true)) {
+                    $existing->capture_channel = $channel;
+                    $dirty = true;
+                }
+                // A simulator lead has no name; a later entry that asks for one fills it.
+                $incomingName = trim((string) ($data['name'] ?? ''));
+                if ($incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
+                    $existing->name = $incomingName;
+                    $dirty = true;
+                }
                 // The latest request is what the lead is about now; the previous
                 // one stays in the timeline note of that earlier capture.
                 $existing->fill($financing);
@@ -206,9 +222,13 @@ class LeadCaptureService
             // Owner-scoping: só considera duplicado uma lead do mesmo dono.
             ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
             // Channel-scoping (LF-100248): only an open, not yet converted lead
-            // of the same channel — a converted lead belongs to its process, and
-            // a new request there would never reach anyone.
-            ->when($channel, fn ($q) => $q->where('capture_channel', $channel)
+            // — a converted lead belongs to its process, and a new request there
+            // would never reach anyone. LF-100249: any public-website lead
+            // qualifies (ownerless Lead Centre lead, whatever its channel), so
+            // one person keeps one lead across the contact form, the financing
+            // form and the simulators; a consultant's own lead is never reused.
+            ->when($channel, fn ($q) => $q->where('source', 'centro_lf')
+                ->whereNull('owner_id')
                 ->whereNotIn('status', ['ganho', 'perdido'])
                 ->whereNull('proposal_id'))
             ->latest('id')

@@ -191,6 +191,87 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->assertNotSame($personal->id, (int) Simulation::sole()->lead_id);
     }
 
+    private function submitContactForm(): void
+    {
+        config(['mail.contact.contact' => 'geral@lfimovida.pt', 'mail.default' => 'array']);
+
+        $this->post(route('contact.store'), [
+            'name' => 'Ana Silva', 'phone' => self::PHONE, 'email' => self::EMAIL,
+            'message' => 'Gostaria de mais informações.',
+        ])->assertSessionHasNoErrors();
+    }
+
+    public function test_one_person_keeps_one_lead_across_every_public_site_entry(): void
+    {
+        config(['mail.contact.contact' => 'geral@lfimovida.pt', 'mail.default' => 'array']);
+        $this->post(route('contact.store'), [
+            'name' => 'Ana Silva', 'phone' => self::PHONE, 'email' => self::EMAIL,
+            'message' => 'Gostaria de mais informações.',
+        ])->assertSessionHasNoErrors();
+        $contactLead = Lead::sole();
+        $this->assertFalse($contactLead->isManagementOnly());
+
+        $this->simulateVp()->assertOk();
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type' => 'Nova Aquisição',
+            'client_name' => 'Ana Silva',
+            'client_email' => self::EMAIL,
+            'client_phone' => '+351 912345678',
+        ])->assertSessionHasNoErrors();
+
+        $lead = Lead::sole();
+        $this->assertSame($contactLead->id, $lead->id);
+        $this->assertSame($lead->id, (int) Simulation::sole()->lead_id);
+        $this->assertSame(2, $lead->activities()->where('note', 'like', 'Novo contacto via%')->count());
+        // A management-only request made the unassigned lead management-only.
+        $this->assertTrue($lead->isManagementOnly());
+        $this->assertNotContains($lead->id, $this->boardLeadIds($this->makeUser('Consultant')));
+        $this->assertSame('150000.00', number_format((float) $lead->requested_capital, 2, '.', ''));
+    }
+
+    public function test_a_later_entry_with_a_name_names_the_simulator_lead(): void
+    {
+        $this->simulateVp()->assertOk();
+        $this->assertSame('Sem nome', Lead::sole()->name);
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type' => 'Nova Aquisição',
+            'client_name' => 'Ana Silva',
+            'client_email' => self::EMAIL,
+            'client_phone' => self::PHONE,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('Ana Silva', Lead::sole()->name);
+    }
+
+    public function test_a_simulation_on_an_assigned_contact_form_lead_keeps_it_with_the_assignee(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->submitContactForm();
+        $lead = $this->assignSoleLeadTo($consultant);
+
+        Notification::fake();
+        $this->simulateVp()->assertOk();
+
+        $this->assertSame(1, Lead::count());
+        $this->assertNull($lead->fresh()->capture_channel);
+        $this->assertSame($lead->id, (int) Simulation::sole()->lead_id);
+        Notification::assertSentTo($consultant, NewLeadCreatedNotification::class, fn ($n) => true);
+    }
+
+    public function test_a_simulation_after_the_site_lead_was_closed_opens_a_new_lead(): void
+    {
+        $this->submitContactForm();
+        Lead::sole()->update(['status' => 'perdido']);
+
+        $this->simulateVp()->assertOk();
+
+        $this->assertSame(2, Lead::count());
+        $this->assertNotSame(Lead::oldest('id')->first()->id, (int) Simulation::sole()->lead_id);
+    }
+
     public function test_asking_to_be_contacted_is_noted_on_the_lead(): void
     {
         $token = $this->simulateVp()->assertOk()->json('simulation_token');
