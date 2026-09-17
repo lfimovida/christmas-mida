@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { usePage } from '@inertiajs/react';
+import PopupClientDetails, { PhoneLine } from './PopupClientDetails';
 
 // Pop-up de notificação de prioridade alta: aniversários de clientes hoje.
 // Aparece na homepage (só para perfis com carteira própria — o backend decide
@@ -53,8 +54,10 @@ export default function BirthdayPopup() {
                             {birthdaysToday.map((c, i) => (
                                 <div key={`${c.number || c.name}-${i}`} className="flex items-center gap-3 rounded-2xl bg-white/15 px-4 py-3">
                                     <div className="flex-1 min-w-0">
-                                        <p className="text-xs font-semibold opacity-90">O Cliente n° {c.number || '—'}</p>
-                                        <p className="font-bold truncate">{c.name}</p>
+                                        <p className="text-xs font-semibold opacity-90">Apólice n.º {c.number || '—'}</p>
+                                        {/* Wraps instead of truncating: a cut name read as "first name only". */}
+                                        <p className="font-bold break-words">{c.name}</p>
+                                        <PhoneLine phone={c.phone} className="text-xs" />
                                     </div>
                                     <button
                                         type="button"
@@ -76,13 +79,15 @@ export default function BirthdayPopup() {
                     </>
                 ) : (
                     <>
-                        <p className="text-base sm:text-lg font-medium">
-                            O Cliente n° <span className="font-extrabold">{birthdaysToday[0].number || '—'}</span>
-                        </p>
-                        <h2 className="mt-2 text-4xl sm:text-5xl font-black leading-tight">Faz anos hoje</h2>
+                        <h2 className="text-4xl sm:text-5xl font-black leading-tight">Faz anos hoje</h2>
+                        <PopupClientDetails
+                            number={birthdaysToday[0].number}
+                            name={birthdaysToday[0].name}
+                            phone={birthdaysToday[0].phone}
+                        />
                         <p className="mt-4 text-sm sm:text-base max-w-md mx-auto opacity-95">
-                            O cliente <strong>{birthdaysToday[0].name}</strong> celebra hoje o seu aniversário. Uma boa
-                            oportunidade para reforçar a relação e proximidade.
+                            Este cliente celebra hoje o seu aniversário. Uma boa oportunidade para reforçar a relação e
+                            proximidade.
                         </p>
                         <div className="mt-8 flex flex-wrap justify-center gap-3">
                             <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">

@@ -5,6 +5,7 @@ import { FaExclamationTriangle, FaSyncAlt } from "react-icons/fa";
 import { BiChevronDown } from "react-icons/bi";
 import InfoTip from "@/Components/InfoTip";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
+import { formatPhone } from "@/Components/Homepage/PopupClientDetails";
 
 // Same order and wording as the Real Vida dashboard, so the two screens can be
 // compared side by side without mental translation.
@@ -541,6 +542,9 @@ export default function AtRisk({
                                     {isSearching && <th scope="col" className="p-2 border">Relatório</th>}
                                     <th scope="col" className="p-2 border">Cliente</th>
                                     <th scope="col" className="p-2 border">NIF</th>
+                                    {/* Always here, so a cancelled client's phone stays
+                                        reachable after its pop-up is closed (LF-100239). */}
+                                    <th scope="col" className="p-2 border">Contacto do cliente</th>
                                     <th scope="col" className="p-2 border">Produto</th>
                                     <th scope="col" className="p-2 border text-right">Recibos</th>
                                     <th scope="col" className="p-2 border text-right">Valor</th>
@@ -596,6 +600,15 @@ export default function AtRisk({
                                             )}
                                         </td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
+                                        <td className="p-2 border font-mono whitespace-nowrap">
+                                            {p.client_phone ? (
+                                                <a href={`tel:${String(p.client_phone).replace(/[^\d+]/g, "")}`} className="text-primary hover:underline">
+                                                    {formatPhone(p.client_phone)}
+                                                </a>
+                                            ) : (
+                                                <span className="text-gray-400 italic font-sans">Sem contacto registado</span>
+                                            )}
+                                        </td>
                                         <td className="p-2 border">{p.product || "—"}</td>
                                         <td className="p-2 border text-right">{fmtNumber(p.receipts)}</td>
                                         <td className="p-2 border text-right">{fmtMoney(p.amount)}</td>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -90,15 +91,39 @@ class HomepageController extends Controller
             $uid = (int) ($sim['viewer_user_id'] ?? Auth::id());
             $from = !empty($sim['date']) ? Carbon::parse($sim['date'])->startOfDay() : null;
 
-            return app(BirthdayReminderService::class)
+            $service = app(BirthdayReminderService::class);
+            $birthdays = $service
                 ->upcoming(1, $from)
                 ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
-                ->map(fn ($c) => [
-                    'name'   => $c['name'] ?? 'Cliente',
-                    'phone'  => $c['client_phone'] ?? null,
-                    'number' => $c['policies'][0]['number'] ?? null,
-                ])
-                ->values()
+                ->values();
+
+            // Same resolution as the at-risk pop-ups (LF-100239): the policy's
+            // own proposal before the NIF, name and phone from one record, and
+            // the fuller of that name and Real Vida's. The birthday itself was
+            // found NIF-first, so the resolved record is only used when it is
+            // the person born that day; otherwise the service's own record.
+            $contacts = ClientContactResolver::for(
+                $birthdays->pluck('nif'),
+                $birthdays->map(fn ($c) => $c['policies'][0]['id'] ?? null),
+            );
+
+            return $birthdays
+                ->map(function ($c) use ($contacts, $service) {
+                    $contact = $contacts->contact($c['nif'] ?? null, $c['policies'][0]['id'] ?? null, $c['holder_name'] ?? null);
+
+                    if ($service->parseBirthDate($contact['birth_date'])?->format('Y-m-d') !== ($c['birth_date'] ?? null)) {
+                        $contact = [
+                            'name'  => ClientContactResolver::fullerName($c['name'] ?? null, $c['holder_name'] ?? null),
+                            'phone' => $c['client_phone'] ?? null,
+                        ];
+                    }
+
+                    return [
+                        'name'   => $contact['name'] ?? $c['name'] ?? 'Cliente',
+                        'phone'  => $contact['phone'],
+                        'number' => $c['policies'][0]['number'] ?? null,
+                    ];
+                })
                 ->all();
         } catch (\Throwable $e) {
             return [];
@@ -146,7 +171,10 @@ class HomepageController extends Controller
                     $level = $fixedLevel ?? ($days >= 21 ? 3 : ($days >= 11 ? 2 : 1));
                     $byPolicy[$num] = [
                         'number' => $num,
-                        'name'   => $row['holder_name'] ?? 'Cliente',
+                        'name'   => $row['client_name'] ?? 'Cliente',
+                        // Real Vida sends no phone; this one comes from the
+                        // client's record on the platform, when there is one.
+                        'phone'  => $row['client_phone'] ?? null,
                         'days'   => $days,
                         'amount' => $row['amount'] ?? null,
                         'level'  => $level,
