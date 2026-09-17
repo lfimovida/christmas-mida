@@ -178,7 +178,7 @@ class MidaChatLoopTest extends TestCase
             'abrir o calendário' => '/calendario',
             'Abre as notificações.' => '/notificacoes',
             'MIDA, abre o calendário, por favor!' => '/calendario',
-            'Abre as minhas apólices' => '/apolices',
+            'Abre as minhas apólices' => '/proposta/revisao?view=policies',
             'Abre os documentos' => '/documentos',
             'Abre as leads' => '/leads',
             'Abre as comissões' => '/comissoes',

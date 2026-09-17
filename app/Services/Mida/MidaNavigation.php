@@ -14,7 +14,7 @@ class MidaNavigation
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
-        'policies' => ['policies', 'as apólices'],
+        'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
         'documents' => ['documents', 'os documentos'],
@@ -79,7 +79,8 @@ class MidaNavigation
         if (!Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
         }
-        $parameters = [];
+        // /apolices redirects here without selecting the policies tab.
+        $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];
         if ($destination === 'monthly_receipts' || isset($args['month']) || isset($args['year'])) {
             if (!in_array($destination, ['monthly_receipts', 'commissions'], true)) {
                 return $this->failure('Esse destino ainda não suporta um filtro por mês.');
