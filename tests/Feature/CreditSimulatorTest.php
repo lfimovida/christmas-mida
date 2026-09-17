@@ -1021,11 +1021,11 @@ class CreditSimulatorTest extends TestCase
     }
 
     /**
-     * O cartão da homepage tem de existir em TODOS os ficheiros de
-     * responsabilidades (precedente do manual, LF-264) — incluindo a área do
-     * CEO (grupo Gestão de Crédito).
+     * LF-100246 — the credit simulator no longer has its own homepage card: it
+     * is reached through «Simular» (the Simuladores page), present on every
+     * flat homepage, while no homepage or area keeps the separate card.
      */
-    public function test_the_homepage_card_is_wired_into_every_role_file(): void
+    public function test_every_homepage_reaches_the_credit_simulator_through_simular(): void
     {
         $dir = resource_path('js/Components/Homepage/Responsibilities');
         $roleFiles = glob($dir.'/*.jsx');
@@ -1033,16 +1033,24 @@ class CreditSimulatorTest extends TestCase
 
         foreach ($roleFiles as $file) {
             $this->assertStringContainsString(
+                '<SimulateCard',
+                file_get_contents($file),
+                basename($file).' está sem o cartão «Simular»'
+            );
+        }
+
+        foreach (array_merge($roleFiles, glob($dir.'/TopLevel/*.jsx')) as $file) {
+            $this->assertStringNotContainsString(
                 'CreditSimulatorCard',
                 file_get_contents($file),
-                basename($file).' está sem o cartão do Simulador de Crédito'
+                basename($file).' ainda tem o cartão separado do Simulador de Crédito'
             );
         }
 
         $this->assertStringContainsString(
-            'CreditSimulatorCard',
-            file_get_contents($dir.'/TopLevel/CreditManagementResponsibilities.jsx'),
-            'A área do CEO (Gestão de Crédito) está sem o cartão do Simulador de Crédito'
+            'credit-simulator.internal',
+            file_get_contents(resource_path('js/Pages/Simulate/Index.jsx')),
+            'A página Simuladores deixou de ligar ao simulador de crédito'
         );
     }
 

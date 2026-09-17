@@ -15,7 +15,6 @@ import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFol
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function ConsultantResponsibilities() {
 
@@ -43,7 +42,6 @@ export default function ConsultantResponsibilities() {
                 viewer's own book by AtRiskPolicyService::scopeFor(). */}
             <PoliciesAtRiskCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
-            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -9,7 +9,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function CreditManagerResponsibilities() {
 
@@ -24,7 +24,7 @@ export default function CreditManagerResponsibilities() {
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            <CreditSimulatorCard invertColors />
+            <SimulateCard invertColors />
         </ResponsibilityContainer>
     );
 }

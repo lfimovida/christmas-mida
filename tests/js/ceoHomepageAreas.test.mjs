@@ -114,11 +114,13 @@ for (const [area, routes] of Object.entries(CEO_CARDS)) {
 }
 
 // The cards that were already there stay there for the CEO.
-check('Credit: CEO keeps the credit dashboard, processes and simulator', () => {
+// LF-100246 — the credit simulator is reached through «Simular» (Área
+// Comercial), no longer through its own card in this area.
+check('Credit: CEO keeps the credit dashboard and processes, without a separate simulator card', () => {
     const html = render(areas.Credit, ['CEO'], 'CEO');
     assert.ok(html.includes('/__route__/dashboard.credit"'), 'no link to dashboard.credit');
     assert.ok(html.includes('Processos de Crédito'));
-    assert.ok(html.includes('Simulador de Crédito'));
+    assert.ok(!html.includes('Simulador de Crédito'));
 });
 check('Academic: CEO keeps the Academy management cards', () => {
     const html = render(areas.Academic, ['CEO'], 'CEO');
