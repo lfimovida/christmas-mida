@@ -107,12 +107,6 @@ class LeadController extends Controller
      */
     private function applyScope($query, ?array $scopeIds, string $role)
     {
-        // LF-100248 — an unassigned lead from the public financing form is
-        // management-only, whatever the structure scope says.
-        if (! Lead::isManagementRole($role)) {
-            $query->withoutManagementOnly();
-        }
-
         if ($scopeIds === null) {
             return $query;
         }
@@ -214,12 +208,6 @@ class LeadController extends Controller
     {
         $lead = Lead::findOrFail($id);
         $scopeIds = $this->scopeIds($user, $role);
-
-        // LF-100248 — management-only leads: not viewable, claimable,
-        // assignable or rescuable by anyone else.
-        if ($lead->isManagementOnly() && ! Lead::isManagementRole($role)) {
-            abort(403, 'Esta lead não pertence à sua estrutura.');
-        }
 
         if ($scopeIds !== null
             && ! in_array($lead->owner_id, $scopeIds, true)

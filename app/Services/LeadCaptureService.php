@@ -88,16 +88,6 @@ class LeadCaptureService
                     $existing->assigned_consultant_id = $data['assigned_consultant_id'];
                     $dirty = true;
                 }
-                // LF-100249 — an unassigned lead picked up by a management-only
-                // channel becomes management-only too, so the request never
-                // reaches consultants through a lead another entry created.
-                if ($channel
-                    && ! $existing->assigned_consultant_id
-                    && in_array($channel, Lead::MANAGEMENT_ONLY_CHANNELS, true)
-                    && ! in_array($existing->capture_channel, Lead::MANAGEMENT_ONLY_CHANNELS, true)) {
-                    $existing->capture_channel = $channel;
-                    $dirty = true;
-                }
                 // A simulator lead has no name; a later entry that asks for one fills it.
                 $incomingName = trim((string) ($data['name'] ?? ''));
                 if ($incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {

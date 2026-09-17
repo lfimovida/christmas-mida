@@ -23,9 +23,10 @@ use Tests\TestCase;
  *
  * Client report: the submission created a process straight away and sent the
  * RGPD request to the visitor. A contact left on the site is commercial
- * interest: it enters the Lead Centre, management-only while unassigned (same
- * rule as the simulator leads, 05/09), and becomes a process only when someone
- * converts it — which is when the RGPD request goes out.
+ * interest: it enters the Lead Centre pool, visible to every user like any
+ * other unowned lead (LF-100251, general pool rule — the 17/09 management-only
+ * carve-out was reverted the same day), and becomes a process only when
+ * someone converts it — which is when the RGPD request goes out.
  */
 class FinancingRequestLeadTest extends TestCase
 {
@@ -138,45 +139,37 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertStringContainsString('https://app.example/leads/1', $html);
     }
 
-    // --- Visibility: management-only while unassigned ----------------------
+    // --- Visibility: general pool rule (LF-100251) -------------------------
 
-    public function test_management_sees_the_unassigned_lead(): void
+    public function test_everyone_sees_and_can_open_the_unassigned_lead(): void
     {
         $this->submit();
         $lead = Lead::sole();
 
-        foreach (['SuperAdmin', 'CEO', 'CreditManager', 'Coordinator'] as $role) {
+        foreach (['SuperAdmin', 'CEO', 'CreditManager', 'Coordinator', 'Consultant', 'TeamDirector', 'CreditTeamManager', 'Trainee'] as $role) {
             $user = $this->makeUser($role);
             $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
             $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
         }
     }
 
-    public function test_nobody_else_sees_takes_or_assigns_the_unassigned_lead(): void
+    public function test_a_consultant_can_claim_the_unassigned_lead_directly(): void
     {
         $this->submit();
         $lead = Lead::sole();
+        $consultant = $this->makeUser('Consultant');
 
-        foreach (['Consultant', 'TeamDirector', 'CreditTeamManager', 'Trainee'] as $role) {
-            $user = $this->makeUser($role);
+        $this->actingAs($consultant)->post(route('leads.claim', $lead->id))->assertSessionHasNoErrors();
 
-            $this->assertNotContains($lead->id, $this->boardLeadIds($user), "{$role} must not see it");
-            $counts = collect($this->actingAs($user)->get(route('leads.index'))->viewData('page')['props']['origins'])
-                ->pluck('count', 'id');
-            $this->assertSame(0, $counts['centro_lf'], "{$role} origin badge must not count it");
-
-            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertForbidden();
-            $this->actingAs($user)->post(route('leads.claim', $lead->id))->assertForbidden();
-            $this->actingAs($user)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $user->id])->assertForbidden();
-        }
-
-        $this->assertNull($lead->fresh()->assigned_consultant_id);
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
     }
 
     public function test_other_ownerless_site_leads_stay_visible_to_everyone(): void
     {
         // The 26/08 rule (an ownerless lead is visible to every user) still holds
-        // for every capture that is not the financing form.
+        // for every capture, financing form included since LF-100251.
         $contact = LeadCaptureService::capture([
             'source' => 'centro_lf', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
         ]);
@@ -184,7 +177,7 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertContains($contact->id, $this->boardLeadIds($this->makeUser('Consultant')));
     }
 
-    public function test_mida_hides_the_unassigned_lead_from_non_management(): void
+    public function test_mida_shows_the_unassigned_lead_to_everyone(): void
     {
         $this->submit();
         $lead = Lead::sole();
@@ -193,8 +186,8 @@ class FinancingRequestLeadTest extends TestCase
         $ids = fn (User $u) => collect(json_decode($registry->execute('list_leads', [], $u)['content'], true)['leads'] ?? [])
             ->pluck('id')->all();
 
-        $this->assertNotContains($lead->id, $ids($this->makeUser('Consultant')));
-        $this->assertNotContains($lead->id, $ids($this->makeUser('TeamDirector')));
+        $this->assertContains($lead->id, $ids($this->makeUser('Consultant')));
+        $this->assertContains($lead->id, $ids($this->makeUser('TeamDirector')));
         $this->assertContains($lead->id, $ids($this->makeUser('CEO')));
     }
 

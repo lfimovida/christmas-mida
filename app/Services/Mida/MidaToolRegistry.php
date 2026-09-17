@@ -2311,8 +2311,7 @@ class MidaToolRegistry
             ? [$user->id]
             : $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
 
-        // LF-100248 — unassigned site financing leads are management-only.
-        $query = Lead::isManagementRole($role) ? Lead::query() : Lead::query()->withoutManagementOnly();
+        $query = Lead::query();
 
         return $query->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)

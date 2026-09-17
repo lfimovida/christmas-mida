@@ -20,8 +20,9 @@ use Tests\TestCase;
  * Client report: an insurance simulation submitted on the site created no lead;
  * only the credit simulator and the financing form did. Every public insurance
  * simulator (Vida Pleno, Vida Habitação, Saúde, Saúde RVS, Acidentes Pessoais)
- * now creates — or, for a returning visitor, updates — a lead, management-only
- * while unassigned (same rule as LF-100248), linked to its simulation(s).
+ * now creates — or, for a returning visitor, updates — a lead in the Lead
+ * Centre pool, visible to every user like any other unowned lead (LF-100251,
+ * general pool rule), linked to its simulation(s).
  */
 class InsuranceSimulatorLeadTest extends TestCase
 {
@@ -209,7 +210,6 @@ class InsuranceSimulatorLeadTest extends TestCase
             'message' => 'Gostaria de mais informações.',
         ])->assertSessionHasNoErrors();
         $contactLead = Lead::sole();
-        $this->assertFalse($contactLead->isManagementOnly());
 
         $this->simulateVp()->assertOk();
         $this->post(route('financiamento.store'), [
@@ -224,9 +224,7 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->assertSame($contactLead->id, $lead->id);
         $this->assertSame($lead->id, (int) Simulation::sole()->lead_id);
         $this->assertSame(2, $lead->activities()->where('note', 'like', 'Novo contacto via%')->count());
-        // A management-only request made the unassigned lead management-only.
-        $this->assertTrue($lead->isManagementOnly());
-        $this->assertNotContains($lead->id, $this->boardLeadIds($this->makeUser('Consultant')));
+        $this->assertContains($lead->id, $this->boardLeadIds($this->makeUser('Consultant')));
         $this->assertSame('150000.00', number_format((float) $lead->requested_capital, 2, '.', ''));
     }
 
@@ -319,14 +317,14 @@ class InsuranceSimulatorLeadTest extends TestCase
         Notification::assertSentTo($consultant, LeadWantsContactNotification::class, fn ($n) => true);
     }
 
-    // --- Visibility: management-only while unassigned ----------------------
+    // --- Visibility: general pool rule (LF-100251) -------------------------
 
-    public function test_management_sees_the_unassigned_lead_and_nobody_else_does(): void
+    public function test_everyone_sees_the_unassigned_lead(): void
     {
         $this->simulateVp()->assertOk();
         $lead = Lead::sole();
 
-        foreach (['CEO', 'MarketingDirector', 'OperationsDirector'] as $role) {
+        foreach (['CEO', 'MarketingDirector', 'OperationsDirector', 'Consultant', 'TeamDirector', 'Trainee'] as $role) {
             $user = $this->makeUser($role);
             $this->assertContains($lead->id, $this->boardLeadIds($user), "{$role} should see it");
             $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
@@ -336,13 +334,19 @@ class InsuranceSimulatorLeadTest extends TestCase
             $this->assertSame(1, $counts['centro_lf'], "{$role}: counted under «Centro de Leads da L&F»");
             $this->assertSame(0, $counts['microsite'], "{$role}: never under «Leads da Microsite»");
         }
+    }
 
-        foreach (['Consultant', 'TeamDirector', 'Trainee'] as $role) {
-            $user = $this->makeUser($role);
-            $this->assertNotContains($lead->id, $this->boardLeadIds($user), "{$role} must not see it");
-            $this->actingAs($user)->get(route('leads.show', $lead->id))->assertForbidden();
-            $this->actingAs($user)->post(route('leads.claim', $lead->id))->assertForbidden();
-        }
+    public function test_a_consultant_can_claim_the_unassigned_lead_directly(): void
+    {
+        $this->simulateVp()->assertOk();
+        $lead = Lead::sole();
+        $consultant = $this->makeUser('Consultant');
+
+        $this->actingAs($consultant)->post(route('leads.claim', $lead->id))->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
     }
 
     public function test_once_assigned_the_consultant_sees_it(): void
@@ -360,17 +364,13 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
     }
 
-    public function test_the_financing_rule_still_holds_and_other_site_leads_stay_open(): void
+    public function test_other_site_leads_stay_visible_to_everyone(): void
     {
         $contact = LeadCaptureService::capture([
             'source' => 'centro_lf', 'interest' => 'seguro', 'name' => 'Contacto', 'phone' => '913000000',
         ]);
 
-        $this->assertFalse($contact->isManagementOnly());
         $this->assertContains($contact->id, $this->boardLeadIds($this->makeUser('Consultant')));
-        $this->assertTrue((new Lead([
-            'capture_channel' => Lead::CHANNEL_SITE_FINANCING,
-        ]))->isManagementOnly());
     }
 
     // --- Origin: the public website is the Lead Centre (Ricardo, 17/09) -----
