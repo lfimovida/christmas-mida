@@ -1,4 +1,5 @@
 import React from 'react';
+import { router } from '@inertiajs/react';
 
 // Every homepage pop-up identifies the client the same way (LF-100239): policy
 // number, full name and phone. Real Vida sends no phone, so many clients have
@@ -22,6 +23,28 @@ export function PhoneLine({ phone, className = '' }) {
                 {formatPhone(phone)}
             </a>
         </p>
+    );
+}
+
+// «Acede ao processo» (LF-100240): straight to the policy the pop-up is about.
+// `url` comes from the server — the policy's page, or "Apólices em Risco"
+// searched for that number when the platform does not know the policy. A real
+// link (not a button) so a middle click opens a tab; a plain click runs
+// `onOpen` first (the pop-up marks itself seen) and stays in the SPA.
+export function ProcessLink({ url, onOpen, className = '' }) {
+    if (!url) return null;
+
+    const open = (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen?.();
+        router.visit(url);
+    };
+
+    return (
+        <a href={url} onClick={open} className={`bg-white text-gray-900 rounded-full font-bold hover:bg-gray-100 transition-colors ${className}`}>
+            Acede ao processo
+        </a>
     );
 }
 

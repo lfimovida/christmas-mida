@@ -245,6 +245,64 @@ class HomepagePopupClientContactTest extends TestCase
         $this->assertSame('912345678', $row['client_phone']);
     }
 
+    // LF-100240 — «Acede ao processo» opens the pop-up's own policy.
+
+    public function test_a_cancelled_policy_popup_opens_that_policys_page(): void
+    {
+        $policyId = $this->seedPolicy('POL-OPEN', '888888888', 'LUIS FARIA');
+        $this->seedReceipt('cancelled', 'POL-OPEN', 'LUIS FARIA', '888888888', $policyId);
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-OPEN');
+
+        $this->assertSame(5, $policy['level']);
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $policy['process_url']);
+    }
+
+    public function test_an_overdue_policy_popup_opens_that_policys_page(): void
+    {
+        $policyId = $this->seedPolicy('POL-LATE', '888888889', 'LUIS FARIA');
+        $this->seedReceipt('overdue', 'POL-LATE', 'LUIS FARIA', '888888889', $policyId);
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-LATE');
+
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $policy['process_url']);
+    }
+
+    public function test_a_policy_only_real_vida_knows_opens_the_list_searched_for_that_number(): void
+    {
+        $this->seedReceipt('cancelled', '7/163748', 'JOAO SEM FICHA', '333333333');
+
+        $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', '7/163748');
+
+        $this->assertSame(route('reminders.at-risk', ['search' => '7/163748']), $policy['process_url']);
+
+        // And that list, as the consultant, holds exactly that policy.
+        $rows = $this->actingAs($this->consultant)->get($policy['process_url'])->assertOk()
+            ->viewData('page')['props']['policies']['data'];
+        $this->assertSame(['7/163748'], collect($rows)->pluck('policy_number')->unique()->values()->all());
+    }
+
+    public function test_the_birthday_popup_opens_the_clients_policy(): void
+    {
+        $proposalId = $this->seedPolicyholder('Marta Lopes', '555555556', '917777778', '1985-03-15');
+        $policyId = $this->seedPolicy('POL-BDAY3', '555555556', 'MARTA LOPES', $proposalId);
+
+        $client = collect($this->homepageProps('2026-03-15')['birthdaysToday'])->firstWhere('number', 'POL-BDAY3');
+
+        $this->assertNotNull($client, 'pré-condição: o aniversário é na data simulada');
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $client['process_url']);
+    }
+
+    public function test_the_consultant_can_open_the_policy_the_popup_links_to(): void
+    {
+        $policyId = $this->seedPolicy('POL-MINE', '999999999', 'SARA MOTA');
+        $this->seedReceipt('cancelled', 'POL-MINE', 'SARA MOTA', '999999999', $policyId);
+
+        $this->actingAs($this->consultant)
+            ->get(route('proposal.review-policy', ['id' => $policyId]))
+            ->assertOk();
+    }
+
     public function test_fuller_name_prefers_more_words_and_keeps_the_first_on_a_tie(): void
     {
         $this->assertSame('ANA MARIA SILVA', ClientContactResolver::fullerName('Ana', 'ANA MARIA SILVA'));

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { usePage, router } from '@inertiajs/react';
-import PopupClientDetails from './PopupClientDetails';
+import { usePage } from '@inertiajs/react';
+import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 
 // Pop-up de prioridade alta: apólices em risco de cancelamento por atraso de
 // pagamento. Cinco níveis de gravidade, cada um com o seu design/mensagem:
@@ -124,10 +124,6 @@ export default function AtRiskPopup() {
         try { localStorage.setItem(todayKey, JSON.stringify([...next])); } catch { /* noop */ }
     };
 
-    const goToProcess = () => {
-        try { router.visit(route('reminders.at-risk')); } catch { /* rota indisponível */ }
-    };
-
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
             <div
@@ -148,9 +144,8 @@ export default function AtRiskPopup() {
                     <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
                         Fechar
                     </button>
-                    <button type="button" onClick={goToProcess} className="bg-white text-gray-900 px-8 py-3 rounded-full font-bold hover:bg-gray-100 transition-colors">
-                        Acede ao processo
-                    </button>
+                    {/* Opens this policy, not the whole at-risk list (LF-100240). */}
+                    <ProcessLink url={current.process_url} onOpen={close} className="px-8 py-3" />
                 </div>
             </div>
         </div>

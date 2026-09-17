@@ -107,4 +107,40 @@ test('aniversários (vários): cada cliente com apólice, nome e telefone, sem c
     assert.ok(!html.includes('truncate'), 'um nome cortado lia-se como «só o primeiro nome»');
 });
 
+// LF-100240 — «Acede ao processo» opens the pop-up's own policy, never the
+// general "Apólices em Risco" list.
+for (const level of [1, 2, 3, 4, 5]) {
+    test(`apólices em risco, nível ${level}: «Acede ao processo» abre a apólice do pop-up`, () => {
+        const html = render(AtRiskPopup, { atRiskPolicies: [policy({ level, process_url: '/revisao/apolice/42' })] });
+        assert.ok(html.includes('href="/revisao/apolice/42"'), 'o botão leva à apólice mencionada');
+        assert.ok(html.includes('Acede ao processo'));
+        assert.ok(!html.includes('/__route__/reminders.at-risk'), 'nunca a lista geral');
+    });
+}
+
+test('apólices em risco sem destino: sem botão morto', () => {
+    const html = render(AtRiskPopup, { atRiskPolicies: [policy({ process_url: null })] });
+    assert.ok(!html.includes('Acede ao processo'));
+    assert.ok(html.includes('Fechar'));
+});
+
+test('aniversário (um cliente): «Entra em contacto» mantém-se e ganha «Acede ao processo»', () => {
+    const html = render(BirthdayPopup, {
+        birthdaysToday: [{ number: 'P-9', name: 'Rita Alves', phone: '936000003', process_url: '/revisao/apolice/9' }],
+    });
+    assert.ok(html.includes('Entra em contacto'));
+    assert.ok(html.includes('href="/revisao/apolice/9"'));
+});
+
+test('aniversários (vários): cada cliente abre a sua própria apólice', () => {
+    const html = render(BirthdayPopup, {
+        birthdaysToday: [
+            { number: 'P-1', name: 'Rui Pedro Costa', phone: '934000111', process_url: '/revisao/apolice/1' },
+            { number: 'P-2', name: 'Marta Sofia Lopes', phone: null, process_url: '/revisao/apolice/2' },
+        ],
+    });
+    assert.ok(html.includes('href="/revisao/apolice/1"') && html.includes('href="/revisao/apolice/2"'));
+    assert.strictEqual(html.split('Acede ao processo').length - 1, 2);
+});
+
 console.log(`\n${passed} passed`);
