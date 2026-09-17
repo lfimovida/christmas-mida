@@ -20,7 +20,8 @@ return new class extends Migration
     {
         Schema::table('leads', function (Blueprint $table) {
             $table->string('capture_channel', 32)->nullable()->after('source');
-            $table->decimal('requested_capital', 12, 2)->nullable()->after('interest');
+            // Same precision as funding_proposals.requested_capital, where it ends up.
+            $table->decimal('requested_capital', 15, 2)->nullable()->after('interest');
             $table->string('financing_type', 64)->nullable()->after('requested_capital');
             $table->index('capture_channel');
         });

@@ -250,6 +250,30 @@ class FinancingRequestLeadTest extends TestCase
         $this->assertSame('novo', Lead::latest('id')->first()->status);
     }
 
+    public function test_a_request_after_the_lead_was_converted_opens_a_new_lead(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $this->submit();
+        $first = Lead::sole();
+        $this->actingAs($manager)->post(route('leads.convert', $first->id))->assertRedirect();
+        $this->assertNotNull($first->fresh()->proposal_id);
+
+        $this->submit(['requested_capital' => 30000, 'financing_type' => 'Crédito Pessoal']);
+
+        $this->assertSame(2, Lead::count());
+        $this->assertSame('150000.00', $first->fresh()->requested_capital);
+        $new = Lead::latest('id')->first();
+        $this->assertNull($new->proposal_id);
+        $this->assertSame('Crédito Pessoal', $new->financing_type);
+    }
+
+    public function test_a_large_amount_is_stored_like_the_process_column_allows(): void
+    {
+        $this->submit(['requested_capital' => 10000000000])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $this->assertSame('10000000000.00', Lead::sole()->requested_capital);
+    }
+
     public function test_a_request_never_lands_on_a_consultants_personal_lead(): void
     {
         $consultant = $this->makeUser('Consultant');

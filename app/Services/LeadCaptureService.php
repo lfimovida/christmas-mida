@@ -205,9 +205,12 @@ class LeadCaptureService
             })
             // Owner-scoping: só considera duplicado uma lead do mesmo dono.
             ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
-            // Channel-scoping (LF-100248): only an open lead of the same channel.
+            // Channel-scoping (LF-100248): only an open, not yet converted lead
+            // of the same channel — a converted lead belongs to its process, and
+            // a new request there would never reach anyone.
             ->when($channel, fn ($q) => $q->where('capture_channel', $channel)
-                ->whereNotIn('status', ['ganho', 'perdido']))
+                ->whereNotIn('status', ['ganho', 'perdido'])
+                ->whereNull('proposal_id'))
             ->latest('id')
             ->first();
     }
