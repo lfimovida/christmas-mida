@@ -18,6 +18,17 @@ const STATUS_COLORS = {
     perdido: "bg-red-100 text-red-800",
 };
 
+const SIMULATION_TYPE_LABEL = {
+    vp: "Vida Pleno",
+    vh: "Vida Habitação",
+    health: "Saúde",
+    "personal-accidents": "Acidentes Pessoais",
+};
+
+function formatEuro(value) {
+    return `${Number(value).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
 const EVENT_LABEL = {
     created: "Lead criada",
     status_changed: "Mudança de estado",
@@ -199,6 +210,10 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                     <Row label="Email" value={lead.email || "—"} />
                                     <Row label="Origem" value={lead.source_label} />
                                     <Row label="Interesse" value={lead.interest_label} />
+                                    {lead.financing_type && <Row label="Tipo de financiamento" value={lead.financing_type} />}
+                                    {lead.requested_capital !== null && lead.requested_capital !== undefined && (
+                                        <Row label="Capital requisitado" value={`${Number(lead.requested_capital).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`} />
+                                    )}
                                     <Row label="Responsável" value={lead.assigned_consultant?.name || "—"} />
                                     <Row label="Proprietário" value={lead.owner?.name || "—"} />
                                     <Row label="Criada por" value={lead.created_by?.name || "—"} />
@@ -226,6 +241,35 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                 </form>
                             )}
                         </div>
+
+                        {/* Public insurance simulations behind this lead (LF-100249) */}
+                        {lead.simulations?.length > 0 && (
+                            <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                                <span className="font-bold text-primary uppercase text-sm">Simulações</span>
+                                <ul className="mt-3 flex flex-col gap-3 text-sm">
+                                    {lead.simulations.map((simulation) => (
+                                        <li key={simulation.id} className="flex flex-col gap-0.5 border-b border-gray-100 last:border-0 pb-2 last:pb-0">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-semibold text-gray-800">{SIMULATION_TYPE_LABEL[simulation.simulation_type] || simulation.simulation_type}</span>
+                                                {simulation.can_view && (
+                                                    <Link href={route("simulation.view", simulation.id)} className="text-xs text-accent font-semibold shrink-0">
+                                                        Ver simulação
+                                                    </Link>
+                                                )}
+                                            </div>
+                                            {simulation.premium_total !== null && simulation.premium_total !== undefined && simulation.premium_total !== "" && (
+                                                <span className="text-gray-600">Prémio: {formatEuro(simulation.premium_total)}</span>
+                                            )}
+                                            {simulation.capital !== null && simulation.capital !== undefined && simulation.capital !== "" && (
+                                                <span className="text-gray-600">Capital: {simulation.capital}</span>
+                                            )}
+                                            {simulation.wants_contact && <span className="text-gray-600">Pediu para ser contactado</span>}
+                                            <span className="text-[11px] text-gray-400">{formatDateTime(simulation.created_at)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
 
                         {/* Assign */}
                         <div className="bg-white rounded-2xl border border-gray-100 p-5">
