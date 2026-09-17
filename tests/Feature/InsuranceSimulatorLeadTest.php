@@ -228,6 +228,34 @@ class InsuranceSimulatorLeadTest extends TestCase
         $this->assertSame('150000.00', number_format((float) $lead->requested_capital, 2, '.', ''));
     }
 
+    public function test_a_financing_request_reusing_a_simulator_lead_takes_over_its_interest_and_channel(): void
+    {
+        $this->simulateVp()->assertOk();
+        $simulatorLead = Lead::sole();
+        $this->assertSame('seguro', $simulatorLead->interest);
+        $this->assertSame(Lead::CHANNEL_SITE_INSURANCE_SIMULATOR, $simulatorLead->capture_channel);
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type' => 'Nova Aquisição',
+            'client_name' => 'Ana Silva',
+            'client_email' => self::EMAIL,
+            'client_phone' => self::PHONE,
+        ])->assertSessionHasNoErrors();
+
+        $lead = Lead::sole();
+        // Same lead, not a new one — the cross-entry dedupe still holds.
+        $this->assertSame($simulatorLead->id, $lead->id);
+        // LF-100249 fix — the financing request's own identity takes over, not
+        // just its capital/type fields, so the lead converts into a credit
+        // process and picks up the website GC rule instead of staying stuck on
+        // the simulator's "seguro" / simulator channel.
+        $this->assertSame('financiamento', $lead->interest);
+        $this->assertSame(Lead::CHANNEL_SITE_FINANCING, $lead->capture_channel);
+        $this->assertSame('150000.00', number_format((float) $lead->requested_capital, 2, '.', ''));
+        $this->assertStringStartsWith(LeadCaptureService::FINANCING_NOTE_PREFIX, $lead->notes);
+    }
+
     public function test_a_later_entry_with_a_name_names_the_simulator_lead(): void
     {
         $this->simulateVp()->assertOk();

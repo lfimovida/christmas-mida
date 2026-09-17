@@ -1296,8 +1296,8 @@ class SimulateController extends Controller
             }
 
             // LF-100249 — every public simulation with a contact feeds the Lead
-            // Centre (management-only while unassigned). Best-effort: capture()
-            // swallows its own failures and the visitor still gets the result.
+            // Centre. Best-effort: capture() swallows its own failures and the
+            // visitor still gets the result.
             $lead = null;
             if ($isPublic && ($email || $phone)) {
                 $lead = $this->captureSimulationLead($simulation, $email, $phone);
