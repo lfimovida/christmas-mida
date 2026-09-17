@@ -105,7 +105,7 @@ class LeadController extends Controller
      * also means no lead can ever fall out of every board — releasing an
      * assignment leaves the lead visible instead of stranding it.
      */
-    private function applyScope($query, ?array $scopeIds, string $role)
+    private function applyScope($query, ?array $scopeIds)
     {
         if ($scopeIds === null) {
             return $query;
@@ -262,12 +262,12 @@ class LeadController extends Controller
     }
 
     /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
-    private function originCounts(?array $scopeIds, string $role): array
+    private function originCounts(?array $scopeIds): array
     {
         $counts = ['todas' => 0, 'pessoais' => 0, 'centro_lf' => 0, 'microsite' => 0, 'resgatadas' => 0];
 
         foreach (array_keys($counts) as $origin) {
-            $q = $this->applyScope(Lead::query(), $scopeIds, $role);
+            $q = $this->applyScope(Lead::query(), $scopeIds);
             $this->applyOrigin($q, $origin);
             $counts[$origin] = (int) $q->count();
         }
@@ -315,13 +315,13 @@ class LeadController extends Controller
         ];
 
         // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
-        $originCounts = $this->originCounts($scopeIds, $role);
+        $originCounts = $this->originCounts($scopeIds);
 
         $query = Lead::query()
             ->with(['assignedConsultant:id,name', 'owner:id,name'])
             ->latest('updated_at');
 
-        $query = $this->applyScope($query, $scopeIds, $role);
+        $query = $this->applyScope($query, $scopeIds);
         $this->applyOrigin($query, $origin);
 
         if ($filters['interest']) {

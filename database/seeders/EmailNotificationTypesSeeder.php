@@ -93,7 +93,7 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 // LF-100248 — the public financing form creates a lead, not a
-                // process; this is its internal alert (management only).
+                // process; this is its internal alert to management.
                 'key' => 'new_financing_request_lead',
                 'name' => 'Novo Pedido de Financiamento (site)',
                 'description' => 'Quando alguém envia o formulário de financiamento do site. Entra como lead no Centro de Leads.',

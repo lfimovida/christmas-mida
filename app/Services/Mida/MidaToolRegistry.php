@@ -2311,9 +2311,7 @@ class MidaToolRegistry
             ? [$user->id]
             : $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
 
-        $query = Lead::query();
-
-        return $query->where(function ($q) use ($scopeIds) {
+        return Lead::query()->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)
                 ->orWhereIn('assigned_consultant_id', $scopeIds)
                 ->orWhere(fn ($p) => $p->availableInPool())

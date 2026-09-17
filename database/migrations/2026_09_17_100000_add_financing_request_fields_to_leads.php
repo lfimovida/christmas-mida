@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Schema;
  * LF-100248 — the public financing form (/financiamento) creates a LEAD, not a
  * credit process. What the visitor asked for (capital + financing type) lives
  * on the lead until someone converts it, and `capture_channel` marks the leads
- * that came from that form so the Lead Centre can keep them management-only
- * while unassigned.
+ * that came from that form (metadata only — visibility follows the general pool
+ * rule, LF-100251).
  *
  * Additive and nullable: existing leads keep every value and simply have no
  * channel.

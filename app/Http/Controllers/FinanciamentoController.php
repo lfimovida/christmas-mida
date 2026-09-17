@@ -56,8 +56,8 @@ class FinanciamentoController extends Controller
         $marketingConsent = $request->boolean('marketing_consent');
 
         // LF-100248 — a request left on the public site is commercial interest,
-        // not a process. It enters the Lead Centre (management-only while
-        // unassigned) and becomes a credit process only when someone qualifies
+        // not a process. It enters the Lead Centre pool (general pool rule,
+        // LF-100251) and becomes a credit process only when someone qualifies
         // and converts it («Converter em proposta»), which is also when the
         // RGPD request goes out. No Proposal, no RGPD, no GC assignment here.
         $capital = number_format((float) $validated['requested_capital'], 2, ',', ' ');
@@ -71,7 +71,7 @@ class FinanciamentoController extends Controller
             'phone' => $validated['client_phone'],
             'requested_capital' => $validated['requested_capital'],
             'financing_type' => $validated['financing_type'],
-            'notes' => "Pedido de financiamento no site: {$validated['financing_type']} · {$capital} €",
+            'notes' => LeadCaptureService::FINANCING_NOTE_PREFIX . " {$validated['financing_type']} · {$capital} €",
         ]);
 
         // capture() swallows its own failures; the visitor must not be told the
