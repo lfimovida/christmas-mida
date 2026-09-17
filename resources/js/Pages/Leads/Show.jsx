@@ -193,7 +193,7 @@ function PersonLeadsCard({ person, leads, total }) {
 }
 
 export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {}, person = null, personLeads = [], personLeadsTotal = 0 }) {
-    const { flash = {} } = usePage().props;
+    const { flash = {}, errors = {} } = usePage().props;
     const [editing, setEditing] = useState(false);
     const [confirmingDelete, setConfirmingDelete] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -291,6 +291,13 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                 {flash?.success && (
                     <div className="mt-4 rounded-2xl bg-green-50 border border-green-200 text-green-800 px-4 py-2 text-sm">
                         {flash.success}
+                    </div>
+                )}
+
+                {/* Why a conversion was refused (e.g. the lead has no name yet) — #286 validation 17/09, A8. */}
+                {errors?.convert && (
+                    <div className="mt-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 px-4 py-2 text-sm">
+                        {errors.convert}
                     </div>
                 )}
 

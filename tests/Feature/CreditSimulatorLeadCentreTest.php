@@ -1205,6 +1205,29 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertEquals(175000, (float) $funding->loan_capital);
     }
 
+    /** A8 — a nameless lead asks for the name instead of failing the conversion. */
+    public function test_converting_a_nameless_simulator_lead_asks_for_the_name_first(): void
+    {
+        \App\Models\BusinessSector::insert([
+            ['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances'],
+            ['id' => 2, 'name' => 'Financiamentos', 'slug' => 'fundings'],
+        ]);
+        $this->seed(\Database\Seeders\ProposalStatusSeeder::class);
+
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead(['name' => null]);
+
+        $this->actingAs($ceo)
+            ->post(route('leads.convert', $lead->id))
+            ->assertSessionHasErrors(['convert' => 'Indique o nome do cliente (em Editar) antes de converter em proposta.']);
+        $this->assertNull($lead->fresh()->proposal_id);
+        $this->assertSame(0, \App\Models\Proposal::count());
+
+        $lead->forceFill(['name' => 'Ana Silva'])->save();
+        $this->actingAs($ceo)->post(route('leads.convert', $lead->id))->assertSessionHasNoErrors();
+        $this->assertNotNull($lead->fresh()->proposal_id);
+    }
+
     /** A2 — erasing a lead also erases the public insurance simulations linked to it (LF-100249) and their notices. */
     public function test_deleting_a_lead_also_erases_its_linked_insurance_simulations_and_their_notifications(): void
     {

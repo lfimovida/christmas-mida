@@ -980,6 +980,16 @@ class LeadController extends Controller
         }
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.
+        // The first account holder needs a name (account_holders.name is NOT
+        // NULL, and the RGPD request goes out in that name). Credit-simulator
+        // leads are often nameless, and site captures carry the «Sem nome»
+        // placeholder — ask for the name instead of failing with the generic
+        // error (#286 validation 17/09, A8).
+        $holderName = trim((string) $lead->name);
+        if ($holderName === '' || $holderName === Lead::PLACEHOLDER_NAME) {
+            return back()->withErrors(['convert' => 'Indique o nome do cliente (em Editar) antes de converter em proposta.']);
+        }
+
         try {
             $gcFromWebsiteRule = false;
             $proposal = DB::transaction(function () use ($lead, $user, &$gcFromWebsiteRule) {
