@@ -76,6 +76,73 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
+        // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
+        // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por
+        // ambiente. Só contam para quem já passa a lista de visibilidade: um
+        // cargo aqui que não vê a Mida continua sem a ver.
+        // `?:` e não o default do env(): a Coolify passa uma variável não
+        // definida como "", e o default do env() só vale para chave AUSENTE —
+        // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
+        // Valor literal `none` = ninguém (a única forma de desligar de todo).
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
+
+        // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
+        // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
+        // Enabled implicitly when a key is present; the browser only ever gets a
+        // 10-minute token minted by MidaController::speechToken.
+        'speech' => [
+            // `?:` not the env default: Coolify passes an unset compose var as "",
+            // and env()'s default only applies to a MISSING key (see FINE_PDFTOTEXT_BIN).
+            'key' => env('MIDA_SPEECH_KEY') ?: null,
+            'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
+            'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+            // Optional emotion style (mstts:express-as). Only some voices support one — the
+            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // a voice does not know makes Azure fall back to neutral rather than fail.
+            'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // Voices offered in Definições Gerais, keyed by option id — two options can share the
+            // same Azure voice with different prosody, which is the only expressive control the
+            // pt-PT voices accept.
+            //
+            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
+            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
+            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
+            // is no natural-sounding female pt-PT option today; these are the best available.
+            'voices' => [
+                'fernanda_warm' => [
+                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+6%',
+                    'styles' => [],
+                ],
+                'fernanda' => [
+                    'label' => 'Fernanda — natural',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'raquel_warm' => [
+                    'label' => 'Raquel — ritmo e tom ajustados',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+8%',
+                    'styles' => [],
+                ],
+                'raquel' => [
+                    'label' => 'Raquel — natural',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+            ],
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),
@@ -127,6 +194,29 @@ return [
         // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
         // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
         'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
+        // LF-1165 — limite de tokens da RESPOSTA do modelo na extração da FINE,
+        // separado do da Mida (MIDA_MAX_TOKENS, 2048). Uma FINE com vários
+        // cenários produz um JSON bem maior.
+        // LF-100211 (R1) — 4000, não 16000: o Azure desconta `max_tokens` da
+        // quota por minuto ANTES de responder, e 16000 + um prompt de 20–30k
+        // passava sozinho os 30k TPM do deployment de dev (429 na chamada
+        // seguinte durante ~87 s). Medido a 10/09: ≈ 100 + 310 tokens por
+        // cenário (1 cenário ≈ 420, 5 cenários 1 631); 4000 cobre ~12 cenários
+        // e a resposta cortada continua a dar o erro explícito.
+        // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
+        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 4000),
+        // LF-100211 (R1) — só a FINE espera mais tempo por um 429 (a Mida fica
+        // com 3 × Retry-After): até este total de espera, cada espera = a maior
+        // indicação do Azure (Retry-After / x-ratelimit-reset-*) + jitter, e no
+        // máximo este número de pedidos. Cabe no pedido web (Apache Timeout 300).
+        // Revisão L-9: `is_numeric` e não `?:` — com `?:` um 0 explícito (desligar
+        // a espera) virava o valor por omissão; vazio continua a dar o omisso.
+        'rate_limit_budget_seconds' => is_numeric(env('FINE_RATE_LIMIT_BUDGET_SECONDS')) ? (int) env('FINE_RATE_LIMIT_BUDGET_SECONDS') : 120,
+        'rate_limit_max_attempts' => is_numeric(env('FINE_RATE_LIMIT_MAX_ATTEMPTS')) ? (int) env('FINE_RATE_LIMIT_MAX_ATTEMPTS') : 5,
+        // LF-100211 (N1) — extração determinística: com a temperatura da Mida
+        // (0.4) a mesma FINE mudava de spread/TAN entre execuções (2 de 8 FINEs
+        // reais no stress test de 10/09). Vazio → 0.
+        'temperature' => (float) (env('FINE_TEMPERATURE') ?: 0),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
