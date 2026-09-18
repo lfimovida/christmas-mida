@@ -3550,7 +3550,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </p>
             )}
 
-            {/* Expenses Table */}
+            {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
+                uma única região de scroll para as colunas dos bancos nunca se
+                desalinharem (antes cada tabela rolava por si). */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div style={{ minWidth: gridMinWidth }}>
                     {/* Table Header */}
@@ -3747,6 +3749,47 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             ))}
                         </div>
                     )}
+                    {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
+                        estrutura acompanham sempre as colunas dos bancos. */}
+                    <div className="mt-6">
+                        {SIM_RATE_ROWS.map((rate) => (
+                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
+                                <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                                    {rate.label}
+                                    {rate.key === 'estruturaTaxa' && (
+                                        <span
+                                            className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                            title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
+                                        >
+                                            (em vez de prestações futuras)
+                                        </span>
+                                    )}
+                                </div>
+                                {banks.map((bank, bankIndex) => (
+                                    editableInputs ? (
+                                        <input
+                                            key={bankIndex}
+                                            type="text"
+                                            value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
+                                            onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
+                                            // A estrutura da taxa é texto livre; as outras linhas
+                                            // são percentagens e formatam-se ao sair do campo.
+                                            onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                            placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                        />
+                                    ) : (
+                                        <div
+                                            key={bankIndex}
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                        >
+                                            {activeScenario.rates[rate.key]?.[bankIndex] || ''}
+                                        </div>
+                                    )
+                                ))}
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </div>
 
@@ -3754,7 +3797,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 mensalidade do PERÍODO INICIAL por todo o prazo. Num cenário misto
                 ou variável isso é uma projeção à taxa de hoje; a GC vê aqui o
                 mesmo pressuposto que o cliente vê no PDF e na página pública.
-                Suprimir a vista para cenários variáveis é decisão de produto. */}
+                Suprimir a vista para cenários variáveis é decisão de produto.
+                (Fora da região de scroll: texto corrido a largura total.) */}
             {view === "final" && (
                 <p className="text-[10px] sm:text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
                     Os totais até ao fim do empréstimo assumem que a mensalidade do período
@@ -3763,49 +3807,6 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     vigor nessa data — que hoje é desconhecida.
                 </p>
             )}
-
-            {/* Rates Table */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div style={{ minWidth: gridMinWidth }}>
-                    {SIM_RATE_ROWS.map((rate) => (
-                        <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
-                                {rate.label}
-                                {rate.key === 'estruturaTaxa' && (
-                                    <span
-                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
-                                        title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
-                                    >
-                                        (em vez de prestações futuras)
-                                    </span>
-                                )}
-                            </div>
-                            {banks.map((bank, bankIndex) => (
-                                editableInputs ? (
-                                    <input
-                                        key={bankIndex}
-                                        type="text"
-                                        value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                        onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
-                                        // A estrutura da taxa é texto livre; as outras linhas
-                                        // são percentagens e formatam-se ao sair do campo.
-                                        onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
-                                        placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
-                                    />
-                                ) : (
-                                    <div
-                                        key={bankIndex}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
-                                    >
-                                        {activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                    </div>
-                                )
-                            ))}
-                        </div>
-                    ))}
-                </div>
-            </div>
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
