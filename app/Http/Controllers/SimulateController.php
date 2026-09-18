@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
+use App\Models\GeneralSetting;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
@@ -15,6 +17,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Services\CreditSimulatorSettings;
+use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
 
 class SimulateController extends Controller
@@ -767,6 +770,74 @@ class SimulateController extends Controller
         return app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
     }
 
+    /** Customer-facing names of the insurance simulators, for lead notes. */
+    private const SIMULATION_TYPE_LABELS = [
+        'vp' => 'Vida Pleno',
+        'vh' => 'Vida Habitação',
+        'health' => 'Saúde',
+        'personal-accidents' => 'Acidentes Pessoais',
+    ];
+
+    private function simulationTypeLabel(?string $type): string
+    {
+        return self::SIMULATION_TYPE_LABELS[$type] ?? (string) $type;
+    }
+
+    /**
+     * LF-100249 — find-or-create the Lead Centre lead for a public insurance
+     * simulation and link the simulation to it. A returning visitor lands on
+     * their open simulator lead (same email or phone) and the new simulation is
+     * a timeline note there. Never throws.
+     */
+    private function captureSimulationLead(Simulation $simulation, ?string $email, ?string $phone): ?Lead
+    {
+        try {
+            $note = 'Simulação de seguro no site: ' . $this->simulationTypeLabel($simulation->simulation_type);
+            if ($simulation->premium_total !== null && $simulation->premium_total !== '') {
+                $note .= ' · prémio ' . number_format((float) $simulation->premium_total, 2, ',', ' ') . ' €';
+            }
+            if ($simulation->capital !== null && $simulation->capital !== '') {
+                $note .= ' · capital ' . $simulation->capital;
+            }
+
+            $lead = LeadCaptureService::capture([
+                // Public website, no login → Centro de Leads da L&F (not the
+                // per-agent microsite).
+                'source' => 'centro_lf',
+                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                'interest' => 'seguro',
+                'email' => $email,
+                'phone' => $phone,
+                'notes' => $note,
+            ]);
+
+            if ($lead) {
+                $simulation->forceFill(['lead_id' => $lead->id])->save();
+            }
+
+            return $lead;
+        } catch (\Throwable $e) {
+            Log::warning('Failed to capture a lead from a public simulation: ' . $e->getMessage(), [
+                'simulation_id' => $simulation->id,
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * LF-100249 — the consultant already working an existing lead, if any. A
+     * freshly created lead has nobody yet (management is told by role).
+     */
+    private function leadAssignee(?Lead $lead): ?\App\Models\User
+    {
+        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+
+        return \App\Models\User::find($lead->assigned_consultant_id);
+    }
+
     // Public route methods
     public function index()
     {
@@ -781,7 +852,33 @@ class SimulateController extends Controller
             // cartão volta ao caminho antigo, em vez de convidar o visitante
             // para uma página "temporariamente indisponível".
             'creditSimulatorEnabled' => (bool) CreditSimulatorSettings::all()['simulador_publico_ativo'],
+            // LF-100246 — the homepage «Simular» card always lands here now.
+            // Credit-only users only get the credit section (the insurance
+            // simulators 404 for them), and the Real Vida agent portal the card
+            // used to redirect to is offered as a fallback link.
+            'canAccessInsurance' => (bool) (Auth::user()?->can_access_insurance ?? true),
+            'realVidaPortalUrl' => $this->realVidaPortalUrl(),
         ]);
+    }
+
+    /**
+     * The Real Vida agent portal, from the setting the homepage «Simular» button
+     * used to redirect to. Only for signed-in users who can reach insurance, and
+     * only when the setting holds an external http(s) address — a route name
+     * (the setting's factory value, "simulate") means there is no portal to offer.
+     * Trainees simulate in practice mode and are never sent to the real agent
+     * portal (the old homepage card kept them on the internal route too).
+     */
+    private function realVidaPortalUrl(): ?string
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can_access_insurance || $user->hasRole('Trainee')) {
+            return null;
+        }
+
+        $url = trim((string) GeneralSetting::getValue('homepage_simulate_url_normal', ''));
+
+        return preg_match('#^https?://#i', $url) && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
     }
 
     public function vp()
@@ -1225,16 +1322,30 @@ class SimulateController extends Controller
                 );
             }
 
+            // LF-100249 — every public simulation with a contact feeds the Lead
+            // Centre. Best-effort: capture() swallows its own failures and the
+            // visitor still gets the result.
+            $lead = null;
+            if ($isPublic && ($email || $phone)) {
+                $lead = $this->captureSimulationLead($simulation, $email, $phone);
+            }
+
             // Send email notification if this is a public simulation with contact info
             if ($isPublic && ($email || $phone)) {
                 try {
-                    \App\Services\EmailNotificationService::send('new_lead_created', [
+                    $alert = [
                         'simulation_type' => $simulationType,
                         'email' => $email,
                         'phone' => $phone,
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
-                    ], $simulation);
+                        'detail_url' => $lead ? route('leads.show', $lead->id) : null,
+                    ];
+                    // A returning visitor whose lead is already being worked:
+                    // the assignee hears about it directly, not twice.
+                    $assignee = $this->leadAssignee($lead);
+                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -1857,14 +1968,35 @@ class SimulateController extends Controller
 
         // Send email notification if wants_contact changed to true
         if (!$oldWantsContact && $simulation->wants_contact) {
+            // LF-100249 — the request lands on the lead as well, where the team
+            // works it.
             try {
-                \App\Services\EmailNotificationService::send('lead_wants_contact', [
+                $simulation->lead?->logActivity(
+                    'note',
+                    null,
+                    'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
+                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
+                    'simulation_id' => $simulation->id,
+                ]);
+            }
+
+            try {
+                $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
                     'phone' => $simulation->phone,
                     'premium_total' => $simulation->premium_total,
                     'capital' => $simulation->capital,
-                ], $simulation);
+                ];
+                $lead = $simulation->lead;
+                $assignee = $lead && $lead->assigned_consultant_id
+                    ? \App\Models\User::find($lead->assigned_consultant_id)
+                    : null;
+                \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
+                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

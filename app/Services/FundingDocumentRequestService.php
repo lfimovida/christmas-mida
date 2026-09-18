@@ -57,27 +57,27 @@ class FundingDocumentRequestService
             $documents = FundingRequiredDocument::forType('Crédito Pessoal')->get();
         }
 
-        $emailSent = false;
-        if (filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-            $emailSent = EmailNotificationService::send(
-                'funding_documents_request',
-                [
-                    'client_name'        => $firstHolder->name,
-                    'second_holder_name' => $secondHolder?->name,
-                    'has_second_holder'  => $secondHolder !== null,
-                    'financing_type'     => $details->financing_type,
-                    'proposal_id'        => $proposal->id,
-                    'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
-                    'documents'          => $documents->map(fn ($d) => [
-                        'title'    => $d->title,
-                        'subtitle' => $d->subtitle,
-                    ])->toArray(),
-                    'rgpd_withdraw_url'  => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
-                ],
-                $proposal,
-                $firstHolder->email
-            );
-        }
+        // LF-1133: o endereço segue tal como está no titular. Se não validar,
+        // é o serviço que regista a falha no histórico do processo (com o
+        // motivo) e devolve false — o que já levantava docs_request_send_failed.
+        $emailSent = EmailNotificationService::send(
+            'funding_documents_request',
+            [
+                'client_name'        => $firstHolder->name,
+                'second_holder_name' => $secondHolder?->name,
+                'has_second_holder'  => $secondHolder !== null,
+                'financing_type'     => $details->financing_type,
+                'proposal_id'        => $proposal->id,
+                'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'documents'          => $documents->map(fn ($d) => [
+                    'title'    => $d->title,
+                    'subtitle' => $d->subtitle,
+                ])->toArray(),
+                'rgpd_withdraw_url'  => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+            ],
+            $proposal,
+            $firstHolder->email
+        );
 
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
@@ -295,6 +295,7 @@ class FundingDocumentRequestService
             $details = $proposal->proposalDetails;
             $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                 ?? $details?->accountHolders()->first();
+            self::recordInvalidClientAddress($proposal, 'funding_documents_approved', $firstHolder);
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
                     'funding_documents_approved',
@@ -392,6 +393,8 @@ class FundingDocumentRequestService
 
         $sentToClient = false;
 
+        self::recordInvalidClientAddress($proposal, 'funding_documents_rejected', $firstHolder);
+
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
@@ -430,6 +433,28 @@ class FundingDocumentRequestService
         }
 
         return $sentToClient;
+    }
+
+    /**
+     * LF-1133: a client email that is skipped because the 1st holder's address
+     * does not validate is a delivery failure the GC has to see in the process
+     * — the same trace a transport failure leaves. Called right before the
+     * `filter_var` guards above, which stay in place so the send itself is
+     * unchanged. No-op when the address is fine (or there is no holder).
+     */
+    private static function recordInvalidClientAddress(Proposal $proposal, string $typeKey, $holder): void
+    {
+        if (!$holder || filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+            return;
+        }
+
+        \App\Models\ProposalEmailLog::recordClientFailure(
+            $proposal,
+            $typeKey,
+            $holder->email,
+            $holder->name,
+            \App\Models\ProposalEmailLog::invalidAddressReason($holder->email)
+        );
     }
 
     private static function generateUniqueToken(): string
