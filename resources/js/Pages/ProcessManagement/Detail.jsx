@@ -3390,9 +3390,21 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
     // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
     // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    //
+    // Piso de legibilidade por coluna: a etiqueta precisa de ~160px para não
+    // partir cada palavra, cada banco de ~130px para o input/valor não ficar
+    // espremido. Abaixo da soma, a tabela ganha scroll horizontal EM QUALQUER
+    // viewport — antes só havia `min-w-[600px]` abaixo de `sm`, por isso entre
+    // 640px e a largura natural do mapa as colunas espremiam-se sem scroll
+    // (o "desformatado" ao reduzir a janela). O teto de ~220px por coluna
+    // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
+    const LABEL_COL_MIN = 160;
+    const BANK_COL_MIN = 130;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
     const gridStyle = {
-        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
+        minWidth: `${gridMinWidth}px`,
     };
 
     // Um total só se mostra quando TODAS as parcelas de que depende estão
@@ -3540,7 +3552,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
             {/* Expenses Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div className="min-w-[600px] sm:min-w-full">
+                <div style={{ minWidth: gridMinWidth }}>
                     {/* Table Header */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
@@ -3754,7 +3766,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
             {/* Rates Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div className="min-w-[600px] sm:min-w-full">
+                <div style={{ minWidth: gridMinWidth }}>
                     {SIM_RATE_ROWS.map((rate) => (
                         <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
