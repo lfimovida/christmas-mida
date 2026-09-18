@@ -139,6 +139,38 @@ class SimulatorLogPrivacyTest extends TestCase
         $this->assertStringContainsString('Health Public Simulation Request', $log);
     }
 
+    /**
+     * LF-100177 added a 422 path (validateHealthRequest) in front of the four
+     * health endpoints. A rejected request is still the visitor's form: the
+     * ages, the NIF and the contact must not land in the log on that path
+     * either (revisão #272).
+     */
+    public function test_a_rejected_health_simulation_does_not_write_the_form_to_the_log(): void
+    {
+        $response = $this->postJson(route('simulate-health-public'), [
+            'policyHolderNIF'          => self::NIF,
+            'policyHolderNIFIsForeign' => false,
+            'policyHolderAge'          => '67',
+            'amount'                   => '0',
+            'houseHolders'             => [['age' => '15', 'relationship' => '2']],
+            'email'                    => self::EMAIL,
+            'phone'                    => self::PHONE,
+            'marketing_consent'        => false,
+        ]);
+
+        $response->assertStatus(422);
+
+        $log = $this->logContents();
+
+        $this->assertStringNotContainsString(self::NIF, $log, 'The NIF was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString(self::EMAIL, $log, 'The email was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString(self::PHONE, $log, 'The phone was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString('"67"', $log, 'The policyholder age was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString('"15"', $log, 'A household member age was written to laravel.log on the 422 path.');
+
+        $this->assertStringContainsString('Health Public Simulation Request', $log);
+    }
+
     public function test_public_personal_accidents_simulation_does_not_write_client_data_to_the_log(): void
     {
         $this->post(route('simulate-personal-accidents-public'), [

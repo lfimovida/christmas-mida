@@ -3,10 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\AcademyCandidate;
-use App\Models\BusinessSector;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\Proposal;
-use App\Models\ProposalStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -113,19 +112,10 @@ class MarketingConsentTest extends TestCase
         $this->assertFalse(MarketingConsent::latestFor('carla.dias@gmail.com')->consented);
     }
 
-    public function test_financing_form_links_the_consent_to_the_proposal(): void
+    public function test_financing_form_links_the_consent_to_the_lead(): void
     {
-        // The controller needs the funding sector and its entry status to exist.
-        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
-
-        if (!ProposalStatus::where('slug', 'funding-pending-validation')->exists()) {
-            (new ProposalStatus())->forceFill([
-                'slug' => 'funding-pending-validation',
-                'name' => 'Pendente de Validação',
-                'business_sector_id' => 2,
-            ])->save();
-        }
-
+        // LF-100248 — the financing form creates a lead, not a process, so the
+        // consent row points at the lead.
         $this->post(route('financiamento.store'), [
             'requested_capital' => 150000,
             'financing_type' => 'Nova Aquisição',
@@ -135,13 +125,14 @@ class MarketingConsentTest extends TestCase
             'marketing_consent' => true,
         ])->assertSessionHasNoErrors();
 
-        $proposal = Proposal::where('business_sector_id', 2)->latest('id')->firstOrFail();
+        $lead = Lead::where('email', 'diogo.ferreira@example.com')->firstOrFail();
         $consent = MarketingConsent::latestFor('diogo.ferreira@example.com');
 
         $this->assertNotNull($consent);
         $this->assertTrue($consent->consented);
         $this->assertSame(MarketingConsent::SOURCE_FINANCING, $consent->source);
-        $this->assertTrue($consent->consentable->is($proposal));
+        $this->assertTrue($consent->consentable->is($lead));
+        $this->assertSame(0, Proposal::count());
     }
 
     public function test_consent_is_never_inferred_from_a_previous_submission(): void

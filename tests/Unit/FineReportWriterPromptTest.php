@@ -97,7 +97,10 @@ class FineReportWriterPromptTest extends TestCase
         // greeting the sending email template already renders).
         $this->assertStringNotContainsString('Saudação:', $prompt);
         $this->assertStringContainsString('NÃO escrevas saudação', $prompt);
-        $this->assertStringContainsString('começa DIRETAMENTE na frase de enquadramento', $prompt);
+        // LF-100211 (B1): o enquadramento (com a lista de bancos) é escrito
+        // pelo sistema; o modelo começa a seguir a ele.
+        $this->assertStringContainsString('começa DIRETAMENTE no ponto 2 da estrutura', $prompt);
+        $this->assertStringContainsString('Enquadramento: NÃO o escrevas', $prompt);
         $this->assertStringContainsString('No seguimento da sua solicitação', $prompt);
         $this->assertStringContainsString('Valor de Aquisição', $prompt);
         $this->assertStringContainsString('UM parágrafo por banco', $prompt);

@@ -22,14 +22,23 @@ const root = resolve(here, '..', '..');
 globalThis.route = (name, params) => `/__route__/${name}`;
 
 // As páginas de convidado (GuestLayout → GuestFooter) leem auth e
-// creditIntermediary das props partilhadas; sem eles o rodapé rebenta antes
-// de a página chegar a renderizar.
+// creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
+// rebenta antes de a página chegar a renderizar.
 const INERTIA_STUB = `
 export const router = { post() {}, get() {}, visit() {} };
 export const usePage = () => ({ props: {
     errors: {},
     auth: { user: null },
-    creditIntermediary: { entity: 'Entidade', nif: '000000000', group: 'Grupo', bdpRegistrationNumber: '0', address: 'Morada', lendersSentence: '', lenders: [] },
+    creditIntermediary: {
+        entity: 'LIBERDADE FINANCEIRA, LDA',
+        nif: '517750201',
+        group: 'GRUPO LIBERDADE FINANCEIRA',
+        bdpRegistrationNumber: '0007611',
+        address: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        addressFull: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        lenders: [],
+        lendersSentence: '',
+    },
 } });
 export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
@@ -38,16 +47,17 @@ export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, pro
 
 /**
  * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
+ * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
  * @returns {Promise<Function>} o componente da página
  */
-export async function loadPage(pagePath) {
+export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
     mkdirSync(cache, { recursive: true });
     const dir = mkdtempSync(join(cache, 'page-'));
     const stub = join(dir, 'inertia-stub.js');
-    writeFileSync(stub, INERTIA_STUB);
+    writeFileSync(stub, inertiaStub);
     const out = join(dir, 'page.mjs');
 
     await build({
@@ -67,6 +77,9 @@ export async function loadPage(pagePath) {
         // instância; o resto (incluindo @/lib/simulationMap) é empacotado, que é
         // exatamente o que se quer verificar.
         external: ['react', 'react-dom', 'react/jsx-runtime'],
+        // Bundled CJS deps (e.g. lucide-react) call require('react'); ESM output
+        // has no require, so give it one that resolves from the project.
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
         alias: {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,

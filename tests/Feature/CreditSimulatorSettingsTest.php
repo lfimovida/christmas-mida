@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\CreditSimulationLead;
+use App\Models\Lead;
 use App\Models\CreditSimulatorSetting;
 use App\Models\CreditSimulatorSettingAudit;
 use App\Models\User;
@@ -1257,7 +1257,7 @@ class CreditSimulatorSettingsTest extends TestCase
 
         $this->post(route('credit-simulator.public.store'), $this->publicPayload())
             ->assertRedirect(route('credit-simulator.public'));
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
         $this->assertNull(session('credit_simulator_public'));
 
         // O simulador interno não é afetado pelo valor de fábrica.
@@ -1294,8 +1294,11 @@ class CreditSimulatorSettingsTest extends TestCase
 
         $this->post(route('credit-simulator.public.store'), $this->publicPayload())
             ->assertRedirect(route('credit-simulator.public'));
+        // LF-100171 — e o passo de contacto, que e o que grava a lead, tambem.
+        $this->post(route('credit-simulator.public.contact'), $this->publicPayload(['request_call' => true]))
+            ->assertRedirect(route('credit-simulator.public'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
         $this->assertNull(session('credit_simulator_public'));
     }
 
@@ -1362,7 +1365,7 @@ class CreditSimulatorSettingsTest extends TestCase
             'term_years' => 1,
         ]))->assertSessionHasErrors(['loan_amount', 'term_years']);
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** A mensagem explica a razao, nao so o numero. */

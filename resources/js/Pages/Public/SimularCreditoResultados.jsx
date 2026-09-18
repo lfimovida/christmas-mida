@@ -4,17 +4,23 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import SimulationResults from "@/Components/CreditSimulator/SimulationResults";
+import ContactRequestCard from "@/Components/CreditSimulator/ContactRequestCard";
 import { FaUser } from "react-icons/fa";
 
-// LF-264 — resultados do simulador de crédito público. Esta página só é
-// servida DEPOIS de o lead ficar guardado (o controller redireciona para o
-// formulário sem lead em sessão).
+// LF-264 / LF-100171 — resultados do simulador de crédito público. Esta
+// página é servida a partir da simulação em sessão, SEM lead: os cenários
+// vêm primeiro, e só depois deles aparece o passo opcional de contacto
+// (ContactRequestCard) — receber a simulação por email e/ou o contacto de um
+// gestor de crédito. É esse passo, e só ele, que grava uma lead.
 export default function SimularCreditoResultados({
     inputs = {},
     scenarios = [],
     insuranceUnavailable = false,
     creditDisclosure = {},
     display = {},
+    marketingConsentText = "",
+    contactRequest = {},
+    flash = {},
 }) {
     return (
         <>
@@ -60,24 +66,29 @@ export default function SimularCreditoResultados({
                             />
                         </div>
 
-                        {/* CTA */}
-                        <div className="bg-secondary rounded-2xl p-6 sm:p-8 text-center space-y-4">
-                            <h2 className="text-2xl sm:text-3xl font-black text-neutral-900">
-                                Quer transformar esta simulação numa proposta real?
-                            </h2>
+                        {/* LF-100171 — o passo opcional de contacto, DEPOIS dos resultados. */}
+                        <ContactRequestCard
+                            contactRequest={contactRequest}
+                            marketingConsentText={marketingConsentText}
+                            flash={flash}
+                        />
+
+                        {/* Outros caminhos */}
+                        <div className="text-center space-y-4">
                             <p className="text-neutral-600 max-w-xl mx-auto">
-                                A nossa equipa de crédito compara as propostas de vários bancos por si, sem custos.
+                                Prefere avançar já com um pedido de financiamento? A nossa equipa de crédito compara as
+                                propostas de vários bancos por si, sem custos.
                             </p>
                             <div className="flex flex-col sm:flex-row justify-center gap-3">
                                 <Link
                                     href={route("financiamento")}
-                                    className="inline-flex justify-center items-center bg-accent hover:bg-accent-dark text-white px-6 py-3 rounded-full font-bold transition-colors"
+                                    className="inline-flex justify-center items-center border-2 border-primary text-primary hover:bg-primary hover:text-white px-6 py-3 rounded-full font-bold transition-colors"
                                 >
                                     Falar com a L&F
                                 </Link>
                                 <Link
                                     href={route("credit-simulator.public")}
-                                    className="inline-flex justify-center items-center border-2 border-primary text-primary hover:bg-primary hover:text-white px-6 py-3 rounded-full font-bold transition-colors"
+                                    className="inline-flex justify-center items-center border-2 border-neutral-300 text-neutral-700 hover:bg-neutral-100 px-6 py-3 rounded-full font-bold transition-colors"
                                 >
                                     Nova simulação
                                 </Link>
