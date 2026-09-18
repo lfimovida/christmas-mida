@@ -24,10 +24,13 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = join(root, 'resources/js/Components/Simulator');
 
-// Simulators converted to the slot. #268 adds VH / VP / Acidentes Pessoais.
+// Every simulator with a results slot (#263: saúde; #268: VH / VP / Acidentes Pessoais).
 const CONVERTED = [
     'SimulatorHealth.jsx',
     'SimulatorHealthRVS.jsx',
+    'SimulatorVH.jsx',
+    'SimulatorVP.jsx',
+    'SimulatorPersonalAccidents.jsx',
 ];
 
 for (const file of CONVERTED) {
@@ -72,6 +75,43 @@ for (const file of CONVERTED) {
         }
     });
 }
+
+// Post-Chrome fix of 05/09 (#268): the skeleton must sit in the result's own
+// box. Measured on lf-staging-pr268: VH / VP wrap the result in `mt-4 md:mt-8`
+// + `lg:px-40` the skeleton lacked (heading 123 → 160 / 128 px on the swap);
+// Acidentes Pessoais swapped a blue 3+1 skeleton for a white 4-column card
+// under a full-page Loader overlay (read as a flash).
+test('SimulatorVH.jsx: the skeleton wrapper is the result block wrapper, heading spacing included', () => {
+    const src = readFileSync(join(dir, 'SimulatorVH.jsx'), 'utf8');
+    const result = src.match(/resultsSlot === "results" && \(\s*<div className="([^"]+)">/);
+    assert.ok(result, 'result block wrapper found');
+    const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
+    assert.match(props, new RegExp(`wrapperClassName: "${result[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+    assert.match(props, /headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4"/);
+    assert.match(props, /align: "left"/);
+});
+
+test('SimulatorVP.jsx: the skeleton wrapper carries the mt-8 / pb-12 spacing and PrintableVPResult padding', () => {
+    const src = readFileSync(join(dir, 'SimulatorVP.jsx'), 'utf8');
+    assert.match(src, /resultsSlot === "results" && \(\s*<div className="mt-8 pb-12">/);
+    const printable = readFileSync(join(dir, 'PrintableVPResult.jsx'), 'utf8');
+    const outer = printable.match(/className="(pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue)"/);
+    assert.ok(outer, 'PrintableVPResult outer classes found');
+    const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
+    assert.match(props, new RegExp(`wrapperClassName: "mt-8 mb-12 ${outer[1]}"`));
+    assert.match(props, /align: "left"/);
+});
+
+test('SimulatorPersonalAccidents.jsx: card variant with 4 shapes and the result h2, no Loader overlay', () => {
+    const src = readFileSync(join(dir, 'SimulatorPersonalAccidents.jsx'), 'utf8');
+    assert.match(src, /const resultsSlotProps = \{ variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" \};/);
+    assert.match(src, /<h2 className="text-xl md:text-2xl font-bold text-primary mb-6">\s*Resultado da Simulação - Acidentes Pessoais/);
+    assert.doesNotMatch(src, /<Loader/);
+    assert.doesNotMatch(src, /import Loader/);
+    // The card skeleton uses the same h2 classes as the result.
+    const skeleton = readFileSync(join(dir, 'SimulatorResultSkeleton.jsx'), 'utf8');
+    assert.match(skeleton, /<h2 className="text-xl md:text-2xl font-bold text-primary mb-6">\{title\}<\/h2>/);
+});
 
 // Post-Chrome fix of 05/09 (#263): the error panel used to be its own section
 // with `min-h-[70vh]` (537 px at 768 tall) replacing a 768–1176 px skeleton —

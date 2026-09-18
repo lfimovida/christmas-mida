@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
@@ -8,6 +8,9 @@ import NifInput from "@/Components/NifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
@@ -24,7 +27,29 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [paymentSplitting, setPaymentSplitting] = useState("");
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): skeleton and error panel take the result block's
+    // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
+    // heading stays at the same pixel across the swap (measured 123 → 160 px
+    // before). Keep in sync with the "results" block below.
+    const resultsSlotProps = {
+        align: "left",
+        wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4",
+    };
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         policyHolderNIFIsForeign: false,
@@ -548,6 +573,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     return;
                                 }
 
+                                setSimulationFailed(false);
                                 setLoading(true);
 
                                 const submitData = {
@@ -591,6 +617,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
+                                        setSimulationFailed(true);
                                         const errorMessage = result.error || `Error: ${response.statusText}`;
                                         handleToast({
                                             type: 'error',
@@ -645,13 +672,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     if (isPublic && typeof window.gtag_report_conversion === 'function') {
                                         window.gtag_report_conversion();
                                     }
-
-                                    // Scroll to results
-                                    setTimeout(() => {
-                                        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                                    }, 100);
                                 } catch (error) {
                                     setLoading(false);
+                                    setSimulationFailed(true);
                                     console.error("Simulation error:", error);
                                     handleToast({
                                         type: 'error',
@@ -668,7 +691,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && (
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "results" && (
                     <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                         <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
                             <div className="w-full flex justify-between items-center">
@@ -991,6 +1017,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </div>
                     </div>
                 )}
+                </div>
             </GuestLayout>
             {isResult && resultData && resultData.simulation_token && isPublic && (
                 <ContactPreferenceModal simulationToken={resultData.simulation_token} />

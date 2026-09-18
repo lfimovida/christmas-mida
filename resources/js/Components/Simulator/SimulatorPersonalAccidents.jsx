@@ -1,6 +1,9 @@
 import { useRef, useState, useEffect } from "react";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
@@ -8,7 +11,6 @@ import NifInput from "../NifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
-import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
@@ -20,8 +22,27 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): the result here is a white card with a small h2
+    // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
+    // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap
+    // is a content swap, not a theme swap. No full-page Loader overlay while
+    // the slot is loading: the skeleton IS the loading indicator.
+    const resultsSlotProps = { variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" };
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
 
     const [professions, setProfessions] = useState([]);
     const [selectedProfession, setSelectedProfession] = useState(null);
@@ -300,6 +321,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
+        setSimulationFailed(false);
         setLoading(true);
 
         try {
@@ -336,6 +358,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
             if (!response.ok || !result.success) {
                 setLoading(false);
+                setSimulationFailed(true);
                 const errorMessage = result.error || `Error: ${response.statusText}`;
                 handleToast({
                     type: 'error',
@@ -365,13 +388,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
             }
-
-            // Scroll to results
-            setTimeout(() => {
-                window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-            }, 100);
         } catch (error) {
             setLoading(false);
+            setSimulationFailed(true);
             console.error("Simulation error:", error);
             handleToast({
                 type: 'error',
@@ -385,7 +404,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
     return (
         <>
-            {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Acidentes Pessoais">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
@@ -602,7 +620,10 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         </div>
                     </form>
                 </div>
-                {isResult && resultData && (
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
                             <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
@@ -758,6 +779,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         </div>
                     </div>
                 )}
+                </div>
             </GuestLayout>
             {isResult && resultData && resultData.simulation_token && isPublic && (
                 <ContactPreferenceModal simulationToken={resultData.simulation_token} />
