@@ -21,14 +21,14 @@ const root = resolve(here, '..', '..');
 // hrefs, por isso um href inerte chega para renderizar.
 globalThis.route = (name, params) => `/__route__/${name}`;
 
-// LF-100167 acrescentou 'creditIntermediary' às props partilhadas do Inertia
-// (HandleInertiaRequests) e o GuestFooter passou a lê-lo — sem isto aqui, toda
-// a página pública deixa de renderizar neste harness (não é específico de
-// nenhuma página em particular).
+// As páginas de convidado (GuestLayout → GuestFooter) leem auth e
+// creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
+// rebenta antes de a página chegar a renderizar.
 const INERTIA_STUB = `
 export const router = { post() {}, get() {}, visit() {} };
 export const usePage = () => ({ props: {
     errors: {},
+    auth: { user: null },
     creditIntermediary: {
         entity: 'LIBERDADE FINANCEIRA, LDA',
         nif: '517750201',
@@ -40,8 +40,9 @@ export const usePage = () => ({ props: {
         lendersSentence: '',
     },
 } });
-export const Link = () => null;
+export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
+export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, processing: false, errors: {} });
 `;
 
 /**
@@ -67,6 +68,9 @@ export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
         platform: 'node',
         jsx: 'automatic',
         logLevel: 'silent',
+        // Dependências CommonJS (react-to-print, …) fazem require('react') em
+        // runtime; num bundle ESM isso só existe se o criarmos.
+        banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
         // import.meta.env é do Vite; fora dele não existe.
         define: { 'import.meta.env': '{}' },
         // React fica externo para a página e o renderizador partilharem a mesma
@@ -80,7 +84,7 @@ export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
         },
-        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl' },
+        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 
     const mod = await import(pathToFileURL(out).href);
