@@ -3,6 +3,9 @@ import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
@@ -49,7 +52,29 @@ export default function SimulatorVP({
         marketing_consent: false,
     });
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // Post-Chrome fix (05/09): skeleton and error panel take the result block's
+    // own spacing — the `mt-8 pb-12` wrapper (pb as mb here: PrintableVPResult
+    // has no bottom padding, the gradient ends where the content ends) plus
+    // PrintableVPResult's `pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40` — so
+    // the heading stays at the same pixel across the swap (123 → 128 before).
+    const resultsSlotProps = {
+        align: "left",
+        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+    };
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
 
     const printRef = useRef(null);
 
@@ -202,6 +227,7 @@ export default function SimulatorVP({
             }
         }
         
+        setSimulationFailed(false);
         setLoading(true);
 
         // Ensure mandatory coverages are always included
@@ -287,6 +313,7 @@ export default function SimulatorVP({
 
             if (!response.ok || !result.success) {
                 setLoading(false);
+                setSimulationFailed(true);
                 const errorType = result.error_type || null;
                 const errorMessage = result.error || `Erro: ${response.statusText}`;
                 // Show inline error for specific cases so the user sees actionable guidance
@@ -322,13 +349,9 @@ export default function SimulatorVP({
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
             }
-            
-            // Scroll to results
-            setTimeout(() => {
-                window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-            }, 100);
         } catch (error) {
             setLoading(false);
+            setSimulationFailed(true);
             console.error("Simulation error:", error);
             setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
             handleToast({
@@ -982,7 +1005,10 @@ export default function SimulatorVP({
                         </div>
                     </form>
                 </div>
-                {isResult && resultData && (
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <PrintableVPResult 
                             formData={formData} 
@@ -1001,6 +1027,7 @@ export default function SimulatorVP({
                         />
                     </div>
                 )}
+                </div>
             </GuestLayout>
             {isResult && resultData && resultData.simulation_token && isPublic && (
                 <ContactPreferenceModal simulationToken={resultData.simulation_token} />

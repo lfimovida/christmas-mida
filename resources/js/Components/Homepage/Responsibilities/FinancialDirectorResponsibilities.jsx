@@ -19,7 +19,7 @@ import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -98,7 +98,7 @@ export default function FinancialDirectorResponsibilities() {
             <PoliciesAtRiskCard invertColors />
             <CommissionSettingsCard invertColors />
             <PdeadsEligibleCard invertColors />
-            <CreditSimulatorCard invertColors />
+            <SimulateCard invertColors />
         </ResponsibilityContainer>
     );
 }

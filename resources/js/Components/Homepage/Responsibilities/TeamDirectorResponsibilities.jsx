@@ -1,6 +1,7 @@
 import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import LeadCenterCard from "../ResponsibilityCards/LeadCenter";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
@@ -19,7 +20,6 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function TeamDirectorResponsibilities({ user }) {
     // The personal follow-up card is only useful for the 30 days right after
@@ -30,6 +30,7 @@ export default function TeamDirectorResponsibilities({ user }) {
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
             <SimulateCard invertColors />
+            <LeadCenterCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
@@ -49,7 +50,6 @@ export default function TeamDirectorResponsibilities({ user }) {
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />
             <StaffRegistrationsCard invertColors />
-            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -504,6 +504,19 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
     const [cancelReason, setCancelReason] = useState('');
     const [cancelSaving, setCancelSaving] = useState(false);
 
+    // LF-1133: a etapa mudou, mas o email ao cliente que ela dispara (aprovado /
+    // escriturado / cancelado) pode não ter saído — o servidor di-lo no flash
+    // 'warning'. O Kanban compunha «Processo movido» às cegas e o motivo
+    // perdia-se (só o detalhe o lia).
+    const movedToast = (page, stage) => {
+        const warning = page?.props?.flash?.warning;
+        if (warning) {
+            handleToast({ message: `Processo movido para "${stage}", mas o email ao cliente falhou`, description: warning, type: 'warning' });
+        } else {
+            handleToast({ message: `Processo movido para "${stage}"`, type: 'success' });
+        }
+    };
+
     const patchStage = (consultant, newStage, extra = {}, callbacks = {}) => {
         router.patch(route('process.update-stage', { id: consultant.id }), {
             stage: newStage,
@@ -511,7 +524,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         }, {
             preserveScroll: true,
             preserveState: false,
-            onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+            onSuccess: (page) => movedToast(page, newStage),
             onError: (errors) => handleToast({ message: errors?.cancel_reason || errors?.stage || 'Falha ao mover o processo. Tenta novamente.', type: 'error' }),
             ...callbacks,
         });
@@ -523,8 +536,8 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         // O modal só fecha no sucesso — num erro (permissões, validação) o
         // motivo escrito mantém-se para o utilizador corrigir e reenviar.
         patchStage(cancelModal.consultant, cancelModal.stage, { cancel_reason: cancelReason.trim() }, {
-            onSuccess: () => {
-                handleToast({ message: `Processo movido para "${cancelModal.stage}"`, type: 'success' });
+            onSuccess: (page) => {
+                movedToast(page, cancelModal.stage);
                 setCancelModal(null);
                 setCancelReason('');
             },

@@ -430,20 +430,35 @@ class SimulationMapService
      * The bank columns of ONE scenario the client may legitimately pick,
      * upper-cased. Excludes the pseudo-bank (however it is spelled — matched
      * canonically, so "ATUAL." or "atual" are caught, not just the exact
-     * string) and any value-less column (a bank with no comparison numbers is
-     * shown for context but is not an option — LF-303/HIGH review).
+     * string), any value-less column (a bank with no comparison numbers is
+     * shown for context but is not an option — LF-303/HIGH review), and any
+     * bank with no FINE submitted (LF-100234) — the client's warning note
+     * already names these banks; the client must not be able to confirm one
+     * of them anyway. Relies on `$scenario['finesByBank']`, already populated
+     * by clientScenarios() for every scenario this is called with.
      *
      * @return array<int, string>
      */
     public static function selectableBanksInScenario(array $scenario): array
     {
+        // finesByBank is keyed by the RAW (untrimmed) bank_name column
+        // (finesForScenario() never trims it), so an exact-key lookup here
+        // would wrongly drop a fully-fined bank over incidental whitespace.
+        // Canonicalise both sides instead — the same comparison BankChoice.jsx
+        // already uses (simBankMatches) to build the warning note, so the two
+        // never disagree on which bank has a FINE.
+        $financedCanonical = [];
+        foreach (array_keys($scenario['finesByBank'] ?? []) as $financedBank) {
+            $financedCanonical[BankNameMatcher::canonical((string) $financedBank)] = true;
+        }
         $names = [];
         foreach ($scenario['banks'] ?? [] as $bank) {
             $raw = trim((string) ($bank['bank_name'] ?? ''));
-            if ($raw === '' || BankNameMatcher::canonical($raw) === BankNameMatcher::PSEUDO_BANK) {
+            $canonical = BankNameMatcher::canonical($raw);
+            if ($raw === '' || $canonical === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (self::bankColumnHasValue($bank)) {
+            if (self::bankColumnHasValue($bank) && isset($financedCanonical[$canonical])) {
                 $names[mb_strtoupper($raw)] = true;
             }
         }

@@ -440,14 +440,24 @@ class AtRiskPolicyService
             ? fn (RvsSnapshotReceipt $r) => $r->report . '|' . $r->policy_number
             : fn (RvsSnapshotReceipt $r) => $r->policy_number;
 
+        // The RVS export has no phone: resolve the client's contact from the
+        // in-app policyholders, once for the whole batch.
+        $contacts = ClientContactResolver::for(
+            $receipts->pluck('taxpayer_number'),
+            $receipts->pluck('policy_id'),
+        );
+
         return $receipts->groupBy($key)
-            ->map(function (Collection $group) {
+            ->map(function (Collection $group) use ($contacts) {
                 $worst = $group->first();
+                $contact = $contacts->contact($worst->taxpayer_number, $worst->policy_id, $worst->holder_name);
 
                 return [
                     'policy_id'      => $worst->policy_id,
                     'policy_number'  => $worst->policy_number,
                     'holder_name'    => $worst->holder_name,
+                    'client_name'    => $contact['name'],
+                    'client_phone'   => $contact['phone'],
                     'nif'            => $worst->taxpayer_number,
                     'owner_user_id'  => $worst->owner_user_id,
                     'owner_name'     => $worst->owner->name ?? null,
@@ -460,6 +470,8 @@ class AtRiskPolicyService
                     'days_overdue'   => (int) $worst->days_overdue,
                     'due_date'       => $worst->due_date,
                     'posicao_sdd'    => $worst->posicao_sdd,
+                    'entity_mb'      => $worst->entity_mb,
+                    'reference_mb'   => $worst->reference_mb,
                     'situacao'       => $worst->situacao,
                 ];
             })

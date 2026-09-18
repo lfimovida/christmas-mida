@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
@@ -11,6 +11,9 @@ import HouseholdInput from "./HouseholdInput";
 import InputError from "../InputError";
 import SimulatorHealthResultRVS from "./SimulatorHealthResultRVS";
 import Loader from "../Loader";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
@@ -20,6 +23,18 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    const [simulationFailed, setSimulationFailed] = useState(false);
+
+    // LF-100172 — results slot. While the API runs the slot holds a skeleton of
+    // the result's size and the page scrolls ONCE to its top (on the click);
+    // the cards then swap into the same place, so nothing moves afterwards.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
     const [householdSelected, setHouseholdSelected] = useState(false);
     const [hasPolicyholder, setHasPolicyholder] = useState(false);
     const [householdInputs, setHouseholdInputs] = useState([{ id: 0 }]);
@@ -342,6 +357,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                 if (!isValid) {
                                     setIsResult(false);
                                 } else {
+                                    setSimulationFailed(false);
                                     setLoading(true);
 
                                     try {
@@ -390,6 +406,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                                 description: errorMessage
                                             });
                                             setIsResult(false);
+                                            setSimulationFailed(true);
                                             return;
                                         }
 
@@ -422,10 +439,6 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             window.gtag_report_conversion();
                                         }
                                         
-                                        // Scroll to results
-                                        setTimeout(() => {
-                                            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                                        }, 100);
                                     } catch (error) {
                                         setLoading(false);
                                         console.error("Simulation error:", error);
@@ -435,6 +448,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             description: error.message
                                         });
                                         setIsResult(false);
+                                        setSimulationFailed(true);
                                     }
 
                                     setLoading(false);
@@ -446,12 +460,16 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResultRVS data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "results" && <SimulatorHealthResultRVS data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
                         window.history.pushState({}, '', '/simular/saude-rvs');
                     }
                 }} />}
+                </div>
             </GuestLayout>
         </>
     );
