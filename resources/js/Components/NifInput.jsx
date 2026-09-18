@@ -1,4 +1,4 @@
-import { forwardRef, useRef } from "react";
+import { forwardRef, useId, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import CheckboxInput from "./CheckboxInput";
@@ -15,11 +15,21 @@ export default forwardRef(function NifInput(
         isForeign = false,
         onForeignChange = null,
         noUppercase = false,
+        hint = null,
+        placeholder = "",
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
+
+    // LF-1136 — o input precisa de um id para o título ser um <label> a
+    // sério e para a legenda («hint») ficar ligada por aria-describedby; sem
+    // isso um leitor de ecrã lê o campo sem nome e nunca chega à legenda.
+    const autoId = useId();
+    const inputId = props.id || `nif-${autoId}`;
+    const hintId = hint ? `${inputId}-hint` : undefined;
+    const describedBy = [props["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined;
 
     const handleInputChange = (e) => {
         let newValue = e.target.value;
@@ -60,9 +70,12 @@ export default forwardRef(function NifInput(
                 hideError={errorPositionBottom}
                 disabled={disabled}
                 noUppercase={noUppercase}
+                htmlFor={inputId}
             />
             <input
                 {...props}
+                id={inputId}
+                aria-describedby={describedBy}
                 type="text"
                 className={
                     "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
@@ -77,8 +90,12 @@ export default forwardRef(function NifInput(
                 onChange={handleInputChange}
                 disabled={disabled}
                 maxLength={isForeign ? 20 : 9}
-                placeholder={isForeign ? "Ex: AB123456789" : ""}
+                placeholder={isForeign ? "Ex: AB123456789" : placeholder}
             />
+
+            {hint && (
+                <p id={hintId} className="mt-1 text-xs text-primary">{hint}</p>
+            )}
 
             {onForeignChange && (
                 <div className="mt-2">

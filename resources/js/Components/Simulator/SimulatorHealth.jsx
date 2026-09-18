@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import Checkbox from "@/Components/Checkbox";
 import NifInput from "@/Components/NifInput";
+import PublicNifInput from "@/Components/Simulator/PublicNifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
@@ -11,6 +12,9 @@ import HouseholdInput from "./HouseholdInput";
 import InputError from "../InputError";
 import SimulatorHealthResult from "./SimulatorHealthResult";
 import Loader from "../Loader";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
@@ -20,6 +24,18 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    const [simulationFailed, setSimulationFailed] = useState(false);
+
+    // LF-100172 — results slot. While the API runs the slot holds a skeleton of
+    // the result's size and the page scrolls ONCE to its top (on the click);
+    // the cards then swap into the same place, so nothing moves afterwards.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
     const [householdSelected, setHouseholdSelected] = useState(false);
     const [hasPolicyholder, setHasPolicyholder] = useState(false);
     const [householdInputs, setHouseholdInputs] = useState([{ id: 0 }]);
@@ -106,7 +122,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                 if (!item.age) {
                     entryErrors.age = "Introduza a idade";
                     isValid = false;
-                } else if (parseInt(item.age) < 16 && item.relationship === 2) {
+                } else if (parseInt(item.age) < 16 && parseInt(item.relationship, 10) === 2) {
                     entryErrors.age =
                         "Idade do cônjuge deve ser igual ou superior a 16 anos";
                     isValid = false;
@@ -140,16 +156,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                         <div className="mb-8 space-y-4">
                             <div className="flex flex-col md:flex-row gap-4">
                                 <div className="flex-1">
-                                    <NifInput
-                                        name="policyHolderNIF"
-                                        title="NIF do Tomador"
-                                        className={`bg-white text-primary p-4`}
+                                    <PublicNifInput
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         isForeign={formData.policyHolderNIFIsForeign}
                                         onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
-                                        optional
-                                        noUppercase={true}
                                     />
                                 </div>
                                 <div className="flex-1">
@@ -342,8 +353,8 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                 if (!isValid) {
                                     setIsResult(false);
                                 } else {
+                                    setSimulationFailed(false);
                                     setLoading(true);
-                                    console.log(formData);
 
                                     try {
                                         const routeName = isPublic ? "simulate-health-public" : "simulate-health";
@@ -391,6 +402,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                                 description: errorMessage
                                             });
                                             setIsResult(false);
+                                            setSimulationFailed(true);
                                             return;
                                         }
 
@@ -412,10 +424,6 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         
                                         setResultData(resultData);
                                         setIsResult(true);
-                                        console.log(
-                                            "Form submitted successfully",
-                                            result
-                                        );
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {
@@ -427,10 +435,6 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             window.gtag_report_conversion();
                                         }
                                         
-                                        // Scroll to results
-                                        setTimeout(() => {
-                                            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                                        }, 100);
                                     } catch (error) {
                                         setLoading(false);
                                         console.error("Simulation error:", error);
@@ -440,6 +444,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             description: error.message
                                         });
                                         setIsResult(false);
+                                        setSimulationFailed(true);
                                     }
 
                                     setLoading(false);
@@ -451,12 +456,16 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
                         window.history.pushState({}, '', '/simular/saude');
                     }
                 }} />}
+                </div>
             </GuestLayout>
         </>
     );

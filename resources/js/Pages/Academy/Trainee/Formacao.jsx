@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import MidaInlinePanel from '@/Components/Mida/MidaInlinePanel';
 import {
+    FaArrowLeft,
     FaBackward,
     FaCheck,
     FaCheckCircle,
@@ -378,6 +379,14 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
 
             <div className="py-6 sm:py-10">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-11 — navegação de regresso: dentro de um módulo/vídeo o
+                        formando tem sempre como sair e voltar ao seu início. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     <h1 className="font-black text-2xl sm:text-3xl lg:text-4xl text-primary mb-6">
                         {formacao?.titulo || 'A Minha Formação'}
                     </h1>
