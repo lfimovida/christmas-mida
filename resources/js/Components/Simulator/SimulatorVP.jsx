@@ -10,7 +10,6 @@ import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
 import NumberInput from "../NumberInput";
-import TextInput from "../TextInput";
 import CheckboxInput from "../CheckboxInput";
 import NifInput from "../NifInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
@@ -21,7 +20,6 @@ import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
-import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -153,18 +151,8 @@ export default function SimulatorVP({
             return;
         }
         
-        // Validate email and phone for public simulators
-        if (isPublic) {
-            if (!formData.email || !formData.phone) {
-                handleToast({
-                    type: 'warning',
-                    message: 'Campos obrigatórios',
-                    description: 'Por favor, preencha o email e telefone.'
-                });
-                return;
-            }
-        }
-        
+        // LF-100257 — o quote público corre sem contacto; email/telefone/
+        // consentimento chegam depois, na caixa «contacte-me» (update-contact).
         // Validate NIF format if provided - optional field
         const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
         if (nifError) {
@@ -658,6 +646,9 @@ export default function SimulatorVP({
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
+                            // LF-100257 — o contacto (email/telefone + consentimento)
+                            // saiu do formulário: aparece só na caixa «contacte-me»
+                            // pós-resultados. Aqui fica só o NIF (opcional).
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
                                     <div className="flex-1">
@@ -668,35 +659,7 @@ export default function SimulatorVP({
                                             onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                         />
                                     </div>
-                                    <div className="flex-1">
-                                        <TextInput
-                                            name="email"
-                                            title="Email"
-                                            className={`bg-white text-primary p-4`}
-                                            value={formData.email}
-                                            onChange={handleInputChange}
-                                            type="email"
-                                            required
-                                            noUppercase={true}
-                                        />
-                                    </div>
-                                    <div className="flex-1">
-                                        <TextInput
-                                            name="phone"
-                                            title="Telefone"
-                                            className={`bg-white text-primary p-4`}
-                                            value={formData.phone}
-                                            onChange={handleInputChange}
-                                            type="tel"
-                                            required
-                                            noUppercase={true}
-                                        />
-                                    </div>
                                 </div>
-                                <MarketingConsentCheckbox
-                                    checked={formData.marketing_consent}
-                                    onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
-                                />
                             </section>
                         )}
                         {!isPublic && (
