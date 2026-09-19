@@ -2,9 +2,9 @@
 
 namespace Tests\Feature;
 
-use App\Models\CreditSimulationLead;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\Lead;
 use App\Models\User;
 use App\Notifications\CreditSimulationSentNotification;
 use App\Notifications\NewCreditSimulationLeadNotification;
@@ -23,8 +23,9 @@ use Tests\TestCase;
  * dados do cliente — o POST da simulação guarda só os inputs em sessão. A lead
  * nasce num passo OPCIONAL, depois dos resultados (/simular-credito/contacto):
  * "receber a simulação por email" e/ou "ser contactado por um gestor". É esse
- * passo, e só ele, que escreve em credit_simulation_leads — e só com pelo
- * menos um contacto e os consentimentos RGPD. Privado: aberto a todos os
+ * passo, e só ele, que escreve uma lead — no Centro de Leads, origem
+ * «Simulador de Crédito», com a simulação em lead_credit_simulations (LF-1137)
+ * — e só com pelo menos um contacto e os consentimentos RGPD. Privado: aberto a todos os
  * perfis internos, sem lead. Nos dois, a cotação do seguro de vida degrada
  * graciosamente quando o SOAP falha.
  */
@@ -159,7 +160,7 @@ class CreditSimulatorTest extends TestCase
         $this->get(route('credit-simulator.public.results'))
             ->assertRedirect(route('credit-simulator.public'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /**
@@ -174,7 +175,7 @@ class CreditSimulatorTest extends TestCase
 
         $this->simulate()->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
 
         $this->get(route('credit-simulator.public.results'))
             ->assertOk()
@@ -198,7 +199,7 @@ class CreditSimulatorTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('scenarios.0.banks.0.seguro_vida', '23,45'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /**
@@ -213,7 +214,7 @@ class CreditSimulatorTest extends TestCase
         $this->simulate($this->contactPayload())
             ->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** LF-100171 — a lead nasce no passo de contacto, com a simulação da sessão. */
@@ -222,16 +223,27 @@ class CreditSimulatorTest extends TestCase
         $this->mockInsurerQuote();
 
         $this->simulate(['term_years' => 25]);
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
 
         $this->requestContact()
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertDatabaseHas('credit_simulation_leads', [
+        // LF-1137 — a pessoa é uma lead do Centro de Leads (origem «Simulador
+        // de Crédito», no centro; só a direção a vê e atribui — André, 05/09) …
+        $this->assertDatabaseHas('leads', [
+            'source' => 'simulador_credito',
             'name' => 'Maria Exemplo',
             'email' => 'maria@example.com',
-            'phone' => '912345678',
+            'phone' => '+351912345678',
+            'phone_normalized' => '912345678',
+            'interest' => 'financiamento',
+            'status' => 'novo',
+            'pool_state' => 'pool',
+        ]);
+        // … e a simulação + consentimentos + pedido ficam na tabela 1:1.
+        $this->assertDatabaseHas('lead_credit_simulations', [
+            'lead_id' => Lead::first()->id,
             'data_consent' => 1,
             'privacy_consent' => 1,
             'marketing_consent' => 0,
@@ -263,7 +275,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['privacy_consent' => false])
             ->assertSessionHasErrors('privacy_consent');
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
 
         // E os resultados continuam abertos — o consentimento só guarda a
         // lead, não guarda a página.
@@ -282,7 +294,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => null, 'client_phone' => null])
             ->assertSessionHasErrors(['client_email', 'client_phone']);
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** O nome é opcional; um só contacto chega. */
@@ -294,12 +306,12 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_name' => '', 'client_email' => '', 'client_phone' => '912345678'])
             ->assertSessionHasNoErrors();
 
-        $this->assertDatabaseHas('credit_simulation_leads', [
+        $this->assertDatabaseHas('leads', [
             'name' => null,
             'email' => null,
-            'phone' => '912345678',
-            'request_call' => 1,
+            'phone' => '+351912345678',
         ]);
+        $this->assertDatabaseHas('lead_credit_simulations', ['request_call' => 1]);
     }
 
     /** O pedido exige o contacto que lhe corresponde. */
@@ -316,7 +328,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['request_call' => true, 'client_phone' => ''])
             ->assertSessionHasErrors('client_phone');
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** Contactos sem pedido nenhum não são uma lead: a pessoa tem de escolher. */
@@ -328,7 +340,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['request_email' => false, 'request_call' => false])
             ->assertSessionHasErrors('request_call');
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** Sem simulação em sessão não há lead — não haveria nada para enviar. */
@@ -336,7 +348,7 @@ class CreditSimulatorTest extends TestCase
     {
         $this->requestContact()->assertRedirect(route('credit-simulator.public'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /**
@@ -368,8 +380,8 @@ class CreditSimulatorTest extends TestCase
             }
         );
 
-        $this->assertDatabaseHas('credit_simulation_leads', [
-            'email' => 'maria@example.com',
+        $this->assertDatabaseHas('leads', ['email' => 'maria@example.com']);
+        $this->assertDatabaseHas('lead_credit_simulations', [
             'request_email' => 1,
             'request_call' => 0,
         ]);
@@ -445,7 +457,8 @@ class CreditSimulatorTest extends TestCase
             CreditSimulationSentNotification::class
         );
         // A lead fica na mesma: o email é best effort, o pedido não.
-        $this->assertDatabaseHas('credit_simulation_leads', ['email' => 'maria@example.com', 'request_email' => 1]);
+        $this->assertDatabaseHas('leads', ['email' => 'maria@example.com']);
+        $this->assertDatabaseHas('lead_credit_simulations', ['request_email' => 1]);
 
         $this->get(route('credit-simulator.public.results'))
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -481,10 +494,8 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['marketing_consent' => true])
             ->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertDatabaseHas('credit_simulation_leads', [
-            'email' => 'maria@example.com',
-            'marketing_consent' => 1,
-        ]);
+        $this->assertDatabaseHas('leads', ['email' => 'maria@example.com']);
+        $this->assertDatabaseHas('lead_credit_simulations', ['marketing_consent' => 1]);
     }
 
     /** Uma simulação nova volta a oferecer o passo de contacto. */
@@ -502,8 +513,8 @@ class CreditSimulatorTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('contactRequest.submitted', false));
 
         // E a lead anterior ficou como estava — ainda não houve segundo pedido.
-        $this->assertSame(1, CreditSimulationLead::count());
-        $this->assertSame(30, CreditSimulationLead::first()->term_years);
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(30, Lead::first()->creditSimulation->term_years);
     }
 
     public function test_a_failed_insurance_quote_degrades_gracefully(): void
@@ -607,7 +618,7 @@ class CreditSimulatorTest extends TestCase
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
         Notification::assertNothingSent();
         // E a página continua a OFERECER o passo de contacto — não ficou
         // "submetido" por causa do robô.
@@ -645,8 +656,8 @@ class CreditSimulatorTest extends TestCase
         // A lead ficou (uma só: dedupe) com a simulação mais recente — e a
         // página diz a verdade sobre ESTA simulação: pedido registado, email
         // não enviado.
-        $this->assertSame(1, CreditSimulationLead::count());
-        $this->assertSame(20, CreditSimulationLead::first()->term_years);
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(20, Lead::first()->creditSimulation->term_years);
         $this->get(route('credit-simulator.public.results'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('contactRequest.submitted', true)
@@ -700,9 +711,9 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => '', 'client_phone' => '912345678', 'marketing_consent' => true])
             ->assertSessionHasNoErrors();
 
-        $lead = CreditSimulationLead::firstOrFail();
+        $lead = Lead::firstOrFail();
         $this->assertNull($lead->email);
-        $this->assertTrue($lead->marketing_consent);
+        $this->assertTrue($lead->creditSimulation->marketing_consent);
         $this->assertSame('pending', $lead->marketingState());
 
         $this->assertSame(0, \App\Models\MarketingConsent::query()->count());
@@ -725,12 +736,14 @@ class CreditSimulatorTest extends TestCase
         $this->simulate(['term_years' => 20]);
         $this->requestContact();
 
-        $this->assertSame(1, CreditSimulationLead::count());
-        $lead = CreditSimulationLead::first();
-        // Fica a simulação mais recente, e os dois pedidos.
-        $this->assertSame(20, $lead->term_years);
-        $this->assertTrue($lead->request_email);
-        $this->assertTrue($lead->request_call);
+        $this->assertSame(1, Lead::count());
+        $lead = Lead::first();
+        // Fica a simulação mais recente, e os dois pedidos; a contagem diz
+        // quantas vezes a pessoa simulou.
+        $this->assertSame(20, $lead->creditSimulation->term_years);
+        $this->assertTrue($lead->creditSimulation->request_email);
+        $this->assertTrue($lead->creditSimulation->request_call);
+        $this->assertSame(3, $lead->creditSimulation->submission_count);
     }
 
     /** Pessoas sem NENHUM contacto em comum são leads diferentes. */
@@ -743,7 +756,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'joao@example.com', 'client_phone' => '939999999']);
         $this->requestContact(['client_email' => 'ana@example.com', 'client_phone' => '921111111']);
 
-        $this->assertSame(3, CreditSimulationLead::count());
+        $this->assertSame(3, Lead::count());
     }
 
     /** O dedupe também funciona com um contacto só (NULL conta como parte do par). */
@@ -757,7 +770,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
         $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
 
-        $this->assertSame(2, CreditSimulationLead::count());
+        $this->assertSame(2, Lead::count());
     }
 
     /**
@@ -776,12 +789,12 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'chrome@invalid.example', 'client_phone' => '900000000', 'request_call' => false, 'request_email' => true])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame(1, CreditSimulationLead::count());
-        $lead = CreditSimulationLead::first();
+        $this->assertSame(1, Lead::count());
+        $lead = Lead::first();
         $this->assertSame('chrome@invalid.example', $lead->email);
-        $this->assertSame('900000000', $lead->phone);
-        $this->assertTrue($lead->request_call);
-        $this->assertTrue($lead->request_email);
+        $this->assertSame('+351900000000', $lead->phone);
+        $this->assertTrue($lead->creditSimulation->request_call);
+        $this->assertTrue($lead->creditSimulation->request_email);
     }
 
     /** O inverso também: o email que veio primeiro não se perde quando só vem o telefone. */
@@ -794,10 +807,10 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => '', 'client_phone' => '912345678']);
         $this->requestContact(['client_email' => 'maria@example.com', 'client_phone' => '', 'request_call' => false, 'request_email' => true]);
 
-        $this->assertSame(1, CreditSimulationLead::count());
-        $lead = CreditSimulationLead::first();
+        $this->assertSame(1, Lead::count());
+        $lead = Lead::first();
         $this->assertSame('maria@example.com', $lead->email);
-        $this->assertSame('912345678', $lead->phone);
+        $this->assertSame('+351912345678', $lead->phone);
     }
 
     /** Sem nada em comum (email só, depois telefone com outro email ou sem email) são duas pessoas. */
@@ -810,10 +823,10 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'joao@example.com', 'client_phone' => '939999999']);
         $this->requestContact(['client_email' => '', 'client_phone' => '921111111']);
 
-        $this->assertSame(3, CreditSimulationLead::count());
+        $this->assertSame(3, Lead::count());
         $this->assertSame(
             [null, 'joao@example.com', 'maria@example.com'],
-            CreditSimulationLead::query()->orderByRaw('email IS NULL DESC, email')->pluck('email')->all()
+            Lead::query()->orderByRaw('email IS NULL DESC, email')->pluck('email')->all()
         );
     }
 
@@ -827,7 +840,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => '', 'client_phone' => '+351900000000']);
         $this->requestContact(['client_email' => '', 'client_phone' => '00351 900-000-000']);
 
-        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(1, Lead::count());
     }
 
     /** A segunda submissão da mesma pessoa (agora com email) NÃO manda segundo aviso interno. */
@@ -842,7 +855,7 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => '', 'client_phone' => '900000000', 'request_call' => true, 'request_email' => false]);
         $this->requestContact(['client_email' => 'chrome@invalid.example', 'client_phone' => '+351 900 000 000', 'request_call' => false, 'request_email' => true]);
 
-        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(1, Lead::count());
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
     }
 
@@ -954,7 +967,7 @@ class CreditSimulatorTest extends TestCase
             ->assertJsonCount(4, 'scenarios');
 
         // Interno é auto-contido: simular nunca cria leads nem processos.
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     public function test_the_internal_simulate_endpoint_validates_inputs(): void
@@ -1001,20 +1014,18 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['marketing_consent' => true])
             ->assertRedirect(route('credit-simulator.public.results'));
 
-        $this->assertDatabaseHas('credit_simulation_leads', [
-            'email' => 'maria@example.com',
-            'marketing_consent' => 1,
-        ]);
+        $this->assertDatabaseHas('leads', ['email' => 'maria@example.com']);
+        $this->assertDatabaseHas('lead_credit_simulations', ['marketing_consent' => 1]);
 
         $this->get(route('credit-simulator.public.results'))->assertOk();
     }
 
     /**
-     * O cartão da homepage tem de existir em TODOS os ficheiros de
-     * responsabilidades (precedente do manual, LF-264) — incluindo a área do
-     * CEO (grupo Gestão de Crédito).
+     * LF-100246 — the credit simulator no longer has its own homepage card: it
+     * is reached through «Simular» (the Simuladores page), present on every
+     * flat homepage, while no homepage or area keeps the separate card.
      */
-    public function test_the_homepage_card_is_wired_into_every_role_file(): void
+    public function test_every_homepage_reaches_the_credit_simulator_through_simular(): void
     {
         $dir = resource_path('js/Components/Homepage/Responsibilities');
         $roleFiles = glob($dir.'/*.jsx');
@@ -1022,16 +1033,24 @@ class CreditSimulatorTest extends TestCase
 
         foreach ($roleFiles as $file) {
             $this->assertStringContainsString(
+                '<SimulateCard',
+                file_get_contents($file),
+                basename($file).' está sem o cartão «Simular»'
+            );
+        }
+
+        foreach (array_merge($roleFiles, glob($dir.'/TopLevel/*.jsx')) as $file) {
+            $this->assertStringNotContainsString(
                 'CreditSimulatorCard',
                 file_get_contents($file),
-                basename($file).' está sem o cartão do Simulador de Crédito'
+                basename($file).' ainda tem o cartão separado do Simulador de Crédito'
             );
         }
 
         $this->assertStringContainsString(
-            'CreditSimulatorCard',
-            file_get_contents($dir.'/TopLevel/CreditManagementResponsibilities.jsx'),
-            'A área do CEO (Gestão de Crédito) está sem o cartão do Simulador de Crédito'
+            'credit-simulator.internal',
+            file_get_contents(resource_path('js/Pages/Simulate/Index.jsx')),
+            'A página Simuladores deixou de ligar ao simulador de crédito'
         );
     }
 
@@ -1054,7 +1073,7 @@ class CreditSimulatorTest extends TestCase
             ->assertStatus(302)
             ->assertSessionHasErrors('client_email');
 
-        $this->assertDatabaseCount('credit_simulation_leads', 0);
+        $this->assertDatabaseCount('leads', 0);
     }
 
     /**

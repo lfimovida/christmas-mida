@@ -242,6 +242,43 @@ class ProcessAssignmentService
     }
 
     /**
+     * LF-100248 — audit + notice when a converted website financing lead fell
+     * back to the Super Gestor(a) (see LeadController::convertToProposal). Unlike
+     * recordWebsiteGcAssignment() the process is new to her — it did not exist
+     * when the request arrived — so she gets gc_process_assigned. The CM copy is
+     * skipped: its recipients are the CreditManager role, i.e. her again.
+     */
+    public static function recordWebsiteLeadGcAssignment(Proposal $proposal, ?string $clientName = null): void
+    {
+        if (!$proposal->credit_manager_id) {
+            return;
+        }
+
+        $gc = User::find($proposal->credit_manager_id);
+        if (!$gc) {
+            return;
+        }
+
+        self::writeAutomaticGcHistory($proposal, $gc, 'lead do formulário público do website', Auth::id());
+
+        try {
+            EmailNotificationService::send('gc_process_assigned', [
+                'proposal_id'      => $proposal->id,
+                'proposal_number'  => $proposal->number,
+                'client_name'      => $clientName,
+                'gc_name'          => $gc->name,
+                'previous_gc_name' => null,
+                'assigned_by_name' => 'Atribuição automática (lead do formulário público do website)',
+                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+            ], $proposal->fresh(), null, Auth::id());
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send website-lead GC assignment notification: ' . $e->getMessage(), [
+                'proposal_id' => $proposal->id,
+            ]);
+        }
+    }
+
+    /**
      * Shared audit row for assignments nobody chose by hand.
      *
      * The «Gestor(a) de Crédito alterada de «…» para «…»» prefix is load-bearing:
