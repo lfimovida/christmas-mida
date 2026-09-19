@@ -2141,17 +2141,83 @@ class SimulateController extends Controller
      */
     public function updateContactPreference(Request $request, string $token)
     {
-        $request->validate([
+        // LF-100257 — desde que o contacto saiu do formulário (só aparece na
+        // caixa «contacte-me» pós-resultados), é aqui que ele chega: email
+        // e/ou telefone mais o consentimento de marketing. Simulações antigas
+        // já trazem contacto do passo 1 — nesse caso só o booleano muda.
+        $data = $request->validate([
             'wants_contact' => 'required|boolean',
+            'email' => ['nullable', 'email:rfc', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:255'],
+            'marketing_consent' => ['nullable', 'boolean'],
         ]);
 
         $simulation = Simulation::where('public_token', $token)
             ->where('is_public', true)
             ->firstOrFail();
 
+        $email = isset($data['email']) && trim((string) $data['email']) !== ''
+            ? Str::lower(trim((string) $data['email']))
+            : null;
+        $phone = isset($data['phone']) && trim((string) $data['phone']) !== ''
+            ? trim((string) $data['phone'])
+            : null;
+
+        if ($data['wants_contact'] && !$email && !$phone && !$simulation->email && !$simulation->phone) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Indique um email ou um telefone para podermos contactar.',
+            ], 422);
+        }
+
+        if ($email || $phone) {
+            $simulation->forceFill([
+                'email' => $email ?? $simulation->email,
+                'phone' => $phone ?? $simulation->phone,
+            ]);
+        }
+
         $oldWantsContact = $simulation->wants_contact;
-        $simulation->wants_contact = $request->wants_contact;
+        $simulation->wants_contact = $data['wants_contact'];
         $simulation->save();
+
+        // O consentimento e a lead só se tocam quando chega contacto NOVO
+        // neste pedido. Simulações legadas (contacto do passo 1) mantêm o
+        // comportamento anterior: só o booleano muda, sem reescrever o
+        // registo de consentimento — um «sim» sem email novo não pode
+        // fabricar uma recusa.
+        if ($data['wants_contact'] && ($email || $phone)) {
+            \App\Models\MarketingConsent::record(
+                \App\Models\MarketingConsent::SOURCE_SIMULATOR,
+                $simulation->email,
+                (bool) ($data['marketing_consent'] ?? false),
+                $simulation,
+            );
+
+            // A lead nasce aqui quando ainda não existe (fluxo novo: o quote
+            // correu sem contacto) — espelha o que saveSimulation() fazia no
+            // passo 1. Sem contacto continua a não haver lead.
+            if (!$simulation->lead_id && ($simulation->email || $simulation->phone)) {
+                $lead = $this->captureSimulationLead($simulation, $simulation->email, $simulation->phone);
+                if ($lead) {
+                    $alert = [
+                        'simulation_type' => $simulation->simulation_type,
+                        'email' => $simulation->email,
+                        'phone' => $simulation->phone,
+                        'premium_total' => $simulation->premium_total,
+                        'capital' => $simulation->capital,
+                        'detail_url' => route('leads.show', $lead->id),
+                    ];
+                    $assignee = $this->leadAssignee($lead);
+                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    try {
+                        $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    } catch (\Throwable $e) {
+                        Log::warning('Failed to send new lead notification: ' . $e->getMessage());
+                    }
+                }
+            }
+        }
 
         // Send email notification if wants_contact changed to true
         if (!$oldWantsContact && $simulation->wants_contact) {
