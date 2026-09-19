@@ -2170,54 +2170,68 @@ class SimulateController extends Controller
             ], 422);
         }
 
-        if ($email || $phone) {
-            $simulation->forceFill([
-                'email' => $email ?? $simulation->email,
-                'phone' => $phone ?? $simulation->phone,
-            ]);
-        }
-
         $oldWantsContact = $simulation->wants_contact;
-        $simulation->wants_contact = $data['wants_contact'];
-        $simulation->save();
 
         // O consentimento e a lead só se tocam quando chega contacto NOVO
         // neste pedido. Simulações legadas (contacto do passo 1) mantêm o
         // comportamento anterior: só o booleano muda, sem reescrever o
         // registo de consentimento — um «sim» sem email novo não pode
         // fabricar uma recusa.
+        //
+        // Dois cliques rápidos no «Confirmar» (ou retry de rede) corriam em
+        // paralelo e ambos viam lead_id a null — duas leads gémeas. O lock
+        // de linha serializa-os: o segundo já encontra a lead do primeiro.
+        $lead = null;
         if ($data['wants_contact'] && ($email || $phone)) {
-            \App\Models\MarketingConsent::record(
-                \App\Models\MarketingConsent::SOURCE_SIMULATOR,
-                $simulation->email,
-                (bool) ($data['marketing_consent'] ?? false),
-                $simulation,
-            );
+            $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
+                $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
+                $fresh->forceFill([
+                    'email' => $email ?? $fresh->email,
+                    'phone' => $phone ?? $fresh->phone,
+                    'wants_contact' => true,
+                ])->save();
+                $simulation->setRawAttributes($fresh->getAttributes(), true);
 
-            // A lead nasce aqui quando ainda não existe (fluxo novo: o quote
-            // correu sem contacto) — espelha o que saveSimulation() fazia no
-            // passo 1. Sem contacto continua a não haver lead.
-            if (!$simulation->lead_id && ($simulation->email || $simulation->phone)) {
-                $lead = $this->captureSimulationLead($simulation, $simulation->email, $simulation->phone);
-                if ($lead) {
-                    $alert = [
-                        'simulation_type' => $simulation->simulation_type,
-                        'email' => $simulation->email,
-                        'phone' => $simulation->phone,
-                        'premium_total' => $simulation->premium_total,
-                        'capital' => $simulation->capital,
-                        'detail_url' => route('leads.show', $lead->id),
-                    ];
-                    $assignee = $this->leadAssignee($lead);
-                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
-                    try {
-                        $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
-                    } catch (\Throwable $e) {
-                        Log::warning('Failed to send new lead notification: ' . $e->getMessage());
-                    }
+                \App\Models\MarketingConsent::record(
+                    \App\Models\MarketingConsent::SOURCE_SIMULATOR,
+                    $fresh->email,
+                    (bool) ($data['marketing_consent'] ?? false),
+                    $fresh,
+                );
+
+                // A lead nasce aqui quando ainda não existe (fluxo novo: o
+                // quote correu sem contacto) — espelha o que saveSimulation()
+                // fazia no passo 1. Sem contacto continua a não haver lead.
+                if (!$fresh->lead_id && ($fresh->email || $fresh->phone)) {
+                    return $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone);
+                }
+
+                return $fresh->lead;
+            });
+            if ($lead) {
+                $alert = [
+                    'simulation_type' => $simulation->simulation_type,
+                    'email' => $simulation->email,
+                    'phone' => $simulation->phone,
+                    'premium_total' => $simulation->premium_total,
+                    'capital' => $simulation->capital,
+                    'detail_url' => route('leads.show', $lead->id),
+                ];
+                $assignee = $this->leadAssignee($lead);
+                \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                try {
+                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
             }
         }
+
+        // Fora da transação (flip legado, «não»): só o booleano muda. No
+        // caminho transacionado já vem a true sincronizado — regravar é
+        // inócuo e mantém um só ponto de escrita.
+        $simulation->wants_contact = $data['wants_contact'];
+        $simulation->save();
 
         // Send email notification if wants_contact changed to true
         if (!$oldWantsContact && $simulation->wants_contact) {
