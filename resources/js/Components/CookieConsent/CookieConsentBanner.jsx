@@ -102,7 +102,10 @@ export default function CookieConsentBanner() {
             aria-labelledby="cookie-consent-title"
             className="fixed inset-x-0 bottom-0 z-[60] border-t border-white/10 bg-neutral-900 text-white shadow-[0_-8px_30px_rgba(0,0,0,0.35)]"
         >
-            <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+            {/* LF-100258 — no mobile a faixa não pode tapar o formulário:
+                altura limitada com scroll interno; escolhas e proeminência
+                iguais (ver comentário do DECISION_BUTTON). */}
+            <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible">
                 <div>
                     <p
                         id="cookie-consent-title"
