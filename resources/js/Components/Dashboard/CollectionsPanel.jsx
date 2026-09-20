@@ -48,6 +48,69 @@ const PRIORITIES = [
     { key: "low", label: "Baixa", bg: "bg-green-600", faded: 3 },
 ];
 
+// The ⓘ texts of this tab (LF-1390). Every figure is a slice of the same
+// Real Vida snapshot, so the common ground is stated once and each card adds
+// only what makes it different.
+const SNAPSHOT_NOTE =
+    "Dados do último sincronismo da carteira Real Vida (não da plataforma), só das apólices de que és consultor. Sem período: cada sincronismo substitui os dados anteriores, por isso é sempre a posição atual.";
+
+const ROWS_NOTE =
+    "Apólices = apólices distintas com recibos neste relatório; Recibos = número de recibos; Valor = soma do prémio total desses recibos.";
+
+const SUMMARY_HINTS = {
+    in_collection: `Relatório RVS «Apólices com recibos em cobrança» — recibos emitidos e ainda por cobrar, dentro do prazo. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+    overdue: `Relatório RVS «Apólices com atraso de pagamento» — recibos vencidos e não pagos. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+    pending_cancellation: `Relatório RVS «Apólices em processo de anulação» — recibos cujo atraso já desencadeou o aviso de anulação. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+    paid: `Relatório RVS «Recibos cobrados». ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+    cancelled: `Relatório RVS «Recibos anulados». ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+};
+
+const SECTION_HINTS = {
+    resumo: `Os cinco relatórios da carteira Real Vida, um quadro por relatório. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+    prioridade:
+        "Apólices do relatório «Atraso de pagamento», classificadas pelo recibo mais atrasado de cada uma. Baixa: 1–30 dias · Média: 31–60 · Alta: 61–90 · Muito Alta: mais de 90. Só este relatório tem dias de atraso; os outros não entram.",
+    etapa:
+        `O número de apólices de cada quadro do Resumo, pela ordem do ciclo de cobrança. Não é um funil: a mesma apólice pode estar em mais do que uma etapa e não há histórico entre sincronismos — «Recuperadas» não existe nos dados por isso. ${SNAPSHOT_NOTE}`,
+    concluidas:
+        "Atalhos para as listas «Atraso de pagamento» e «Recibos anulados» da página Apólices em Risco — não mostram número; os valores estão no Resumo.",
+};
+
+const STAGE_HINTS = {
+    in_collection: `Apólices com recibos em cobrança (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
+    overdue: `Apólices com recibos vencidos e não pagos (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
+    pending_cancellation: `Apólices com aviso de anulação por falta de pagamento (o mesmo número do Resumo, onde se chama «Processo de Anulação»). ${SNAPSHOT_NOTE}`,
+    cancelled: `Apólices com recibos anulados (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
+    paid: `Apólices com recibos cobrados (o mesmo número do Resumo). Fecha o ciclo no lugar de «Recuperadas», que os dados não permitem calcular. ${SNAPSHOT_NOTE}`,
+};
+
+const PRIORITY_RANGES = {
+    very_high: "mais de 90 dias de atraso",
+    high: "61 a 90 dias de atraso",
+    medium: "31 a 60 dias de atraso",
+    low: "1 a 30 dias de atraso",
+};
+
+const priorityHint = (key) =>
+    `Apólices do relatório «Atraso de pagamento» cujo recibo mais atrasado tem ${PRIORITY_RANGES[key]}. Cada apólice conta numa só prioridade. ${SNAPSHOT_NOTE}`;
+
+const CONCLUDED_HINTS = {
+    overdue: "Abre a lista «Atraso de pagamento» da página Apólices em Risco. O número está no quadro «Atraso de Pagamento» do Resumo.",
+    cancelled: "Abre a lista «Recibos anulados» da página Apólices em Risco. O número está no quadro «Anulados» do Resumo.",
+};
+
+/** The ⓘ every card of this tab carries, next to its label. */
+function CardTip({ name, children }) {
+    return (
+        <InfoTip
+            label={`O que conta em "${name}"`}
+            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+            contentClassName="text-left font-normal normal-case"
+        >
+            {children}
+        </InfoTip>
+    );
+}
+
 const fmtMoney = (v) =>
     new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always" })
         .format(Number(v) || 0);
@@ -87,15 +150,24 @@ function SectionTitle({ children, hint }) {
 
 /** One RESUMO quadro: gold pill title + Apólices / Recibos / Valor rows. */
 function SummaryCard({ card, data }) {
+    const name = `Resumo · ${SUMMARY_TITLES[card]}`;
+
+    // The ⓘ sits BESIDE the link, not inside it: a button nested in an anchor
+    // is invalid HTML and a tap on it would navigate. Two links to the same
+    // list; the second is taken out of the tab order so the card is one stop.
     return (
-        <Link
-            href={atRiskUrl(card)}
-            className="flex flex-col items-center gap-3 w-full max-w-[220px] group"
-            aria-label={`${SUMMARY_TITLES[card]} — abrir a lista`}
-        >
-            <span className="bg-accent text-white text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow">
-                {SUMMARY_TITLES[card]}
+        <div className="flex flex-col items-center gap-3 w-full max-w-[220px] group" data-dashboard-card={name}>
+            <span className="inline-flex items-center gap-1.5">
+                <Link
+                    href={atRiskUrl(card)}
+                    className="bg-accent text-white text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow"
+                    aria-label={`${SUMMARY_TITLES[card]} — abrir a lista`}
+                >
+                    {SUMMARY_TITLES[card]}
+                </Link>
+                <CardTip name={name}>{SUMMARY_HINTS[card]}</CardTip>
             </span>
+            <Link href={atRiskUrl(card)} tabIndex={-1} aria-hidden="true" className="w-full">
             <dl className="w-full flex flex-col gap-2 text-sm">
                 {[
                     ["Apólices", fmtNumber(data?.policies ?? 0)],
@@ -110,7 +182,8 @@ function SummaryCard({ card, data }) {
                     </div>
                 ))}
             </dl>
-        </Link>
+            </Link>
+        </div>
     );
 }
 
@@ -128,8 +201,10 @@ function PriorityFunnel({ faded }) {
 
 /** Coloured priority card — the processes PriorityCard with the XD palette. */
 function PriorityCard({ priorityKey, label, bg, faded, count }) {
+    const name = `Prioridade ${label}`;
+
     return (
-        <div className="flex flex-col items-center w-full">
+        <div className="flex flex-col items-center w-full" data-dashboard-card={name}>
             <Link
                 href={route("reminders.at-risk", { card: "overdue", priority: priorityKey })}
                 className={`${bg} rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow`}
@@ -137,7 +212,10 @@ function PriorityCard({ priorityKey, label, bg, faded, count }) {
             >
                 <PriorityFunnel faded={faded} />
             </Link>
-            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm">{label}</span>
+            <span className="mt-3 sm:mt-4 inline-flex items-center gap-1 text-black font-normal text-center text-xs sm:text-sm">
+                {label}
+                <CardTip name={name}>{priorityHint(priorityKey)}</CardTip>
+            </span>
             <span className="text-gray-600 text-center text-xs">{fmtNumber(count)} apólices</span>
         </div>
     );
@@ -145,8 +223,10 @@ function PriorityCard({ priorityKey, label, bg, faded, count }) {
 
 /** Journey step — the processes Stage circle: count inside, label below. */
 function StageCircle({ card, label, count }) {
+    const name = `Etapa · ${label}`;
+
     return (
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center" data-dashboard-card={name}>
             <Link
                 href={atRiskUrl(card)}
                 className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
@@ -154,8 +234,9 @@ function StageCircle({ card, label, count }) {
             >
                 <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
             </Link>
-            <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
+            <span className="mt-3 inline-flex items-center justify-center gap-1 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
+                <CardTip name={name}>{STAGE_HINTS[card]}</CardTip>
             </span>
         </div>
     );
@@ -163,8 +244,10 @@ function StageCircle({ card, label, count }) {
 
 /** Concluded-state card — the processes CompletedCard: white square + icon. */
 function ConcludedCard({ card, label, Icon, iconClass }) {
+    const name = `Concluídas · ${label}`;
+
     return (
-        <div className="flex flex-col items-center w-full">
+        <div className="flex flex-col items-center w-full" data-dashboard-card={name}>
             <Link
                 href={atRiskUrl(card)}
                 className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
@@ -172,7 +255,10 @@ function ConcludedCard({ card, label, Icon, iconClass }) {
             >
                 <Icon className={`w-10 h-10 sm:w-12 sm:h-12 ${iconClass}`} />
             </Link>
-            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm">{label}</span>
+            <span className="mt-3 sm:mt-4 inline-flex items-center gap-1 text-black font-normal text-center text-xs sm:text-sm">
+                {label}
+                <CardTip name={name}>{CONCLUDED_HINTS[card]}</CardTip>
+            </span>
         </div>
     );
 }
@@ -209,7 +295,7 @@ export default function CollectionsPanel({ resultados }) {
 
             {/* RESUMO — the five RVS cards, 3 + 2 like the XD. */}
             <section className="flex flex-col items-center gap-6 sm:gap-8">
-                <SectionTitle>Resumo</SectionTitle>
+                <SectionTitle hint={SECTION_HINTS.resumo}>Resumo</SectionTitle>
                 {/* md, not sm: right at 640px three pill titles side by side
                     leave no visible gutter between them — the band up to 768px
                     reads better stacked. */}
@@ -227,7 +313,7 @@ export default function CollectionsPanel({ resultados }) {
 
             {/* POR PRIORIDADE — how late the overdue policies are. */}
             <section className="flex flex-col items-center gap-6 sm:gap-8">
-                <SectionTitle hint="Apólices com atraso de pagamento, pelo recibo mais atrasado de cada uma. Baixa: 1–30 dias · Média: 31–60 · Alta: 61–90 · Muito Alta: mais de 90.">
+                <SectionTitle hint={SECTION_HINTS.prioridade}>
                     Por Prioridade
                 </SectionTitle>
                 <div className="w-full max-w-4xl grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
@@ -239,7 +325,7 @@ export default function CollectionsPanel({ resultados }) {
 
             {/* POR ETAPA — the collection journey, one circle per report. */}
             <section className="flex flex-col items-center gap-6 sm:gap-8">
-                <SectionTitle>Por Etapa</SectionTitle>
+                <SectionTitle hint={SECTION_HINTS.etapa}>Por Etapa</SectionTitle>
                 <div className="w-full flex flex-wrap justify-between items-start gap-2 sm:gap-4 md:gap-6 px-2 sm:px-4">
                     {STAGES.map(({ card, label }) => (
                         <div key={card} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
@@ -253,7 +339,7 @@ export default function CollectionsPanel({ resultados }) {
                 purpose: the snapshot is replaced whole on every sync, so
                 "was overdue and then paid" does not exist in the data yet. */}
             <section className="flex flex-col items-center gap-6 sm:gap-8">
-                <SectionTitle>Concluídas ou em Fase de Conclusão</SectionTitle>
+                <SectionTitle hint={SECTION_HINTS.concluidas}>Concluídas ou em Fase de Conclusão</SectionTitle>
                 <div className="w-full max-w-xl grid grid-cols-2 gap-3 sm:gap-4 md:gap-6 justify-items-center">
                     <ConcludedCard card="overdue" label="Em atraso" Icon={FaExclamationTriangle} iconClass="text-warning" />
                     <ConcludedCard card="cancelled" label="Canceladas" Icon={FaTimes} iconClass="text-primary" />
