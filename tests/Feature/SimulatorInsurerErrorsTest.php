@@ -1,0 +1,310 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Simulation;
+use App\Models\User;
+use App\Services\Insurance\ProductLimits;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\Feature\Support\FakesRealVida;
+use Tests\TestCase;
+
+/**
+ * LF-1153 — o simulador público de Acidentes Pessoais devolvia um 500 com a
+ * string crua da API («API call failed: Erro de validação (código: 1002) -
+ * Campo: Birthday») quando a seguradora recusava a data de nascimento, e
+ * aceitava um tomador de 11 anos. Mesmo padrão do LF-100177 (saúde):
+ * validação nossa ANTES de chamar a seguradora, e a recusa da seguradora
+ * traduzida num 422 em português. Os `catch` de VH e VP tinham o mesmo
+ * problema (500 com `$e->getMessage()` em claro).
+ *
+ * Cada teste «não é 500» falha se o `catch` voltar a devolver 500.
+ */
+class SimulatorInsurerErrorsTest extends TestCase
+{
+    use RefreshDatabase;
+    use FakesRealVida;
+
+    private const RAW_PA_REJECTION = ['Birthday' => [1002]];
+
+    private function staffUser(): User
+    {
+        return User::factory()->create(['can_access_insurance' => true]);
+    }
+
+    /** Nada do que a API disse — código, campo em inglês, prefixo interno — chega ao browser. */
+    private function assertNoRawInsurerText(string $body): void
+    {
+        foreach (['API call failed', 'Error calling', '1002', 'Birthday', 'Exception', 'cURL', 'stack'] as $needle) {
+            $this->assertStringNotContainsString($needle, $body, "A resposta ao visitante contém texto cru da API: «{$needle}»");
+        }
+    }
+
+    // ------------------------------------------------- Acidentes Pessoais
+
+    public function test_personal_accidents_insurer_rejection_is_a_422_in_portuguese_not_a_500(): void
+    {
+        $this->fakeRealVida([self::PA_QUOTE => Http::response(self::RAW_PA_REJECTION, 400)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'A seguradora não aceitou o campo «Data de Nascimento». Verifique o valor e tente novamente.');
+        $this->assertNoRawInsurerText($response->getContent());
+        $this->assertSame(0, Simulation::count(), 'A recusa da seguradora não é uma simulação.');
+    }
+
+    public function test_personal_accidents_insurer_rejection_without_a_field_is_still_portuguese(): void
+    {
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('Bad Request', 400)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error', 'A seguradora não aceitou os dados introduzidos. Verifique-os e tente novamente.');
+        $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    public function test_personal_accidents_insurer_outage_is_not_a_raw_500(): void
+    {
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('<html>Internal Server Error — stack trace</html>', 500)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    public function test_personal_accidents_token_failure_is_not_a_raw_500(): void
+    {
+        $this->fakeRealVida(['*authentication/authenticate*' => Http::response('Unauthorized', 401)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertStringNotContainsString('token', strtolower($response->getContent()));
+    }
+
+    public function test_an_eleven_year_old_is_rejected_before_the_insurer_is_called(): void
+    {
+        $this->fakeRealVida();
+        $birthday = now()->subYears(11)->format('Y-m-d') . 'T00:00:00.000Z';
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => $birthday]));
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', ProductLimits::ageLimitMessage(ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE, ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE));
+        $this->assertArrayHasKey('birthday', $response->json('errors'));
+        $this->assertRealVidaNotCalled();
+        $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_a_birth_date_of_1900_is_rejected_before_the_insurer_is_called(): void
+    {
+        $this->fakeRealVida();
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => '1900-01-01T00:00:00.000Z']));
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error', 'Limite de idade entre os 18 e os 70 anos');
+        $this->assertRealVidaNotCalled();
+    }
+
+    public function test_personal_accidents_age_bounds_are_inclusive(): void
+    {
+        $this->fakeRealVida();
+
+        $youngest = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE)->format('Y-m-d');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => $youngest]))->assertOk();
+
+        $oldest = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE)->format('Y-m-d');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => $oldest]))->assertOk();
+
+        $tooOld = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE + 1)->format('Y-m-d');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => $tooOld]))->assertStatus(422);
+    }
+
+    public function test_personal_accidents_missing_or_garbage_fields_are_a_422_not_a_500(): void
+    {
+        $this->fakeRealVida();
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => '']))
+            ->assertStatus(422)->assertJsonPath('error', 'Introduza a data de nascimento');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => 'ontem']))
+            ->assertStatus(422)->assertJsonPath('error', 'Introduza uma data de nascimento válida');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['birthday' => ['x']]))
+            ->assertStatus(422);
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['payment' => 1]))
+            ->assertStatus(422)->assertJsonPath('error', 'Selecione o tipo de pagamento');
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload(['version' => 99]))
+            ->assertStatus(422)->assertJsonPath('error', 'Selecione a versão do seguro');
+
+        $this->assertRealVidaNotCalled();
+    }
+
+    public function test_the_internal_personal_accidents_simulator_gets_the_same_422(): void
+    {
+        $this->fakeRealVida([self::PA_QUOTE => Http::response(self::RAW_PA_REJECTION, 400)]);
+
+        $response = $this->actingAs($this->staffUser())
+            ->postJson(route('simulate-personal-accidents'), $this->paPayload());
+
+        $response->assertStatus(422);
+        $this->assertNoRawInsurerText($response->getContent());
+
+        $this->actingAs($this->staffUser())
+            ->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => '1900-01-01']))
+            ->assertStatus(422);
+    }
+
+    public function test_the_raw_insurer_message_is_still_logged_for_support(): void
+    {
+        $this->fakeRealVida([self::PA_QUOTE => Http::response(self::RAW_PA_REJECTION, 400)]);
+        $logPath = storage_path('logs/test-insurer-rejection-' . uniqid() . '.log');
+        config([
+            'logging.default' => 'insurer_test',
+            'logging.channels.insurer_test' => ['driver' => 'single', 'path' => $logPath, 'level' => 'debug'],
+        ]);
+
+        try {
+            $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())->assertStatus(422);
+
+            $log = (string) file_get_contents($logPath);
+            $this->assertStringContainsString('1002', $log, 'O código da seguradora tem de ficar no log para o suporte.');
+            $this->assertStringContainsString('Birthday', $log);
+            // O que continua a NÃO ir para o log: a data de nascimento pedida.
+            $this->assertStringNotContainsString('1980-05-01', $log);
+        } finally {
+            @unlink($logPath);
+        }
+    }
+
+    // ------------------------------------------------------- Vida Pleno
+
+    public function test_vida_pleno_insurer_rejection_is_a_422_in_portuguese(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response(['birthDay' => [1002]], 400)]);
+
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'A seguradora não aceitou o campo «Data de Nascimento». Verifique o valor e tente novamente.');
+        $this->assertNoRawInsurerText($response->getContent());
+        $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_vida_pleno_keeps_its_mapped_messages_and_error_type(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response(['award' => [984]], 400)]);
+
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error_type', 'minimum_premium');
+        $this->assertStringContainsString('93,66', $response->json('error'));
+    }
+
+    public function test_vida_pleno_insurer_outage_is_not_a_raw_500(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response('Service Unavailable', 503)]);
+
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    public function test_vida_pleno_age_out_of_bounds_is_rejected_before_the_insurer_is_called(): void
+    {
+        $this->fakeRealVida();
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['birthDay1Insurance' => '1900-01-01T00:00:00.000Z']))
+            ->assertStatus(422)
+            ->assertJsonPath('error', ProductLimits::ageLimitMessage(ProductLimits::VIDA_PLENO_MIN_AGE, ProductLimits::VIDA_PLENO_MAX_AGE));
+
+        $child = now()->subYears(11)->format('Y-m-d') . 'T00:00:00.000Z';
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload([
+            'numberOfInsurances' => 2,
+            'birthDay2Insurance' => $child,
+        ]))->assertStatus(422)->assertJsonValidationErrorFor('birthDay2Insurance');
+
+        $this->assertRealVidaNotCalled();
+    }
+
+    public function test_the_internal_vida_pleno_simulator_gets_the_same_422(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response(['birthDay' => [1002]], 400)]);
+
+        $response = $this->actingAs($this->staffUser())->postJson(route('simulate-vp'), $this->vpPayload());
+
+        $response->assertStatus(422);
+        $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    // --------------------------------------------------- Vida Habitação
+
+    public function test_vida_habitacao_soap_fault_is_not_a_raw_500(): void
+    {
+        $fault = '<soap:Envelope><soap:Body><soap:Fault><faultstring>Server was unable to process request. ---> Object reference not set</faultstring></soap:Fault></soap:Body></soap:Envelope>';
+        $this->fakeRealVida([self::VH_QUOTE => Http::response($fault, 500, ['Content-Type' => 'text/xml'])]);
+
+        $response = $this->postJson(route('simulate-vh-public'), $this->vhPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertStringNotContainsString('Object reference', $response->getContent());
+        $this->assertStringNotContainsString('faultstring', $response->getContent());
+        $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_vida_habitacao_insurer_refusal_stays_a_readable_400(): void
+    {
+        // O simulador RVH valida ele próprio (idades, prazos) e responde
+        // sucesso=false com a razão em português — isso já era um 400 legível
+        // e continua a sê-lo.
+        $this->fakeRealVida([self::VH_QUOTE => Http::response(
+            $this->vhSoap(false, '<b>Idade do 1º titular inválida</b><br />'),
+            200,
+            ['Content-Type' => 'text/xml']
+        )]);
+
+        $response = $this->postJson(route('simulate-vh-public'), $this->vhPayload(['dataNascimento1' => '1900-01-01']));
+
+        $response->assertStatus(400)->assertJsonPath('error', 'Idade do 1º titular inválida');
+        $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_the_internal_vida_habitacao_simulator_gets_the_same_503(): void
+    {
+        $this->fakeRealVida([self::VH_QUOTE => Http::response('boom', 500)]);
+
+        $response = $this->actingAs($this->staffUser())->postJson(route('simulate-vh'), $this->vhPayload());
+
+        $response->assertStatus(503);
+        $this->assertStringNotContainsString('boom', $response->getContent());
+    }
+
+    // -------------------------------------------------- Saúde (mesmo catch)
+
+    public function test_health_insurer_outage_is_not_a_raw_500_either(): void
+    {
+        $this->fakeRealVida(['*sims/health/*' => Http::response('Gateway Timeout', 504)]);
+        $this->seed(\Database\Seeders\FamilyRelationshipSeeder::class);
+
+        $response = $this->postJson(route('simulate-health-public'), [
+            'policyHolderAge' => '31', 'amount' => '0', 'houseHolders' => [], 'email' => '', 'phone' => '',
+        ]);
+
+        $response->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+    }
+}

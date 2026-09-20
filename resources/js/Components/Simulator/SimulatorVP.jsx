@@ -18,17 +18,26 @@ import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
+import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
+// `minCapital` and `ageLimits` ({ min, max }) come from SimulateController
+// (ProductLimits): the same bounds the server enforces before calling Real
+// Vida (LF-1154 / LF-1153), shown as hints so the 422 is not a surprise.
 export default function SimulatorVP({
     paymentSplittings,
     coverages,
     paymentOptions,
     isPublic = false,
+    minCapital = null,
+    ageLimits = null,
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    // LF-1154 — set when the insurer answered with a capital other than the
+    // one requested; rendered above the result (CapitalAdjustmentNotice).
+    const [capitalAdjustment, setCapitalAdjustment] = useState(null);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         policyHolderNIFIsForeign: false,
@@ -104,6 +113,7 @@ export default function SimulatorVP({
     const handleSubmit = async (e) => {
         e.preventDefault();
         setSimulationError(null);
+        setCapitalAdjustment(null);
 
         // Validate required fields
         if (!formData.birthDay1Insurance) {
@@ -326,6 +336,7 @@ export default function SimulatorVP({
                 simulation_id: result.simulation_id || null,
                 simulation_token: result.simulation_token || null
             };
+            setCapitalAdjustment(result.capital_adjustment || null);
             setResultData(resultDataWithId);
             setIsResult(true);
 
@@ -700,6 +711,11 @@ export default function SimulatorVP({
                                             onChange={handleInputChange}
                                             value={formData.capital}
                                         ></NumberInput>
+                                        {minCapital && (
+                                            <small className="text-gray-500 text-xs mt-1 block">
+                                                Mínimo: {new Intl.NumberFormat("pt-PT").format(minCapital)} €
+                                            </small>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="w-full mt-4 pb-2 text-primary flex justify-between ">
@@ -969,7 +985,8 @@ export default function SimulatorVP({
                 {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
-                        <PrintableVPResult 
+                        <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mx-4 md:mx-8 lg:mx-40 mb-4" />
+                        <PrintableVPResult
                             formData={formData} 
                             resultData={resultData}
                             paymentOptions={paymentOptions}

@@ -26,6 +26,14 @@ use Tests\TestCase;
  */
 class InsuranceSimulatorLeadTest extends TestCase
 {
+    private const VH_SOAP_OK = '<?xml version="1.0" encoding="utf-8"?>'
+        . '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>'
+        . '<ObterResultadosSimulacaoRVHObjJsonResponse xmlns="http://tempuri.org/">'
+        . '<ObterResultadosSimulacaoRVHObjJsonResult>'
+        . '<Sucesso>true</Sucesso><PremioTotalAnual>123.45</PremioTotalAnual><PremioTotalFracionado>10.29</PremioTotalFracionado>'
+        . '</ObterResultadosSimulacaoRVHObjJsonResult>'
+        . '</ObterResultadosSimulacaoRVHObjJsonResponse></soap:Body></soap:Envelope>';
+
     use RefreshDatabase;
 
     private const EMAIL = 'visitante.seguro@exemplo.pt';
@@ -46,8 +54,11 @@ class InsuranceSimulatorLeadTest extends TestCase
         }
 
         // Real Vida is never called: authentication and every quote are faked.
+        // The VH quote is SOAP: since LF-1153 an answer the XML parser cannot
+        // read is a failure (503), not a quote, so it gets a real envelope.
         Http::fake([
             '*authentication/authenticate*' => Http::response(['token' => 'fake-token'], 200),
+            '*apiSimuladorRH*' => Http::response(self::VH_SOAP_OK, 200, ['Content-Type' => 'text/xml']),
             '*' => Http::response([
                 'sucesso' => true,
                 'premioTotalAnual' => 123.45,
@@ -74,7 +85,7 @@ class InsuranceSimulatorLeadTest extends TestCase
         return $this->postJson(route('simulate-vp-public'), array_merge([
             'numberOfInsurances' => 1,
             'birthDay1Insurance' => '1980-05-01',
-            'capital' => 100000,
+            'capital' => 150000,
             'deadLine' => 30,
         ], $this->contact($overrides)));
     }
@@ -127,7 +138,7 @@ class InsuranceSimulatorLeadTest extends TestCase
     {
         return [
             'Vida Pleno' => ['simulate-vp-public', 'vp', [
-                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 100000, 'deadLine' => 30,
+                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 150000, 'deadLine' => 30,
             ]],
             'Vida Habitação' => ['simulate-vh-public', 'vh', [
                 'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 150000, 'deadLine' => 30,
@@ -151,7 +162,7 @@ class InsuranceSimulatorLeadTest extends TestCase
 
         $this->actingAs($staff)
             ->postJson(route('simulate-vp'), [
-                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 100000, 'deadLine' => 30,
+                'numberOfInsurances' => 1, 'birthDay1Insurance' => '1980-05-01', 'capital' => 150000, 'deadLine' => 30,
             ])
             ->assertOk();
 

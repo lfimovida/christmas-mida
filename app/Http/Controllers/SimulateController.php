@@ -17,8 +17,11 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use App\Exceptions\InsurerRejectedSimulationException;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\HealthPlanPremium;
+use App\Services\Insurance\PersonalAccidentsPremium;
+use App\Services\Insurance\ProductLimits;
 use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
 use Illuminate\Support\Facades\Validator;
@@ -26,8 +29,12 @@ use Illuminate\Validation\Rule;
 
 class SimulateController extends Controller
 {
-    /** Holds the detected error type from the last API call (used to enrich error responses) */
-    private ?string $lastApiErrorType = null;
+    /**
+     * LF-1153 — what the visitor reads when the failure is ours or the
+     * insurer's infrastructure (token, timeout, 5xx), never the exception
+     * text: `$e->getMessage()` used to go out in clear in a 500.
+     */
+    private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
     /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
     private const RV_RELATIONSHIP_SPOUSE = 2;
@@ -176,16 +183,23 @@ class SimulateController extends Controller
      */
     private function getErrorMessage($errorCode, $field = null)
     {
+        // Keys are compared case-insensitively: the APG (Acidentes Pessoais)
+        // API names the field `Birthday`, the fulllife one `birthDay` (LF-1153).
         $fieldTranslations = [
-            'award'       => 'Prémio',
-            'birthDay'    => 'Data de Nascimento',
-            'capital'     => 'Capital',
-            'deadLine'    => 'Prazo',
-            'date'        => 'Data',
-            'paymentType' => 'Tipo de Pagamento',
-            'risks'       => 'Coberturas',
-            'risks 52'    => 'Doenças Graves',
-            'risk52Value' => 'Doenças Graves',
+            'award'              => 'Prémio',
+            'birthday'           => 'Data de Nascimento',
+            'birthday1insurance' => 'Data de Nascimento (1.º titular)',
+            'birthday2insurance' => 'Data de Nascimento (2.º titular)',
+            'capital'            => 'Capital',
+            'deadline'           => 'Prazo',
+            'date'               => 'Data',
+            'payment'            => 'Tipo de Pagamento',
+            'paymenttype'        => 'Tipo de Pagamento',
+            'professioncode'     => 'Profissão',
+            'risks'              => 'Coberturas',
+            'risks 52'           => 'Doenças Graves',
+            'risk52value'        => 'Doenças Graves',
+            'version'            => 'Versão',
         ];
 
         // Specific field+code combinations with user-friendly messages
@@ -206,12 +220,22 @@ class SimulateController extends Controller
             984 => 'O prémio calculado é inferior ao mínimo de 93,66 €/mês. Reduza as coberturas selecionadas ou aumente o capital segurado.',
         ];
 
-        $message = $messages[$errorCode] ?? "Erro de validação (código: {$errorCode})";
+        $fieldName = $field ? ($fieldTranslations[strtolower((string) $field)] ?? (string) $field) : null;
 
-        if ($field) {
-            $fieldName = $fieldTranslations[$field] ?? $field;
+        // An unmapped code (the APG's 1002 on Birthday, for one) used to come
+        // out as «Erro de validação (código: 1002) - Campo: Birthday». The
+        // visitor gets a sentence; the code stays in the log (LF-1153).
+        if (! isset($messages[$errorCode])) {
+            return $fieldName
+                ? "A seguradora não aceitou o campo «{$fieldName}». Verifique o valor e tente novamente."
+                : 'A seguradora não aceitou os dados introduzidos. Verifique-os e tente novamente.';
+        }
+
+        $message = $messages[$errorCode];
+
+        if ($fieldName) {
             // For capital-specific errors, add a hint
-            if ($field === 'capital') {
+            if (strtolower((string) $field) === 'capital') {
                 return "{$message} - Campo: {$fieldName}. Verifique se o valor do capital é suportado pela seguradora.";
             }
             return "{$message} - Campo: {$fieldName}";
@@ -281,46 +305,263 @@ class SimulateController extends Controller
                 }
             }
 
-            // If we have field errors but couldn't parse codes, format them nicely
-            $errorMessages = [];
-            foreach ($data as $key => $value) {
-                if (is_array($value)) {
-                    $errorMessages[] = "Campo '{$key}': " . implode(', ', $value);
-                } else {
-                    $errorMessages[] = "Campo '{$key}': {$value}";
-                }
+            // Field errors without codes (ASP.NET ProblemDetails puts them
+            // under `errors`): name the fields, never echo the texts — they
+            // are English and technical (LF-1153).
+            $fields = isset($data['errors']) && is_array($data['errors']) ? array_keys($data['errors']) : [];
+            if ($fields === []) {
+                $fields = array_keys(array_filter($data, fn ($value, $key) => is_array($value) && ! is_int($key), ARRAY_FILTER_USE_BOTH));
             }
-            if (!empty($errorMessages)) {
-                return implode(' | ', $errorMessages);
+            if ($fields !== []) {
+                return $this->getErrorMessage(null, (string) $fields[0]);
             }
         }
 
-        // If no structured error found, return the raw response
-        return $responseBody;
+        // Nothing we can interpret (plain text, HTML, an empty body): a
+        // generic sentence — the raw body goes to the log, not the browser.
+        return $this->getErrorMessage(null);
     }
 
     /**
-     * Strip internal prefixes from exception messages to produce clean, user-facing text.
+     * LF-1153 — turn the insurer's 4xx into the exception the `catch` blocks
+     * answer with a 422: pt-PT sentence for the visitor, raw body for the log.
      */
-    private function formatApiErrorMessage(string $message): string
+    private function insurerRejection(\Illuminate\Http\Client\Response $response): InsurerRejectedSimulationException
     {
-        $prefixes = [
-            'API call failed: ',
-            'Error calling VP API: API call failed: ',
-            'Error calling VP API: ',
+        $body = $response->body();
+
+        return new InsurerRejectedSimulationException(
+            $this->parseApiError($body),
+            Str::limit($body, 500),
+            $this->detectErrorType($body),
+            $response->status(),
+        );
+    }
+
+    /**
+     * LF-1153 — the one answer for every simulator's `catch`.
+     *
+     * The insurer refused a field → 422 with the translated reason (and the
+     * `error_type` SimulatorVP.jsx uses for its inline hints). Anything else —
+     * token, timeout, insurer 5xx, a bug of ours — → 503 with a fixed pt-PT
+     * sentence; the exception text stays in the log. Before this, four public
+     * endpoints returned `$e->getMessage()` in clear in a 500.
+     */
+    private function simulationFailure(\Throwable $e, string $label): \Illuminate\Http\JsonResponse
+    {
+        if ($e instanceof InsurerRejectedSimulationException) {
+            // The raw body of a validation 4xx names fields and codes, not
+            // the person; it is what support needs to read the refusal.
+            Log::warning("{$label}: a seguradora recusou a simulação", [
+                'insurer_status'  => $e->insurerStatus,
+                'insurer_message' => $e->insurerMessage,
+                'error_type'      => $e->errorType,
+                'user_message'    => $e->userMessage,
+            ]);
+
+            return response()->json([
+                'success'    => false,
+                'error'      => $e->userMessage,
+                'error_type' => $e->errorType,
+            ], 422);
+        }
+
+        Log::error("{$label}: " . $e->getMessage(), ['exception' => get_class($e)]);
+
+        return response()->json([
+            'success' => false,
+            'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
+    /**
+     * LF-1154 — the insurer quoted a capital other than the one requested
+     * (Vida Pleno raises anything below the product minimum; the page used to
+     * show the adjusted number as if it were the request). Returns the notice
+     * for the response, or null when nothing changed / nothing comparable.
+     *
+     * `$onlyIncreases`: Vida Habitação has no top-level capital, only the
+     * first year of the projection — with «capital atualizado» that already
+     * carries amortisation, so only a RAISE counts as an adjustment there.
+     */
+    private function capitalAdjustment(mixed $requested, mixed $applied, ?int $productMinimum = null, bool $onlyIncreases = false): ?array
+    {
+        if (! is_numeric($requested) || ! is_numeric($applied) || is_bool($requested) || is_bool($applied)) {
+            return null;
+        }
+
+        $requested = (float) $requested;
+        $applied = (float) $applied;
+
+        if ($applied <= 0 || abs($applied - $requested) < 0.5 || ($onlyIncreases && $applied < $requested)) {
+            return null;
+        }
+
+        $whole = fn (float $amount) => $amount === floor($amount) ? (int) $amount : round($amount, 2);
+
+        $message = $productMinimum !== null && abs($applied - $productMinimum) < 0.5
+            ? 'A Real Vida ajustou o capital para o mínimo do produto: ' . ProductLimits::euros($productMinimum) . '.'
+            : sprintf(
+                'A Real Vida ajustou o capital seguro de %s para %s.',
+                ProductLimits::euros($requested),
+                ProductLimits::euros($applied)
+            );
+
+        Log::info('Capital ajustado pela seguradora', ['requested' => $requested, 'applied' => $applied]);
+
+        return [
+            'requested' => $whole($requested),
+            'applied'   => $whole($applied),
+            'message'   => $message,
         ];
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($message, $prefix)) {
-                return substr($message, strlen($prefix));
+    }
+
+    /** The 422 shape every simulator validation answers with (same as validateHealthRequest). */
+    private function validationFailure(\Illuminate\Validation\Validator $validator, ?string $errorType = null): \Illuminate\Http\JsonResponse
+    {
+        $payload = [
+            'success' => false,
+            'error'   => $validator->errors()->first(),
+            'errors'  => $validator->errors()->toArray(),
+        ];
+        if ($errorType !== null) {
+            $payload['error_type'] = $errorType;
+        }
+
+        return response()->json($payload, 422);
+    }
+
+    /**
+     * Age rule shared by the Vida Pleno and Acidentes Pessoais validations
+     * (LF-1153). Only runs when the date itself passed `date`; the limits are
+     * ProductLimits' (a confirmar com a Real Vida, LF-100173 §8).
+     */
+    private function addAgeError(\Illuminate\Validation\Validator $validator, string $field, mixed $birthDate, int $min, int $max): void
+    {
+        if ($validator->errors()->has($field) || $birthDate === null || $birthDate === '') {
+            return;
+        }
+
+        $age = ProductLimits::ageAt($birthDate);
+        if ($age === null || $age < $min || $age > $max) {
+            $validator->errors()->add($field, ProductLimits::ageLimitMessage($min, $max));
+        }
+    }
+
+    /**
+     * Server-side rules for the Acidentes Pessoais simulator (LF-1153).
+     *
+     * The APG API validates the birth date itself but answers with a code the
+     * visitor cannot read — and it accepted an 11-year-old. Same pattern as the
+     * health simulator (LF-100177): shape and age are checked here, before a
+     * Real Vida token is spent; the enums are the QuoteRequestV2Dto's.
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validatePersonalAccidentsRequest(Request $request)
+    {
+        $data = $request->all();
+
+        $validator = Validator::make($data, [
+            'birthday'       => ['required', 'string', 'date'],
+            'payment'        => ['required', Rule::in([65, 77, 83, 84])],
+            'version'        => ['required', Rule::in([29, 30])],
+            'professionCode' => ['nullable', 'integer', 'between:1,999'],
+            'professionRisk' => ['nullable', 'integer'],
+            'quoteQuestions' => ['nullable', 'array'],
+        ], [
+            'birthday.required'  => 'Introduza a data de nascimento',
+            'birthday.string'    => 'Introduza uma data de nascimento válida',
+            'birthday.date'      => 'Introduza uma data de nascimento válida',
+            'payment.required'   => 'Selecione o tipo de pagamento',
+            'payment.in'         => 'Selecione o tipo de pagamento',
+            'version.required'   => 'Selecione a versão do seguro',
+            'version.in'         => 'Selecione a versão do seguro',
+            'professionCode.integer' => 'Selecione uma profissão válida',
+            'professionCode.between' => 'Selecione uma profissão válida',
+            'professionRisk.integer' => 'Selecione uma profissão válida',
+            'quoteQuestions.array'   => 'Questionário inválido',
+        ]);
+
+        $validator->after(function ($validator) use ($data) {
+            $this->addAgeError(
+                $validator,
+                'birthday',
+                $data['birthday'] ?? null,
+                ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
+                ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
+            );
+        });
+
+        return $validator->fails() ? $this->validationFailure($validator) : null;
+    }
+
+    /**
+     * Server-side rules for the Vida Pleno simulator (LF-1153 age, LF-1154
+     * capital). Only the fields the two cards are about — the fulllife API
+     * validates the rest and its refusal now arrives as a readable 422.
+     *
+     * The capital minimum replaces the silent bump getSimulationResultForVP
+     * used to do (100 000 → 120 000 without telling anyone).
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validateVPRequest(Request $request)
+    {
+        $data = $request->all();
+        $twoInsured = is_numeric($data['numberOfInsurances'] ?? null) && (int) $data['numberOfInsurances'] === 2;
+        $minCapital = ProductLimits::VIDA_PLENO_MIN_CAPITAL;
+        $minCapitalMessage = 'O capital seguro mínimo do Vida Pleno é ' . ProductLimits::euros($minCapital) . '.';
+
+        $validator = Validator::make($data, [
+            'numberOfInsurances' => ['nullable', Rule::in([1, 2])],
+            'birthDay1Insurance' => ['required', 'string', 'date'],
+            'birthDay2Insurance' => [Rule::requiredIf($twoInsured), 'nullable', 'string', 'date'],
+            'capital'            => ['required', 'numeric', 'min:' . $minCapital],
+        ], [
+            'numberOfInsurances.in'       => 'Selecione o número de pessoas seguras',
+            'birthDay1Insurance.required' => 'Introduza a data de nascimento do 1.º titular',
+            'birthDay1Insurance.string'   => 'Introduza uma data de nascimento válida para o 1.º titular',
+            'birthDay1Insurance.date'     => 'Introduza uma data de nascimento válida para o 1.º titular',
+            'birthDay2Insurance.required' => 'Introduza a data de nascimento do 2.º titular',
+            'birthDay2Insurance.string'   => 'Introduza uma data de nascimento válida para o 2.º titular',
+            'birthDay2Insurance.date'     => 'Introduza uma data de nascimento válida para o 2.º titular',
+            'capital.required'            => 'Introduza o capital seguro',
+            'capital.numeric'             => 'Introduza o capital seguro',
+            'capital.min'                 => $minCapitalMessage,
+        ]);
+
+        $validator->after(function ($validator) use ($data, $twoInsured) {
+            $this->addAgeError($validator, 'birthDay1Insurance', $data['birthDay1Insurance'] ?? null, ProductLimits::VIDA_PLENO_MIN_AGE, ProductLimits::VIDA_PLENO_MAX_AGE);
+            if ($twoInsured) {
+                $this->addAgeError($validator, 'birthDay2Insurance', $data['birthDay2Insurance'] ?? null, ProductLimits::VIDA_PLENO_MIN_AGE, ProductLimits::VIDA_PLENO_MAX_AGE);
             }
+        });
+
+        if ($validator->fails()) {
+            // `capital_invalid` is what SimulatorVP.jsx already knows how to
+            // show inline («Capital não suportado» + suggestion).
+            return $this->validationFailure($validator, $validator->errors()->has('capital') ? 'capital_invalid' : null);
         }
 
-        // Generic connectivity error — surface a safe message
-        if (str_contains($message, 'cURL') || str_contains($message, 'Connection') || str_contains($message, 'timed out')) {
-            return 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.';
-        }
+        return null;
+    }
 
-        return $message;
+    /** Vida Pleno page props shared by the staff and public simulators (LF-1153 / LF-1154). */
+    private function vpLimitsProps(): array
+    {
+        return [
+            'minCapital' => ProductLimits::VIDA_PLENO_MIN_CAPITAL,
+            'ageLimits'  => ['min' => ProductLimits::VIDA_PLENO_MIN_AGE, 'max' => ProductLimits::VIDA_PLENO_MAX_AGE],
+        ];
+    }
+
+    /** Acidentes Pessoais page props (LF-1153). */
+    private function personalAccidentsLimitsProps(): array
+    {
+        return [
+            'ageLimits' => ['min' => ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE, 'max' => ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE],
+        ];
     }
 
     /**
@@ -527,13 +768,12 @@ class SimulateController extends Controller
             }
         }
 
-        // Use NUMBERS (not strings) - matching working Postman payload
-        // If capital < 120000, send 120000 to API (minimum required), but keep original in formData for storage
+        // Use NUMBERS (not strings) - matching working Postman payload.
+        // LF-1154: this used to raise anything below 120 000 to 120 000 in
+        // silence; the minimum is now validateVPRequest's job (422 with the
+        // value), and what passed validation is sent as requested.
         if (isset($formData['capital'])) {
-            $originalCapital = (int)$formData['capital'];
-            $apiCapital = $originalCapital < 120000 ? 120000 : $originalCapital;
-            $filteredFormData['capital'] = $apiCapital;
-            // Keep original capital in formData for storage (will be saved correctly)
+            $filteredFormData['capital'] = (int)$formData['capital'];
         }
 
         // Always set deadLine to 1 since API only provides for one year
@@ -671,16 +911,16 @@ class SimulateController extends Controller
 
             Log::info("VP API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response and detect specific error type for richer frontend feedback
-            $responseBody = $response->body();
-            $this->lastApiErrorType = $this->detectErrorType($responseBody);
-            $errorMessage = $this->parseApiError($responseBody);
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling VP API: ' . $e->getMessage());
+            // A 4xx is the insurer refusing a field (422 for the visitor);
+            // a 5xx is the insurer down (503) — LF-1153.
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
             }
+            throw new \RuntimeException('VP API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException $e) {
             throw $e;
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling VP API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -751,14 +991,14 @@ class SimulateController extends Controller
 
             Log::info("Health API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response
-            $errorMessage = $this->parseApiError($response->body());
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling Health API: ' . $e->getMessage());
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
             }
+            throw new \RuntimeException('Health API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException $e) {
             throw $e;
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling Health API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -870,31 +1110,17 @@ class SimulateController extends Controller
 
             Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response
-            $responseBody = $response->body();
-            $errorMessage = $this->parseApiError($responseBody);
-
-            // If error message is empty, try to get more details
-            if (empty($errorMessage) || $errorMessage === '') {
-                $errorMessage = 'Unknown error';
-                if (!empty($responseBody)) {
-                    $decoded = json_decode($responseBody, true);
-                    if ($decoded) {
-                        $errorMessage = json_encode($decoded);
-                    } else {
-                        $errorMessage = $responseBody;
-                    }
-                } else {
-                    $errorMessage = "HTTP " . $response->status() . " - Empty response body";
-                }
+            // LF-1153 — «Erro de validação (código: 1002) - Campo: Birthday»
+            // came out of here as a 500. A 4xx is the insurer refusing a field
+            // (422, translated); a 5xx is the insurer down (503).
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
             }
-
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling Personal Accidents API: ' . $e->getMessage());
-            }
+            throw new \RuntimeException('Personal Accidents API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException $e) {
             throw $e;
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling Personal Accidents API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -907,7 +1133,33 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVH($formData)
     {
-        return app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+        $result = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+
+        // parseSoapResponse() answers ['error' => …] instead of throwing when
+        // the XML cannot be read; that is not a quote and must not be saved
+        // or shown as one (LF-1153).
+        if (isset($result['error']) && ! isset($result['sucesso'])) {
+            throw new \RuntimeException('VH API answer could not be parsed: ' . $result['error']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * LF-1154 (c) — the RVH SOAP echoes no capital; the first year of the
+     * projection is the capital it actually quoted.
+     */
+    private function vhCapitalAdjustment(array $formData, array $result): ?array
+    {
+        $projection = $result['detalheSimulacaoProjectado'] ?? null;
+        $firstYear = is_array($projection) && isset($projection[0]) && is_array($projection[0]) ? $projection[0] : null;
+
+        return $this->capitalAdjustment(
+            $formData['capitalEmDivida'] ?? null,
+            $firstYear['capital'] ?? null,
+            null,
+            true
+        );
     }
 
     /** Customer-facing names of the insurance simulators, for lead notes. */
@@ -1033,7 +1285,7 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ];
+        ] + $this->vpLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1069,7 +1321,7 @@ class SimulateController extends Controller
         $props = [
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
-        ];
+        ] + $this->personalAccidentsLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1092,6 +1344,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateVPRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1103,15 +1359,10 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->capitalAdjustment($request->input('capital'), $result['capital'] ?? null, ProductLimits::VIDA_PLENO_MIN_CAPITAL),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VP Simulation Error: " . $e->getMessage());
-            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $errorMessage,
-                'error_type' => $this->lastApiErrorType,
-            ], 422);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VP Simulation Error');
         }
     }
 
@@ -1147,12 +1398,8 @@ class SimulateController extends Controller
             $response['simulation_id'] = $simulation ? $simulation->id : null;
 
             return response()->json($response, 200);
-        } catch (\Exception $e) {
-            Log::error("Health Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health Simulation Error');
         }
     }
 
@@ -1197,13 +1444,10 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->vhCapitalAdjustment($request->all(), $result),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VH Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VH Simulation Error');
         }
     }
 
@@ -1363,6 +1607,10 @@ class SimulateController extends Controller
     {
         Log::info("Personal Accidents Simulation Request", $this->simulationLogContext($request->all()));
 
+        if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 
@@ -1384,13 +1632,19 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Personal Accidents Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Personal Accidents Simulation Error');
         }
+    }
+
+    /** A premium the API serialised as a number or numeric string, rounded to the column's 2 decimals; null otherwise. */
+    private function premiumValue(mixed $value): ?float
+    {
+        if (is_bool($value) || ! is_numeric($value) || (float) $value <= 0 || ! is_finite((float) $value)) {
+            return null;
+        }
+
+        return round((float) $value, 2);
     }
 
     /**
@@ -1420,6 +1674,23 @@ class SimulateController extends Controller
                     $healthPremium = HealthPlanPremium::summary($apiResponse);
                     $premiumTotal = $healthPremium['annual'];
                     $premiumFractioned = $healthPremium['monthly'];
+                }
+
+                // LF-100259 — same story for Vida Pleno: the fulllife answer
+                // names its premiums `premioTotal` (the year, what the result
+                // table shows as «Prémio Total») and `premioTotalFrac` (the
+                // instalment on the button), neither on the generic list.
+                if ($simulationType === 'vp') {
+                    $premiumTotal = $this->premiumValue($apiResponse['premioTotal'] ?? null);
+                    $premiumFractioned = $this->premiumValue($apiResponse['premioTotalFrac'] ?? null);
+                }
+
+                // LF-100259 — and for Acidentes Pessoais, whose answer is a
+                // plan per size: cheapest plan, annualised by the payment code.
+                if ($simulationType === 'personal-accidents') {
+                    $paPremium = PersonalAccidentsPremium::summary($apiResponse, $formData['payment'] ?? null);
+                    $premiumTotal = $paPremium['annual'];
+                    $premiumFractioned = $paPremium['fractioned'];
                 }
             }
 
@@ -1530,7 +1801,7 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ];
+        ] + $this->vpLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1592,7 +1863,7 @@ class SimulateController extends Controller
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
             'isPublic' => true,
-        ];
+        ] + $this->personalAccidentsLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1615,6 +1886,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateVPRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1635,15 +1910,12 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                // LF-1154 — the visitor is told when the insurer quoted a
+                // different capital from the one asked for.
+                'capital_adjustment' => $this->capitalAdjustment($request->input('capital'), $result['capital'] ?? null, ProductLimits::VIDA_PLENO_MIN_CAPITAL),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VP Public Simulation Error: " . $e->getMessage());
-            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $errorMessage,
-                'error_type' => $this->lastApiErrorType,
-            ], 422);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VP Public Simulation Error');
         }
     }
 
@@ -1697,13 +1969,10 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->vhCapitalAdjustment($request->all(), $result),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VH Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VH Public Simulation Error');
         }
     }
 
@@ -1749,12 +2018,8 @@ class SimulateController extends Controller
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Health Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health Public Simulation Error');
         }
     }
 
@@ -1790,12 +2055,8 @@ class SimulateController extends Controller
             $response['simulation_id'] = $simulation ? $simulation->id : null;
 
             return response()->json($response, 200);
-        } catch (\Exception $e) {
-            Log::error("Health RVS Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health RVS Simulation Error');
         }
     }
 
@@ -1841,12 +2102,8 @@ class SimulateController extends Controller
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Health Public RVS Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health Public RVS Simulation Error');
         }
     }
 
@@ -1870,6 +2127,12 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        // LF-1153 — age and shape are checked here, before a token is spent;
+        // the insurer's own refusal comes back as a 422 in Portuguese.
+        if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
             $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
@@ -1891,12 +2154,8 @@ class SimulateController extends Controller
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Personal Accidents Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Personal Accidents Public Simulation Error');
         }
     }
 
