@@ -120,7 +120,10 @@ export default function SimulatorVP({
         clearFieldErrors(
             ...["birthDay1Insurance", "birthDay2Insurance"].filter(
                 (name) => updatedData[name] !== formData[name]
-            )
+            ),
+            // Com 1 pessoa a 2.ª data sai do ecrã — o erro dela sai também
+            // (senão ficava no resumo junto ao botão até ao próximo «Simular»).
+            ...(Number(updatedData.numberOfInsurances) === 2 ? [] : ["birthDay2Insurance"])
         );
         setFormData(updatedData);
     };
@@ -333,7 +336,12 @@ export default function SimulatorVP({
         // Check if this coverage is mandatory - if so, don't allow removal
         const coverageName = coverages.find(item => `${item.rv_code}` === value)?.name;
         const isMandatory = coverageName && isMandatoryConverage(coverageName);
-        
+
+        // LF-100259 — o valor do risco 18 e a percentagem do 52 só contam com o
+        // risco marcado: ao (des)marcar, o erro desse campo deixa de fazer sentido.
+        if (String(value) === "18") clearFieldErrors("risk18value");
+        if (String(value) === "52") clearFieldErrors("risk52Value");
+
         setFormData((prevFormData) => {
             let updatedRisks = [...prevFormData.risks];
             if (!isCoverageChecked(value)) {

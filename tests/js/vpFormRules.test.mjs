@@ -294,4 +294,11 @@ test("SimulatorVP: mexer num campo limpa o erro desse campo", () => {
     assert.match(src, /const handleChange = \(name, value\) => \{\s*clearFieldErrors\(name\);/);
     assert.match(src, /const handleInputChange = \(e\) => \{\s*const \{ name, value \} = e\.target;\s*clearFieldErrors\(name\);/);
     assert.match(src, /const handleInsuredPeopleChange = \(updatedData\) => \{\s*clearFieldErrors\(/);
+    // Campos que saem do ecrã levam o erro com eles: a 2.ª data ao passar a
+    // 1 pessoa; o valor do risco 18 e a percentagem do 52 ao (des)marcar o risco.
+    const insured = src.slice(src.indexOf("const handleInsuredPeopleChange"), src.indexOf("setFormData(updatedData);"));
+    assert.match(insured, /Number\(updatedData\.numberOfInsurances\) === 2 \? \[\] : \["birthDay2Insurance"\]/);
+    const coverages = src.slice(src.indexOf("const handleCoveragesChange"), src.indexOf("const isCoverageChecked"));
+    assert.match(coverages, /if \(String\(value\) === "18"\) clearFieldErrors\("risk18value"\);/);
+    assert.match(coverages, /if \(String\(value\) === "52"\) clearFieldErrors\("risk52Value"\);/);
 });
