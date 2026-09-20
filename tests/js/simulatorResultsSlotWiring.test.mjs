@@ -81,12 +81,18 @@ for (const file of CONVERTED) {
 // + `lg:px-40` the skeleton lacked (heading 123 → 160 / 128 px on the swap);
 // Acidentes Pessoais swapped a blue 3+1 skeleton for a white 4-column card
 // under a full-page Loader overlay (read as a flash).
+// LF-285: the VH result block moved into PrintableVHResult (printed on its own
+// by useReactToPrint, like VP), so the wrapper to match is that component's
+// root. `print:` utilities only apply under @media print and are ignored here.
 test('SimulatorVH.jsx: the skeleton wrapper is the result block wrapper, heading spacing included', () => {
     const src = readFileSync(join(dir, 'SimulatorVH.jsx'), 'utf8');
-    const result = src.match(/resultsSlot === "results" && \(\s*<div className="([^"]+)">/);
-    assert.ok(result, 'result block wrapper found');
+    assert.match(src, /resultsSlot === "results" && \(\s*<PrintableVHResult\s+ref=\{printRef\}/, 'result block is PrintableVHResult');
+    const printable = readFileSync(join(dir, 'PrintableVHResult.jsx'), 'utf8');
+    const result = printable.match(/ref=\{ref\}\s*className="([^"]+)"/);
+    assert.ok(result, 'PrintableVHResult root wrapper found');
+    const screenClasses = result[1].split(/\s+/).filter((c) => !c.startsWith('print:')).join(' ');
     const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
-    assert.match(props, new RegExp(`wrapperClassName: "${result[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+    assert.match(props, new RegExp(`wrapperClassName: "${screenClasses.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
     assert.match(props, /headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4"/);
     assert.match(props, /align: "left"/);
 });
