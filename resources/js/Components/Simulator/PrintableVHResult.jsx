@@ -361,7 +361,13 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             <div className="mt-4 pb-8 md:pb-12 text-center px-4 print:hidden">
                 <Button
                     type="button"
-                    onClick={onPrint}
+                    // Sem o evento do clique: o react-to-print trata o 1.º
+                    // argumento como conteúdo alternativo e avisa na consola.
+                    onClick={() => {
+                        if (onPrint) {
+                            onPrint();
+                        }
+                    }}
                     className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     Imprimir Simulação
