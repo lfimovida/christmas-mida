@@ -153,7 +153,10 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                             </p>
                         )}
                     </div>
-                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary print:border print:border-gray-300">
+                    {/* Só na impressão: no ecrã o bloco fica exatamente como
+                        estava (2 cartões à esquerda; o `md:mt-44` do prémio
+                        foi afinado para essa altura). */}
+                    <div className="hidden print:block p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary print:border print:border-gray-300">
                         <p>
                             <b>Capital em Dívida</b>
                         </p>
@@ -207,16 +210,19 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                                 {String(formData.prazo) === "1" ? "ano" : "anos"}
                             </small>
                         </p>
-                        <br />
-                        <p>
-                            <b>Projeção</b>
-                        </p>
-                        <p>
-                            <small>
-                                {formData.projeccao || "Não especificada"}{" "}
-                                {String(formData.projeccao) === "1" ? "ano" : "anos"}
-                            </small>
-                        </p>
+                        {/* Só na impressão (ver o cartão acima). */}
+                        <div className="hidden print:block">
+                            <br />
+                            <p>
+                                <b>Projeção</b>
+                            </p>
+                            <p>
+                                <small>
+                                    {formData.projeccao || "Não especificada"}{" "}
+                                    {String(formData.projeccao) === "1" ? "ano" : "anos"}
+                                </small>
+                            </p>
+                        </div>
                         <br />
                         <p>
                             <b>Fracionamento</b>
@@ -340,9 +346,10 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                 </section>
             </div>
 
-            {/* Aviso legal — mesmo texto do rodapé do site (GuestFooter); no
-                ecrã fica discreto, no papel é o rodapé do documento. */}
-            <section className="mt-6 px-2 md:px-4 text-xs text-primary/80 print:text-gray-700 leading-relaxed">
+            {/* Aviso legal — mesmo texto do rodapé do site (GuestFooter). Só
+                na impressão: é o rodapé do documento, no ecrã já lá está o
+                rodapé do site. */}
+            <section className="hidden print:block mt-6 px-2 md:px-4 text-xs text-gray-700 leading-relaxed">
                 <p>
                     Simulação emitida em {formatDate(new Date().toISOString())}. Os valores apresentados são
                     estimativas baseadas nos dados introduzidos e não constituem uma proposta de seguro vinculativa.

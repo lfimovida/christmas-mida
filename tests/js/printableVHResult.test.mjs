@@ -147,6 +147,19 @@ test('o formulário NÃO faz parte do que se imprime', () => {
     assert.match(html, /<div class="print:hidden">\s*<section/);
 });
 
+test('o que o ecrã não mostrava continua a não mostrar: só vai para o papel', () => {
+    // Revisão do #334: o bloco no ecrã fica EXATAMENTE como em main (dois
+    // cartões à esquerda, sem Projeção, sem aviso legal). Estes três blocos
+    // existem no DOM (estão dentro da raiz impressa) mas só com @media print.
+    const html = render();
+    assert.match(html, /<div class="hidden print:block[^"]*">\s*<p><b>Capital em Dívida<\/b><\/p>/, 'cartão capital/spread/Euribor só na impressão');
+    assert.match(html, /<div class="hidden print:block">\s*<br\/>\s*<p><b>Projeção<\/b><\/p>/, 'linha Projeção só na impressão');
+    assert.match(html, /<section class="hidden print:block[^"]*">\s*<p>Simulação emitida em/, 'aviso legal só na impressão');
+    // O cartão da esquerda que fica no ecrã continua a ser o de sempre (2 cartões).
+    const screenCards = (html.match(/<div class="p-4 md:p-8[^"]*bg-white rounded-3xl[^"]*"/g) || []).length;
+    assert.equal(screenCards, 3, 'no ecrã: pessoas seguras + coberturas à esquerda, datas/prazo à direita');
+});
+
 test('com uma pessoa só, a segunda não aparece; sem fracionamento válido cai no mínimo de 10 €', () => {
     const one = plain(render({ numPessoas: 1 }));
     assert.ok(!one.includes('Pessoa Segura Dois'));
