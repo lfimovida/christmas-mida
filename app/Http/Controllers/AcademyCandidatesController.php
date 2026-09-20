@@ -15,10 +15,41 @@ use Illuminate\Support\Facades\Storage;
 use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class AcademyCandidatesController extends Controller
 {
+    /**
+     * Cargos para os quais o utilizador pode recrutar (LF-1398: só para baixo).
+     * Quando há um candidato, o cargo já guardado continua aceite mesmo que
+     * esteja fora do nível do editor — senão um DE não conseguia editar a morada
+     * de um candidato a DDJ que a Academia lhe entregou.
+     */
+    private function allowedTargetRoles(User $user, ?AcademyCandidate $candidate = null): array
+    {
+        $allowed = app(AcademyCandidatePolicy::class)->allowedTargetRoles($user);
+
+        if ($candidate && $candidate->cargo_pretendido && ! in_array($candidate->cargo_pretendido, $allowed, true)) {
+            $allowed[] = $candidate->cargo_pretendido;
+        }
+
+        return $allowed;
+    }
+
+    private function targetRoleRule(array $allowed): array
+    {
+        return ['nullable', 'string', Rule::in($allowed)];
+    }
+
+    private function targetRoleMessage(array $allowed): string
+    {
+        if ($allowed === []) {
+            return 'O seu nível não permite indicar um cargo pretendido.';
+        }
+
+        return 'Ao seu nível só pode recrutar para: ' . implode(', ', $allowed) . '.';
+    }
     /**
      * The unscoped, act-at-any-status tier: CEO/SuperAdmin + AcademyDirector.
      * Drives the management UI (Inscrever/Recusar/Eliminar, the referrer picker).
@@ -191,6 +222,9 @@ class AcademyCandidatesController extends Controller
             'recruitmentStage' => $candidate->recruitment_stage,
             'recruitmentStages' => AcademyCandidate::RECRUITMENT_STAGES,
             'canAdvanceStage' => Gate::allows('advanceStage', $candidate),
+            // LF-1398: cargos que este utilizador pode escolher ao editar (o
+            // cargo já guardado inclui-se sempre — ver allowedTargetRoles()).
+            'allowedTargetRoles' => $this->allowedTargetRoles($user, $candidate),
         ]);
     }
 
@@ -243,6 +277,8 @@ class AcademyCandidatesController extends Controller
             'juniorDistrictDirectors' => $juniorDistrictDirectors,
             'coordinators' => $coordinators,
             'isAdmin' => $isManager,
+            // LF-1398: só os cargos abaixo do nível de quem recruta.
+            'allowedTargetRoles' => $this->allowedTargetRoles($user),
         ]);
     }
 
@@ -252,6 +288,7 @@ class AcademyCandidatesController extends Controller
         Gate::authorize('create', AcademyCandidate::class);
 
         $isManager = $this->isManager($user);
+        $allowedTargetRoles = $this->allowedTargetRoles($user);
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
@@ -282,7 +319,8 @@ class AcademyCandidatesController extends Controller
             'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
-            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            // LF-1398: cada papel só recruta para os cargos abaixo do seu nível.
+            'cargo_pretendido' => $this->targetRoleRule($allowedTargetRoles),
             'nome_de' => 'nullable|string|max:255',
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
@@ -305,7 +343,7 @@ class AcademyCandidatesController extends Controller
             'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
-            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'cargo_pretendido.in' => $this->targetRoleMessage($allowedTargetRoles),
             'referrer_id.exists' => 'O referenciador selecionado não é válido.',
         ]);
 
@@ -347,6 +385,7 @@ class AcademyCandidatesController extends Controller
         Gate::authorize('update', $candidate);
 
         $isManager = $this->isManager($user);
+        $allowedTargetRoles = $this->allowedTargetRoles($user, $candidate);
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
@@ -377,7 +416,8 @@ class AcademyCandidatesController extends Controller
             'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
-            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            // LF-1398: só para baixo; o cargo já guardado continua aceite.
+            'cargo_pretendido' => $this->targetRoleRule($allowedTargetRoles),
             'nome_de' => 'nullable|string|max:255',
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
@@ -400,7 +440,7 @@ class AcademyCandidatesController extends Controller
             'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
-            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'cargo_pretendido.in' => $this->targetRoleMessage($allowedTargetRoles),
             'referrer_id.exists' => 'O referenciador selecionado não é válido.',
         ]);
 

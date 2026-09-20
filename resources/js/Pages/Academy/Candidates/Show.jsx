@@ -33,7 +33,7 @@ const RECRUITMENT_STAGE_LABELS = {
     pronto: 'Pronto',
 };
 
-export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false, recruitmentStage = null, recruitmentStages = [], canAdvanceStage = false }) {
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false, recruitmentStage = null, recruitmentStages = [], canAdvanceStage = false, allowedTargetRoles = [] }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
@@ -682,9 +682,11 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.cargo_pretendido ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="">Selecionar...</option>
-                                            <option value="Consultor">Consultor</option>
-                                            <option value="Diretor de Equipa">Diretor de Equipa</option>
-                                            <option value="Diretor Distrito Júnior">Diretor Distrito Júnior</option>
+                                            {/* LF-1398: só os cargos abaixo do nível de quem edita
+                                                (o servidor inclui sempre o cargo já guardado). */}
+                                            {allowedTargetRoles.map((role) => (
+                                                <option key={role} value={role}>{role}</option>
+                                            ))}
                                         </SelectInput>
                                         <InputError message={errors.cargo_pretendido} />
                                     </div>

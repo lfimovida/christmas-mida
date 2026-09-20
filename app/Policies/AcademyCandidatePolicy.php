@@ -48,6 +48,56 @@ class AcademyCandidatePolicy
         'AdministrativeCoordinator',
     ];
 
+    /**
+     * Cargos recrutáveis (LF-1398), do topo para a base. As chaves são os papéis
+     * da plataforma; os valores são as etiquetas guardadas em
+     * `academy_candidates.cargo_pretendido` (as mesmas do formulário desde
+     * sempre — não há migração nem tradução de valores antigos).
+     */
+    public const TARGET_ROLES = [
+        'JuniorDistrictDirector' => 'Diretor Distrito Júnior',
+        'TeamDirector' => 'Diretor de Equipa',
+        'Consultant' => 'Consultor',
+    ];
+
+    /**
+     * Cargos para os quais cada papel pode recrutar — SÓ para baixo (LF-1398):
+     * DE → consultores; DDJ → DE ou consultores; Coordenador / Coordenador
+     * Nacional → DDJ, DE ou consultores; CEO / SuperAdmin / Diretor de Academia
+     * → tudo. O Diretor de Operações e o Coordenador Administrativo não pertencem
+     * à hierarquia comercial (recrutam em nome da direção), pelo que ficam com a
+     * lista completa, como o CEO.
+     *
+     * Devolve as etiquetas de `cargo_pretendido` (ver TARGET_ROLES), na ordem
+     * do topo para a base. Vazio para quem não recruta.
+     *
+     * Nota: é um método público numa policy, logo o Gate também o regista como
+     * "ability"; não é para ser usado com Gate::allows — é um helper de domínio
+     * chamado pelo controller e pelas páginas (props `allowedTargetRoles`).
+     */
+    public function allowedTargetRoles(User $user): array
+    {
+        $all = array_values(self::TARGET_ROLES);
+
+        if ($this->isManager($user) || $user->hasAnyRole(['OperationsDirector', 'AdministrativeCoordinator'])) {
+            return $all;
+        }
+
+        if ($user->hasAnyRole(['NationalCoordinator', 'Coordinator'])) {
+            return $all;
+        }
+
+        if ($user->hasRole('JuniorDistrictDirector')) {
+            return [self::TARGET_ROLES['TeamDirector'], self::TARGET_ROLES['Consultant']];
+        }
+
+        if ($user->hasRole('TeamDirector')) {
+            return [self::TARGET_ROLES['Consultant']];
+        }
+
+        return [];
+    }
+
     private function isCeo(User $user): bool
     {
         return $user->hasAnyRole(self::CEO_TIER);
