@@ -363,6 +363,73 @@ class TeamDashboardNumbersTest extends TestCase
             );
     }
 
+    /**
+     * The default is a ROLE decision, and the roles it does not name must keep
+     * the old one.
+     *
+     * Without this, `defaultTeamScope()` can be widened to `return 'team';`
+     * for everybody and the whole suite stays green — nothing would stop the
+     * CEO's Equipa tab quietly changing what it counts. Their dashboards are
+     * validated under their own cards (LF-1378 for the CEO, LF-1375 for a
+     * Coordenadora Administrativa), so this PR must leave them exactly as they
+     * were.
+     *
+     * The CEO is checked on /painel/equipa and a Coordenador on /painel/des —
+     * two different entry points into the same buildTeamPayload(), so a role
+     * list is not the only thing holding the restriction up. A Coordenadora
+     * Administrativa is deliberately NOT asserted here: #341 (LF-1375) removes
+     * their Equipa tab altogether, and a test of a tab that is about to stop
+     * existing would just break on merge.
+     */
+    public function test_the_hierarchy_default_is_only_for_the_de_and_the_ddj(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        Role::findOrCreate('CEO', 'web');
+        Role::findOrCreate('Coordinator', 'web');
+
+        $ceo = $this->person('CEO Teste', 'CEO');
+        // Deep enough that the two modes DISAGREE — otherwise the assertion
+        // below would hold no matter what the default is.
+        $ceoDirector = $this->person('DE do CEO', 'TeamDirector', $ceo);
+        $ceoConsultant = $this->person('Consultor do DE do CEO', 'Consultant', $ceoDirector);
+
+        $this->policy($ceoDirector, $thisMonth, null, 40);
+        $this->policy($ceoConsultant, $thisMonth, null, 60);
+
+        $this->actingAs($ceo)->get(route('dashboard.team'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope', 'personal')
+                // The switch IS offered — it just is not on by default.
+                ->where('resultados.team.scope_available', true)
+                ->where('resultados.team.scope_ids', [$ceoDirector->id])
+                ->where('resultados.policies.aprovadas', 1)
+            );
+
+        // ...and it still works when the CEO asks for it.
+        $this->actingAs($ceo)->get(route('dashboard.team', ['team_scope' => 'team']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope', 'team')
+                ->where('resultados.policies.aprovadas', 2)
+            );
+
+        // The same default, reached through a different tab.
+        $coordinator = $this->person('Coordenador Teste', 'Coordinator');
+        $coordDirector = $this->person('DE do Coordenador', 'TeamDirector', $coordinator);
+        $coordConsultant = $this->person('Consultor do DE do Coordenador', 'Consultant', $coordDirector);
+
+        $this->policy($coordDirector, $thisMonth, null, 40);
+        $this->policy($coordConsultant, $thisMonth, null, 60);
+
+        $this->actingAs($coordinator)->get(route('dashboard.des'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'des')
+                ->where('resultados.team.scope', 'personal')
+                ->where('resultados.team.scope_ids', [$coordDirector->id])
+                ->where('resultados.policies.aprovadas', 1)
+            );
+    }
+
     public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void
     {
         $this->actingAs($this->deConsultant)->get(route('dashboard.team'))

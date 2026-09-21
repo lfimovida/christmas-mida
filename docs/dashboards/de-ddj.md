@@ -43,6 +43,36 @@ têm tooltip, nos quatro separadores).
 a maior diferença face ao dashboard do consultor, onde os quatro números falam
 todos da mesma pessoa, e é a origem da correção 2 abaixo.
 
+### ⚠️ «A tua equipa» quer dizer três coisas diferentes no mesmo dashboard
+
+Não assumas que os âmbitos batem certo — **não batem**, e não é um descuido
+deste PR: são três funções distintas, escritas em alturas diferentes, e este PR
+documentou-as em vez de as unificar (mexer nelas muda a visibilidade do CRM de
+leads e da página Apólices em Risco, que não são deste card).
+
+| Separador | Função | Inclui o próprio? | Profundidade |
+|---|---|---|---|
+| **Equipa** | `teamMembers()` = `users.supervisor_id` | **Não** | Diretos no carrossel; a subárvore nos números (modo «Com equipa», que é o que abre para DE/DDJ) |
+| **Leads** | `leadsScopeIds()` = `User::getAllSubordinates()` | **Sim** | Subárvore completa, para os dois papéis |
+| **Cobranças** | `AtRiskPolicyService::scopeFor()` = `User::getTeamMembers()` | **Sim** | **Depende do papel**: `TeamDirector` → só os **diretos**; `JuniorDistrictDirector` → subárvore completa |
+
+Exemplo mínimo, um DE com **C1** abaixo e **C2** abaixo de C1:
+
+| Separador | Conjunto | Contagem que aparece |
+|---|---|---|
+| Equipa | {C1, C2} | 2 pessoas |
+| Cobranças | {DE, C1} | «(2 pessoas ao todo)» |
+| Leads | {DE, C1, C2} | «(3 pessoas)» |
+
+Os dois «2» são **conjuntos diferentes** — um tem o C2 e não o DE, o outro tem
+o DE e não o C2. Em dev isto nunca se vê porque a equipa do único DE com gente
+ligada é **plana** (7 consultores, nenhum com subordinados), e por isso os três
+âmbitos coincidem lá. Num DDJ a diferença é só o próprio (a `getTeamMembers()`
+de um DDJ já é a subárvore): Equipa 9, Leads e Cobranças 10.
+
+Ver as perguntas de produto 4 e 7: é uma decisão da L&F, não uma escolha
+técnica, se as Cobranças de um DE devem ser a estrutura toda ou só os diretos.
+
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
 tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
@@ -192,7 +222,18 @@ do ⓘ. O consultor continua a ler o que lia.
 5. **A meta de financiamentos do DE/DDJ** é a do papel dele
    (`getFundingAnnualTarget`). Confirmar os valores em `commission_settings`
    para estes dois papéis — em dev ambos leem os 375 000 por defeito.
-6. Mantêm-se todas as perguntas do consultor (`docs/dashboards/consultor.md`),
+6. **As Cobranças de um DE devem ser a estrutura toda ou só os diretos?** Hoje
+   são só os diretos (`getTeamMembers()` devolve os diretos para
+   `TeamDirector` e a subárvore para `JuniorDistrictDirector`), enquanto as
+   Leads do mesmo DE são a estrutura toda e a Equipa é a subárvore. Ver o aviso
+   dos três âmbitos acima. Qual das três é a definição que a L&F quer, para as
+   outras duas irem atrás?
+7. **A Equipa de um DE deve, por defeito, incluir a gente de outro diretor
+   abaixo dele?** É o que a correção 1 faz quando a hierarquia tem um diretor
+   sob outro: «Com equipa» soma a estrutura de cada pessoa do carrossel. Em dev
+   não acontece (nenhum consultor do DE 14 tem equipa), mas acontecerá assim
+   que a `supervisor_id` for ligada a sério.
+8. Mantêm-se todas as perguntas do consultor (`docs/dashboards/consultor.md`),
    porque o separador Pessoal é literalmente o mesmo ecrã.
 
 ## O que este PR não toca
