@@ -2482,7 +2482,12 @@ class DashboardController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
-        $isCoordinator = $user_role === 'Coordinator';
+        // LF-1374 (auditoria) — the same four roles as everywhere else. This
+        // one said `=== 'Coordinator'`, so a Coordenador Nacional typing
+        // /painel/producao got colleagues' full names and emails where a
+        // regional coordinator gets a first name and no email. The page has no
+        // tab on either dashboard; the URL is reachable all the same.
+        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], true);
 
         // Get user_id from request (for linking from wallets page)
         $selectedUserId = request()->get('user_id');

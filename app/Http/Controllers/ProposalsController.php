@@ -106,56 +106,97 @@ class ProposalsController extends Controller
     }
 
     /**
-     * Strip the client's identity out of a serialised proposal / policy row.
+     * Anything that names, identifies or describes a person, wherever it sits
+     * in the payload.
      *
-     * Applied to the ARRAY that goes to the browser, not to what the blade
-     * renders: the JSX happened not to print `holder_name` / `taxpayer_number`
-     * on the policy screen (it reads a `policy.nif` that does not exist), so
-     * the name and the NIF of every client in the network were travelling in
-     * the Inertia payload and were one `console.log` away. Stripping here means
-     * the page cannot leak what it was never sent.
+     * Deliberately keys, not paths. The first version of this walked three
+     * known paths and listed the fields it knew about, and two sites walked
+     * straight through it: `client_name`, a flattened copy of the holder's name
+     * that the list writes onto every row for the search box, and the proposal
+     * detail, which was never passed through the strip at all and shipped the
+     * holder's citizen card, address, phone, email and HEALTH ISSUES. A list of
+     * known field names is exactly the kind of guard that goes stale; a key
+     * seen anywhere in the tree is not.
+     */
+    private const CLIENT_IDENTITY_KEYS = [
+        'holder_name', 'client_name', 'clientName', 'anonymized_name',
+        'taxpayer_number', 'nif', 'vat_number',
+        'citizen_card', 'citizen_card_expiration', 'identification_document',
+        'birth_date', 'date_of_birth', 'birthdate', 'place_of_birth',
+        'citizenship', 'nationality', 'marital_status', 'profession',
+        'health_issues', 'health_questionnaire', 'weight', 'height',
+        'email', 'client_email', 'secondary_email',
+        'phone', 'phone_number', 'mobile_phone', 'telephone', 'contact',
+        'address', 'zip_code', 'postal_code', 'city', 'county', 'district',
+        'iban', 'swift', 'bank_account',
+    ];
+
+    /**
+     * Containers whose `name` is a CLIENT's name.
+     *
+     * `name` cannot be blanked wherever it appears — half the payload is names
+     * of statuses, insurance types, sectors and members of staff, and the page
+     * would be unreadable. So the key is only a person's name inside one of
+     * these, and the rule is inherited downwards (an insured person hanging off
+     * a policy holder is still a client).
+     */
+    private const CLIENT_RECORD_KEYS = [
+        'policy_holder', 'policyHolder', 'policyholder', 'policyholders',
+        'insured_people', 'insuredPeople', 'insured_person',
+        'account_holders', 'accountHolders', 'holders', 'titulars', 'titular',
+        'client', 'clients', 'person', 'people', 'beneficiaries', 'beneficiary',
+    ];
+
+    /**
+     * Strip the client out of anything serialised for a coordinator.
+     *
+     * Applied to the ARRAY that goes to the browser, not to what the JSX
+     * renders: the pages happened not to print most of it (the policy screen
+     * reads a `policy.nif` that does not even exist), so the name, the NIF and
+     * — on the proposal detail — the citizen card, address, phone, email and
+     * health issues of every client in the network were travelling in the
+     * Inertia payload, one `console.log` away. Stripping here means the page
+     * cannot leak what it was never sent.
      */
     private static function withoutClientIdentity(array $row): array
     {
-        foreach (['holder_name', 'taxpayer_number', 'nif'] as $field) {
-            if (array_key_exists($field, $row)) {
-                $row[$field] = null;
-            }
-        }
-
-        // proposals[].insurance_proposal.policy_holder.name and the same path
-        // under policies[].proposal — the eager loads that feed the list's
-        // "Tomador" column.
-        foreach ([['insurance_proposal', 'policy_holder'], ['proposal', 'insurance_proposal', 'policy_holder']] as $path) {
-            $row = self::blankNested($row, $path);
-        }
-
-        return $row;
+        return self::scrubClientIdentity($row, false);
     }
 
-    /** @param array<int, string> $path */
-    private static function blankNested(array $row, array $path): array
+    /**
+     * @param bool $insideClientRecord whether this node hangs under one of
+     *        CLIENT_RECORD_KEYS, which is what makes a bare `name` a client's.
+     */
+    private static function scrubClientIdentity(array $node, bool $insideClientRecord): array
     {
-        $key = array_shift($path);
+        foreach ($node as $key => $value) {
+            $isClientRecord = $insideClientRecord
+                || (is_string($key) && in_array($key, self::CLIENT_RECORD_KEYS, true));
 
-        if (!isset($row[$key]) || !is_array($row[$key])) {
-            return $row;
-        }
-
-        if (empty($path)) {
-            foreach (['name', 'taxpayer_number'] as $field) {
-                if (array_key_exists($field, $row[$key])) {
-                    $row[$key][$field] = null;
-                }
+            if (is_array($value)) {
+                $node[$key] = self::scrubClientIdentity($value, $isClientRecord);
+                continue;
             }
 
-            return $row;
+            if ($value === null) {
+                continue;
+            }
+
+            if (is_string($key) && in_array($key, self::CLIENT_IDENTITY_KEYS, true)) {
+                $node[$key] = null;
+                continue;
+            }
+
+            if ($insideClientRecord && $key === 'name') {
+                $node[$key] = null;
+            }
         }
 
-        $row[$key] = self::blankNested($row[$key], $path);
-
-        return $row;
+        return $node;
     }
+
+    /** What a coordinator sees where a client's name would be. */
+    private const ANONYMOUS_CLIENT = 'Cliente (Anónimo)';
 
     /** Comma-separated ids from a query string, or null when absent. */
     private static function idList($raw): ?array
@@ -649,8 +690,23 @@ class ProposalsController extends Controller
         // props of every row.
         $anonymise = self::anonymisesClientData($user_role);
         if ($anonymise) {
-            $allProposals = array_map([self::class, 'withoutClientIdentity'], $allProposals);
-            $allPolicies = array_map([self::class, 'withoutClientIdentity'], $allPolicies);
+            // The label the list shows in place of a name is written back AFTER
+            // the strip, from a constant — never from the value that was just
+            // removed. `client_name` is a flattened copy of the holder's name
+            // that the rows carry for the search box; it survived the first
+            // version of this fix because that one listed field names.
+            $anonymiseRow = function (array $row) {
+                $row = self::withoutClientIdentity($row);
+
+                if (array_key_exists('client_name', $row)) {
+                    $row['client_name'] = self::ANONYMOUS_CLIENT;
+                }
+
+                return $row;
+            };
+
+            $allProposals = array_map($anonymiseRow, $allProposals);
+            $allPolicies = array_map($anonymiseRow, $allPolicies);
         }
 
         return Inertia::render('Proposal/ReviewProposals', [
@@ -888,14 +944,15 @@ class ProposalsController extends Controller
         }
 
         // Anonymize data for Coordinator - only policyholder (tomador)
+        //
+        // This used to be the whole of it: an anonymized_name ADDED for the JSX,
+        // with the real `name` left beside it — and the rest of the record
+        // untouched. The page showed "Cliente (Anónimo)" while the props carried
+        // the holder's citizen card, birth date, address, phone, email and
+        // health issues, plus every insured person's name and NIF. The payload
+        // is scrubbed further down (see $proposalPayload); this only decides the
+        // label, which is now a constant and not the client's first name.
         $isCoordinator = self::anonymisesClientData($user_role);
-        if ($isCoordinator) {
-            // Anonymize policyholder name only
-            if ($proposal->proposalDetails && $proposal->proposalDetails->policyHolder) {
-                $firstName = explode(' ', $proposal->proposalDetails->policyHolder->name)[0];
-                $proposal->proposalDetails->policyHolder->anonymized_name = $firstName . ' (Anónimo)';
-            }
-        }
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -1201,11 +1258,30 @@ class ProposalsController extends Controller
                 ->get(['pnc.old_number', 'pnc.new_number', 'pnc.reason', 'pnc.created_at', 'u.name as changed_by'])
             : [];
 
+        // Serialised here rather than by Inertia, so the coordinator's copy can
+        // be scrubbed before it leaves (same treatment as reviewPolicy). The
+        // label the page prints where the name was is put back afterwards.
+        $proposalPayload = $proposal->toArray();
+        $policyPayload = $policy?->toArray();
+
+        if ($isCoordinator) {
+            $proposalPayload = self::withoutClientIdentity($proposalPayload);
+            $policyPayload = $policyPayload === null ? null : self::withoutClientIdentity($policyPayload);
+
+            foreach (['proposal_details', 'proposalDetails'] as $detailsKey) {
+                foreach (['policy_holder', 'policyHolder'] as $holderKey) {
+                    if (isset($proposalPayload[$detailsKey][$holderKey]) && is_array($proposalPayload[$detailsKey][$holderKey])) {
+                        $proposalPayload[$detailsKey][$holderKey]['anonymized_name'] = self::ANONYMOUS_CLIENT;
+                    }
+                }
+            }
+        }
+
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
-            'proposal' => $proposal,
+            'proposal' => $proposalPayload,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
-            'policy' => $policy,
+            'policy' => $policyPayload,
             'numberHistory' => $numberHistory,
             'userRole' => $user_role,
             'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
