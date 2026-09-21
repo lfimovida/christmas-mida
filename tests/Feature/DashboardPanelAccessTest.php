@@ -42,16 +42,32 @@ class DashboardPanelAccessTest extends TestCase
         'dashboard.charges' => null,
         'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator'],
         'dashboard.contracts' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator'],
+        'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
         'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'dashboard.payments' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
+        'dashboard.close' => ['CEO', 'FinancialDirector'],
         'dashboard.expenses' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.total' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager'],
         'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator'],
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'AdministrativeCoordinator'],
+    ];
+
+    /**
+     * Rotas já classificadas no mapa mas que ainda não existem NESTE ramo,
+     * porque chegam por outro PR em voo. Classificá-las antes é inerte e evita
+     * o pior caso: o PR da rota faz merge limpo (ficheiros diferentes) e a
+     * rota nasce a devolver 403 a toda a gente.
+     *
+     *  - dashboard.close — /painel/fecho, [[LF-1376]] / PR #343.
+     *
+     * Quando a rota chegar, tira-se daqui: o teste de cobertura fica vermelho
+     * enquanto ela existir e continuar nesta lista, portanto não se esquece.
+     */
+    private const PENDING_ROUTES = [
+        'dashboard.close',
     ];
 
     /**
@@ -120,9 +136,12 @@ class DashboardPanelAccessTest extends TestCase
             ->all();
 
         $this->assertSame(
-            collect(array_keys(self::MATRIX))->sort()->values()->all(),
+            collect(array_keys(self::MATRIX))
+                ->reject(fn ($name) => in_array($name, self::PENDING_ROUTES, true))
+                ->sort()->values()->all(),
             collect($group)->values()->all(),
-            'Há rotas em /painel/* que esta matriz não cobre (ou vice-versa).'
+            'Há rotas em /painel/* que esta matriz não cobre (ou vice-versa). '
+            .'Se a rota acabou de chegar de outro PR, tire-a de PENDING_ROUTES.'
         );
 
         // E o mapa do middleware tem de coincidir com a matriz.
@@ -149,6 +168,12 @@ class DashboardPanelAccessTest extends TestCase
                 continue;
             }
 
+            // Rota classificada à frente do PR que a cria (PENDING_ROUTES):
+            // começa a ser testada sozinha assim que ela existir.
+            if (! Route::has($name)) {
+                continue;
+            }
+
             foreach (self::ROLES as $role) {
                 if (in_array($role, $allowed, true)) {
                     continue;
@@ -156,7 +181,15 @@ class DashboardPanelAccessTest extends TestCase
 
                 $response = $this->actingAs($this->users[$role])->get(route($name));
 
-                $response->assertStatus(403);
+                // Quem está em REDIRECT_HOME é recusado à mesma, mas vai para
+                // casa em vez de ver «Acesso Negado»: a área não é dele por
+                // decisão do cliente, não por fronteira de autorização.
+                if (in_array($role, DashboardAccess::REDIRECT_HOME[$name] ?? [], true)) {
+                    $response->assertRedirect(route('dashboard'));
+
+                    continue;
+                }
+
                 $this->assertSame(
                     403,
                     $response->getStatusCode(),
@@ -171,6 +204,12 @@ class DashboardPanelAccessTest extends TestCase
     {
         foreach (self::MATRIX as $name => $allowed) {
             if ($allowed === null) {
+                continue;
+            }
+
+            // Rota classificada à frente do PR que a cria (PENDING_ROUTES):
+            // começa a ser testada sozinha assim que ela existir.
+            if (! Route::has($name)) {
                 continue;
             }
 
@@ -250,5 +289,124 @@ class DashboardPanelAccessTest extends TestCase
     public function test_visitante_sem_sessao_vai_para_o_login(): void
     {
         $this->get(route('dashboard.production'))->assertRedirect(route('login'));
+    }
+
+    /**
+     * A colisão silenciosa entre este PR e o [[LF-1375]] (PR #341).
+     *
+     * O #341 aplica as decisões da reunião de 20/09/2026 para a Coordenadora
+     * Administrativa: fora o separador de equipa (que ela via vazio, por não
+     * ter subordinados), dentro a Produção da empresa inteira; e fora as áreas
+     * de cobranças e pagamentos, que ficam no CEO e na Financeira.
+     *
+     * O git não assinala o choque porque os dois lados não tocam nas mesmas
+     * linhas: o #341 EDITA a constante TEAM_TAB_ROLES do controlador e este PR
+     * APAGA-A, passando o guardTeamTab() a ler o mapa daqui. Num merge, a
+     * edição do #341 desaparece sem conflito e a decisão do cliente é desfeita
+     * em silêncio. Este teste fixa as duas pontas — o mapa E o que o
+     * controlador lê dele — para que a reversão volte a ser barulhenta.
+     */
+    public function test_o_mapa_respeita_as_decisoes_do_dashboard_da_administrativa(): void
+    {
+        $admin = $this->users['AdministrativeCoordinator'];
+
+        // Decisão 3 — a Produção da empresa abre-lhe.
+        $this->assertContains('AdministrativeCoordinator', DashboardAccess::ROUTE_ROLES['dashboard.production']);
+        $this->actingAs($admin)->get(route('dashboard.production'))->assertOk();
+
+        // Decisão 3, o outro lado — o separador de equipa não é dela, e o que
+        // ela VÊ é a ida para casa, não «Acesso Negado» (ver REDIRECT_HOME).
+        $this->assertNotContains('AdministrativeCoordinator', DashboardAccess::ROUTE_ROLES['dashboard.team']);
+        $this->actingAs($admin)->get(route('dashboard.team'))->assertRedirect(route('dashboard'));
+
+        // Defesa em profundidade: mesmo sem o middleware, o guardTeamTab() do
+        // controlador — que desde este PR lê ESTE mapa — tem de a mandar para
+        // casa em vez de lhe desenhar o separador vazio. É esta leitura que
+        // tornava a reversão invisível.
+        $teamTabRoles = new \ReflectionMethod(\App\Http\Controllers\DashboardController::class, 'teamTabRoles');
+        $teamTabRoles->setAccessible(true);
+        $this->assertNotContains('AdministrativeCoordinator', $teamTabRoles->invoke(null, 'team'));
+
+        // Decisões 5 e 6 — pagamentos saem-lhe, e também por redirect, para
+        // ser a MESMA resposta que o PAYMENTS_HIDDEN_ROLES do #341 lhe dá.
+        $this->assertNotContains('AdministrativeCoordinator', DashboardAccess::ROUTE_ROLES['dashboard.payments']);
+        $this->actingAs($admin)->get(route('dashboard.payments'))->assertRedirect(route('dashboard'));
+
+        // ... mas continuam a abrir ao CEO e à Financeira, nas duas rotas.
+        foreach (['CEO', 'FinancialDirector'] as $role) {
+            foreach (['dashboard.payments', 'dashboard.charges'] as $name) {
+                $this->assertSame(
+                    200,
+                    $this->actingAs($this->users[$role])->get(route($name))->getStatusCode(),
+                    "{$role} devia continuar a ver {$name}."
+                );
+            }
+        }
+    }
+
+    /**
+     * A recusa amigável é para a área que não é do papel — NÃO é uma segunda
+     * porta. Quem está fora por fronteira de autorização continua a levar 403,
+     * e o payload nunca é construído em nenhum dos dois casos.
+     */
+    public function test_a_ida_para_casa_nao_e_uma_segunda_porta(): void
+    {
+        foreach (DashboardAccess::REDIRECT_HOME as $name => $roles) {
+            // Nenhum papel de REDIRECT_HOME pode estar também na audiência.
+            $this->assertSame(
+                [],
+                array_intersect($roles, DashboardAccess::ROUTE_ROLES[$name] ?? []),
+                "{$name}: um papel não pode ser audiência e ser mandado para casa."
+            );
+
+            // E quem não é nem uma coisa nem outra continua a levar 403.
+            $this->actingAs($this->users['Consultant'])
+                ->get(route($name))
+                ->assertStatus(403);
+        }
+    }
+
+    /**
+     * A segunda colisão silenciosa da mesma noite, e da mesma família.
+     *
+     * O [[LF-1376]] (PR #343) acrescenta `/painel/fecho` ao grupo `painel` com
+     * o seu próprio `->middleware(['role:CEO|FinancialDirector'])`. Os dois PRs
+     * mexem em ficheiros diferentes e fazem merge limpo — mas este middleware é
+     * o PRIMEIRO do grupo e recusa por omissão, portanto o `role:` da rota
+     * nunca chega a correr e a rota nasce a dar 403 à própria Financeira, que
+     * o index() manda para lá. A entrada no mapa é inerte até a rota existir.
+     */
+    public function test_o_mapa_ja_classifica_a_rota_de_fecho_da_financeira(): void
+    {
+        $this->assertArrayHasKey('dashboard.close', DashboardAccess::ROUTE_ROLES);
+        $this->assertSame(
+            ['CEO', 'FinancialDirector'],
+            DashboardAccess::ROUTE_ROLES['dashboard.close'],
+            'A audiência de /painel/fecho tem de ser a mesma do `role:` que o PR #343 escreve na rota.'
+        );
+    }
+
+    /**
+     * E quando a rota chegar, o comportamento fica preso: a Financeira entra,
+     * o Consultor não. Enquanto o #343 não fizer merge não há rota para pedir,
+     * por isso este teste anuncia-se como saltado em vez de passar em falso.
+     */
+    public function test_a_rota_de_fecho_deixa_entrar_a_financeira_e_recusa_o_consultor(): void
+    {
+        if (! Route::has('dashboard.close')) {
+            $this->markTestSkipped('/painel/fecho ainda não existe neste ramo (chega no PR #343 / LF-1376).');
+        }
+
+        foreach (['CEO', 'FinancialDirector'] as $role) {
+            $this->assertSame(
+                200,
+                $this->actingAs($this->users[$role])->get(route('dashboard.close'))->getStatusCode(),
+                "{$role} devia abrir /painel/fecho."
+            );
+        }
+
+        $this->actingAs($this->users['Consultant'])
+            ->get(route('dashboard.close'))
+            ->assertStatus(403);
     }
 }

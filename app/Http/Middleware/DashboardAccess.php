@@ -31,6 +31,15 @@ class DashboardAccess
     /**
      * Papéis que podem ver cada separador de /painel/*.
      *
+     * LEIA ISTO ANTES DE ACRESCENTAR UMA ROTA AO GRUPO `painel`: toda a rota
+     * nova do grupo TEM de entrar neste mapa (ou em SELF_SCOPED) ou devolve
+     * 403 A TODA A GENTE, o CEO incluído — a recusa por omissão é deliberada.
+     * E porque este middleware é o PRIMEIRO do grupo, um `->middleware(['role:
+     * …'])` escrito na própria rota NUNCA CHEGA A CORRER: o 403 sai daqui
+     * antes. Escrever só o `role:` na rota e não a classificar aqui dá uma
+     * rota que parece protegida e está morta. O git não avisa — as duas
+     * alterações vivem em ficheiros diferentes e fazem merge limpo.
+     *
      * A lista de cada rota foi derivada do que a aplicação já diz hoje:
      *  - os NavButtons que o dashboard de cada papel desenha
      *    (resources/js/Components/Dashboard/*Dashboard.jsx), ou seja quem
@@ -39,6 +48,16 @@ class DashboardAccess
      *    (a anonimização para Coordenador em wallets()/production());
      *  - config('lf.role_reference'), o mapa de "em que separador aterra
      *    cada papel" usado por DashboardController::index().
+     *
+     * Há entradas que já não são leitura do código mas DECISÃO DO CLIENTE, e
+     * mudá-las sem falar com a L&F é desfazer uma decisão: a decisão 3 da
+     * reunião de 20/09/2026 ([[LF-1375]], PR #341) tira à Coordenadora
+     * Administrativa o separador de equipa — que ela via vazio, por não ter
+     * subordinados — e dá-lhe em troca a Produção da empresa inteira, a mesma
+     * da Financeira. Por isso o 'AdministrativeCoordinator' está em
+     * 'dashboard.production' e FORA de 'dashboard.team'. As decisões 5 e 6 da
+     * mesma reunião tiram-lhe cobranças e pagamentos, que o mapa também já não
+     * lhe dá (o CEO e a Financeira mantêm os dois).
      */
     public const ROUTE_ROLES = [
         // Análise (apólices/propostas de toda a empresa).
@@ -51,13 +70,22 @@ class DashboardAccess
         // guardTeamTab() do controlador já usava — o controlador passou a
         // lê-las daqui, para não haver duas verdades. Sem SuperAdmin: o
         // dashboard do SuperAdmin não tem estes separadores para desenhar.
-        'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator'],
+        // Sem AdministrativeCoordinator: decisão 3 de 20/09/2026 ([[LF-1375]],
+        // PR #341) — o separador dela deixa de ser este.
+        'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
         'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
 
         // Fecho financeiro da empresa (comissões, salários, entradas).
         'dashboard.payments' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
+        // «Fecho do mês» da Direção Financeira ([[LF-1376]], PR #343). A rota
+        // ainda não existe neste ramo — a entrada fica aqui à espera dela, e é
+        // inerte até lá. Sem ela o #343 mergeia limpo e a rota devolve 403 à
+        // própria Financeira, porque o `role:CEO|FinancialDirector` que ela
+        // traz corre DEPOIS deste middleware e nunca chega a ser consultado.
+        // Se o #343 renomear a rota, quem mergeia em segundo ajusta a chave.
+        'dashboard.close' => ['CEO', 'FinancialDirector'],
         'dashboard.expenses' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.total' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
 
@@ -72,8 +100,11 @@ class DashboardAccess
         // controlador, portanto esses papéis são audiência intencional.
         // production() só anonimiza para 'Coordinator'; wallets() para os
         // quatro. As listas seguem o que cada método sabe anonimizar.
+        // O AdministrativeCoordinator entra em 'dashboard.production' por
+        // decisão do cliente (3 de 20/09/2026, [[LF-1375]] / PR #341), não por
+        // anonimização: vê a produção da empresa com nomes, como a Financeira.
         'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator'],
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'AdministrativeCoordinator'],
     ];
 
     /**
@@ -86,14 +117,46 @@ class DashboardAccess
      *                       só aos papéis company-wide; um Consultant vê os
      *                       seus, um diretor a sua estrutura.
      *  - dashboard.charges: AtRiskPolicyService::scopeFor($user), e só
-     *                       CEO/FinancialDirector/AdministrativeCoordinator
-     *                       (CHARGES_COMPANY_WIDE_ROLES) veem tudo. Mantém
-     *                       ainda o 404 de can_access_insurance.
+     *                       CEO/FinancialDirector (CHARGES_COMPANY_WIDE_ROLES)
+     *                       veem tudo — a Coordenadora Administrativa saiu
+     *                       dessa lista pela decisão 6 de 20/09/2026
+     *                       ([[LF-1375]], PR #341) e o controlador manda-a para
+     *                       casa. Mantém ainda o 404 de can_access_insurance.
      */
     public const SELF_SCOPED = [
         'dashboard',
         'dashboard.leads',
         'dashboard.charges',
+    ];
+
+    /**
+     * Quem fica de fora da audiência mas vai para casa em vez de levar 403.
+     *
+     * Há duas razões diferentes para uma rota recusar, e elas merecem duas
+     * respostas diferentes:
+     *
+     *  - FRONTEIRA DE AUTORIZAÇÃO — o papel não devia sequer lá chegar (um
+     *    Consultant em /painel/pagamentos). Resposta: 403. É o default deste
+     *    middleware e é o que fecha o LF-100124.
+     *  - ÁREA QUE NÃO É DESTE PAPEL — o cliente decidiu que aquele separador
+     *    não existe neste dashboard. Resposta: mandar para casa, como o
+     *    controlador já faz (guardTeamTab, PAYMENTS_HIDDEN_ROLES,
+     *    CHARGES_HIDDEN_ROLES). Um «Acesso Negado» diria a quem trabalha aqui
+     *    todos os dias que fez algo de errado, e não fez.
+     *
+     * Precedência escrita de propósito: para os papéis desta lista o REDIRECT
+     * GANHA, e o 403 fica como retaguarda. Assim a Coordenadora Administrativa
+     * vê a mesma coisa em /painel/equipa, /painel/pagamentos e
+     * /painel/cobrancas — as três áreas que as decisões 3, 5 e 6 de 20/09/2026
+     * ([[LF-1375]], PR #341) lhe tiraram — em vez de 403 numas e redirect
+     * noutras conforme o mecanismo que calha disparar primeiro.
+     *
+     * Isto NÃO abre nada: o pedido continua a não chegar ao controlador e o
+     * payload continua a não ser construído. Só muda a cara da recusa.
+     */
+    public const REDIRECT_HOME = [
+        'dashboard.team' => ['AdministrativeCoordinator'],
+        'dashboard.payments' => ['AdministrativeCoordinator'],
     ];
 
     public function handle(Request $request, Closure $next): Response
@@ -110,15 +173,37 @@ class DashboardAccess
             return $next($request);
         }
 
+        // Rota do grupo que ninguém classificou. Em produção é a recusa por
+        // omissão a fazer o seu trabalho (403); em local rebenta a dizer o
+        // nome da chave que falta, para quem acabou de escrever a rota não
+        // perder a tarde a procurar um 403 que não vem do `role:` dela.
+        if ($routeName !== null
+            && ! array_key_exists($routeName, self::ROUTE_ROLES)
+            && app()->environment('local')) {
+            throw new \RuntimeException(
+                "DashboardAccess: a rota «{$routeName}» está no grupo /painel/* mas não está em "
+                .'DashboardAccess::ROUTE_ROLES nem em SELF_SCOPED. Enquanto não estiver, devolve 403 a '
+                .'toda a gente — e um middleware `role:` escrito na própria rota nunca chega a correr, '
+                .'porque este é o primeiro middleware do grupo.'
+            );
+        }
+
         // Recusa por omissão: rota sem nome ou fora do mapa não passa.
         $allowed = ($routeName !== null && array_key_exists($routeName, self::ROUTE_ROLES))
             ? self::ROUTE_ROLES[$routeName]
             : [];
 
-        if ($allowed === [] || ! $user->hasAnyRole($allowed)) {
-            abort(403, 'Não tem permissão para aceder a este painel.');
+        if ($allowed !== [] && $user->hasAnyRole($allowed)) {
+            return $next($request);
         }
 
-        return $next($request);
+        // Área que o cliente tirou a este papel: vai para casa, não leva 403.
+        $sentHome = ($routeName !== null) ? (self::REDIRECT_HOME[$routeName] ?? []) : [];
+
+        if ($sentHome !== [] && $user->hasAnyRole($sentHome)) {
+            return redirect()->route('dashboard');
+        }
+
+        abort(403, 'Não tem permissão para aceder a este painel.');
     }
 }
