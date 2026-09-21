@@ -141,21 +141,65 @@ export function simMatchingScenarioIndex(scenarios = [], previous = null, fallba
     return clamp(fallbackIdx);
 }
 
+// Linhas que não contam como "valor preenchido": as herdadas do processo e os
+// metadados de cada coluna.
+const SIM_NOT_OFFER_EXPENSES = [
+    "valorAquisicao",
+    "valorEmprestimo",
+    "seguroVidaFonte", // proveniência, não um valor
+    // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
+    // impostosEscritura, que já conta.
+    "impostosEscrituraProprio",
+];
+
 export function simScenarioIsFilled(scenario) {
     if (!scenario) return false;
-    const ignoredExpenses = [
-        "valorAquisicao",
-        "valorEmprestimo",
-        "seguroVidaFonte", // proveniência, não um valor
-        // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
-        // impostosEscritura, que já conta.
-        "impostosEscrituraProprio",
-    ];
     const anyValue = (bucket, ignored = []) =>
         Object.entries(bucket || {}).some(([key, values]) =>
             !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
         );
-    return anyValue(scenario.expenses, ignoredExpenses) || anyValue(scenario.rates);
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// LF-100211 (U2): a COLUNA `col` do cenário já tem valores? Mesma regra do
+// simScenarioIsFilled, só para uma coluna — o aviso «substituíram os valores»
+// de uma FINE media o separador inteiro e aparecia numa coluna nova.
+export function simColumnIsFilled(scenario, col) {
+    if (!scenario || col == null || col < 0) return false;
+    const anyValue = (bucket, ignored = []) =>
+        Object.entries(bucket || {}).some(([key, values]) => {
+            const v = ignored.includes(key) ? null : values?.[col];
+            return v != null && String(v).trim() !== "";
+        });
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// Um cenário novo do mesmo processo: as colunas de banco do `source` (todas,
+// ou só as que `keepColumn(nome, i)` aceita) com os valores herdados do
+// processo (aquisição / empréstimo); tudo o resto vazio.
+//
+// LF-100211 (B1): uma FINE que cria um separador passa só as colunas do
+// empréstimo ATUAL — copiar todas as colunas VAZIAS dos outros bancos fazia o
+// relatório desse cenário anunciar 6 bancos para 1 oferta.
+export function simScenarioLike(source, type, keepColumn = null) {
+    const cols = (source?.banks || [])
+        .map((_, i) => i)
+        .filter(i => !keepColumn || keepColumn(source.banks[i], i));
+    return {
+        name: "",
+        type,
+        // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
+        // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
+        impostosEscrituraComum: "",
+        banks: cols.map(i => source.banks[i]),
+        expenses: Object.fromEntries(Object.keys(source.expenses || {}).map(key => [
+            key,
+            cols.map(i => (
+                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key]?.[i] || "") : ""
+            )),
+        ])),
+        rates: Object.fromEntries(Object.keys(source.rates || {}).map(key => [key, cols.map(() => "")])),
+    };
 }
 
 export function simFilledScenarioCount(scenarios = []) {
@@ -678,6 +722,26 @@ export function simBankIsCurrentLoan(name) {
     return /\batual\b/.test(simBankNormalize(name));
 }
 
+// ---- LF-100232: composição da linha DPA por banco ----
+//
+// Cada banco compõe a despesa DPA de forma diferente (UCI: solicitadoria + Casa
+// Pronta; Santander: cinco registos…). A lista vem das definições do simulador
+// (CreditSimulatorSettings::dpaCompositionsByBank), já indexada pelo código
+// canónico do banco. Um banco sem entrada devolve [] — linha DPA genérica.
+
+/** Parcelas do DPA do banco da coluna, ou [] quando não há composição conhecida. */
+export function simDpaCompositionFor(compositions, bankName) {
+    if (!compositions || simBankIsCurrentLoan(bankName)) return [];
+    const code = simBankCanonical(bankName);
+    const parts = code === '' ? null : compositions[code];
+    return Array.isArray(parts) ? parts : [];
+}
+
+/** ["Registos prediais", "Documentos particulares"] → "Registos prediais + Documentos particulares" (split back on the server). */
+export function simDpaPartsToText(parts) {
+    return (parts || []).join(' + ');
+}
+
 /**
  * Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá.
  * A coluna do empréstimo ATUAL nunca responde por um banco (nem o contrário):
@@ -696,9 +760,14 @@ export function simBankColumnIndex(scenario, bankName) {
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */
-export function simAppendBankColumn(scenario, bankName) {
+// Revisão L-17: `seeds` ({ valorAquisicao, valorEmprestimo }) semeia a coluna
+// nova com os valores do processo, como qualquer outra coluna do mapa.
+export function simAppendBankColumn(scenario, bankName, seeds = null) {
     scenario.banks.push(bankName || "");
-    for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
+    for (const key of Object.keys(scenario.expenses)) {
+        const seed = seeds && Object.prototype.hasOwnProperty.call(seeds, key) ? seeds[key] : "";
+        scenario.expenses[key].push(seed || "");
+    }
     for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
     // Uma coluna nova nasce vazia em TODAS as linhas — também nos impostos de
     // escritura, que desde 08/09 voltaram a ser de cada banco.

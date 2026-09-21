@@ -114,7 +114,8 @@ class FineExtractionOutputLimitTest extends TestCase
 
         try {
             $service->extractFromPdf($pdf);
-            $this->fail('uma resposta cortada tem de falhar');
+            // O texto do fail não pode conter «cortada»: o catch apanha-o.
+            $this->fail('a extração tinha de lançar uma exceção');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('cortada', $e->getMessage());
             $this->assertStringContainsString('FINE_MAX_TOKENS', $e->getMessage());
@@ -123,6 +124,48 @@ class FineExtractionOutputLimitTest extends TestCase
             @unlink($stub);
             @unlink($pdf);
             @rmdir($dir);
+        }
+    }
+
+    public function test_uma_soma_escrita_no_value_e_resolvida_em_vez_de_falhar(): void
+    {
+        $this->assertSame(
+            '{"impostos_escritura": { "value": 6222.02, "confidence": 1 }}',
+            FineExtractionService::resolveArithmeticValues('{"impostos_escritura": { "value": 3542.02 + 1600 + 1080, "confidence": 1 }}')
+        );
+        $this->assertSame('{"a": { "value": 7.5 }}', FineExtractionService::resolveArithmeticValues('{"a": { "value": 10 - 2.5 }}'));
+        $this->assertSame('{"a": { "value": "1 + 1" }}', FineExtractionService::resolveArithmeticValues('{"a": { "value": "1 + 1" }}'), 'texto entre aspas não é tocado');
+    }
+
+    public function test_a_resposta_real_de_10_09_do_processo_185_passa_a_ser_lida(): void
+    {
+        $dir = sys_get_temp_dir() . '/fine-arith-' . uniqid();
+        mkdir($dir, 0700, true);
+        $stub = $dir . '/pdftotext';
+        file_put_contents($stub, "#!/bin/bash\necho 'FINE Caixa Geral de Depósitos — Taxa mista'\n");
+        chmod($stub, 0755);
+        config(['services.fine.pdftotext_bin' => $stub]);
+        $pdf = $dir . '/input.pdf';
+        file_put_contents($pdf, '%PDF-1.4 dummy');
+
+        // Excerto da resposta real (o montante, que a resposta também trazia,
+        // fica para a guarda de não-FINE da LF-100211 não a recusar).
+        $reply = "{\n  \"fields\": {\n    \"mutuante_nome\": { \"value\": \"Caixa Geral de Depósitos, S.A.\", \"confidence\": 1 },\n    \"cenarios\": [\n      {\n        \"tipo_cenario\": { \"value\": \"mista\", \"confidence\": 1 },\n        \"montante_credito\": { \"value\": 210000, \"confidence\": 1 },\n        \"despesas_escritura\": { \"value\": 457.5, \"confidence\": 1 },\n        \"impostos_escritura\": { \"value\": 3542.02 + 1600 + 1080, \"confidence\": 1 },\n        \"comissoes_iniciais\": { \"value\": 202.8, \"confidence\": 1 }\n      }\n    ]\n  }\n}";
+        $provider = new class($reply) implements MidaProvider {
+            public function __construct(private string $reply) {}
+            public function chat(array $messages, array $tools = []): array
+            {
+                return ['content' => $this->reply, 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
+            }
+            public function name(): string { return 'fake'; }
+        };
+
+        try {
+            $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+            $this->assertIsArray($result);
+            $this->assertStringContainsString('6222.02', json_encode($result));
+        } finally {
+            @unlink($stub); @unlink($pdf); @rmdir($dir);
         }
     }
 }

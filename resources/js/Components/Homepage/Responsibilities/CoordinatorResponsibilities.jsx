@@ -14,7 +14,6 @@ import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function CoordinatorResponsibilities({ user }) {
     return (
@@ -32,7 +31,6 @@ export default function CoordinatorResponsibilities({ user }) {
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             <PostTrainingFollowupCard invertColors />
-            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

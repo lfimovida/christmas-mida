@@ -9,6 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import InputError from "@/Components/InputError";
 import { handleToast } from "@/Components/toast";
 import { Plus, Trash2 } from "lucide-react";
+import { simDpaPartsToText } from "@/lib/simulationMap";
 
 // LF-264 (A1/A2/A3) — os valores regulatórios do simulador de crédito,
 // editáveis sem deploy: escalões de IMT, taxas de Imposto do Selo, e a
@@ -63,6 +64,10 @@ const fiscalSnapshot = (brackets, selo) =>
         [selo?.aquisicao_pct, selo?.credito_pct_ate_5_anos, selo?.credito_pct_5_ou_mais_anos],
     ]);
 
+// LF-100232 — DPA composition rows: {bank, parts[]} on the server, {bank, parts: "a + b"} in the form.
+const dpaRowsToForm = (rows) =>
+    (rows || []).map((row) => ({ bank: row.bank ?? "", parts: simDpaPartsToText(row.parts) }));
+
 export default function CreditSimulatorSettings({
     auth,
     settings = {},
@@ -95,6 +100,8 @@ export default function CreditSimulatorSettings({
         taeg_exemplo_representativo: settings.taeg_exemplo_representativo ?? "",
         show_total_cost_public: !!settings.show_total_cost_public,
         simulador_publico_ativo: settings.simulador_publico_ativo !== false,
+        // LF-100232 — edited as "part + part" text per bank; split on submit.
+        dpa_composicao: dpaRowsToForm(settings.dpa_composicao),
     });
 
     useEffect(() => {
@@ -182,6 +189,28 @@ export default function CreditSimulatorSettings({
             "imt_hpp_continente",
             data.imt_hpp_continente.filter((_, i) => i !== index)
         );
+
+    const setDpaRow = (index, key, value) =>
+        setData(
+            "dpa_composicao",
+            data.dpa_composicao.map((row, i) => (i === index ? { ...row, [key]: value } : row))
+        );
+
+    const addDpaRow = () => setData("dpa_composicao", [...data.dpa_composicao, { bank: "", parts: "" }]);
+
+    const removeDpaRow = (index) =>
+        setData(
+            "dpa_composicao",
+            data.dpa_composicao.filter((_, i) => i !== index)
+        );
+
+    // A blank parts cell reaches the server as [] and fails "min:1"; any
+    // per-part error is shown on the same cell.
+    const dpaError = (i, key) =>
+        key === "parts"
+            ? errors[`dpa_composicao.${i}.parts`] ||
+              Object.entries(errors).find(([k]) => k.startsWith(`dpa_composicao.${i}.parts.`))?.[1]
+            : errors[`dpa_composicao.${i}.${key}`];
 
     const restoreDefaults = () => {
         setData({
@@ -628,6 +657,72 @@ export default function CreditSimulatorSettings({
                                             simulações e de recolher contactos assim que guardar.
                                         </p>
                                     )}
+                                </section>
+
+                                {/* -------------------------- LF-100232: composição do DPA */}
+                                <section className="border-t border-gray-200 pt-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">
+                                        Composição do DPA por banco (Mapa de Simulações)
+                                    </h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        O que cada banco inclui na linha «DPA (Documento particular autenticado)» do
+                                        Mapa de Simulações. A lista aparece por baixo da célula DPA desse banco, para a
+                                        Gestora de Crédito saber o que somar. Separe as parcelas com «+». Bancos que não
+                                        estejam aqui continuam com a linha DPA genérica.
+                                    </p>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full min-w-[560px] text-sm">
+                                            <thead>
+                                                <tr className="text-left text-primary uppercase text-xs">
+                                                    <th className="pb-2 pr-3 w-48">Banco</th>
+                                                    <th className="pb-2 pr-3">Parcelas (separadas por +)</th>
+                                                    <th className="pb-2 w-10"></th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {data.dpa_composicao.map((row, i) => (
+                                                    <tr key={i} className="align-top">
+                                                        <td className="py-1 pr-3">
+                                                            <input
+                                                                type="text"
+                                                                className={INPUT}
+                                                                placeholder="ex.: UCI"
+                                                                value={row.bank}
+                                                                onChange={(e) => setDpaRow(i, "bank", e.target.value)}
+                                                            />
+                                                            <InputError message={dpaError(i, "bank")} className="mt-1" />
+                                                        </td>
+                                                        <td className="py-1 pr-3">
+                                                            <input
+                                                                type="text"
+                                                                className={INPUT}
+                                                                placeholder="ex.: Serviço de solicitadoria + Casa Pronta"
+                                                                value={row.parts}
+                                                                onChange={(e) => setDpaRow(i, "parts", e.target.value)}
+                                                            />
+                                                            <InputError message={dpaError(i, "parts")} className="mt-1" />
+                                                        </td>
+                                                        <td className="py-1">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeDpaRow(i)}
+                                                                title="Remover banco"
+                                                                className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                                                            >
+                                                                <Trash2 className="w-4 h-4" />
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <InputError message={errors.dpa_composicao} className="mt-2" />
+                                    <div className="flex flex-wrap gap-3 mt-4">
+                                        <SecondaryButton type="button" onClick={addDpaRow}>
+                                            <Plus className="w-4 h-4 mr-1" /> Adicionar banco
+                                        </SecondaryButton>
+                                    </div>
                                 </section>
 
                                 <div className="flex justify-end">

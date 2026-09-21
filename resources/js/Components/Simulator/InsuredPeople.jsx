@@ -2,7 +2,9 @@ import ButtonStyle1 from "./ButtonStyle1";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
 
-export default function InsuredPeople({ formData, onChange }) {
+// `errors` (LF-100259): { birthDay1Insurance?, birthDay2Insurance? } — a
+// mensagem de cada data sai por baixo do respectivo título.
+export default function InsuredPeople({ formData, onChange, errors = {} }) {
     const handleFieldChange = (fields) => {
         onChange({ ...formData, ...fields });
     };
@@ -61,6 +63,7 @@ export default function InsuredPeople({ formData, onChange }) {
                                     birthDay1Insurance: e.target.value,
                                 })
                             }
+                            errorMessage={errors.birthDay1Insurance}
                             optional
                         ></DateInput>
                         <TextInput
@@ -119,6 +122,7 @@ export default function InsuredPeople({ formData, onChange }) {
                                 })
                             }
                             value={formData.birthDay2Insurance}
+                            errorMessage={errors.birthDay2Insurance}
                         ></DateInput>
                         <TextInput
                             title="Nome da 2º Pessoa Segura"

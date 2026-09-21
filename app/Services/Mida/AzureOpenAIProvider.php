@@ -2,7 +2,10 @@
 
 namespace App\Services\Mida;
 
-use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\Contracts\MidaStreamingProvider;
+use Closure;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -13,10 +16,41 @@ use RuntimeException;
  * Mirrors TheCalendar's AzureOpenAIProviderService: POSTs to the deployment's
  * chat/completions endpoint, supports tool calling, parses tool_calls + token
  * usage, and retries on HTTP 429 with backoff.
+ *
+ * chatStream() is the same call with "stream": true. Azure then answers with an
+ * SSE body whose chunks each carry a delta; the assembled result has exactly the
+ * shape chat() returns, so the caller's tool loop does not care which one ran.
+ *
+ * Os dois caminhos passam pelo mesmo send(): falha de ligação com mensagem
+ * clara, recusa do JSON mode com uma nova tentativa sem ele e a política de 429
+ * desta instância (LF-100211). Sem argumentos no construtor — a Mida — a
+ * política é a de sempre: 3 tentativas × Retry-After, limite de resposta e
+ * temperatura de `services.mida`.
  */
-class AzureOpenAIProvider implements MidaProvider
+class AzureOpenAIProvider implements MidaStreamingProvider
 {
     private const MAX_ATTEMPTS = 3;
+
+    /** LF-100211 (S3) — quota por minuto esgotada mesmo depois de esperar. */
+    public const RATE_LIMITED_MESSAGE = 'O serviço de IA está no limite de utilização neste momento — tenta novamente dentro de um minuto.';
+
+    /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
+    public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
+
+    /** @var Closure(float): void */
+    private readonly Closure $sleeper;
+
+    /**
+     * Revisão L-3 — deployments (endpoint|deployment|api-version) que já
+     * recusaram o `response_format` NESTA instância: as chamadas seguintes do
+     * mesmo pedido não pagam outro 400. Por instância, não estático: a FINE e o
+     * relatório recebem um provider novo em cada resolução (AppServiceProvider),
+     * e um 400 causado pelo prompt desligava o JSON mode para todas as FINEs
+     * seguintes desse worker PHP.
+     *
+     * @var array<string, true>
+     */
+    private array $responseFormatRejected = [];
 
     /**
      * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
@@ -24,9 +58,34 @@ class AzureOpenAIProvider implements MidaProvider
      *   A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
      *   vários cenários, devolvida com {value, confidence} por campo, não cabe
      *   em 2048 tokens — chegava cortada e o JSON não descodificava.
+     * @param int|null $rateLimitBudgetSeconds LF-100211 (R1) — espera TOTAL
+     *   máxima em 429. null = a política da Mida (3 tentativas × Retry-After).
+     *   Com orçamento, cada espera é a MAIOR das indicações do Azure
+     *   (retry-after-ms, Retry-After, x-ratelimit-reset-tokens/-requests) mais
+     *   um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
+     *   de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
+     * @param int $rateLimitMaxAttempts Pedidos HTTP no máximo quando há 429.
+     * @param float|null $temperature LF-100211 (N1) — temperatura desta
+     *   instância; null = a da Mida (MIDA_TEMPERATURE, 0.4). A FINE usa 0: com
+     *   0.4 a mesma FINE devolvia spread/TAN diferentes entre execuções.
+     * @param array|null $responseFormat LF-100211 (M1/O1) — `response_format`
+     *   do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
+     *   em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
+     *   recuse com 400 leva UMA nova tentativa sem ele, registada no log.
+     * @param Closure(float): void|null $sleeper Espera em segundos; os testes
+     *   injetam um que só regista, para não dormirem de verdade.
      */
-    public function __construct(private readonly ?int $maxTokens = null)
-    {
+    public function __construct(
+        private readonly ?int $maxTokens = null,
+        private readonly ?int $rateLimitBudgetSeconds = null,
+        private readonly int $rateLimitMaxAttempts = self::MAX_ATTEMPTS,
+        private readonly ?float $temperature = null,
+        private readonly ?array $responseFormat = null,
+        ?Closure $sleeper = null,
+    ) {
+        $this->sleeper = $sleeper ?? static function (float $seconds): void {
+            usleep((int) round(max(0.0, $seconds) * 1_000_000));
+        };
     }
 
     public function name(): string
@@ -36,23 +95,149 @@ class AzureOpenAIProvider implements MidaProvider
 
     public function chat(array $messages, array $tools = []): array
     {
+        $response = $this->send($this->payload($messages, $tools), streaming: false);
+
+        return $this->parse($response->json());
+    }
+
+    /**
+     * Streaming variant. $onDelta is invoked with each fragment of assistant
+     * text as Azure produces it; the return value is the fully assembled turn
+     * (content, tool_calls, finish_reason, usage) so the tool loop is unchanged.
+     *
+     * Two things make this more than "chat() with a flag":
+     *
+     * 1. tool_calls arrive FRAGMENTED. The first chunk for a call carries the id
+     *    and the function name; the arguments then dribble in across many chunks
+     *    as raw JSON text. They are keyed by `index`, so we accumulate per index
+     *    and only hand the call back once the stream is finished — executing a
+     *    tool on half-parsed arguments is how you delete the wrong record.
+     * 2. usage is NOT in the chunks by default. stream_options.include_usage
+     *    asks Azure for a final, choice-less chunk carrying it; older api-versions
+     *    ignore the option, in which case the tokens land as 0 rather than
+     *    breaking the turn (accounting degrades, the reply does not).
+     */
+    public function chatStream(array $messages, array $tools, callable $onDelta): array
+    {
+        $payload = $this->payload($messages, $tools);
+        $payload['stream'] = true;
+        $payload['stream_options'] = ['include_usage' => true];
+
+        $response = $this->send($payload, streaming: true);
+
+        return $this->consume($response->toPsrResponse()->getBody(), $onDelta);
+    }
+
+    // ------------------------------------------------------------ internals --
+
+    /**
+     * One request with the retry policy of this instance; returns a 2xx or
+     * throws a user-facing RuntimeException.
+     */
+    private function send(array $payload, bool $streaming): Response
+    {
+        [, $azure] = $this->config();
+
+        $formatKey = rtrim((string) $azure['endpoint'], '/') . "|{$azure['deployment']}|{$azure['api_version']}";
+        if ($this->responseFormat !== null && ! isset($this->responseFormatRejected[$formatKey])) {
+            $payload['response_format'] = $this->responseFormat;
+        }
+
+        $rateLimitedAttempts = 0;
+        $waited = 0.0;
+        while (true) {
+            try {
+                $request = Http::withHeaders($this->headers());
+                if ($streaming) {
+                    $request = $request->withOptions(['stream' => true]);
+                }
+                $response = $request->timeout($streaming ? 120 : 60)->post($this->url(), $payload);
+            } catch (ConnectionException $e) {
+                Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage(), 'streaming' => $streaming]);
+
+                throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
+            }
+
+            // An error body on a streaming request is a normal JSON body; the
+            // stream never started, so reading it whole is safe.
+            if ($response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
+                Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
+                    'deployment' => $azure['deployment'],
+                    'body' => mb_substr($response->body(), 0, 500),
+                ]);
+                unset($payload['response_format']);
+                $this->responseFormatRejected[$formatKey] = true;
+                // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
+                $rateLimitedAttempts++;
+                continue;
+            }
+
+            if ($response->status() === 429) {
+                $rateLimitedAttempts++;
+                if ($rateLimitedAttempts < $this->rateLimitMaxAttempts) {
+                    $wait = $this->rateLimitWait($response, $rateLimitedAttempts, $waited);
+                    if ($wait !== null) {
+                        if ($this->rateLimitBudgetSeconds !== null) {
+                            Log::warning('Azure OpenAI 429 — a aguardar capacidade', [
+                                'attempt' => $rateLimitedAttempts,
+                                'wait_s' => round($wait, 1),
+                                'waited_s' => round($waited, 1),
+                            ]);
+                        }
+                        ($this->sleeper)($wait);
+                        $waited += $wait;
+                        continue;
+                    }
+                }
+            }
+
+            if (! $response->successful()) {
+                throw $this->httpFailure($response->status(), (string) $response->body(), $streaming, $rateLimitedAttempts, $waited);
+            }
+
+            return $response;
+        }
+    }
+
+    private function config(): array
+    {
         $cfg = config('services.mida');
         $azure = $cfg['azure'];
 
-        $endpoint = rtrim((string) $azure['endpoint'], '/');
-        $deployment = $azure['deployment'];
-        $apiVersion = $azure['api_version'];
-
-        if (empty($endpoint) || empty($azure['api_key'])) {
+        if (empty($azure['endpoint']) || empty($azure['api_key'])) {
             throw new RuntimeException('Mida (Azure OpenAI) não está configurado.');
         }
 
-        $url = "{$endpoint}/openai/deployments/{$deployment}/chat/completions?api-version={$apiVersion}";
+        return [$cfg, $azure];
+    }
+
+    private function url(): string
+    {
+        [, $azure] = $this->config();
+
+        $endpoint = rtrim((string) $azure['endpoint'], '/');
+
+        return "{$endpoint}/openai/deployments/{$azure['deployment']}/chat/completions?api-version={$azure['api_version']}";
+    }
+
+    private function headers(): array
+    {
+        [, $azure] = $this->config();
+
+        return [
+            'api-key' => $azure['api_key'],
+            'Content-Type' => 'application/json',
+        ];
+    }
+
+    private function payload(array $messages, array $tools): array
+    {
+        [$cfg] = $this->config();
 
         $payload = [
             'messages' => $messages,
             'max_tokens' => $this->maxTokens ?? (int) $cfg['max_tokens'],
-            'temperature' => (float) $cfg['temperature'],
+            'temperature' => $this->temperature ?? (float) $cfg['temperature'],
         ];
 
         if (! empty($tools)) {
@@ -60,36 +245,236 @@ class AzureOpenAIProvider implements MidaProvider
             $payload['tool_choice'] = 'auto';
         }
 
-        $attempt = 0;
-        while (true) {
-            $attempt++;
+        return $payload;
+    }
 
-            $response = Http::withHeaders([
-                'api-key' => $azure['api_key'],
-                'Content-Type' => 'application/json',
-            ])->timeout(60)->post($url, $payload);
+    /**
+     * A user-facing RuntimeException carrying the Azure status, so the caller can
+     * report the status to GlitchTip without re-parsing the message.
+     */
+    private function httpFailure(int $status, string $body, bool $streaming, int $rateLimitedAttempts, float $waited): RuntimeException
+    {
+        Log::error('Mida Azure OpenAI error', [
+            'status' => $status,
+            'streaming' => $streaming,
+            'body' => mb_substr($body, 0, 1000),
+            'rate_limited_attempts' => $rateLimitedAttempts,
+            'waited_s' => round($waited, 1),
+        ]);
 
-            if ($response->status() === 429 && $attempt < self::MAX_ATTEMPTS) {
-                $retryAfter = (int) ($response->header('Retry-After') ?: ($attempt * 5));
-                usleep(max(1, $retryAfter) * 1_000_000);
+        if ($status === 429) {
+            $message = $this->rateLimitBudgetSeconds !== null
+                ? self::RATE_LIMITED_MESSAGE
+                : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
+        } else {
+            $message = 'Falha ao contactar o serviço de IA (HTTP ' . $status . ').';
+        }
+
+        return new MidaProviderException($message, $status);
+    }
+
+    /**
+     * Segundos a esperar antes de repetir um 429; null = desistir.
+     *
+     * Mida (sem orçamento): o comportamento de sempre — Retry-After, ou 5 s por
+     * tentativa. Com orçamento (FINE, rascunho do relatório): a MAIOR indicação
+     * do Azure + jitter até 1 s, para duas análises paradas no mesmo 429 não
+     * voltarem juntas — se couber no que resta do orçamento.
+     *
+     * Revisão M-1: quando a maior indicação (a janela de tokens) já não cabe,
+     * desistia-se sem uma única espera — pior do que a política da Mida, que
+     * esperava o Retry-After e passava. Agora espera-se a indicação CURTA
+     * (Retry-After; sem ele, a menor das indicações), limitada ao que resta,
+     * desde que caiba inteira; só se desiste quando nem essa cabe.
+     */
+    private function rateLimitWait(Response $response, int $attempt, float $waited): ?float
+    {
+        if ($this->rateLimitBudgetSeconds === null) {
+            return (float) max(1, (int) ($response->header('Retry-After') ?: ($attempt * 5)));
+        }
+
+        $retryAfter = self::parseDuration($response->header('retry-after-ms'), millis: true)
+            ?? self::parseDuration($response->header('Retry-After'));
+        $hints = array_filter([
+            $retryAfter,
+            self::parseDuration($response->header('x-ratelimit-reset-tokens')),
+            self::parseDuration($response->header('x-ratelimit-reset-requests')),
+        ], fn (?float $s) => $s !== null);
+
+        $jitter = random_int(0, 1000) / 1000;
+        $remaining = $this->rateLimitBudgetSeconds - $waited;
+        // Revisão L-2: «Retry-After: 0» era levado à letra — 4 tentativas em
+        // ~2 s. Cada espera tem um mínimo de 5 s × tentativa (limitado ao que
+        // resta do orçamento).
+        $floor = $attempt * 5.0;
+
+        $longest = max($hints === [] ? $attempt * 10.0 : max($hints), $floor) + $jitter;
+        if ($longest <= $remaining) {
+            return $longest;
+        }
+
+        $shortest = $retryAfter ?? ($hints === [] ? $attempt * 10.0 : min($hints));
+        if ($shortest > $remaining) {
+            return null;
+        }
+
+        return min(max($shortest, $floor) + $jitter, $remaining);
+    }
+
+    /** O 400 é sobre o `response_format` (modelo/versão sem JSON mode), não outro erro qualquer. */
+    private static function rejectsResponseFormat(Response $response): bool
+    {
+        $body = mb_strtolower($response->body());
+
+        return str_contains($body, 'response_format') || str_contains($body, 'json_object');
+    }
+
+    /**
+     * Uma duração de cabeçalho em segundos: "87", "87.5", "1m27s", "500ms",
+     * "6m0s". Com $millis, um número simples está em milissegundos
+     * (retry-after-ms). Datas HTTP e lixo dão null (a pista é ignorada).
+     */
+    public static function parseDuration(?string $value, bool $millis = false): ?float
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+
+        if (is_numeric($value)) {
+            $n = (float) $value;
+
+            return $n < 0 ? null : ($millis ? $n / 1000 : $n);
+        }
+
+        if (! preg_match('/^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/i', $value, $m)) {
+            return null;
+        }
+
+        $seconds = (float) ($m[1] ?? 0) * 3600
+            + (float) ($m[2] ?? 0) * 60
+            + (float) ($m[3] ?? 0)
+            + (float) ($m[4] ?? 0) / 1000;
+
+        return $seconds > 0 ? $seconds : null;
+    }
+
+    /**
+     * Read the SSE body incrementally and assemble the turn.
+     *
+     * @param  \Psr\Http\Message\StreamInterface  $body
+     */
+    private function consume($body, callable $onDelta): array
+    {
+        $buffer = '';
+        $content = '';
+        $finishReason = 'stop';
+        $usage = [];
+        /** @var array<int, array{id: string, name: string, arguments: string}> $toolCalls */
+        $toolCalls = [];
+
+        while (! $body->eof()) {
+            $chunk = $body->read(8192);
+            if ($chunk === '') {
                 continue;
             }
 
-            if (! $response->successful()) {
-                Log::error('Mida Azure OpenAI error', [
-                    'status' => $response->status(),
-                    'body' => mb_substr($response->body(), 0, 1000),
-                ]);
+            $buffer .= $chunk;
 
-                if ($response->status() === 429) {
-                    throw new RuntimeException('O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.');
+            // SSE frames are separated by a blank line, but Azure sends one
+            // `data:` line per frame, so splitting on newlines is enough and
+            // avoids holding a frame back waiting for its terminator.
+            while (($newline = strpos($buffer, "\n")) !== false) {
+                $line = trim(substr($buffer, 0, $newline));
+                $buffer = substr($buffer, $newline + 1);
+
+                if ($line === '' || ! str_starts_with($line, 'data:')) {
+                    continue;
                 }
 
-                throw new RuntimeException('Falha ao contactar o serviço de IA (HTTP ' . $response->status() . ').');
-            }
+                $data = trim(substr($line, 5));
+                if ($data === '' || $data === '[DONE]') {
+                    continue;
+                }
 
-            return $this->parse($response->json());
+                $json = json_decode($data, true);
+                if (! is_array($json)) {
+                    continue;
+                }
+
+                if (isset($json['usage']) && is_array($json['usage'])) {
+                    $usage = $json['usage'];
+                }
+
+                // Azure's content filter emits a first chunk with an empty
+                // choices array; it is not an error, just nothing to add.
+                $choice = $json['choices'][0] ?? null;
+                if (! is_array($choice)) {
+                    continue;
+                }
+
+                if (! empty($choice['finish_reason'])) {
+                    $finishReason = $choice['finish_reason'];
+                }
+
+                $delta = $choice['delta'] ?? [];
+
+                $text = $delta['content'] ?? null;
+                if (is_string($text) && $text !== '') {
+                    $content .= $text;
+                    $onDelta($text);
+                }
+
+                foreach ($delta['tool_calls'] ?? [] as $fragment) {
+                    $index = (int) ($fragment['index'] ?? 0);
+
+                    if (! isset($toolCalls[$index])) {
+                        $toolCalls[$index] = ['id' => '', 'name' => '', 'arguments' => ''];
+                    }
+
+                    if (! empty($fragment['id'])) {
+                        $toolCalls[$index]['id'] = $fragment['id'];
+                    }
+                    if (! empty($fragment['function']['name'])) {
+                        $toolCalls[$index]['name'] .= $fragment['function']['name'];
+                    }
+                    if (isset($fragment['function']['arguments'])) {
+                        $toolCalls[$index]['arguments'] .= $fragment['function']['arguments'];
+                    }
+                }
+            }
         }
+
+        ksort($toolCalls);
+
+        // A call whose arguments never arrived is not executable; default it to
+        // an empty object rather than letting json_decode fail downstream.
+        $assembled = [];
+        foreach ($toolCalls as $call) {
+            if ($call['name'] === '') {
+                continue;
+            }
+            $assembled[] = [
+                'id' => $call['id'],
+                'name' => $call['name'],
+                'arguments' => $call['arguments'] !== '' ? $call['arguments'] : '{}',
+            ];
+        }
+
+        // Some deployments report finish_reason "stop" on the last text chunk and
+        // only then stream the tool call. Trust the tool calls over the reason.
+        if ($assembled !== [] && $finishReason !== 'tool_calls') {
+            $finishReason = 'tool_calls';
+        }
+
+        return [
+            'content' => $content !== '' ? $content : null,
+            'tool_calls' => $assembled,
+            'finish_reason' => $finishReason,
+            'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+            'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+            'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
+        ];
     }
 
     private function parse(array $body): array
