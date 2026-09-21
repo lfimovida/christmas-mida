@@ -752,6 +752,44 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     }
 
     /**
+     * Pins the assumption that makes the `scope=network` roots fallback inert.
+     *
+     * `reviewProposals` passes the resolved ids as BOTH the people and the
+     * roots when the marker resolved the set, which says what is true there:
+     * nobody's team was folded in. Today that changes nothing —
+     * `TeamFilterLabel::for()` converges, because `$roots ?: $userIds` and an
+     * `$includesTeams` that is false either way give the same label and the
+     * same note — so no assertion through the page can tell the fallback from
+     * its absence, and a test written against the page would pass with the
+     * line deleted.
+     *
+     * So the guard is put where the assumption lives instead. The day someone
+     * teaches that service to distinguish "roots given" from "no roots" — a
+     * plausible change: the note could reasonably say something different when
+     * it knows the roots — this goes red, and that is the notice that the
+     * fallback has become load-bearing and needs coverage of its own.
+     */
+    public function test_the_network_roots_fallback_is_inert_while_the_label_service_converges(): void
+    {
+        $this->seedNetwork();
+
+        $ids = [$this->c1->id, $this->c2->id, $this->c3->id];
+
+        $withRoots = \App\Services\TeamFilterLabel::for($ids, $ids);
+        $withoutRoots = \App\Services\TeamFilterLabel::for($ids, null);
+
+        $this->assertSame(
+            $withRoots,
+            $withoutRoots,
+            'TeamFilterLabel deixou de convergir: o fallback de scope=network em '
+            . 'ProposalsController::reviewProposals passou a ter efeito e precisa de teste próprio'
+        );
+
+        // And it is the label the network tabs actually show.
+        $this->assertSame('3 consultores', $withRoots['label']);
+    }
+
+    /**
      * The label is a label, not a cover.
      *
      * Both relabels — the list's `client_name` and the detail's

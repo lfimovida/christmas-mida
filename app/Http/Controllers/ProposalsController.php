@@ -834,6 +834,16 @@ class ProposalsController extends Controller
             // folded in), so the label reads "377 consultores" and the note
             // says their teams are not included — without the URL having to
             // carry every id a second time.
+            //
+            // Belt and braces, deliberately: TeamFilterLabel converges today
+            // ($roots ?: $userIds, and $includesTeams false either way), so
+            // passing the ids as roots gives the same label as passing none,
+            // and no test through this page can tell the two apart. The
+            // assumption is pinned where it lives instead —
+            // NationalCoordinatorDashboardNumbersTest::
+            // test_the_network_roots_fallback_is_inert_while_the_label_service_converges
+            // goes red if that service ever starts distinguishing them, which
+            // is the moment this line starts doing work.
             'teamFilter' => \App\Services\TeamFilterLabel::for(
                 $requestedUserIds,
                 self::idList($request->input('team_roots'))
