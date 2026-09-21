@@ -72,8 +72,32 @@ Leads 8, Cobranças 8. É a mesma diferença que um DDJ tem sempre, porque a
 `getTeamMembers()` de um DDJ já é a subárvore — DDJ 7: Equipa 9, Leads 10,
 Cobranças 10. (Medido na base de dev a 21/09/2026.)
 
-Ver as perguntas de produto 4 e 7: é uma decisão da L&F, não uma escolha
+Ver as perguntas de produto 4 e 6: é uma decisão da L&F, não uma escolha
 técnica, se as Cobranças de um DE devem ser a estrutura toda ou só os diretos.
+
+**Onde isto se vê no ecrã ([[LF-100264]]).** As listas abertas em «Mais >>»
+são narradas pelo `ProposalsController`, que intersecta os ids do link com
+`getTeamMembers()` — ou seja, com a terceira definição. Para um DE com dois
+níveis, o cartão «Ativas» conta a subárvore e a lista mostra só os diretos: na
+validação em browser, **um cartão de 56 sobre uma lista de 27**. Nunca mostra a
+mais (a lista é sempre um subconjunto do contado) e um DDJ não é afetado,
+porque o `getTeamMembers()` desse papel já é a subárvore — a mesma navegação
+deu 236 = 236.
+
+Não se corrigiu aqui, porque `getTeamMembers()` é a **fronteira de autorização
+da empresa** (24 chamadas em 13 ficheiros: o `StaffController` faz `abort(403)`
+com ela quando um diretor mexe no cargo de alguém, e dela dependem também os
+documentos, os recibos de comissão, os processos de crédito e o que a Mida
+revela). Alargá-la para o `TeamDirector` dava-lhe, sem ninguém decidir, poder
+para mudar o cargo de um subordinado de 2.º nível. É o [[LF-100264]].
+
+O que se corrigiu foi a **promessa**: `team.drilldown_limited` é calculado no
+servidor — compara os `scope_ids` contados com o que o destino vai honrar — e o
+separador diz, na página e não só no tooltip, que as listas podem vir mais
+curtas e que **o número do cartão é o correto**. O aviso aparece só quando é
+verdade (nunca num DDJ, nunca num DE de equipa plana, nunca no CEO, cujo ramo
+no `ProposalsController` não intersecta nada) e desaparece sozinho quando o
+[[LF-100264]] for feito.
 
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
@@ -198,7 +222,12 @@ do ⓘ. O consultor continua a ler o que lia.
    no carrossel (o caso do DE 14) não mudam um único número: os dois modos dão o
    mesmo e o interruptor nem é oferecido.
 2. **Cobranças diz de quem são os números** — ver acima.
-3. **Tooltips**: os dois gráficos de produção do separador Equipa tinham o
+3. **A promessa do interruptor passou a ser verdade.** O tooltip dizia que a
+   escolha Individual / Com equipa se aplicava «às listas abertas em "Mais
+   >>"». Para um DE com dois níveis não se aplica — ver o aviso dos três
+   âmbitos. Agora o separador diz o contrário, e só quando é o caso
+   ([[LF-100264]]).
+4. **Tooltips**: os dois gráficos de produção do separador Equipa tinham o
    marcador `data-dashboard-card` mas nenhum ⓘ; passaram a ter. Os tooltips de
    «Agendadas» e «Por registar» da Equipa passaram a dizer o período (o de «Por
    registar» dizia o período errado).

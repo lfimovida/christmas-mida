@@ -338,6 +338,7 @@ export default function TeamDashboard({ resultados }) {
                 searchPlaceholder={copy.searchPlaceholder}
                 scope={teamScope ? 'team' : 'personal'}
                 scopeAvailable={scopeAvailable}
+                drilldownLimited={resultados?.team?.drilldown_limited ?? false}
                 onScopeChange={setTeamScope}
             />
 

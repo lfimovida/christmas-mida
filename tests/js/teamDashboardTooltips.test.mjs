@@ -244,6 +244,33 @@ for (const [role, Component, teamShape] of ROLES) {
         assert.ok(!equipaFundings.includes(name), `${role} · Equipa: "${name}" belongs to the Pessoal tab`);
     }
 
+    // LF-100264 — the Individual/Com equipa switch must not promise that its
+    // choice reaches the lists opened from "Mais >>" when it does not. For a
+    // DE with depth the destination narrows by getTeamMembers() (direct
+    // reports), so the list is shorter than the card: the tab has to say so,
+    // on the page and not only on hover.
+    const limitedTeam = team(teamShape);
+    limitedTeam.team.drilldown_limited = true;
+    const limitedHtml = render(Component, role, 'team', limitedTeam);
+    assert.ok(
+        limitedHtml.includes('mostram apenas os teus') && limitedHtml.includes('Mais'),
+        `${role} · Equipa: the short drill-through must be announced on the page, not only in a tooltip`,
+    );
+    assert.ok(
+        !limitedHtml.includes('aplica-se a todos os indicadores desta página e às'),
+        `${role} · Equipa: the switch still promises that the choice reaches the "Mais >>" lists`,
+    );
+
+    // ...and stays quiet when card and list do agree (o DDJ, and a DE with a
+    // flat team), or the warning would be the new lie.
+    const matchingTeam = team(teamShape);
+    matchingTeam.team.drilldown_limited = false;
+    const matchingHtml = render(Component, role, 'team', matchingTeam);
+    assert.ok(
+        !matchingHtml.includes('mostram apenas os teus'),
+        `${role} · Equipa: warns about a short drill-through that does not happen`,
+    );
+
     // An empty Equipa (3 of the 4 Diretores de Equipa on dev have nobody
     // linked) must say so and must not throw.
     const emptyTeam = team(teamShape);

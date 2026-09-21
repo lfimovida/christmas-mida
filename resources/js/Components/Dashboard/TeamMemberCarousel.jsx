@@ -27,6 +27,11 @@ export default function TeamMemberCarousel({
     emptyMessage = "Ainda não há ninguém para analisar aqui.",
     scope = "personal",
     scopeAvailable = false,
+    // True when the lists opened from "Mais >>" are NARROWER than the counters
+    // on this tab — see team.drilldown_limited in DashboardController. The
+    // switch used to promise the opposite in writing; now the promise is only
+    // made when it holds, and the exception is said out loud when it does not.
+    drilldownLimited = false,
     onScopeChange,
 }) {
     const [search, setSearch] = useState("");
@@ -68,6 +73,18 @@ export default function TeamMemberCarousel({
                 <div>
                     <span className="text-primary font-black text-lg sm:text-xl">{label}</span>
                     <p className="text-xs sm:text-sm text-neutral-500">{hint}</p>
+                    {/* Said on arrival, not only on hover: the reader who
+                        clicks "Mais >>" and lands on a shorter list needs the
+                        explanation before the surprise, not after it. The
+                        counter is the right number — the list is the one that
+                        is short (LF-100264). */}
+                    {drilldownLimited && (
+                        <p className="mt-1 text-xs text-neutral-500">
+                            As listas abertas em "Mais &gt;&gt;" mostram apenas os teus
+                            subordinados diretos, por isso podem trazer menos do que os
+                            cartões contam. Os números dos cartões são os corretos.
+                        </p>
+                    )}
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -103,8 +120,19 @@ export default function TeamMemberCarousel({
                                     respetiva equipa. Cada cartão indica quantas pessoas estão a ser
                                     somadas.
                                     <br />
-                                    A opção aplica-se a todos os indicadores desta página e às
-                                    listas abertas em "Mais &gt;&gt;".
+                                    A opção aplica-se a todos os indicadores desta página.
+                                    {drilldownLimited ? (
+                                        <>
+                                            {" "}
+                                            <strong>Exceto</strong> as listas abertas em "Mais
+                                            &gt;&gt;": essas mostram apenas os teus subordinados
+                                            diretos, por isso podem abrir com menos apólices do que
+                                            o cartão conta. É uma limitação conhecida (LF-100264);
+                                            o número do cartão é o correto.
+                                        </>
+                                    ) : (
+                                        " Aplica-se também às listas abertas em \"Mais >>\"."
+                                    )}
                                 </>
                             }
                         />

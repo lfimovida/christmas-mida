@@ -430,6 +430,73 @@ class TeamDashboardNumbersTest extends TestCase
             );
     }
 
+    /**
+     * The tab warns about the short drill-through exactly when it is short.
+     *
+     * The counters here are built from the subtree; the lists "Mais >>" opens
+     * are narrowed by ProposalsController with `getTeamMembers() + self`, which
+     * for a TeamDirector is DIRECT reports only. A DE with depth therefore
+     * reads a card of N over a list of fewer — browser validation found 56 vs
+     * 27 on a staging with a real hierarchy.
+     *
+     * It is NOT fixed here: getTeamMembers() is the company's authorisation
+     * boundary (StaffController aborts 403 on it, and documents, commission
+     * receipts, credit processes and Mida all hang off it), so widening it is
+     * the product decision tracked as LF-100264. What is fixed is the promise —
+     * and it must be made only where it is due, or a DDJ (whose drill-through
+     * does match) would be told about a limitation they do not have.
+     */
+    public function test_the_short_drill_through_is_announced_only_where_it_happens(): void
+    {
+        // A DE whose consultant has a consultant: the counters reach C2, the
+        // list will not.
+        $deep = $this->person('Consultor do Consultor do DE', 'Consultant', $this->deConsultant);
+        $this->assertNotNull($deep->id);
+
+        $this->team($this->de)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.scope', 'team')
+            ->where('resultados.team.scope_ids', function ($ids) use ($deep) {
+                return in_array($deep->id, collect($ids)->all(), true);
+            })
+            ->where('resultados.team.drilldown_limited', true)
+        );
+
+        // In "Individual" the counters stop at the directs, which is exactly
+        // what the list shows — nothing to warn about.
+        $this->team($this->de, ['team_scope' => 'personal'])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.drilldown_limited', false)
+            );
+
+        // O DDJ is unaffected: getTeamMembers() is already the whole subtree
+        // for that role, so card and list agree and the warning stays away.
+        $this->team($this->ddj)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.scope', 'team')
+            ->where('resultados.team.scope_ids', function ($ids) {
+                return in_array($this->grandchild->id, collect($ids)->all(), true);
+            })
+            ->where('resultados.team.drilldown_limited', false)
+        );
+
+        // A DE with a flat team: the two sets are identical, no warning.
+        $this->team($this->lonelyDe)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.drilldown_limited', false)
+        );
+
+        // And a role the destination list does not narrow at all must never be
+        // warned — the CEO's branch in ProposalsController applies no team
+        // intersection, so the counter and the list cannot disagree.
+        Role::findOrCreate('CEO', 'web');
+        $ceo = $this->person('CEO do Drill', 'CEO');
+        $ceoDirector = $this->person('DE do CEO do Drill', 'TeamDirector', $ceo);
+        $this->person('Consultor fundo do CEO', 'Consultant', $ceoDirector);
+
+        $this->team($ceo, ['team_scope' => 'team'])->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.scope', 'team')
+            ->where('resultados.team.drilldown_limited', false)
+        );
+    }
+
     public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void
     {
         $this->actingAs($this->deConsultant)->get(route('dashboard.team'))

@@ -1096,6 +1096,18 @@ class DashboardController extends Controller
      */
     private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
 
+    /**
+     * Roles whose "Mais >>" lists are narrowed by `getTeamMembers()`.
+     *
+     * Mirrors the role list ProposalsController branches on
+     * (ProposalsController.php:321) — the roles for which the policies list
+     * intersects the ids the link carries with the viewer's team. For every
+     * other role the list applies no such intersection, so the counter and the
+     * list cannot disagree and the warning must not be shown. See
+     * $drilldownLimited in buildTeamPayload().
+     */
+    private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'];
+
     /** Which scope the Equipa tab opens in when the query string says nothing. */
     private function defaultTeamScope(): string
     {
@@ -1185,6 +1197,7 @@ class DashboardController extends Controller
     private function buildTeamPayload($members): array
     {
         $memberIds = $members->pluck('id')->all();
+        $viewerRole = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
 
         // The carousel doubles as the filter for the whole tab: "Todos" reports
         // on the team, picking someone narrows every block below to that person.
@@ -1228,6 +1241,38 @@ class DashboardController extends Controller
         // supervising none.
         $scopeAvailable = !empty($memberIds)
             && User::whereIn('supervisor_id', $memberIds)->exists();
+
+        // Whether "Mais >>" can open a SHORTER list than the counter beside it.
+        //
+        // The counters here are built from $scopeIds. The lists they open are
+        // not: ProposalsController intersects whatever ids the link carries
+        // with `getTeamMembers() + self` (ProposalsController.php:323), and for
+        // a TeamDirector getTeamMembers() is DIRECT reports only, while for a
+        // JuniorDistrictDirector it is the whole subtree. So a DE whose
+        // consultants have consultants of their own reads "Ativas 56" over a
+        // list of 27, and the switch's own tooltip promised the opposite.
+        //
+        // It never over-shows — the list is always a subset of what was
+        // counted — so this is an honesty problem, not a visibility hole, and
+        // it is NOT fixed here. getTeamMembers() is the company's authorisation
+        // boundary (24 call sites: StaffController aborts 403 on it when a
+        // director edits somebody's role, and documents, commission receipts,
+        // credit processes and what Mida discloses all hang off it). Widening
+        // it for TeamDirector is a product decision, not a display fix — it is
+        // the three-definitions problem in docs/dashboards/de-ddj.md, open as
+        // LF-100264 and as question 6 of that document.
+        //
+        // What is fixed here is the promise: the tab now says, only when it is
+        // actually true, that the lists are narrower. Computed rather than
+        // written down, so it never appears for a DDJ (whose drill-through does
+        // match) nor for a DE with a flat team, and so it disappears by itself
+        // the day LF-100264 lands.
+        $drilldownLimited = false;
+
+        if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {
+            $drilldownIds = Auth::user()->getTeamMembers()->pluck('id')->push(Auth::id())->unique()->all();
+            $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
+        }
 
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -1591,6 +1636,11 @@ class DashboardController extends Controller
                 'selected' => $selectedMember,
                 'scope' => $teamScope ? 'team' : 'personal',
                 'scope_available' => $scopeAvailable,
+                // True when "Mais >>" opens a list SHORTER than the counter it
+                // sits under, because the destination narrows by
+                // getTeamMembers() and this tab does not. See $drilldownLimited
+                // above and LF-100264 — the tab says so instead of pretending.
+                'drilldown_limited' => $drilldownLimited,
                 // What to call these people in a sentence ("os diretores de
                 // equipa"). Plurals in Portuguese are not a suffix rule —
                 // "diretor distrital júnior" pluralises in two words — so the
