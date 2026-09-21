@@ -187,7 +187,7 @@ linhas; o controlo vivo é o consultor a encontrar o mesmo cliente, e duas
 pesquisas do coordenador (número e consultor) que têm de continuar a devolver
 resultados.
 
-### Duas notas de comportamento (não são regressões)
+### Três notas de comportamento (não são regressões)
 
 - **Dados de pessoal nas linhas do coordenador** (`user.taxpayer_number`,
   `iban`, `phone_number`, `address`, `birth_date`) passam a vir a `null`
@@ -221,6 +221,21 @@ escapado a uma correção escrita para isto mesmo):
 | `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
 | `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza email, telefone e NIF dos titulares para os quatro papéis — **mas** (a) envia `birth_date` sem condição (`:3233`), (b) anonimiza o nome com `explode(' ', $name)[0] . ' (Anónimo)'`, o padrão que aqui foi substituído por uma constante justamente por deixar passar o primeiro nome verdadeiro, e (c) **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
+
+Os dois rótulos («Cliente (Anónimo)» na lista e no detalhe) **etiquetam um
+campo que a limpeza já esvaziou** — nunca sobrepõem. Escrito ao contrário, o
+rótulo encobre a limpeza: tire-se `name` de `CLIENT_SCOPED_KEYS` e o **ecrã**
+continua a dizer «Cliente (Anónimo)» enquanto o payload leva o nome
+verdadeiro, que é exatamente como uma fuga sobrevive a um passe de browser. E
+a lista só rotula as linhas que **tinham** cliente: uma apólice importada sem
+proposta não tem tomador nenhum, e dizer-lhe «Cliente (Anónimo)» fazia o
+coordenador ler «está escondido» onde não há nada.
+
+Varrimento dos contentores de pessoal (confirmado na revisão): `user`,
+`creator`, `assignee`, `supervisor` e `changed_by` **não são** registos de
+cliente, e os emails de clientes vivem **só** em `policyholders` e
+`insured_people` — não há um gémeo achatado de `client_name` para o email. É
+por isso que a regra de contexto do `email` é suficiente.
 
 A lista de chaves é a **guarda**; o varrimento de valores do teste é a
 **rede** — e é a rede que torna os buracos da lista sobreviveis. O revisor

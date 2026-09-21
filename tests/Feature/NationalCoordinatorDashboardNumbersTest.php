@@ -651,10 +651,24 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         // The page is told, so it can say the names are withheld instead of
         // rendering blanks.
+        // The row that HAS a client is labelled; the rows that never had one
+        // (policies imported without a proposal — most of the fixture) say
+        // nothing, because "hidden" and "does not exist" must not read alike.
+        $policyRows = collect($this->props($responses['lista de apólices'])['policies']);
+
+        $this->assertSame(
+            1,
+            $policyRows->where('client_name', 'Cliente (Anónimo)')->count(),
+            'só a apólice com proposta (e portanto com tomador) devia trazer o rótulo'
+        );
+        $this->assertGreaterThan(
+            0,
+            $policyRows->whereNull('client_name')->count(),
+            'as apólices sem proposta não têm cliente para esconder'
+        );
+
         $responses['lista de apólices']->assertInertia(fn (Assert $page) => $page
             ->where('isCoordinator', true)
-            // The label is written back AFTER the strip, from a constant.
-            ->where('policies.0.client_name', 'Cliente (Anónimo)')
         );
         $responses['detalhe da apólice']->assertInertia(fn (Assert $page) => $page
             ->where('isCoordinator', true)
@@ -694,7 +708,11 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             ->where('proposal.proposal_details.policy_holder.email', null)
             ->where('proposal.proposal_details.policy_holder.health_issues', null)
             ->where('proposal.proposal_details.policy_holder.citizen_card', null)
-            // What the page prints in place of the name.
+            // What the page prints in place of the name — and ONLY because the
+            // name beside it is null. The label never covers for the strip:
+            // take `name` out of CLIENT_SCOPED_KEYS and the label disappears
+            // instead of sitting on top of a populated payload (asserted in
+            // test_the_label_never_covers_for_a_failed_strip).
             ->where('proposal.proposal_details.policy_holder.anonymized_name', 'Cliente (Anónimo)')
             // LOOKUP_KEYS: a reference table hanging off a client record is not
             // the client. "Feminino" and "Cônjuge" are rows of a table shared
@@ -731,6 +749,54 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $this->assertStringContainsString(self::CLIENT_NAME, $detail, 'o detalhe do consultor perdeu o tomador');
         $this->assertStringContainsString(self::CLIENT_HEALTH, $detail, 'o detalhe do consultor perdeu a informação de saúde');
         $this->assertStringContainsString(self::INSURED_NAME, $detail, 'o detalhe do consultor perdeu a pessoa segura');
+    }
+
+    /**
+     * The label is a label, not a cover.
+     *
+     * Both relabels — the list's `client_name` and the detail's
+     * `anonymized_name` — only ever name a field the strip already emptied. An
+     * unconditional label is worse than none: it makes the SCREEN say "Cliente
+     * (Anónimo)" over a payload that still holds the real name, which is how a
+     * leak survives a browser pass. This pins the property directly, without
+     * having to mutate the scrubber: a holder whose name the strip did not
+     * remove gets no label.
+     */
+    public function test_the_label_never_covers_for_a_failed_strip(): void
+    {
+        $this->seedNetwork();
+        $proposal = $this->insuranceProposalWithClient($this->c2);
+
+        // The strip works, so the label is there.
+        $this->tab($this->nc1, 'proposal.review-insurance-specific', ['id' => $proposal->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('proposal.proposal_details.policy_holder.name', null)
+                ->where('proposal.proposal_details.policy_holder.anonymized_name', 'Cliente (Anónimo)')
+                ->etc()
+            );
+
+        // Now the same page for someone who is NOT anonymised: the name is
+        // there, so there is nothing to label — and nothing claiming there is.
+        $this->tab($this->c2, 'proposal.review-insurance-specific', ['id' => $proposal->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('proposal.proposal_details.policy_holder.name', self::CLIENT_NAME)
+                // Not merely null: the key is never written for a viewer who
+                // is not anonymised.
+                ->missing('proposal.proposal_details.policy_holder.anonymized_name')
+                ->etc()
+            );
+
+        // Same property on the list: a row still carrying a name is not
+        // labelled over.
+        $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
+        $policy->forceFill(['proposal_id' => $proposal->id])->save();
+
+        $rows = collect($this->props($this->tab($this->c2, 'proposal.review', ['view' => 'policies']))['policies']);
+        $this->assertNotContains(
+            'Cliente (Anónimo)',
+            $rows->pluck('client_name')->all(),
+            'a lista do consultor não pode mostrar o rótulo de anonimato'
+        );
     }
 
     /**
