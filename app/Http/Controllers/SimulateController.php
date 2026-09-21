@@ -356,13 +356,6 @@ class SimulateController extends Controller
     }
 
     /**
-     * LOW-3 (revisão #337) — the insurer answered 5xx, or did not answer at
-     * all. Same 503 for the visitor as any other failure, but NOT reported to
-     * GlitchTip: a Real Vida outage is not a bug of ours, and one event per
-     * failed simulation buried the real bugs during the two outages of the
-     * past three days. The log still carries it; the alarm is LF-100261.
-     */
-    /**
      * Estados HTTP que são avaria DELES: 5xx, e o 401 a meio do voo (o token
      * expirou entre a autenticação e a cotação — sessão deles, não bug nosso).
      * Um 401 na AUTENTICAÇÃO é outra coisa: são as nossas credenciais, e essa
@@ -374,6 +367,14 @@ class SimulateController extends Controller
         return $status !== null && ($status >= 500 || $status === 401);
     }
 
+    /**
+     * LOW-3 (revisão #337) — a seguradora respondeu 5xx, ou não respondeu de
+     * todo. O visitante leva o mesmo 503 de qualquer outra falha, mas isto NÃO
+     * vai para o GlitchTip: uma avaria da Real Vida não é um bug nosso, e um
+     * evento por cada simulação falhada enterrava os bugs a sério durante as
+     * duas indisponibilidades dos últimos três dias. Fica no log; o alarme
+     * dedicado é o LF-100261.
+     */
     private function insurerUnavailable(string $api, ?int $status, ?string $body = null, ?\Throwable $previous = null): InsurerUnavailableException
     {
         $detail = $status !== null ? "HTTP {$status}" : 'sem resposta';
@@ -1300,7 +1301,11 @@ class SimulateController extends Controller
                 throw new InsurerRejectedSimulationException(
                     $this->parseApiError($e->body),
                     Str::limit($e->body, 500),
-                    null,
+                    // Mesmo `error_type` que os irmãos (o SimulatorVP.jsx usa-o
+                    // nas dicas inline). O corpo do VH é XML, por isso na
+                    // prática dá quase sempre null — mas o critério é o mesmo,
+                    // e se um dia a Real Vida devolver JSON aqui, funciona.
+                    $this->detectErrorType($e->body),
                     $e->status,
                 );
             }

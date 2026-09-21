@@ -266,6 +266,17 @@ class QuoteLifeInsuranceTest extends TestCase
             'success' => false,
             'message' => 'O simulador da Real Vida não respondeu. Preencha o valor do nosso seguro à mão.',
         ]);
+        // As duas primeiras são o discriminador de hoje: estão na MENSAGEM, e
+        // é a mensagem que o ramo `\RuntimeException` mostraria.
+        //
+        // As duas últimas são do CORPO, que hoje vive só na propriedade e
+        // nunca entra na mensagem («VH API call failed: HTTP {status}») — não
+        // teriam caminho para o ecrã nem com a classe-base trocada. Ficam como
+        // guarda para a frente: até este PR o serviço lançava
+        // `new \Exception('VH API call failed: ' . $response->body())`, com o
+        // corpo DENTRO da mensagem, e é essa combinação — corpo na mensagem
+        // mais a classe-base errada — que põe um hostname interno no Mapa de
+        // Simulações.
         foreach (['VH API call failed', 'HTTP 500', 'internal-host', 'Server Error'] as $leak) {
             $this->assertStringNotContainsString($leak, $response->getContent(), "«{$leak}» chegou ao ecrã da GC");
         }
