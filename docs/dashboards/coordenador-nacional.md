@@ -189,11 +189,20 @@ resultados.
 
 ### Duas notas de comportamento (não são regressões)
 
-- **Dados de pessoal nas linhas do coordenador** (`user.email`,
-  `taxpayer_number`, `iban`, `phone_number`, `address`, `birth_date`) passam a
-  vir a `null` também. A limpeza é por chave e não distingue o titular do
-  consultor; é uma melhoria de privacidade, mas é uma mudança de
-  comportamento e fica dita aqui.
+- **Dados de pessoal nas linhas do coordenador** (`user.taxpayer_number`,
+  `iban`, `phone_number`, `address`, `birth_date`) passam a vir a `null`
+  também: a limpeza é por chave e essas não distinguem o titular do consultor.
+  É uma melhoria de privacidade, mas é uma mudança de comportamento e fica
+  dita aqui. **`email` é a exceção**: tem a mesma regra de contexto que
+  `name` (`CLIENT_SCOPED_KEYS`), porque apagado em todo o lado esvaziava
+  `policy.user.email` — o endereço do **consultor** — e o ecrã da apólice
+  mostrava um Email em branco no cartão «Consultor». O email de um cliente
+  continua a sair, porque o tomador e as pessoas seguras são registos de
+  cliente.
+- **O que NÃO passa pela limpeza:** `statusHistory` (o histórico de estados da
+  proposta). Leva nomes de pessoal e as **notas de texto livre** que cada
+  mudança de estado regista — logo só contém dados de cliente se alguém os
+  tiver escrito lá à mão. Fica dito em vez de se implicar cobertura total.
 - **Tabelas de referência** (`gender`, `family_relationship`, estados, tipos,
   planos) ficam **fora** da herança do registo de cliente: «Feminino» ou
   «Cônjuge» são linhas de uma tabela partilhada e apagá-las só deixava campos
@@ -211,7 +220,7 @@ escapado a uma correção escrita para isto mesmo):
 | `ProposalEmissionController` | fluxo de criação: são dados da própria sessão, não de clientes de terceiros |
 | `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
-| `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza nome, email, telefone e NIF dos titulares para os quatro papéis — **mas envia `birth_date` sem condição** (`:3233`) e **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
+| `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza email, telefone e NIF dos titulares para os quatro papéis — **mas** (a) envia `birth_date` sem condição (`:3233`), (b) anonimiza o nome com `explode(' ', $name)[0] . ' (Anónimo)'`, o padrão que aqui foi substituído por uma constante justamente por deixar passar o primeiro nome verdadeiro, e (c) **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
 
 > **Aviso para quem mexer nos eager loads:** `withoutClientIdentity` é uma
 > *denylist* — apaga as chaves que conhece, por isso um campo de cliente que

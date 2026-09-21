@@ -652,6 +652,11 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             ->where('policy.taxpayer_number', null)
             // Still the policy: what it IS, just not who it belongs to.
             ->where('policy.id', $policy->id)
+            // ...and still the CONSULTANT. `email` is only a client's inside a
+            // client record: blanked everywhere it emptied the "Consultor"
+            // card on this very screen.
+            ->where('policy.user.email', $this->c2->email)
+            ->where('policy.user.name', $this->c2->name)
         );
     }
 
@@ -674,6 +679,9 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $response->assertInertia(fn (Assert $page) => $page
             ->where('isCoordinator', true)
             ->where('proposal.proposal_details.policy_holder.name', null)
+            // The client's address goes; the consultant's (asserted on the
+            // policy detail) stays. Same key, different container.
+            ->where('proposal.proposal_details.policy_holder.email', null)
             ->where('proposal.proposal_details.policy_holder.health_issues', null)
             ->where('proposal.proposal_details.policy_holder.citizen_card', null)
             // What the page prints in place of the name.
@@ -780,6 +788,35 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), ['assigned_id' => $this->c2->id]);
 
         $this->assertSame($this->c2->id, $proposal->fresh()->assigned_id, 'o DE devia poder reatribuir');
+    }
+
+    /**
+     * /painel/producao has no tab on any dashboard, but the URL is reachable
+     * and it hands over a colleague's record. It read `=== 'Coordinator'`, so
+     * the national one got the full name and the email where the regional one
+     * gets a first name and nothing else.
+     */
+    public function test_the_production_page_anonymises_colleagues_for_a_coordinator(): void
+    {
+        $this->seedNetwork();
+
+        $this->tab($this->nc1, 'dashboard.production', ['user_id' => $this->c2->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.is_anonymized', true)
+                ->where('resultados.selected_user.name', 'Consultora')
+                ->where('resultados.selected_user.email', null)
+                ->where('resultados.selected_user.avatar', null)
+            );
+
+        // The discriminator: the CEO reads the same page and gets the person.
+        $ceo = $this->user('CEO Teste', 'CEO');
+
+        $this->tab($ceo, 'dashboard.production', ['user_id' => $this->c2->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.is_anonymized', false)
+                ->where('resultados.selected_user.name', $this->c2->name)
+                ->where('resultados.selected_user.email', $this->c2->email)
+            );
     }
 
     // -------------------------------------------------------------------
