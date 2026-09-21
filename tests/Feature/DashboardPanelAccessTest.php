@@ -47,7 +47,12 @@ use Tests\TestCase;
  *         private const PENDING_ROUTES = [];
  *
  *     É a ÚNICA edição que falta aqui: o 404 da flag EXPERIMENTAL_FEATURES já
- *     está tratado nos dois testes que o apanhavam (ver abaixo).
+ *     está tratado nos dois testes que o apanhavam (ver abaixo). Depois dela
+ *     este ficheiro fica verde: 12 passed no estado fundido com o #343.
+ *
+ *     Esta lista de três edições foi CORRIDA de ponta a ponta no estado
+ *     fundido, não apenas escrita — veredicto da revisão adversarial em
+ *     https://github.com/lfimovida/lf-seguros-web/pull/344#issuecomment-5768307422
  *
  *  2. app/Http/Middleware/HandleInertiaRequests.php — ao resolver contra
  *     `main`: APAGAR o bloco 'creditLeadsVisible' (o `main` retirou-o em
