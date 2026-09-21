@@ -240,8 +240,14 @@ class AdministrativeCoordinatorDashboardTest extends TestCase
         $this->policy($c, '2026-01-10', '2026-09-30');
         // Cancelled in February: month 2 only.
         $this->policy($c, '2025-06-01', '2026-02-14');
-        // New this month and never cancelled: NOT a recovery.
-        $this->policy($c, '2026-09-05');
+        // New policies, never cancelled: NOT recoveries. Deliberately placed
+        // where the OLD definition (every non-cancelled policy by its start
+        // month) would show up and the new one must not: day 17 is the 3rd
+        // block of September, and April has no reactivation at all. With
+        // both in block 1 / month 9 the assertions below passed under either
+        // definition — the fixture proved nothing (found in review).
+        $this->policy($c, '2026-09-17');
+        $this->policy($c, '2026-04-10');
         // Reactivated on the 3rd: the only recovery, 1st block (1–7).
         $recovered = $this->policy($c, '2025-03-01');
         PolicyStatusHistory::create([
@@ -277,19 +283,24 @@ class AdministrativeCoordinatorDashboardTest extends TestCase
     // 6. Sem Cobranças (e sem a antiga Equipa)
     // -------------------------------------------------------------------
 
-    public function test_cobrancas_and_equipa_send_the_administrativa_home(): void
+    public function test_removed_areas_send_the_administrativa_home(): void
     {
-        $this->actingAs($this->admin)
-            ->get(route('dashboard.charges'))
-            ->assertRedirect(route('dashboard'));
+        // Cobranças (decision 6), the old Equipa tab (decision 3 moved her
+        // Produção to the company-wide one) and Pagamentos — which answered
+        // 200 with nothing but the tab bar and a payload of zeros.
+        foreach (['dashboard.charges', 'dashboard.team', 'dashboard.payments'] as $route) {
+            $this->actingAs($this->admin)
+                ->get(route($route))
+                ->assertRedirect(route('dashboard'), "{$route} must send this role home");
+        }
 
-        $this->actingAs($this->admin)
-            ->get(route('dashboard.team'))
-            ->assertRedirect(route('dashboard'));
-
-        // Still company-wide for the CEO.
+        // Still there for the CEO.
         $this->actingAs($this->ceo)
             ->get(route('dashboard.charges'))
             ->assertInertia(fn (Assert $page) => $page->where('reference', 'charges'));
+
+        $this->actingAs($this->ceo)
+            ->get(route('dashboard.payments'))
+            ->assertInertia(fn (Assert $page) => $page->where('reference', 'payments'));
     }
 }

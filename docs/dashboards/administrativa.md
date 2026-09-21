@@ -14,8 +14,9 @@ ProductionDashboard.jsx) e `KPI_HINTS` / `PROPOSAL_STAGE_HINTS` (Leads.jsx).
 **Separadores** (depois deste PR): Contratos · Leads · Produção · Análise.
 `/painel` aterra em Análise (`config/lf.php`, `role_reference`). Não existe
 «Pessoal» (decisão 1), «Cobranças» (decisão 6) nem «Emissões na Real Vida»
-(decisão 5); `/painel/cobrancas` e `/painel/equipa` devolvem este papel ao
-início.
+(decisão 5); `/painel/cobrancas`, `/painel/equipa` e `/painel/pagamentos`
+devolvem este papel ao início (Pagamentos respondia 200 com a barra de
+separadores e um payload de zeros).
 
 **Verificação** (coluna «verificado»): recomputação independente em SQL
 puro sobre a base de dev (dump de produção) a 21/09/2026, só contagens e
@@ -75,7 +76,7 @@ título e os tooltips passam a dizer «de <nome>».
 | Número | Definição | Verificado (dev, 2026) | Observações |
 |---|---|---|---|
 | Cancelados (barras por mês) | `policies` · `cancel_date IS NOT NULL` · `YEAR(cancel_date) = ano atual` · `COUNT` por `MONTH(cancel_date)`. Sem seletor de ano. | sim — jan 20 · fev 36 · mar 26 · abr 15 · mai 8 · jun 10 · jul 0 · ago 20 · set 0 | **Corrigido**: o eixo tinha máximo fixo 30 — fevereiro (36) aparecia cortado. O seletor de datas ao lado do título não fazia nada e foi retirado. |
-| Recuperados (barras por mês) | `policy_status_histories` · `status = reactivated` · `YEAR(effective_date) = ano atual` · `COUNT` por `MONTH(effective_date)`. Uma linha por reativação (`PolicyReactivationService`: ação manual na apólice e sincronização de estados Real Vida). | sim — 0 em todos os meses (0 reativações registadas até hoje; 142 histórias, todas `cancelled`) | **Corrigido**: contava apólices **novas** sem cancelamento por mês de início (15, 7, 18, 10, 15, 10, 15, 2 …) sob o título «Recuperados». Ver pergunta de produto 1. |
+| Recuperados (barras por mês) | `policy_status_histories` · `status = reactivated` · `YEAR(effective_date) = ano atual` · `COUNT` por `MONTH(effective_date)`. Uma linha por reativação (`PolicyReactivationService`: ação manual na apólice e sincronização de estados Real Vida). | sim — 0 em todos os meses (0 reativações registadas até hoje; 142 histórias, todas `cancelled`) | **Corrigido**: contava apólices **novas** sem cancelamento por mês de início (15, 7, 18, 10, 15, 10, 15, 2 …) sob o título «Recuperados». O componente é partilhado, por isso **o número também muda na Análise do CEO**. Ver pergunta de produto 1. |
 | Cancelados do Mês (4 anéis) | Mesma consulta de Cancelados · mês atual · blocos de dias 1–7, 8–14, 15–21, **22–fim do mês**. Anel = parte do total do mês. | sim — 0/0/0/0 em setembro | **Corrigido**: o 4.º bloco parava no dia 28 (`min(28, dias)`): os dias 29–31 não contavam em lado nenhum. O anel assumia máximo 10 (valor 12 dava uma fatia negativa) — passa a ser a fração do mês. O seletor de mês ao lado do título não fazia nada e foi retirado. |
 | Recuperados do Mês (4 anéis) | Mesma consulta de Recuperados · mês atual · mesmos blocos. | sim — 0/0/0/0 | |
 | ~~Emissões na Real Vida Seguros~~ | **Retirado** deste papel (decisão 5): o controlador não envia os três números e o componente não os desenha. No CEO continua igual. | — | |
@@ -86,13 +87,14 @@ título e os tooltips passam a dizer «de <nome>».
 2. 4.ª semana do mês vai até ao último dia (os dias 29–31 não contavam).
 3. Eixo dos gráficos «Cancelados»/«Recuperados» sem máximo fixo (cortava em 30).
 4. Anéis semanais proporcionais ao mês (o máximo fixo 10 dava fatias negativas).
-5. Seletores de data/mês inertes nos gráficos da Análise retirados
+5. `/painel/pagamentos` deixa de responder com uma página vazia a este papel.
+6. Seletores de data/mês inertes nos gráficos da Análise retirados
    (`Chart2`/`WeeklyDoughnutChart` só os desenham quando há handler — em
    Pagamentos, Total e Marketing também não havia nenhum).
-6. Gráficos de financiamentos em «€» (diziam «API»); títulos «Produção
+7. Gráficos de financiamentos em «€» (diziam «API»); títulos «Produção
    anual/mensal · Seguros/Financiamentos» + «Toda a empresa» (diziam «Produção
    Pessoal» num separador da empresa inteira); linha de totais do ano.
-7. Estes três últimos pontos tocam o mesmo componente que o CEO e a
+8. Estes três últimos pontos tocam o mesmo componente que o CEO e a
    Financeira veem em Produção/Análise — mesmos dados, só rótulos e tooltips.
 
 ## Perguntas de produto (não alteradas)

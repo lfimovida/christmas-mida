@@ -1784,11 +1784,28 @@ class DashboardController extends Controller
             );
     }
 
+    /**
+     * Roles whose dashboard draws no Pagamentos tab and must not reach the
+     * route by hand (LF-1375: payments are the CEO's and the Financeira's —
+     * theirs are the only two components that render `reference = payments`).
+     *
+     * Narrow on purpose, like CHARGES_HIDDEN_ROLES: it names the role the
+     * client took the area away from rather than flipping every other role's
+     * URL over in the same breath. For the Administrativa the page answered
+     * 200 with nothing but the tab bar and a payload of zeros — no leak, but
+     * a navigable URL that shows nothing.
+     */
+    private const PAYMENTS_HIDDEN_ROLES = ['AdministrativeCoordinator'];
+
     public function payments()
     {
         $user_role = Auth::user()->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+
+        if (in_array($user_role, self::PAYMENTS_HIDDEN_ROLES, true)) {
+            return redirect()->route('dashboard');
+        }
 
         $currentYear = now()->year;
         $currentMonth = now()->month;

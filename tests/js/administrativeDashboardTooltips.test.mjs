@@ -125,6 +125,7 @@ const assertTabs = (tab, html) => {
     }
     assert.ok(!html.includes('/__route__/dashboard.charges'), `${tab}: still links to the Cobranças route`);
     assert.ok(!html.includes('/__route__/dashboard.team'), `${tab}: still links to the Equipa route`);
+    assert.ok(!html.includes('/__route__/dashboard.payments'), `${tab}: still links to the Pagamentos route`);
     assert.ok(!html.includes('/__route__/dashboard"'), `${tab}: still links to the Pessoal route`);
 };
 
