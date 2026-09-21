@@ -867,7 +867,9 @@ class MidaChatLoopTest extends TestCase
             $result = $registry->execute('navigate_platform', ['destination' => 'leads'], $user);
             $this->assertFalse($result['ok'], $role);
             $this->assertArrayNotHasKey('navigation', $result);
-            $this->assertStringContainsString('Não tem acesso', json_decode($result['content'], true)['error'], $role);
+            // A rota /leads só exige email confirmado: dizer «não tem acesso»
+            // seria falso (o URL colado à mão funciona). A recusa fala do ecrã.
+            $this->assertSame('Esse ecrã não faz parte do seu perfil.', json_decode($result['content'], true)['error'], $role);
         }
     }
 

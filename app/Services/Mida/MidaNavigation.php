@@ -306,7 +306,11 @@ class MidaNavigation
         // o Centro de Leads (ver LEAD_CENTRE_ROLES). A Mida segue a plataforma,
         // não o middleware em bruto.
         if ($destination === 'leads' && !in_array($user->getRoleNames()->first(), self::LEAD_CENTRE_ROLES, true)) {
-            return $this->failure('Não tem acesso a esta página com o seu perfil.');
+            // A recusa tem de ser VERDADE: ao contrário de /processes e
+            // /proposta/revisao, a rota /leads só exige email confirmado — quem
+            // colar o URL na barra entra. O que não existe é o ecrã no perfil
+            // dele, e é isso que a frase diz.
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
             return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
