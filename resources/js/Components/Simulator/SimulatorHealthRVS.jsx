@@ -393,7 +393,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                 {resultsSlot === "results" && <SimulatorHealthResultRVS data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/simular/saude-rvs');
+                        window.history.pushState({}, '', '/publico/simular/saude-rvs');
                     }
                 }} />}
                 </div>

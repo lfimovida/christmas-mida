@@ -691,7 +691,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             setResultData(null);
                             // Restore original URL for Google Analytics tracking (public simulator only)
                             if (isPublic) {
-                                window.history.pushState({}, '', '/simular/vida-habitacao');
+                                window.history.pushState({}, '', '/publico/simular/vida-habitacao');
                             }
                         }}
                     />

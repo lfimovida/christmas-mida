@@ -187,7 +187,7 @@ test('SimulatorVH.jsx imprime o PrintableVHResult via useReactToPrint, não wind
     assert.match(src, /<PrintableVHResult\s+ref=\{printRef\}/);
     assert.match(src, /onPrint=\{handlePrint\}/);
     // O ramo público continua a repor o URL de tracking na «Nova Simulação».
-    assert.match(src, /onNewSimulation=\{\(\) => \{[\s\S]*?if \(isPublic\) \{[\s\S]*?'\/simular\/vida-habitacao'/);
+    assert.match(src, /onNewSimulation=\{\(\) => \{[\s\S]*?if \(isPublic\) \{[\s\S]*?'\/publico\/simular\/vida-habitacao'/);
 });
 
 console.log(`\n${passed} passed`);

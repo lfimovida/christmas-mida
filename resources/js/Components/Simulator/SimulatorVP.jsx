@@ -949,7 +949,7 @@ export default function SimulatorVP({
                                 setResultData(null);
                                 // Restore original URL for Google Analytics tracking (public simulator only)
                                 if (isPublic) {
-                                    window.history.pushState({}, '', '/simular/vida-pleno');
+                                    window.history.pushState({}, '', '/publico/simular/vida-pleno');
                                 }
                             }}
                             ref={printRef} 

@@ -741,7 +741,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                     setResultData(null);
                                     // Restore original URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/simular/acidentes-pessoais');
+                                        window.history.pushState({}, '', '/publico/simular/acidentes-pessoais');
                                     }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
