@@ -722,6 +722,154 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
+    /**
+     * 2.ª volta da revisão da #347, o achado mais sério: o travão do turno do
+     * utilizador pergunta SE ele quis navegar, nunca PARA ONDE.
+     *
+     * Como a detecção olha para qualquer destino do catálogo, bastava a Mida
+     * usar um verbo ambíguo (`carregar`, `aceder`, `navegar`) sobre OUTRO
+     * substantivo para o utilizador pedir um ecrã e aterrar noutro — pior do que
+     * não navegar. A correcção não é podar verbos (custava 3 das 18 detecções e
+     * não fechava a classe): é exigir que o destino afirmado seja um dos que o
+     * utilizador nomeou.
+     */
+    public function test_a_claim_about_another_screen_is_never_fulfilled(): void
+    {
+        foreach ([
+            'abre-me as comissões' => 'A carregar os documentos do recibo para o servidor. Depois mostro-lhe as comissões.',
+            'leva-me aos processos' => 'Acedo-lhe ao calendário do cliente para confirmar a data. Já a seguir vou aos processos.',
+            'mostra-me as comissões' => 'Vou navegar para as apólices consigo ao telefone. As comissões ficam para depois.',
+        ] as $question => $answer) {
+            $this->provider->willAnswer($answer);
+            $reply = $this->service()->send($this->conversation(), $this->user(), $question);
+
+            $this->assertNull($reply->navigation, $question);
+            // E não navegar nunca pode custar o texto do modelo.
+            $this->assertSame($answer, $reply->content, $question);
+        }
+    }
+
+    /** Pedir o mesmo ecrã continua a cumprir-se, verbo ambíguo incluído. */
+    public function test_a_claim_about_the_screen_that_was_asked_for_is_fulfilled(): void
+    {
+        $this->provider->willAnswer('A carregar os documentos…');
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'mostra-me os documentos, por favor');
+        $this->assertSame('/documentos', $reply->navigation['url']);
+
+        // «recibos» e «comissões» são o mesmo ecrã: pedir um autoriza o outro.
+        $this->provider->willAnswer('A abrir os recibos deste mês…');
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'leva-me às comissões, por favor');
+        $this->assertStringStartsWith('/comissoes', $reply->navigation['url']);
+    }
+
+    /**
+     * A mudança de comportamento que isto traz, escrita para quem validar no
+     * browser não a apresentar como regressão: «as apólices» e «as apólices em
+     * risco» são DOIS destinos do catálogo. Pedir um e a Mida afirmar o outro
+     * deixa de navegar. É o lado seguro — ela propôs um ecrã diferente do
+     * pedido — mas é um caso a menos que funciona.
+     */
+    public function test_two_distinct_catalogue_destinations_do_not_satisfy_each_other(): void
+    {
+        $user = $this->user('CEO');
+        $user->can_access_insurance = true;
+
+        $this->provider->willAnswer('A abrir as apólices em risco…');
+        $reply = $this->service()->send($this->conversation(), $user, 'abre-me as apólices, por favor');
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame('A abrir as apólices em risco…', $reply->content);
+    }
+
+    /**
+     * MEDIUM A: uma navegação por turno, logo a segunda afirmação não pode ficar
+     * de pé — era o «descrever versus fazer» a voltar pela porta que abrimos
+     * para o fechar. Cumpre-se a que o utilizador pediu; a outra é substituída.
+     */
+    public function test_a_second_claim_does_not_survive_a_fulfilled_one(): void
+    {
+        $this->provider->willAnswer('A abrir o calendário. Vou abrir também os processos de crédito.');
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'abre-me o calendário, por favor');
+
+        $this->assertSame('/calendario', $reply->navigation['url']);
+        $this->assertSame('A abrir o calendário. Só abro uma página de cada vez.', $reply->content);
+    }
+
+    /** E não pode ficar de pé a seguir a uma recusa: lia-se como auto-contradição. */
+    public function test_a_second_claim_does_not_survive_a_refusal(): void
+    {
+        $this->provider->willAnswer('A abrir os processos de crédito. Vou abrir também o calendário.');
+
+        $reply = $this->service()->send(
+            $this->conversation(),
+            $this->user('MarketingDirector'),
+            'abre-me os processos, por favor'
+        );
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame('Não tem acesso a esta página com o seu perfil. Não abri nenhuma página.', $reply->content);
+    }
+
+    /**
+     * Mas uma frase de verbo ambíguo NÃO é reescrita, mesmo depois de termos
+     * agido: «A carregar os documentos para o servidor» não é uma promessa de
+     * navegação, e apagá-la seria destruir texto do utilizador por engano.
+     * Detectar de mais custa uma navegação a menos; reescrever de mais custa
+     * texto.
+     */
+    public function test_an_ambiguous_verb_sentence_is_never_rewritten(): void
+    {
+        $answer = 'A abrir o calendário. A carregar os documentos do recibo para o servidor.';
+        $this->provider->willAnswer($answer);
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'abre-me o calendário, por favor');
+
+        $this->assertSame('/calendario', $reply->navigation['url']);
+        $this->assertSame($answer, $reply->content);
+    }
+
+    /**
+     * O bónus do MEDIUM A: o divisor de frases cortava no `…` e deixava o
+     * fragmento seguinte, em minúscula, órfão a seguir à recusa —
+     * «Não tem acesso a esta página com o seu perfil. já o tem no ecrã.».
+     * O número sobrevivia (era o ponto), mas o português ficava partido à vista.
+     */
+    public function test_a_refusal_does_not_leave_broken_prose_behind(): void
+    {
+        $this->provider->willAnswer('Tem 7 processos pendentes. A abrir os processos de crédito… já o tem no ecrã.');
+
+        $reply = $this->service()->send(
+            $this->conversation(),
+            $this->user('MarketingDirector'),
+            'abre-me os processos, por favor'
+        );
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame('Tem 7 processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
+    }
+
+    /** O turno do utilizador: que destinos nomeia, e a sinonímia recibos/comissões. */
+    public function test_the_user_turn_names_which_destinations_are_open_to_a_claim(): void
+    {
+        $navigation = app(\App\Services\Mida\MidaNavigation::class);
+        foreach ([
+            'abre-me as comissões' => ['commissions', 'monthly_receipts'],
+            'Quero saber o total do meu recibo.' => ['monthly_receipts', 'commissions'],
+            'leva-me aos processos' => ['processes'],
+            'abre-me o calendário' => ['calendar'],
+            'abre-me as apólices' => ['policies'],
+            'abre-me as apólices em risco' => ['at_risk_policies', 'policies'],
+            'gostaria de aceder ao centro de leads' => ['leads'],
+            'olá, tudo bem?' => [],
+        ] as $text => $expected) {
+            $found = $navigation->requestedDestinations($text);
+            sort($found);
+            sort($expected);
+            $this->assertSame($expected, $found, $text);
+        }
+    }
+
     public function test_a_claim_naming_a_destination_is_recognised_in_its_many_forms(): void
     {
         $navigation = app(\App\Services\Mida\MidaNavigation::class);
