@@ -222,6 +222,14 @@ escapado a uma correção escrita para isto mesmo):
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
 | `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza email, telefone e NIF dos titulares para os quatro papéis — **mas** (a) envia `birth_date` sem condição (`:3233`), (b) anonimiza o nome com `explode(' ', $name)[0] . ' (Anónimo)'`, o padrão que aqui foi substituído por uma constante justamente por deixar passar o primeiro nome verdadeiro, e (c) **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
 
+A lista de chaves é a **guarda**; o varrimento de valores do teste é a
+**rede** — e é a rede que torna os buracos da lista sobreviveis. O revisor
+independente pôs isto à prova: construiu um registo de cliente pendurado numa
+chave (`tomador`) deliberadamente fora de `CLIENT_RECORD_KEYS`, a limpeza
+deixou-o passar e **o teste apanhou-o**, porque procura *valores* em toda a
+árvore e não chaves conhecidas. A ressalva mantém-se: só apanha os campos que
+o fixture planta.
+
 > **Aviso para quem mexer nos eager loads:** `withoutClientIdentity` é uma
 > *denylist* — apaga as chaves que conhece, por isso um campo de cliente que
 > chegue com uma chave nova passa (foi assim que `client_name` escapou). O que

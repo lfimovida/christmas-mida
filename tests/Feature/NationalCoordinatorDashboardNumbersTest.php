@@ -192,7 +192,17 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         ];
 
         \App\Models\Policyholder::forceCreate(array_merge($person, ['name' => self::CLIENT_NAME]));
-        \App\Models\InsuredPerson::forceCreate(array_merge($person, ['name' => self::INSURED_NAME]));
+
+        // family_relationship is a lookup table, like gender: the detail page
+        // loads both onto every insured person, and they must survive the
+        // scrub (LOOKUP_KEYS) while the person's own fields do not.
+        $relationship = \App\Models\FamilyRelationship::firstWhere('name', 'Cônjuge')
+            ?? \App\Models\FamilyRelationship::forceCreate(['name' => 'Cônjuge', 'rv_code' => 2]);
+
+        \App\Models\InsuredPerson::forceCreate(array_merge($person, [
+            'name' => self::INSURED_NAME,
+            'family_relationship_id' => $relationship->id,
+        ]));
 
         return $proposal;
     }
@@ -686,6 +696,15 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             ->where('proposal.proposal_details.policy_holder.citizen_card', null)
             // What the page prints in place of the name.
             ->where('proposal.proposal_details.policy_holder.anonymized_name', 'Cliente (Anónimo)')
+            // LOOKUP_KEYS: a reference table hanging off a client record is not
+            // the client. "Feminino" and "Cônjuge" are rows of a table shared
+            // by everybody and say nothing about who the person is; blanking
+            // them only left empty fields on screen. Both halves asserted —
+            // the lookup survives, the client's own fields do not.
+            ->where('proposal.proposal_details.insured_people.0.gender.name', 'Feminino')
+            ->where('proposal.proposal_details.insured_people.0.family_relationship.name', 'Cônjuge')
+            ->where('proposal.proposal_details.insured_people.0.name', null)
+            ->where('proposal.proposal_details.insured_people.0.taxpayer_number', null)
             // Still the proposal: its state is exactly what the coordinator is here for.
             ->where('proposal.id', $proposal->id)
             ->etc()
