@@ -505,7 +505,11 @@ class CreditSimulatorRealisticRulesTest extends TestCase
             $simulation->financing_type,
             'a escolha do cliente tem de sobreviver até ao cartão da lead'
         );
-        $this->assertSame('Medida 100%', $simulation->financing_type_label);
+        // E chega ao ecrã: é o `toPayload()` que o Centro de Leads serializa
+        // (LeadController::transformLead → `credit_simulation` em Leads/Show).
+        $payload = $simulation->toPayload();
+        $this->assertSame(CreditSimulatorService::FINANCING_MEASURE_100, $payload['financing_type']);
+        $this->assertSame('Medida 100%', $payload['financing_type_label']);
     }
 
     /**
@@ -547,6 +551,11 @@ class CreditSimulatorRealisticRulesTest extends TestCase
 
         $this->assertSame(CreditSimulatorService::FINANCING_TRANSFER, $stored->financing_type);
         $this->assertSame(25, $stored->term_years);
+
+        // E uma simulação ANTERIOR a esta coluna não se lê como uma escolha:
+        // fica dito que a aquisição é uma suposição, não o que o cliente disse.
+        $stored->financing_type = null;
+        $this->assertSame('Aquisição (não registado)', $stored->financingTypeLabel());
     }
 
     /**

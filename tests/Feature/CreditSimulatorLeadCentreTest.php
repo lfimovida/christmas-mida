@@ -722,6 +722,10 @@ class CreditSimulatorLeadCentreTest extends TestCase
             'Montante do Crédito (€)',
             'Valor de Aquisição (€)',
             'Prazo (anos)',
+            // LF-100235 — o tipo de financiamento escolhido pelo cliente. Sem
+            // ele, o montante e o prazo exportados não dizem que impostos de
+            // escritura o cliente viu.
+            'Tipo de Financiamento',
             'Data de Nascimento 1.º Titular',
             'Data de Nascimento 2.º Titular',
             'Consentimento de Dados',
@@ -740,14 +744,18 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame('180000,00', $ana[5]);
         $this->assertSame('200000,00', $ana[6]);
         $this->assertSame('30', $ana[7]);
-        $this->assertSame('1990-05-10', $ana[8]);
-        $this->assertSame('Sim', $ana[10]);
+        // LF-100235 — a coluna nova. As simulações gravadas ANTES dela não
+        // sabem o que foi escolhido: lêem-se como aquisição, dito como
+        // suposição (ver LeadCreditSimulation::financingTypeLabel()).
+        $this->assertSame('Aquisição (não registado)', $ana[8]);
+        $this->assertSame('1990-05-10', $ana[9]);
         $this->assertSame('Sim', $ana[11]);
-        $this->assertSame('Não', $ana[12]);
-        $this->assertSame('Chamada', $ana[13]);
-        $this->assertSame('Novo', $ana[14]);
+        $this->assertSame('Sim', $ana[12]);
+        $this->assertSame('Não', $ana[13]);
+        $this->assertSame('Chamada', $ana[14]);
+        $this->assertSame('Novo', $ana[15]);
 
-        $this->assertSame('Email + Chamada', $rows['Bruno Costa'][13]);
+        $this->assertSame('Email + Chamada', $rows['Bruno Costa'][14]);
         $this->assertStringNotContainsString('Carla Pessoal', $response->streamedContent());
     }
 

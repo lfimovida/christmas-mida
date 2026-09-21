@@ -428,3 +428,31 @@ test("SimulationResults: acima de 45% assinala a vermelho — e mostra na mesma"
     assert.match(h, /bg-red-600/, "a linha fica a vermelho");
     assert.match(t, /686,19/, "os números do cenário continuam no ecrã");
 });
+
+// ---------------------------------------------------------------------------
+// 4. Os dois lados da regra, contra o MESMO ficheiro
+// ---------------------------------------------------------------------------
+//
+// A revisão do #348: a aritmética vive em dois sítios (PHP e este módulo) e
+// nada obrigava os dois a concordar. Agora obriga — Tests\Unit\
+// CreditSimulatorServiceTest::test_the_age_rule_matches_the_cases_the_js_side_also_asserts
+// lê este mesmo ficheiro. Mudar a regra de um lado só parte o teste do outro.
+
+const SHARED = JSON.parse(readFileSync(join(root, "tests/fixtures/credit_term_by_age_cases.json"), "utf8"));
+
+test("a regra da idade dá o mesmo que o servidor, caso a caso", () => {
+    assert.ok(SHARED.cases.length > 0);
+
+    for (const c of SHARED.cases) {
+        const r = termLimitsByAge({
+            birthDates: c.ages.map(bornYearsAgo),
+            maxAgeAtPayoff: SHARED.maxAgeAtPayoff,
+            maxTermYears: SHARED.ceiling,
+            minTermYears: SHARED.floor,
+        });
+
+        assert.equal(r.maxTermByAge, c.maxTermByAge, `${c.nome} (limite pela idade)`);
+        assert.equal(r.effectiveMaxTerm, c.effectiveMaxTerm, `${c.nome} (com o teto do segurador)`);
+        assert.equal(r.impossible, c.impossible, `${c.nome} (não é possível simular?)`);
+    }
+});

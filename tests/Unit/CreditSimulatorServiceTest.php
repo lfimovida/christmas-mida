@@ -1130,6 +1130,64 @@ class CreditSimulatorServiceTest extends TestCase
         );
     }
 
+    /**
+     * LF-100235 — a regra da idade, contra o ficheiro que o JS também lê.
+     *
+     * A revisão do #348: «a aritmética não está num sítio, está em dois, e nada
+     * no conjunto de testes obriga as duas a concordar — são duas suites
+     * independentes a afirmar os mesmos números à mão». Passa a haver um
+     * ficheiro só (tests/fixtures/credit_term_by_age_cases.json) que os dois
+     * lados leem: mudar a regra aqui e não em resources/js/lib/creditTermByAge.js
+     * parte o teste do outro lado. É o que torna barata a margem que a pergunta
+     * 2 da L&F levanta («a idade conta-se à data da simulação»).
+     *
+     * As idades vêm em anos e a data é construída com o relógio DESTE lado
+     * (Europe/Lisbon); o JS constrói a dele com a hora local do browser. É essa
+     * diferença que o teste atravessa.
+     */
+    public function test_the_age_rule_matches_the_cases_the_js_side_also_asserts(): void
+    {
+        $spec = json_decode(
+            file_get_contents(base_path('tests/fixtures/credit_term_by_age_cases.json')),
+            true,
+            flags: JSON_THROW_ON_ERROR
+        );
+
+        $this->assertNotEmpty($spec['cases']);
+
+        foreach ($spec['cases'] as $case) {
+            $birthDates = array_map(
+                fn (int $age) => now()->subYears($age)->format('Y-m-d'),
+                $case['ages']
+            );
+
+            $this->assertSame(
+                $case['effectiveMaxTerm'],
+                CreditSimulatorService::maxTermYearsByAge(
+                    $birthDates,
+                    $spec['maxAgeAtPayoff'],
+                    $spec['ceiling']
+                ),
+                $case['nome']
+            );
+
+            // `maxTermByAge` é o limite ANTES do teto do segurador: null quando
+            // não há data legível nenhuma.
+            $oldest = CreditSimulatorService::oldestAgeOf($birthDates);
+            $this->assertSame(
+                $case['maxTermByAge'],
+                $oldest === null ? null : max(0, $spec['maxAgeAtPayoff'] - $oldest),
+                $case['nome'].' (limite pela idade, sem o teto)'
+            );
+
+            $this->assertSame(
+                $case['impossible'],
+                $case['effectiveMaxTerm'] < $spec['floor'],
+                $case['nome'].' (abaixo do piso do crédito à habitação?)'
+            );
+        }
+    }
+
     /** LF-100235 — os rótulos dos tipos de financiamento, numa só definição. */
     public function test_the_financing_type_labels_have_one_definition(): void
     {
