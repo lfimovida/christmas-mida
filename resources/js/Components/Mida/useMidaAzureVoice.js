@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
+import { createSpeechQueue } from "./speechQueue";
 
 // Tier-2 voice for Mida: Azure Speech (neural pt-PT voice + cloud recognition),
 // used when the backend reports `midaSpeech: true`. The browser talks to Azure
@@ -78,13 +79,28 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     const visemeRafRef = useRef(null);
     // Streaming replies arrive sentence by sentence, so utterances must QUEUE instead of each one
     // cancelling the last. speak() plays immediately (a whole answer); speakNext() enqueues.
-    const queueRef = useRef([]);
-    const playingRef = useRef(false);
+    // A fila vive em ./speechQueue.js, fora do React, porque a regra que interessa — "quem arranca
+    // uma locução liberta o bloqueio em TODOS os caminhos de saída" — é a que se partia em silêncio
+    // e é a única que se consegue testar sem browser.
+    const queueRef = useRef(null);
+    // O micro mãos-livres só reabre quando a fila esvazia; lido de um ref para a fila,
+    // criada uma vez, nunca ficar com um callback velho.
+    if (queueRef.current === null) {
+        queueRef.current = createSpeechQueue({
+            start: (text, id) => speakOneRef.current?.(text, id),
+            onIdle: () => onSpeechEndRef.current?.(),
+        });
+    }
     // One synthesis in flight at a time. Speaking a streamed reply sentence by sentence opens a
     // synthesiser per sentence; closing one whose websocket is still connecting made the SDK log
     // "Websocket not ready" and drop the message. A generation counter lets a cancelled utterance
     // recognise that it is stale instead of tearing down a socket mid-handshake.
     const speakGenRef = useRef(0);
+    // O temporizador que reabre a sessão de reconhecimento após um `sessionStopped` (modo
+    // mãos livres). Guardado para poder ser cancelado: sem isto, desmontar a Mida dentro
+    // da janela de 250 ms reabria o microfone DEPOIS de desmontada, sem interface nenhuma.
+    const restartTimerRef = useRef(null);
+    const speakOneRef = useRef(null);
 
     const getToken = useCallback(async () => {
         const t = tokenRef.current;
@@ -111,8 +127,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     };
 
     const cancelSpeech = useCallback(() => {
-        queueRef.current = [];
-        playingRef.current = false;
+        queueRef.current.reset();
         speakGenRef.current += 1;      // anything in flight is now stale
         stopVisemeClock();
         try {
@@ -144,8 +159,16 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         stream?.getTracks().forEach((track) => track.stop());
     }, []);
 
+    const clearRestartTimer = useCallback(() => {
+        if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+    }, []);
+
     const stopListening = useCallback(() => {
         listeningGenerationRef.current += 1;
+        // Parar é uma ordem, não um intervalo: qualquer reabertura agendada morre aqui.
+        // O `sessionStopped` volta a agendar a seguir, se ainda estivermos em mãos livres.
+        clearRestartTimer();
         const r = recognizerRef.current;
         const stream = microphoneStreamRef.current;
         if (r) {
@@ -169,7 +192,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             releaseMicrophone(stream);
         }
         setListening(false);
-    }, [releaseMicrophone]);
+    }, [releaseMicrophone, clearRestartTimer]);
 
     // `continuous` keeps the microphone open across turns (hands-free mode) and enables BARGE-IN:
     // while Mida is speaking, the first words the user says cut her off, the way a person would be
@@ -241,14 +264,12 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             // In hands-free mode a session can end on its own (long silence); reopen it so the
             // conversation does not die quietly.
             recognizer.sessionStopped = () => {
-                if (continuousRef.current) {
-                    stopListening();
-                    setTimeout(() => {
-                        if (continuousRef.current) startListeningRef.current?.();
-                    }, 250);
-                } else {
-                    stopListening();
-                }
+                stopListening();          // limpa também qualquer reabertura pendente
+                if (!continuousRef.current) return;
+                restartTimerRef.current = setTimeout(() => {
+                    restartTimerRef.current = null;
+                    if (continuousRef.current) startListeningRef.current?.();
+                }, 250);
             };
             recognizer.startContinuousRecognitionAsync(undefined, (err) => {
                 setError(String(err));
@@ -271,17 +292,56 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         else startListening();
     }, [startListening, stopListening]);
 
+    // Fechar um sintetizador dentro do próprio callback do SDK é o que produz
+    // "Websocket not ready"; um tick depois o handshake já assentou de um lado ou do outro.
+    const closeSynthLater = useCallback((synth) => {
+        if (!synth) return;
+        if (synthRef.current === synth) synthRef.current = null;
+        setTimeout(() => {
+            try {
+                synth.close();
+            } catch {
+                /* já fechado, ou nunca chegou a ligar */
+            }
+        }, 0);
+    }, []);
+
     const speakOne = useCallback(
-        async (text) => {
+        async (text, utteranceId) => {
+            // REGRA: esta função tem de libertar o bloqueio da fila em TODOS os caminhos de
+            // saída. Foi tirar o cancelSpeech() do topo — que é a correção certa para a
+            // tempestade de cancelamentos — que expôs o problema: era ele que, de caminho,
+            // repunha o "ocupado" a cada locução e tornava estes caminhos auto-curáveis.
+            // Agora a libertação é explícita e incondicional.
+            let released = false;
+            const release = () => {
+                if (released) return;
+                released = true;
+                queueRef.current.release(utteranceId);
+            };
+
             const clean = stripMarkdownForSpeech(text);
-            if (!clean) return;
+            // Não devia acontecer (speakNext/speak já filtram o que fica vazio depois de
+            // limpar a markdown — o separador `|---|---|` de uma tabela, por exemplo, que o
+            // streaming entrega sozinho num fragmento), mas se acontecer a fila avança na mesma.
+            if (!clean) {
+                release();
+                return;
+            }
             setError(null);
             const gen = ++speakGenRef.current;
             try {
                 const { sdk, cfg, voice, style, rate, pitch } = await makeConfig();
-                if (gen !== speakGenRef.current) return;   // cancelled while the token was fetched
+                if (gen !== speakGenRef.current) {   // cancelled while the token was fetched
+                    release();
+                    return;
+                }
                 const player = new sdk.SpeakerAudioDestination();
                 playerRef.current = player;
+                // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
+                // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
+                // de o substituir, senão fica um socket a mais por cada resposta lida.
+                closeSynthLater(synthRef.current);
                 const synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
                 synthRef.current = synth;
 
@@ -339,96 +399,120 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     setSpeaking(true);
                     startVisemeClock();
                 };
-                player.onAudioEnd = () => {
-                    stopVisemeClock();
-                    setSpeaking(false);
-                    onVisemeRef.current?.(0, 0);
-                    playerRef.current = null;
-                    // Next queued sentence, if a streamed reply is still arriving.
-                    const next = queueRef.current.shift();
-                    if (next) {
-                        playingRef.current = true;
-                        speakOneRef.current?.(next);
-                    } else {
-                        playingRef.current = false;
-                        onSpeechEndRef.current?.();
+                // O relógio de visemas, o `speaking` e a boca do avatar são GLOBAIS: só quem
+                // ainda é a locução atual lhes pode mexer. Um callback atrasado de uma locução
+                // já ultrapassada (cancelamento, barge-in) que os limpasse apagava a boca da
+                // locução seguinte — que é o mesmo tipo de estrago que esta PR corrige.
+                const endUtterance = () => {
+                    if (playerRef.current === player) playerRef.current = null;
+                    if (gen === speakGenRef.current) {
+                        stopVisemeClock();
+                        setSpeaking(false);
+                        onVisemeRef.current?.(0, 0);
                     }
+                    // A libertação, essa, é sempre incondicional.
+                    release();
+                };
+
+                player.onAudioEnd = () => {
+                    // Caminho normal: a fila avança para a frase seguinte, ou dá-se por
+                    // terminada a resposta (é o onIdle que reabre o micro em mãos livres).
+                    endUtterance();
                 };
 
                 // audioOffset is in 100-nanosecond ticks. Keep the list sorted by offset.
+                // O Azure entrega-os por ordem, por isso na prática basta acrescentar ao fim;
+                // só se ordena quando algum chega fora de ordem (era uma ordenação completa por
+                // cada viseme, centenas por frase, dentro de um callback do SDK).
                 synth.visemeReceived = (_s, e) => {
-                    visemeListRef.current.push({ id: e.visemeId, offsetMs: e.audioOffset / 10000 });
-                    visemeListRef.current.sort((a, b) => a.offsetMs - b.offsetMs);
+                    const list = visemeListRef.current;
+                    const item = { id: e.visemeId, offsetMs: e.audioOffset / 10000 };
+                    const last = list[list.length - 1];
+                    list.push(item);
+                    if (last && last.offsetMs > item.offsetMs) list.sort((a, b) => a.offsetMs - b.offsetMs);
                 };
 
                 const ssml = buildSsml(clean, voice, style, rate, pitch);
                 startVisemeClock();
+                // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
+                // tem de ser libertada aqui — era este o caminho que a deixava presa.
+                const failed = () => {
+                    try {
+                        player.pause();
+                    } catch {
+                        /* nunca chegou a tocar */
+                    }
+                    endUtterance();
+                };
+
                 synth.speakSsmlAsync(
                     ssml,
                     (result) => {
-                        if (gen !== speakGenRef.current) return;
+                        // O fecho vem ANTES da guarda de geração: uma locução ultrapassada
+                        // continua a ser um websocket aberto e tem de ser fechada na mesma.
+                        closeSynthLater(synth);
+                        if (gen !== speakGenRef.current) {
+                            release();   // no-op se já foi cancelada; nunca deixa a fila presa
+                            return;
+                        }
                         if (result.reason !== sdk.ResultReason.SynthesizingAudioCompleted) {
                             setError(result.errorDetails || "Falha na síntese de voz.");
-                            setSpeaking(false);
+                            failed();
                         }
-                        synth.close();
-                        if (synthRef.current === synth) synthRef.current = null;
+                        // Caso normal: o áudio está a tocar, quem liberta é o onAudioEnd.
                     },
                     (err) => {
                         // Benign when we cancelled mid-handshake (barge-in, new turn): the socket
                         // was never ready, and surfacing it would put a red line under her face.
                         const benign = /websocket not ready|is closed|aborted/i.test(String(err));
                         if (gen === speakGenRef.current && !benign) setError(String(err));
-                        setSpeaking(false);
-                        synth.close();
-                        if (synthRef.current === synth) synthRef.current = null;
+                        closeSynthLater(synth);
+                        failed();
                     }
                 );
             } catch (e) {
                 setError(e?.response?.data?.message || e?.message || "Voz indisponível.");
-                setSpeaking(false);
+                if (gen === speakGenRef.current) setSpeaking(false);
+                release();
             }
         },
-        [makeConfig]
+        [makeConfig, closeSynthLater]
     );
 
-    const speakOneRef = useRef(null);
     speakOneRef.current = speakOne;
 
     /** Speak a complete answer now, replacing anything queued or playing. */
     const speak = useCallback(
         (text) => {
             cancelSpeech();
-            playingRef.current = true;
-            return speakOne(text);
+            // Limpar a markdown AQUI (e não só lá dentro) é o que impede que um fragmento
+            // que fica vazio ocupe um lugar na fila só para ser descartado a seguir.
+            if (!stripMarkdownForSpeech(text)) return;
+            queueRef.current.push(text);
         },
-        [cancelSpeech, speakOne]
+        [cancelSpeech]
     );
 
     /**
      * Enqueue one chunk of a streamed reply. The first chunk starts immediately, the rest follow
      * seamlessly — this is what removes the long silence while the whole answer is generated.
      */
-    const speakNext = useCallback(
-        (text) => {
-            const clean = String(text ?? "").trim();
-            if (!clean) return;
-            if (playingRef.current) queueRef.current.push(clean);
-            else {
-                playingRef.current = true;
-                speakOne(clean);
-            }
-        },
-        [speakOne]
-    );
+    const speakNext = useCallback((text) => {
+        // O `splitSpeakable` do widget corta em `\n`, por isso o separador de uma tabela
+        // markdown (`|---|---|`) chega como fragmento próprio, passa a guarda de comprimento
+        // e depois de limpo não sobra nada para falar. Filtra-se antes de entrar na fila.
+        if (!stripMarkdownForSpeech(text)) return;
+        queueRef.current.push(text);
+    }, []);
 
     // Unmount: release mic and speaker.
     useEffect(
         () => () => {
+            clearRestartTimer();
             stopListening();
             cancelSpeech();
         },
-        [stopListening, cancelSpeech]
+        [stopListening, cancelSpeech, clearRestartTimer]
     );
 
     return {

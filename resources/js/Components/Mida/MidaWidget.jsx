@@ -73,15 +73,27 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // She walks in the first time it opens, then stands and gestures while she talks.
     const [stage, setStage] = useState(false);
     const [entering, setEntering] = useState(false);
+    // O bloqueio do scroll é feito por CLASSE (.mida-stage-open, em resources/css/app.css) e
+    // nunca pelo style inline do <body>. O react-remove-scroll do Radix — que entra em ação
+    // assim que a Sheet volta a ser modal (stage: true → false) — fotografa e repõe o style
+    // INLINE do body; se escrevêssemos lá, bastava a ordem trocar para ele guardar o nosso
+    // "hidden" e repô-lo depois, deixando a página sem scroll para sempre. Uma classe não entra
+    // nessa fotografia, e removê-la é idempotente: não depende de nenhum valor anterior nem da
+    // ordem em que os efeitos correm. Isto importa à PR #326 (navegação da Mida), que faz
+    // setStage(false) seguido de router.visit() no mesmo tick.
+    const stageRef = useRef(null);
     useEffect(() => {
         if (!stage) return undefined;
-        const previous = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
+        document.body.classList.add("mida-stage-open");
+        // A Sheet fica `inert` enquanto o palco está aberto, e o foco podia estar lá dentro
+        // (no botão que abriu o ecrã inteiro): sem isto o browser larga-o no <body> e o Tab
+        // seguinte recomeça no topo da página, por trás do palco.
+        stageRef.current?.focus?.();
         setEntering(true);
         const id = setTimeout(() => setEntering(false), 2600);   // length of the walk-in clip
         return () => {
             clearTimeout(id);
-            document.body.style.overflow = previous;
+            document.body.classList.remove("mida-stage-open");
         };
     }, [stage]);
     // The canvas height has to FOLLOW the viewport. Reading window.innerHeight once during render
@@ -148,6 +160,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
+
+        // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
+        // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
+        // deixou de ser chamado: escrever a 2.ª pergunta enquanto a 1.ª ainda estava a
+        // ser lida punha as frases da 2.ª na mesma fila, atrás da resposta velha.
+        // A guarda `loading` não apanha isto — o texto acaba muito antes do áudio.
+        // Em mãos livres o barge-in já fazia o mesmo; aqui cobrimos o teclado também.
+        voiceRef.current?.cancelSpeech?.();
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
@@ -447,7 +467,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             {avatar && stage && open && typeof document !== "undefined" && createPortal(
                 // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
                 // own stacking context, so "full screen" was not full screen.
-                <div className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+                <div
+                    ref={stageRef}
+                    tabIndex={-1}
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <span className="flex items-center gap-1">
@@ -538,6 +562,19 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     onInteractOutside={(event) => {
                         if (stage) event.preventDefault();
                     }}
+                    onEscapeKeyDown={(event) => {
+                        // Em ecrã inteiro o Esc devolve ao painel; não fecha a Mida toda.
+                        // A Sheet fica não-modal com o palco aberto, mas o Radix continua a
+                        // ouvir o Esc no documento e o onOpenChange limpa `stage` E `open`.
+                        if (!stage) return;
+                        event.preventDefault();
+                        setStage(false);
+                    }}
+                    // Com o palco aberto a Sheet fica não-modal (senão o Radix bloquearia os
+                    // cliques no portal em ecrã inteiro) e perde o aprisionamento do foco: o
+                    // Tab a partir do compositor do palco chegava aos botões da Sheet escondida
+                    // por trás. `inert` tira-a da ordem de tabulação sem a desmontar.
+                    {...(stage ? { inert: "" } : {})}
                     className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20"
                 >
                     <SheetHeader className="p-0 gap-0 border-b text-left">
