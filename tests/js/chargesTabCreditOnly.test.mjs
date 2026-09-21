@@ -12,9 +12,41 @@
 // Consultor**. Quem precisa da guarda não é um papel: é o painel que calha a
 // essa pessoa.
 //
-// A lista de painéis também não é escrita à mão: descobre-se por quem importa
-// o `ChargesNavButton`, mais uma verificação de que ninguém voltou a desenhar
-// o botão à mão. Um painel novo entra na cobertura sozinho.
+// AS DUAS METADES, E PORQUE NENHUMA SUBSTITUI A OUTRA
+//
+// 1. **A descoberta** — a lista de painéis não é escrita à mão: sai de quem
+//    importa o `ChargesNavButton`. Serve para deixar ENTRAR: um painel novo
+//    que desenhe o botão fica coberto sem ninguém se lembrar de o inscrever
+//    aqui.
+//
+// 2. **O chão** (a lista de seis nomes mais o `checked >= 6`) — serve para não
+//    deixar SAIR: se um painel deixar de usar o componente partilhado, ou o
+//    ficheiro for renomeado, ou a descoberta parar de encontrar seja o que
+//    for, o chão falha e diz qual.
+//
+// **NÃO APAGUES O CHÃO POR PARECER REDUNDANTE COM A DESCOBERTA.** É o oposto
+// de redundante, e a revisão mediu-o: renomeando o `ChargesNavButton.jsx` até
+// nenhum ficheiro da pasta conter o literal, a descoberta devolve um conjunto
+// **vazio** — e um conjunto vazio percorre zero painéis, não falha nenhuma
+// asserção e o teste imprimiria «ok». Quem o apanhou foi o chão. Sozinha, a
+// descoberta degrada-se em silêncio: menos painéis verificados, o mesmo «ok».
+//
+// LIMITES CONHECIDOS (para ninguém ler o teste como prometendo mais do que dá)
+//
+// - Só olha para `resources/js/Components/Dashboard/`. Um painel noutra pasta
+//   não é descoberto.
+// - O filtro é `.jsx`. Um painel `.tsx` escapa.
+// - A verificação de «ninguém desenha o botão à mão» é uma expressão regular
+//   caseira, `/NavButton[^>]*dashboard\.charges/s`: apanha um `<NavButton …
+//   path="dashboard.charges">`, mas **não** apanha um
+//   `<Link href={route('dashboard.charges')}>` nem outra forma de lá chegar.
+//
+// AO JUNTAR COM O PR #341
+//
+// O #341 retira por completo o botão de Cobranças à Coordenadora
+// Administrativa (decisão 6 de 20/09). Nessa junção é preciso, **na mesma
+// alteração**, tirar `'AdministrativeCoordinator.jsx'` do chão E baixar o
+// `checked >= 6` para `>= 5` — senão o teste fica vermelho em dois sítios.
 //
 // Correr: `node tests/js/chargesTabCreditOnly.test.mjs`.
 import assert from 'node:assert';
@@ -63,8 +95,13 @@ const panels = readdirSync(dashboardDir)
     .filter((f) => readFileSync(join(dashboardDir, f), 'utf8').includes('ChargesNavButton'))
     .sort();
 
-// Chão: se um destes deixar de usar o componente partilhado, é porque voltou a
-// desenhar o botão à mão — e a guarda deixou de o cobrir.
+// O CHÃO. Não é redundante com a descoberta acima: a descoberta deixa ENTRAR
+// painéis novos, isto impede-os de SAIR. Com o `ChargesNavButton` renomeado,
+// a descoberta devolve vazio e o teste passaria sem verificar nada — é esta
+// lista que falha. Ver o cabeçalho antes de a apagar.
+//
+// #341 retira o botão à Coordenadora Administrativa: nessa junção, tirar
+// 'AdministrativeCoordinator.jsx' daqui E baixar o `>= 6` lá em baixo para 5.
 for (const expected of [
     'AdministrativeCoordinator.jsx',
     'CEODashboard.jsx',
@@ -144,6 +181,9 @@ for (const file of panels) {
 }
 
 assert.strictEqual(checked, panels.length);
+// A outra metade do chão: sem isto, uma descoberta que devolva menos painéis
+// (ou nenhum) passa em silêncio. Ao juntar com o #341, baixar para 5 ao mesmo
+// tempo que se tira 'AdministrativeCoordinator.jsx' da lista acima.
 assert.ok(checked >= 6, `esperavam-se pelo menos 6 painéis com o botão, verificados ${checked}`);
 
 console.log(`chargesTabCreditOnly: ok (${checked} painéis: ${panels.map((f) => f.replace('.jsx', '')).join(', ')})`);
