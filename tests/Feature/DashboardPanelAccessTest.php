@@ -25,6 +25,38 @@ use Tests\TestCase;
  * A matriz abaixo corre TODAS as 15 rotas do grupo contra TODOS os papéis do
  * RolesSeeder, e não uma amostra. Um papel fora da audiência de uma rota tem
  * de levar 403; um papel dentro dela tem de receber a página.
+ *
+ * ---------------------------------------------------------------------------
+ * ORDEM DE MERGE E EDIÇÕES À MÃO — ler ANTES de fazer merge deste ramo
+ * ---------------------------------------------------------------------------
+ *
+ * Ordem verificada com `git merge-tree`, a única que não parte nada:
+ *
+ *     #293 → #338 → #341 → #343 → #290 + #344
+ *
+ * O #290 × #343 só dá conflito em HandleInertiaRequests.php: o routes/web.php
+ * faz auto-merge LIMPO, e é essa a colisão silenciosa que este ficheiro existe
+ * para apanhar. O #341 tem de entrar antes ou ao mesmo tempo que o #290 —
+ * senão o botão «Produção» da Administrativa (que em `main` ainda aponta a
+ * dashboard.team) manda-a para casa, sem conflito e com a suite toda verde.
+ *
+ * Edições à mão que o merge exige, por ficheiro:
+ *
+ *  1. ESTE ficheiro — esvaziar PENDING_ROUTES assim que o #343 entrar:
+ *
+ *         private const PENDING_ROUTES = [];
+ *
+ *     É a ÚNICA edição que falta aqui: o 404 da flag EXPERIMENTAL_FEATURES já
+ *     está tratado nos dois testes que o apanhavam (ver abaixo).
+ *
+ *  2. app/Http/Middleware/HandleInertiaRequests.php — ao resolver contra
+ *     `main`: APAGAR o bloco 'creditLeadsVisible' (o `main` retirou-o em
+ *     545305af7, [[LF-1137]]; o ramo do #290 é anterior e ainda o traz) e
+ *     MANTER o 'deniedDashboardPanels' com o filtro Route::has().
+ *
+ *  3. tests/js/chargesTabCreditOnly.test.mjs — as duas edições que o revisor
+ *     do #343 já nomeou, na MESMA alteração: tirar 'AdministrativeCoordinator.jsx'
+ *     da lista do chão E baixar `assert.ok(checked >= 6)` para `>= 5`.
  */
 class DashboardPanelAccessTest extends TestCase
 {
@@ -65,6 +97,7 @@ class DashboardPanelAccessTest extends TestCase
      *
      * Quando a rota chegar, tira-se daqui: o teste de cobertura fica vermelho
      * enquanto ela existir e continuar nesta lista, portanto não se esquece.
+     * É o ponto 1 da lista de edições à mão no docblock da classe.
      */
     private const PENDING_ROUTES = [
         'dashboard.close',
@@ -210,6 +243,21 @@ class DashboardPanelAccessTest extends TestCase
             // Rota classificada à frente do PR que a cria (PENDING_ROUTES):
             // começa a ser testada sozinha assim que ela existir.
             if (! Route::has($name)) {
+                continue;
+            }
+
+            // /painel/fecho passa a existir com o #343, mas o close() abre com
+            // abort_unless(Features::experimental(), 404) e em testes a
+            // EXPERIMENTAL_FEATURES não está definida: a rota devolve 404 à
+            // PRÓPRIA audiência. O Route::has() acima resolve a EXISTÊNCIA da
+            // rota, não o que a flag deixa passar.
+            //
+            // Ligar a flag para esta varredura NÃO serve: com ela ligada o
+            // FINANCIAL_RETIRED_TABS do #343 manda a Financeira para casa em
+            // contracts/total/expenses/payments e trocava-se este vermelho por
+            // 302 noutras quatro rotas. O gate de papel de /painel/fecho é
+            // medido no teste dedicado lá em baixo, esse sim com a flag ligada.
+            if ($name === 'dashboard.close' && ! \App\Support\Features::experimental()) {
                 continue;
             }
 
@@ -390,12 +438,21 @@ class DashboardPanelAccessTest extends TestCase
      * E quando a rota chegar, o comportamento fica preso: a Financeira entra,
      * o Consultor não. Enquanto o #343 não fizer merge não há rota para pedir,
      * por isso este teste anuncia-se como saltado em vez de passar em falso.
+     *
+     * Quando ela chegar, é o gate de PAPEL que se mede — por isso a flag
+     * experimental é ligada aqui dentro, senão media-se o 404 do close().
      */
     public function test_a_rota_de_fecho_deixa_entrar_a_financeira_e_recusa_o_consultor(): void
     {
         if (! Route::has('dashboard.close')) {
             $this->markTestSkipped('/painel/fecho ainda não existe neste ramo (chega no PR #343 / LF-1376).');
         }
+
+        // A flag é ligada AQUI e só aqui. O close() do #343 abre com
+        // abort_unless(Features::experimental(), 404) e a EXPERIMENTAL_FEATURES
+        // não está definida em testes; sem isto este teste mediria o 404 da
+        // flag em vez do gate de papel que quer prender.
+        config(['features.experimental' => true]);
 
         foreach (['CEO', 'FinancialDirector'] as $role) {
             $this->assertSame(
