@@ -1,0 +1,477 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\Funding;
+use App\Models\InsuranceType;
+use App\Models\Lead;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\RvsSnapshotReceipt;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1391 — the Diretor de Equipa and DDJ dashboards, pinned to their
+ * definitions (docs/dashboards/de-ddj.md).
+ *
+ * Both roles get the consultant's dashboard (Pessoal · Leads · Cobranças) PLUS
+ * a view of their hierarchy (Equipa). What this file fixes in place:
+ *
+ *   - Pessoal is the viewer's OWN production, on both roles, and nothing on it
+ *     reaches the team. It is the same controller action and the same
+ *     component the consultant gets, so the numbers are the consultant's
+ *     numbers (tests/Feature/ConsultantDashboardNumbersTest.php owns the
+ *     definitions themselves; here we only prove the team never leaks in).
+ *   - Equipa covers the viewer's SUBTREE, not just their direct reports, and
+ *     its totals equal the sum of the people on the rail.
+ *   - A viewer with nobody under them gets an empty Equipa, not an error and
+ *     not the company's numbers.
+ *   - Leads and Cobranças are structure-wide for these roles and say so.
+ *
+ * The org chart here mirrors the shape found on dev: the DDJ has consultants
+ * directly under him, and one of those consultants has a consultant of their
+ * own — the person who used to be in no number on the tab.
+ */
+class TeamDashboardNumbersTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ddj;
+    private User $de;
+    /** Directly under the DDJ. */
+    private User $ddjConsultant;
+    /** Under $ddjConsultant — two levels below the DDJ. */
+    private User $grandchild;
+    /** Directly under the DE. */
+    private User $deConsultant;
+    /** A Diretor de Equipa with nobody linked (3 of the 4 on dev). */
+    private User $lonelyDe;
+    /** Nobody's subordinate: must never be counted anywhere. */
+    private User $stranger;
+
+    private InsuranceType $type;
+    private PolicyStatus $active;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['Consultant', 'TeamDirector', 'JuniorDistrictDirector'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
+
+        $this->type = InsuranceType::forceCreate([
+            'business_sector_id' => 1,
+            'name' => 'Vida Teste',
+            'slug' => 'vida-teste',
+            'rv_code' => 'VT',
+        ]);
+
+        $this->active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+        PolicyStatus::firstWhere('slug', 'cancelled')
+            ?? PolicyStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'cancelled']);
+
+        foreach ([
+            [1, 'insurance-approved', 'Aprovada'],
+            [1, 'insurance-pending-validation', 'Pendente de Validação'],
+            [1, 'insurance-refused', 'Recusada'],
+            [2, 'funding-pending-validation', 'Pendente de Validação'],
+        ] as [$sector, $slug, $name]) {
+            if (! ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus())->forceFill([
+                    'slug' => $slug,
+                    'name' => $name,
+                    'business_sector_id' => $sector,
+                ])->save();
+            }
+        }
+
+        $this->ddj = $this->person('DDJ Teste', 'JuniorDistrictDirector');
+        $this->de = $this->person('DE Teste', 'TeamDirector');
+        $this->lonelyDe = $this->person('DE Sem Equipa', 'TeamDirector');
+        $this->stranger = $this->person('Consultor Alheio', 'Consultant');
+
+        $this->ddjConsultant = $this->person('Consultor do DDJ', 'Consultant', $this->ddj);
+        $this->grandchild = $this->person('Consultor do Consultor', 'Consultant', $this->ddjConsultant);
+        $this->deConsultant = $this->person('Consultor do DE', 'Consultant', $this->de);
+    }
+
+    private function person(string $name, string $role, ?User $supervisor = null): User
+    {
+        $user = User::factory()->create([
+            'name' => $name,
+            'can_access_insurance' => true,
+            'supervisor_id' => $supervisor?->id,
+        ]);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function policy(User $owner, string $start, ?string $cancel = null, float $api = 100): Policy
+    {
+        static $n = 0;
+
+        return Policy::create([
+            'number' => '07/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
+            'start_date' => $start,
+            'cancel_date' => $cancel,
+            'is_reactivated' => false,
+            'base_api' => $api,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
+            'user_id' => $owner->id,
+        ]);
+    }
+
+    private function money(float $expected): \Closure
+    {
+        return fn ($actual) => abs((float) $actual - $expected) < 0.005;
+    }
+
+    private function team(User $viewer, array $query = []): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($viewer)->get(route('dashboard.team', $query));
+    }
+
+    // -------------------------------------------------------------------
+    // Pessoal — the consultant's dashboard, and only the viewer's own rows
+    // -------------------------------------------------------------------
+
+    public function test_pessoal_counts_only_the_viewers_own_production(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->ddj, $thisMonth, null, 300);
+        // Everything below must stay out of the DDJ's Pessoal tab.
+        $this->policy($this->ddjConsultant, $thisMonth, null, 1000);
+        $this->policy($this->grandchild, $thisMonth, null, 2000);
+        $this->policy($this->stranger, $thisMonth, null, 4000);
+
+        $this->actingAs($this->ddj)->get(route('dashboard'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Index')
+                ->where('role', 'JuniorDistrictDirector')
+                ->where('reference', 'people')
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.api.current', $this->money(300.0))
+                // The bar is the CONSULTANT threshold, whatever the viewer's
+                // role: it is the one a wallet-unlock service actually reads.
+                ->where('resultados.api.max', 20000)
+                ->where('resultados.viewer_id', $this->ddj->id)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(300.0))
+            );
+
+        $this->policy($this->de, $thisMonth, null, 150);
+
+        $this->actingAs($this->de)->get(route('dashboard'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('role', 'TeamDirector')
+                ->where('reference', 'people')
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.api.current', $this->money(150.0))
+                ->where('resultados.viewer_id', $this->de->id)
+            );
+    }
+
+    public function test_pessoal_credit_counters_follow_the_viewer_not_the_team(): void
+    {
+        $mine = Proposal::factory()->credit()->stage('Descontinuado')->create([
+            'creator_id' => $this->de->id,
+        ]);
+        // The consultant's own process: the DE's Pessoal must not see it.
+        Proposal::factory()->credit()->stage('Descontinuado')->create([
+            'creator_id' => $this->deConsultant->id,
+        ]);
+        // Submitted by the consultant but the DE is Responsável: attribution is
+        // assigned_id ?? creator_id, so this one IS the DE's.
+        Proposal::factory()->credit()->stage('Cancelado')->create([
+            'creator_id' => $this->deConsultant->id,
+            'assigned_id' => $this->de->id,
+        ]);
+
+        $this->assertNotNull($mine->id);
+
+        $this->actingAs($this->de)->get(route('dashboard'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.proposals_funding.descontinuados', 1)
+                ->where('resultados.proposals_funding.cancelados', 1)
+            );
+    }
+
+    // -------------------------------------------------------------------
+    // Equipa — the whole subtree, and totals that add up
+    // -------------------------------------------------------------------
+
+    public function test_equipa_of_a_ddj_covers_the_whole_subtree_by_default(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->ddjConsultant, $thisMonth, null, 500);
+        // Two levels down. Before LF-1391 this policy was in no number on the
+        // tab: the rail is direct reports and the tab opened in "Individual".
+        $this->policy($this->grandchild, $thisMonth, null, 700);
+        // The viewer's own production belongs to Pessoal, never to Equipa.
+        $this->policy($this->ddj, $thisMonth, null, 900);
+        $this->policy($this->stranger, $thisMonth, null, 4000);
+
+        $this->team($this->ddj)->assertInertia(fn (Assert $page) => $page
+            ->where('reference', 'team')
+            ->where('role', 'JuniorDistrictDirector')
+            // The rail is the direct reports — who the DDJ manages.
+            ->where('resultados.team.members', function ($members) {
+                $members = collect($members)->values()->all();
+
+                return count($members) === 1 && $members[0]['id'] === $this->ddjConsultant->id;
+            })
+            // ...but the counters cover the subtree.
+            ->where('resultados.team.scope', 'team')
+            ->where('resultados.team.scope_available', true)
+            ->where('resultados.team.scope_ids', function ($ids) {
+                $ids = collect($ids)->all();
+
+                return count($ids) === 2
+                    && in_array($this->ddjConsultant->id, $ids, true)
+                    && in_array($this->grandchild->id, $ids, true);
+            })
+            ->where('resultados.policies.aprovadas', 2)
+            // The card says how many people it is carrying.
+            ->where('resultados.team.members.0.team_size', 1)
+            // Totals = sum of the people on the rail, each standing for their
+            // branch: 500 + 700, and the DDJ's own 900 is not among them.
+            ->where('resultados.teamProduction.seguros', function ($rows) {
+                $rows = collect($rows)->values()->all();
+
+                return count($rows) === 1 && abs((float) $rows[0]['value'] - 1200.0) < 0.005;
+            })
+        );
+    }
+
+    public function test_equipa_individual_scope_stays_reachable_and_excludes_the_deeper_levels(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->ddjConsultant, $thisMonth, null, 500);
+        $this->policy($this->grandchild, $thisMonth, null, 700);
+
+        // Team.jsx writes team_scope=personal explicitly when the switch is
+        // turned off, precisely so the role default cannot override a choice.
+        $this->team($this->ddj, ['team_scope' => 'personal'])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope', 'personal')
+                ->where('resultados.team.scope_ids', [$this->ddjConsultant->id])
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.teamProduction.seguros', function ($rows) {
+                    $rows = collect($rows)->values()->all();
+
+                    return count($rows) === 1 && abs((float) $rows[0]['value'] - 500.0) < 0.005;
+                })
+            );
+    }
+
+    public function test_equipa_of_a_de_with_a_flat_team_is_the_same_in_both_scopes(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->deConsultant, $thisMonth, null, 250);
+        $this->policy($this->de, $thisMonth, null, 999);
+
+        // Nobody under the consultant, so the switch is not even offered and
+        // the default cannot change a number.
+        foreach ([[], ['team_scope' => 'personal'], ['team_scope' => 'team']] as $query) {
+            $this->team($this->de, $query)->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope_available', false)
+                ->where('resultados.team.scope_ids', [$this->deConsultant->id])
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.teamProduction.seguros', function ($rows) {
+                    $rows = collect($rows)->values()->all();
+
+                    return count($rows) === 1 && abs((float) $rows[0]['value'] - 250.0) < 0.005;
+                })
+            );
+        }
+    }
+
+    public function test_equipa_totals_equal_the_sum_of_the_members_shown(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $second = $this->person('Segundo Consultor do DDJ', 'Consultant', $this->ddj);
+
+        $this->policy($this->ddjConsultant, $thisMonth, null, 120.5);
+        $this->policy($this->grandchild, $thisMonth, null, 80.25);
+        $this->policy($second, $thisMonth, null, 300.25);
+        $this->policy($this->stranger, $thisMonth, null, 9999);
+
+        $this->team($this->ddj)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.policies.aprovadas', 3)
+            ->where('resultados.teamProduction.seguros', function ($rows) {
+                $rows = collect($rows)->values()->all();
+                $total = array_sum(array_map(fn ($row) => (float) $row['value'], $rows));
+
+                return count($rows) === 2 && abs($total - 501.0) < 0.005;
+            })
+            // The yearly chart is the same set of people.
+            ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(501.0))
+        );
+    }
+
+    public function test_equipa_of_a_director_with_nobody_linked_is_empty_and_not_the_company(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->stranger, $thisMonth, null, 4000);
+        $this->policy($this->deConsultant, $thisMonth, null, 250);
+        Funding::create([
+            'number' => 'LFS.01.900',
+            'deed_date' => $thisMonth,
+            'deed_amount' => 150000,
+            'user_id' => $this->stranger->id,
+            'proposal_id' => null,
+        ]);
+        Proposal::factory()->credit()->stage('Descontinuado')->create([
+            'creator_id' => $this->stranger->id,
+        ]);
+
+        $this->team($this->lonelyDe)->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.members', [])
+                ->where('resultados.team.scope_ids', [])
+                ->where('resultados.team.scope_available', false)
+                ->where('resultados.policies.aprovadas', 0)
+                ->where('resultados.policies.canceladas', 0)
+                ->where('resultados.proposals_insurance.pendentes', 0)
+                ->where('resultados.fundings.efetuadas', 0)
+                ->where('resultados.proposals_funding.descontinuados', 0)
+                ->where('resultados.proposals_funding.pendentes', 0)
+                ->where('resultados.teamProduction.seguros', [])
+                ->where('resultados.teamProduction.financiamentos', [])
+                ->where('resultados.production.insurance.yearly', array_fill(0, 12, 0))
+            );
+    }
+
+    public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void
+    {
+        $this->actingAs($this->deConsultant)->get(route('dashboard.team'))
+            ->assertRedirect(route('dashboard'));
+    }
+
+    public function test_picking_someone_narrows_the_tab_to_that_person_and_ignores_outsiders(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $second = $this->person('Segundo Consultor do DDJ', 'Consultant', $this->ddj);
+        $this->policy($this->ddjConsultant, $thisMonth, null, 120);
+        $this->policy($this->grandchild, $thisMonth, null, 80);
+        $this->policy($second, $thisMonth, null, 300);
+
+        $this->team($this->ddj, ['team_member' => $this->ddjConsultant->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.selected', $this->ddjConsultant->id)
+                // Still "com equipa", so the pick carries their branch.
+                ->where('resultados.policies.aprovadas', 2)
+            );
+
+        // An id outside the viewer's team falls back to "Todos" — it can never
+        // be used to read someone else's numbers.
+        $this->team($this->ddj, ['team_member' => $this->stranger->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.selected', null)
+                ->where('resultados.policies.aprovadas', 3)
+            );
+    }
+
+    // -------------------------------------------------------------------
+    // Leads e Cobranças — structure-wide for these roles, and they say so
+    // -------------------------------------------------------------------
+
+    public function test_leads_of_a_director_cover_the_structure_and_name_it(): void
+    {
+        $lead = fn (User $owner) => Lead::create([
+            'name' => 'Lead teste',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'owner_id' => $owner->id,
+            'assigned_consultant_id' => $owner->id,
+        ]);
+
+        $lead($this->ddj);
+        $lead($this->ddjConsultant);
+        $lead($this->grandchild);
+        $lead($this->stranger);
+
+        $this->actingAs($this->ddj)->get(route('dashboard.leads'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'leads')
+                ->where('resultados.kpis.total', 3)
+                ->where('resultados.scope_label', 'Tu e a tua equipa (3 pessoas)')
+            );
+
+        // A Diretor de Equipa with nobody under them sees only their own, and
+        // the label stops promising a team.
+        $lead($this->lonelyDe);
+
+        $this->actingAs($this->lonelyDe)->get(route('dashboard.leads'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.kpis.total', 1)
+                ->where('resultados.scope_label', 'Apenas as tuas leads')
+            );
+    }
+
+    public function test_charges_of_a_director_cover_the_structure_and_say_whose_they_are(): void
+    {
+        $receipt = fn (User $owner, string $policyNumber) => RvsSnapshotReceipt::create([
+            'report' => 'overdue',
+            'policy_number' => $policyNumber,
+            'owner_user_id' => $owner->id,
+            'holder_name' => 'Titular',
+            'premium_total' => 10,
+            'due_date' => now()->subDays(45)->toDateString(),
+            'days_overdue' => 45,
+        ]);
+
+        $receipt($this->ddj, '07/100001');
+        $receipt($this->ddjConsultant, '07/100002');
+        $receipt($this->grandchild, '07/100003');
+        $receipt($this->stranger, '07/100009');
+
+        // AtRiskPolicyService::scopeFor gives a DDJ their whole structure plus
+        // themselves — three books here. The tooltips must say so instead of
+        // claiming "só das apólices de que és consultor" (LF-1391).
+        $this->actingAs($this->ddj)->get(route('dashboard.charges'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'charges')
+                ->where('resultados.cards.overdue.policies', 3)
+                ->where('resultados.scope_label', 'das apólices da tua carteira e das da tua equipa (3 pessoas)')
+                ->where('resultados.can_sync', false)
+            );
+
+        // A director with nobody linked is back to the consultant's wording,
+        // because that is what the scope actually is.
+        $this->actingAs($this->lonelyDe)->get(route('dashboard.charges'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.cards.overdue.policies', 0)
+                ->where('resultados.scope_label', 'só das apólices de que és consultor')
+            );
+    }
+
+    public function test_charges_tab_is_closed_to_credit_only_directors(): void
+    {
+        $this->de->forceFill(['can_access_insurance' => false])->save();
+
+        $this->actingAs($this->de)->get(route('dashboard.charges'))->assertNotFound();
+    }
+}

@@ -1,0 +1,215 @@
+# Dashboards do Diretor de Equipa e do DDJ — número → definição → verificado
+
+Referência do LF-1391 (decisão do cliente de 20/09/2026), pelo método do
+LF-1390 (`docs/dashboards/consultor.md`): inventariar cada número, escrever a
+definição (tabela · filtro · período), confirmar numa amostra da base de dev e
+pôr a definição num tooltip «i» no próprio cartão.
+
+Papéis: **`TeamDirector`** (Diretor de Equipa) e **`JuniorDistrictDirector`**
+(Diretor Distrital Júnior). Os dois têm exatamente os mesmos quatro separadores
+e o mesmo código — `TeamDirectorDashboard.jsx` e
+`JuniorDistrictDirectorDashboard.jsx` são hoje ficheiros idênticos a menos do
+nome — e só diferem no que a base de dados diz sobre quem está abaixo deles.
+
+Código: `app/Http/Controllers/DashboardController.php` (`index()` para o
+Pessoal, `team()` → `teamMembers()` → `buildTeamPayload()` para a Equipa,
+`leads()` e `charges()`), `app/Services/Reminders/AtRiskPolicyService.php`,
+`resources/js/Components/Dashboard/{TeamDirectorDashboard,JuniorDistrictDirectorDashboard,Personal,Team,TeamMemberCarousel,TeamProduction,Leads,CollectionsPanel}.jsx`.
+Os textos dos tooltips vivem em `HINTS` (Personal.jsx), `CHART_HINTS` e os
+`hint=` dos contadores (Team.jsx), `KPI_HINTS` / `PROPOSAL_STAGE_HINTS`
+(Leads.jsx) e `summaryHints` / `sectionHints` / `stageHints` / `priorityHints`
+(CollectionsPanel.jsx).
+
+**Verificação** (coluna «verificado»): a 21/09/2026, sobre a base de dev (dump
+de produção), correndo o próprio controlador autenticado como o DE **id 14** e
+como o DDJ **id 7** — os únicos dois com hierarquia ligada — e recomputando
+cada contador com SQL independente, no mês atual e em «Desde sempre», nos dois
+modos do interruptor da Equipa. Só se transcreveram contagens e somas; nunca
+dados pessoais. Testes automáticos: `tests/Feature/TeamDashboardNumbersTest.php`
+(números, subárvore, equipa vazia, âmbitos) e
+`tests/js/teamDashboardTooltips.test.mjs` (todos os cartões dos dois dashboards
+têm tooltip, nos quatro separadores).
+
+## O que o DE e o DDJ veem
+
+| Separador | Quem entra | De onde vem |
+|---|---|---|
+| **Pessoal** | A produção **própria** do diretor. | `index()` — a mesmíssima rota, o mesmo método e o mesmo componente que o consultor usa (`config/lf.php` dá `role_reference = people` aos três papéis, por isso não há redireccionamento). Todos os números da tabela de `consultor.md` valem aqui tal e qual. |
+| **Equipa** | A **subárvore** do diretor: os seus subordinados diretos no carrossel, e os números a contar também quem está abaixo deles. | `team()` → `teamMembers()` (subordinados diretos, `users.supervisor_id`) → `buildTeamPayload()`. O próprio diretor **nunca** entra. |
+| **Leads** | O diretor **e toda a sua estrutura**. | `leadsScopeIds()` = `getAllSubordinates()` + o próprio — a mesma visibilidade do CRM de leads. |
+| **Cobranças** | O diretor **e a sua estrutura**. | `AtRiskPolicyService::scopeFor()` → `getTeamMembers()` + o próprio (DE = diretos; DDJ = subárvore completa). |
+
+**Três separadores em quatro não são pessoais.** Só o Pessoal é do próprio. É
+a maior diferença face ao dashboard do consultor, onde os quatro números falam
+todos da mesma pessoa, e é a origem da correção 2 abaixo.
+
+Convenções (iguais ao consultor): **período por defeito** = mês atual
+(`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
+tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
+`assigned_id ?? creator_id`. **Atribuição de seguros** = `policies.user_id` /
+`proposals.creator_id`.
+
+## Separador Pessoal
+
+Idêntico ao do consultor — **mesma rota, mesmo código, mesmos tooltips**. A
+tabela completa está em `docs/dashboards/consultor.md`; não se repete aqui para
+não haver duas versões a divergir. Verificado de ponta a ponta nos dois
+utilizadores:
+
+| Número | Verificado (DE 14 · DDJ 7, desde sempre) |
+|---|---|
+| Apólices · Ativas | 83 · 62 |
+| Apólices · Canceladas | 18 · 9 |
+| Propostas · Recusadas / Pendentes | 0/0 · 0/0 |
+| Escrituras · Efetuadas / Por registar / Agendadas | 0/2/0 · 0/0/0 |
+| Intermediação · Escriturados / Descontinuados / Cancelados / RGPD / Pendentes | 2/5/0/0/1 · 0/1/0/0/0 |
+| Carteira pessoal (barra API) | 35 704,72 · 33 477,59, ambas desbloqueadas |
+| Meta de financiamentos | 0 · 0, contra 375 000 |
+| Produção · Seguros (2026, por mês) | 2 038,32 / 79,08 / 423,84 / 0 / 378,60 / 0 / 68,04 · tudo a 0 |
+
+Todos batem certo com a recomputação em SQL, contador a contador, no mês atual
+e em «Desde sempre». **Três diferenças legítimas** face ao consultor, todas por
+desenho:
+
+1. **A barra da carteira usa sempre o limiar do Consultor** (20 000 por
+   defeito), não o do papel do observador. É deliberado e já estava comentado
+   no código: o `wallet_unlocked` que a barra anuncia é escrito pelo
+   `ConsultantWalletUnlock`, que mede contra essa linha. As linhas acima de
+   Consultor na tabela «Desbloqueio de Carteira» são limiares de **equipa**
+   (`team_wallet_unlocked`), que ainda não têm barra nenhuma.
+2. **A meta de financiamentos** vem de `getFundingAnnualTarget($user_role)`, ou
+   seja é a meta do papel do observador — a do DE não é a do consultor.
+3. **O Top 3** compara o observador com os seus pares do mesmo papel
+   («Diretores de Equipa», «Diretores de Distrito Júnior») e não com os
+   consultores, e o tooltip diz que o pódio é sobre produção **individual** —
+   os diretores são os únicos para quem essa distinção significa alguma coisa.
+
+## Separador Equipa
+
+Todos os contadores: as mesmas tabelas, filtros e datas do separador Pessoal,
+trocando «o utilizador» por «os ids da equipa». As definições estão nos
+tooltips de cada cartão e são as do consultor com o sujeito mudado.
+
+| Número | Definição | Verificado (DE 14 · DDJ 7) | Observações |
+|---|---|---|---|
+| Carrossel «Equipa» | `users.supervisor_id = observador`, ordenado por nome. O próprio não entra. | 7 consultores · 8 consultores | O DDJ de dev **não tem DE nenhum abaixo**: os 4 DE reportam ao CEO. Ver perguntas de produto. |
+| Interruptor Individual / Com equipa | «Com equipa» faz cada cartão do carrossel valer por si **mais** toda a gente abaixo dele (`subtreeByRoot`, um `SELECT` por nível, com guarda de ciclos e limite de 10 níveis). Só é oferecido quando alguém do carrossel tem gente abaixo. | não oferecido (nenhum dos 7 tem equipa) · oferecido | **Corrigido neste PR**: passa a abrir em «Com equipa» para estes dois papéis. |
+| Apólices · Ativas | `policies` · `user_id IN (ids)` · estado «Ativa» · `cancel_date IS NULL` · por `start_date` · período. | 0 / 75 · 0 / 102 (mês / desde sempre) | |
+| Apólices · Canceladas | `policies` · `user_id IN (ids)` · `cancel_date IS NOT NULL` · por `cancel_date` · período. | 0 / 6 · 0 / 7 | |
+| Propostas · Recusadas / Pendentes | `proposals` · `creator_id IN (ids)` · setor seguros · estado · por `created_at` · período. | 0/0 · 0/0 | As 95 propostas de seguro de dev estão «Aprovada». |
+| Escrituras · Efetuadas | `fundings` · `user_id IN (ids)` · por `deed_date` · período. | 0 / 0 · 0 / 2 | |
+| Escrituras · Por registar | processos de crédito dos ids na fase «Escriturado» sem `Funding` · por `escriturado_at` · período. | 0 · 0 | **Tooltip corrigido**: dizia «Período pela data da escritura», que é precisamente a data que ainda não existe. |
+| Escrituras · Agendadas | fase «Escrituras Agendada» · por `created_at` · período. | 0 / 1 · 0 / 1 | **Tooltip corrigido**: não dizia qual era o período. |
+| Intermediação · Escriturados / Descontinuados / Cancelados / RGPD recusado / Pendentes | `stage` · por `created_at` · período. | 0/7/1/0/2 · 2/9/0/1/5 (desde sempre) | As cinco cobrem todos os processos dos ids. |
+| Produção por consultor (lista) | Reparte o bloco «Apólices» / «Escrituras» pelas pessoas do carrossel, da maior para a menor; em «Com equipa» cada linha traz a estrutura dela. Segue o período **desse bloco**, não o da página. | soma = 26 750,51 = SQL sobre os `scope_ids` · soma = 54 441,56 (seguros) e 283 500,00 (financiamentos) = SQL | **A invariante do cartão**: totais = soma dos membros mostrados, em ambos os modos, nos dois utilizadores. Quem não produziu é contado («outros N sem produção»), não listado. |
+| Produção · Seguros (gráfico) | API das apólices dos ids, estado «Ativa», sem `cancel_date`, por mês de `start_date`, no ano escolhido. | DE: 630,53 / 250,56 / 441,48 / 777,78 / 0 / 2 138,04 · DDJ: 0 / 795,72 / 1 185,22 / 3 510,09 / 2 138,40 / 143,16 / 1 008,61 | **Passou a ter tooltip neste PR.** O ano do gráfico é independente do período dos blocos. |
+| Produção · Financiamentos (gráfico) | `fundings.deed_amount` dos ids, por mês de `deed_date`, no ano escolhido. | — | **Passou a ter tooltip neste PR.** |
+
+### Equipa vazia
+
+Na base de dev, **3 dos 4 Diretores de Equipa (ids 15, 99 e 120) não têm
+ninguém ligado** e veem uma Equipa vazia. O carrossel já explica («Ainda não há
+ninguém para analisar aqui.») e os contadores ficam todos a zero — confirmado
+em teste: `whereIn('user_id', [])` dá zero, nunca o total da empresa. É o
+comportamento certo, mas a causa é de dados, não de código: **349 dos 377
+consultores de dev não têm `supervisor_id`**. Enquanto a L&F não ligar a
+hierarquia, o separador Equipa destes três diretores é uma página de zeros
+legítima.
+
+O próprio DDJ reporta a um **Consultor** (id 6) e os 4 DE reportam ao **CEO**.
+A `supervisor_id` de dev não está ordenada por papel; nada no dashboard assume
+que esteja, e o carrossel deriva a sua legenda dos papéis que lá estão
+(«consultores», e não «diretores de equipa»).
+
+## Separador Leads
+
+Mesmos cartões e mesmas definições do consultor (`docs/dashboards/consultor.md`)
+com **um âmbito diferente**: `leadsScopeIds()` devolve `getAllSubordinates()` +
+o próprio. O ecrã já o dizia e continua a dizê-lo, em `scope_label`: «Tu e a tua
+equipa (8 pessoas)» para o DE 14 e «(10 pessoas)» para o DDJ 7. Verificado: 8 e
+10 ids, contra as 2 leads de dev, que estão na pool sem dono — daí os zeros.
+
+## Separador Cobranças
+
+Mesmos 16 cartões do consultor, lidos do último sincronismo Real Vida
+(`rvs_snapshot_receipts`), **sem período**. O âmbito é
+`AtRiskPolicyService::scopeFor()`: 8 carteiras para o DE 14 (150 apólices em
+cobrança, 199 recibos) e 10 para o DDJ 7 (146 apólices, 202 recibos).
+
+**Corrigido neste PR (correção 2).** Os dezasseis tooltips diziam «só das
+apólices de que és consultor» a toda a gente. Para um diretor isso é falso por
+construção — 150 apólices contra as 83 dele — e é exatamente a frase que faria
+alguém abrir um bug. O âmbito passa a vir do servidor
+(`resultados.scope_label`, escrito a partir dos mesmos ids com que os
+contadores foram feitos) e aparece também por cima dos quadros, não só dentro
+do ⓘ. O consultor continua a ler o que lia.
+
+| Âmbito | Texto |
+|---|---|
+| 1 carteira (consultor, ou diretor sem ninguém ligado) | «só das apólices de que és consultor» |
+| N carteiras (DE, DDJ, Gestora de Crédito) | «das apólices da tua carteira e das da tua equipa (N pessoas)» |
+| Toda a empresa (CEO, Financeira, Administrativa) | «de toda a carteira da L&F» |
+
+## Correções neste PR
+
+1. **A Equipa abre na hierarquia.** `defaultTeamScope()`: para `TeamDirector` e
+   `JuniorDistrictDirector` o separador Equipa abre em «Com equipa», ou seja com
+   cada pessoa do carrossel a valer pela sua estrutura, o que é o mesmo que
+   dizer que os contadores cobrem a **subárvore inteira**. Antes abria em
+   «Individual» e quem estivesse mais fundo do que um subordinado direto não
+   entrava em número nenhum do separador — no dev, o consultor 184, que está sob
+   o consultor 181, que está sob o DDJ. O interruptor existia; estava a um
+   clique, desligado por defeito, e por definição invisível para quem não
+   soubesse já que o número estava curto. «Individual» continua disponível e
+   passa a ser escrito no URL (`team_scope=personal`), para que uma escolha
+   deliberada sobreviva ao defeito do papel. Papéis sem gente abaixo de ninguém
+   no carrossel (o caso do DE 14) não mudam um único número: os dois modos dão o
+   mesmo e o interruptor nem é oferecido.
+2. **Cobranças diz de quem são os números** — ver acima.
+3. **Tooltips**: os dois gráficos de produção do separador Equipa tinham o
+   marcador `data-dashboard-card` mas nenhum ⓘ; passaram a ter. Os tooltips de
+   «Agendadas» e «Por registar» da Equipa passaram a dizer o período (o de «Por
+   registar» dizia o período errado).
+
+## Perguntas de produto
+
+1. **O carrossel da Equipa deve mostrar a subárvore inteira em vez dos
+   subordinados diretos?** A opção tomada mantém o carrossel nos diretos (é
+   quem o diretor gere) e põe a subárvore nos números, com cada cartão a dizer
+   «+N na equipa». A alternativa — pôr toda a gente no carrossel — duplica
+   pessoas na lista «Produção por consultor» (o pai aparece com a equipa e o
+   filho outra vez sozinho) e mistura papéis na mesma fila.
+2. **Na base de dev o DDJ não tem Diretores de Equipa abaixo** (tem 8
+   consultores diretos) e os 4 DE reportam ao CEO. O card diz «DDJ → os seus DE
+   e consultores». É a `supervisor_id` que está errada, ou o distrito é mesmo
+   assim? O código trata os dois casos sem alterações.
+3. **349 dos 377 consultores de dev não têm `supervisor_id`.** Enquanto assim
+   for, a Equipa de 3 dos 4 DE é uma página de zeros. Quem liga a hierarquia, e
+   quando?
+4. **Leads e Cobranças são da estrutura, o Pessoal é do próprio.** Confirmar que
+   é isto que a L&F quer: um diretor que queira ver *só as suas* cobranças não
+   tem hoje forma de o pedir.
+5. **A meta de financiamentos do DE/DDJ** é a do papel dele
+   (`getFundingAnnualTarget`). Confirmar os valores em `commission_settings`
+   para estes dois papéis — em dev ambos leem os 375 000 por defeito.
+6. Mantêm-se todas as perguntas do consultor (`docs/dashboards/consultor.md`),
+   porque o separador Pessoal é literalmente o mesmo ecrã.
+
+## O que este PR não toca
+
+- `Chart2.jsx`, `WeeklyDoughnutChart.jsx` e o bug da «4.ª semana até ao dia 28»
+  (PR #341, LF-1375): **nenhum número destes dois dashboards depende deles**.
+  Os gráficos daqui são `ProductionChart` → `Chart.jsx`; o `Chart2` e o
+  `WeeklyDoughnutChart` só são desenhados no separador Análise da
+  Coordenadora Administrativa, e o ciclo de semanas vive em `analyse()`, que
+  estes papéis não chegam a abrir.
+- `networkMembers()` / `NETWORK_WIDE_ROLES` (PR #340, LF-1374): são as abas
+  C's / DE's / DDJ's do Coordenador Nacional, que passam por `des()`, `ddjs()`
+  e `cs()`. O DE e o DDJ entram por `team()`, que continua a ser subárvore — os
+  dois PR não se contradizem: um alarga o topo da rede, o outro aprofunda o
+  ramo.
+- A recursão sem guarda de `User::getAllSubordinates()` (uma query por nó, sem
+  a proteção contra ciclos que `subtreeByRoot()` tem). Alimenta os Leads e as
+  Cobranças. Em dev não há ciclos nenhuns na `supervisor_id` (verificado: 0
+  ciclos, 0 auto-supervisões, 0 órfãos), por isso não é um problema hoje — mas
+  um ciclo bloqueava o pedido, e a Equipa já sabe defender-se disso.
