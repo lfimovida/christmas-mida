@@ -218,6 +218,8 @@ ligada ou desligada**, mudam também para ele:
 | A percentagem do cartão «Último mês» | Pagamentos |
 | Os três donuts de «Lucros e Prejuízos» (sinal, formato, arco) | Pagamentos |
 | As setas de «Total de Gastos» e «Objetivo Mensal» | Pagamentos |
+| A secção nova «Gastos deste Mês por Tipo» (o grelhado nunca disse o que repartia) | Despesas |
+| As legendas «vs o mês anterior a esse» e «vs o valor calculado» (eram ambas «vs mês passado») | Pagamentos |
 | Todos os ⓘ novos | Pagamentos, Despesas, Total, Carteiras |
 
 Nenhum destes é «diferente em vez de certo»: são as correções listadas abaixo,
@@ -228,10 +230,14 @@ e o CEO passa a ver os mesmos números corrigidos que ela.
 mas **não é usado**. O gráfico de Contratos que este PR corrige e explica é,
 portanto, só da Financeira.
 
-Os restantes papéis que chegam a estes métodos (Coordenadora Administrativa
-via `analyse`/`team`, coordenadores via `wallets`/`production`) não desenham
-nenhum destes quatro componentes, com uma exceção: **`WalletsDashboard`**, que
-o CEO e os coordenadores também veem — aí mudam o gráfico mensal e os ⓘ.
+Os restantes papéis que chegam a estes métodos não desenham nenhum destes
+quatro componentes. Em particular, **`WalletsDashboard` só é importado por
+`CEODashboard.jsx` e `FinancialDirectorDashboard.jsx`** — mais ninguém. Os
+coordenadores **alcançam** `wallets()` (o PR #290 até os autoriza lá), mas nem
+`CoordinatorDashboard.jsx` nem `NationalCoordinatorDashboard.jsx` têm
+`NavButton` ou ramo para `wallets`: ambos caem no `reference !== "people"` e
+desenham o **painel de Equipa** contra a carga de carteiras. É anterior a este
+PR e não é tocado aqui — ver «Fora de âmbito».
 
 O único separador cujo conjunto muda é o dela, e só com a flag ligada. O CEO
 ganha o **«Fecho do mês»** na barra (também só com a flag ligada) porque a rota

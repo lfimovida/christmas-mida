@@ -2886,6 +2886,16 @@ class DashboardController extends Controller
      * lista, não duas que podem divergir. Os dois painéis desenham mesmo o
      * separador (CEODashboard.jsx e FinancialDirectorDashboard.jsx) — um papel
      * que passe a rota sem ramo para desenhar apanha um ecrã em branco.
+     *
+     * ATENÇÃO a quem acrescentar aqui um papel: a rota abre-se no mesmo
+     * instante, mas as barras de separadores são JSX escrito à mão. Sem juntar
+     * o NavButton E o ramo `reference === 'close'` ao painel desse papel, ele
+     * passa a rota e aterra num ecrã em branco — e não há teste que apanhe
+     * isso, porque o lado PHP responde 200. Acrescenta-se o papel e o ramo na
+     * mesma alteração, sempre.
+     *
+     * (Na direção contrária a lista é segura: esvaziá-la dá `role:` com [''],
+     * e nenhum papel se chama '' — falha fechada.)
      */
     public const FINANCIAL_CLOSE_ROLES = ['CEO', 'FinancialDirector'];
 
