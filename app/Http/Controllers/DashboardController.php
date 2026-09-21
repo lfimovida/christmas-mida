@@ -1173,13 +1173,25 @@ class DashboardController extends Controller
      */
     private function tabMembers(User $user, string $role): array
     {
-        $viewerRole = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
-
-        if (in_array($viewerRole, self::NETWORK_WIDE_ROLES, true)) {
+        if (self::readsWholeNetwork($user)) {
             return [$this->networkMembers($role), true];
         }
 
         return [$this->subtreeMembers($user, $role), false];
+    }
+
+    /**
+     * Whether this viewer's C's / DE's / DDJ's tabs are the whole company.
+     *
+     * Public because the lists those tabs link to have to answer the same
+     * question: ProposalsController resolves `scope=network` through it instead
+     * of trusting a role name in the query string.
+     */
+    public static function readsWholeNetwork(?User $user): bool
+    {
+        $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
+
+        return in_array($role, self::NETWORK_WIDE_ROLES, true);
     }
 
     /**
@@ -1188,7 +1200,7 @@ class DashboardController extends Controller
      * tabs. They all render the same component, so they all build the same
      * payload — only the membership differs.
      */
-    private function buildTeamPayload($members, bool $network = false): array
+    private function buildTeamPayload($members, bool $network = false, ?string $networkRole = null): array
     {
         $memberIds = $members->pluck('id')->all();
 
@@ -1206,6 +1218,17 @@ class DashboardController extends Controller
         // 6 policies this month while the district sold 22, and the district was
         // nowhere on screen. Default stays "pessoal", so nothing moves unasked.
         $teamScope = request()->get('team_scope') === 'team';
+
+        // LF-1374 — never on a network tab. There the rail already holds EVERY
+        // holder of the role, so "Com equipa" cannot add another consultant to
+        // a consultants tab: it can only pull in people of OTHER roles who
+        // happen to hang below one of them. On dev that is literally true —
+        // the single DDJ reports to a consultant, so one click moved "todos os
+        // consultores da L&F" from 907 active policies to 969 and the C's and
+        // DDJ's tabs stopped being disjoint. The toggle is hidden below
+        // ($scopeAvailable) and ignored here, so a hand-typed team_scope=team
+        // cannot bring it back.
+        $teamScope = $teamScope && !$network;
 
         $roots = $selectedMember ? [$selectedMember] : $memberIds;
 
@@ -1226,7 +1249,8 @@ class DashboardController extends Controller
         // the control looks broken. Asked of the data, not of the job title — the
         // org chart has consultants supervising twenty people and directors
         // supervising none.
-        $scopeAvailable = !empty($memberIds)
+        $scopeAvailable = !$network
+            && !empty($memberIds)
             && User::whereIn('supervisor_id', $memberIds)->exists();
 
         // Get Policy Statuses for team counts
@@ -1602,6 +1626,14 @@ class DashboardController extends Controller
                 // equipa", and the Coordenador Nacional has to be able to tell
                 // which one the number is making.
                 'network' => $network,
+                // Which role this tab is about, so a "Mais >>" can say "every
+                // consultant" in one word instead of listing 377 ids. The link
+                // carries scope=network + this; the server resolves it back to
+                // the same people (ProposalsController::networkScopeIds). The
+                // enumerated form was 4 478 characters on a staging with 20
+                // consultants' worth of ids — 55% of nginx's 8 KB default, and
+                // broken outright somewhere above ~700 consultants.
+                'network_role' => $network ? $networkRole : null,
                 'members_noun' => \App\Services\TeamFilterLabel::noun(
                     $members->pluck('roles')->flatten()->pluck('name')->unique()->count() === 1
                         ? $members->first()?->roles->first()?->name
@@ -1635,14 +1667,14 @@ class DashboardController extends Controller
     /**
      * Render the shared Equipa tab under one of its references.
      */
-    private function renderTeamDashboard($members, string $reference, bool $network = false)
+    private function renderTeamDashboard($members, string $reference, bool $network = false, ?string $networkRole = null)
     {
         $user_role = str_replace(' ', '', Auth::user()->getRoleNames()->first());
 
         return Inertia::render('Dashboard/Index', [
             'role' => $user_role,
             'reference' => $reference,
-            'resultados' => $this->buildTeamPayload($members, $network),
+            'resultados' => $this->buildTeamPayload($members, $network, $networkRole),
         ]);
     }
 
@@ -1695,7 +1727,7 @@ class DashboardController extends Controller
 
         [$members, $network] = $this->tabMembers(Auth::user(), 'JuniorDistrictDirector');
 
-        return $this->renderTeamDashboard($members, 'ddjs', $network);
+        return $this->renderTeamDashboard($members, 'ddjs', $network, 'JuniorDistrictDirector');
     }
 
     public function des()
@@ -1706,7 +1738,7 @@ class DashboardController extends Controller
 
         [$members, $network] = $this->tabMembers(Auth::user(), 'TeamDirector');
 
-        return $this->renderTeamDashboard($members, 'des', $network);
+        return $this->renderTeamDashboard($members, 'des', $network, 'TeamDirector');
     }
 
     public function cs()
@@ -1717,7 +1749,7 @@ class DashboardController extends Controller
 
         [$members, $network] = $this->tabMembers(Auth::user(), 'Consultant');
 
-        return $this->renderTeamDashboard($members, 'cs', $network);
+        return $this->renderTeamDashboard($members, 'cs', $network, 'Consultant');
     }
 
     public function payments()

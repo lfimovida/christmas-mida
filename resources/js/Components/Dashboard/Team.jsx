@@ -289,12 +289,23 @@ export default function TeamDashboard({ resultados }) {
     const scopeIds = resultados?.team?.scope_ids ?? members.map((member) => member.id);
     const rootIds = resultados?.team?.roots ?? [];
 
+    // On a network tab the set is "every consultant in the company", so the
+    // link says that in two parameters and the server resolves it back to the
+    // same people. Enumerating them was 4 478 characters on a small staging —
+    // 55% of nginx's default 8 KB request line — and breaks outright somewhere
+    // above ~700 consultants. With someone picked it is one id either way.
+    const networkRole = resultados?.team?.network_role ?? null;
+    const networkParam = { scope: "network", network_role: networkRole };
+
     // A single id keeps the old parameter, so the list can name the person; more
     // than one needs the plural form. team_roots only ever words the narrowing.
     const rootsParam = rootIds.length ? { team_roots: rootIds.join(",") } : {};
-    const memberParam = scopeIds.length === 1
+    const branchParam = scopeIds.length === 1
         ? { user_id: scopeIds[0], ...rootsParam }
         : (scopeIds.length ? { user_ids: scopeIds.join(","), ...rootsParam } : {});
+    const memberParam = network && networkRole
+        ? (selectedMember ? { user_id: selectedMember } : networkParam)
+        : branchParam;
 
     const policiesLink = (policyStatusId = null) => route('proposal.review', {
         view: 'policies',
@@ -326,10 +337,18 @@ export default function TeamDashboard({ resultados }) {
     // open stage and no single page shows that, so it opens the process index.
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
-        ...(scopeIds.length === 1
-            ? { consultant_id: scopeIds[0] }
-            : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
-        ...rootsParam,
+        // Same marker as the insurance links — see networkParam. The credit
+        // pages do not resolve it yet (the Coordenador Nacional's process
+        // visibility is LF-100236 / branch task15), so there the link falls
+        // back to the page's own scope, which is what it did before too.
+        ...(network && networkRole
+            ? (selectedMember ? { consultant_id: selectedMember } : networkParam)
+            : {
+                ...(scopeIds.length === 1
+                    ? { consultant_id: scopeIds[0] }
+                    : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
+                ...rootsParam,
+            }),
     });
 
     // Header for a counter block: title, "Filtrado" badge and its own picker.
