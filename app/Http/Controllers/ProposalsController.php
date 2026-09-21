@@ -94,7 +94,11 @@ class ProposalsController extends Controller
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
         // This page only handles insurances
-        if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+        // LF-1374 — the Coordenador Nacional reads the whole network here, the
+        // same as the Coordinator: the C's / DE's / DDJ's tabs of the national
+        // dashboard count every consultant in the company and their "Mais >>"
+        // opens this list with those ids — it used to abort(404) for the role.
+        if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
             // CEO, Coordinator and FinancialDirector can see everyone
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
@@ -168,7 +172,7 @@ class ProposalsController extends Controller
             $requestedUserIds = $this->requestedUserIds($request);
 
             // Apply user filter
-            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+            if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
@@ -305,7 +309,7 @@ class ProposalsController extends Controller
 
             // Apply user filter for policies. See the note on $requestedUserIds
             // above: same narrowing, so a team counter and this list agree.
-            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+            if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
@@ -683,7 +687,12 @@ class ProposalsController extends Controller
         }
 
         // Allow CEO, Coordinator, AdministrativeCoordinator, FinancialDirector, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
+        //
+        // LF-1374 — the Coordenador Nacional too, read-only and with the same
+        // privacy as the Coordinator ($isCoordinator below: policyholder
+        // anonymised, CC / important documents hidden). The list page already
+        // let both coordinators in; the detail page 404'd the national one.
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
             abort(404);
         }
 
@@ -2241,7 +2250,9 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        // LF-1374 — NationalCoordinator alongside Coordinator: the C's tab of
+        // the national dashboard links here for every policy in the network.
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
         }
 

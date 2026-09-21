@@ -1120,9 +1120,9 @@ class DashboardController extends Controller
      * narrowed to one role.
      *
      * The DE's / DDJ's / C's tabs belong to the roles above a team — CEO,
-     * Coordinator, NationalCoordinator. A subtree gives each of them the right
-     * answer without a special case: the CEO sits at the top so their subtree is
-     * the company, while a coordinator only ever sees their own branch.
+     * Coordinator, NationalCoordinator. For the Coordinator a subtree is the
+     * answer: they only ever see their own branch. The Coordenador Nacional
+     * does NOT go through here any more — see networkMembers().
      */
     private function subtreeMembers(User $user, string $role)
     {
@@ -1136,12 +1136,59 @@ class DashboardController extends Controller
     }
 
     /**
+     * Roles whose C's / DE's / DDJ's tabs report on the WHOLE production
+     * network, not on the branch under the viewer.
+     *
+     * LF-1374 — the Coordenador Nacional coordinates the whole of L&F's
+     * production, and there are two of them: both must read the same network
+     * figures, whatever the org chart says about who reports to whom. A
+     * subtree could never give that: it depends on supervisor_id, which most
+     * of the network does not carry (on the production data 349 of the 377
+     * consultants have no supervisor, and the CEO's own subtree is 14 people),
+     * and two coordinators with different branches would see different
+     * "national" numbers.
+     *
+     * The CEO is deliberately NOT here yet: their dashboard is validated under
+     * its own card (LF-1378), which decides whether to add 'CEO' to this list.
+     */
+    private const NETWORK_WIDE_ROLES = ['NationalCoordinator'];
+
+    /**
+     * Everyone in the company holding one role, whoever they report to.
+     */
+    private function networkMembers(string $role)
+    {
+        return User::whereHas('roles', fn ($q) => $q->where('name', $role))
+            ->with('roles')
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * The people one of the C's / DE's / DDJ's tabs reports on for this viewer:
+     * the whole network for NETWORK_WIDE_ROLES, the viewer's branch otherwise.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: bool} members, and
+     *         whether they are the whole network (the tab words itself with it).
+     */
+    private function tabMembers(User $user, string $role): array
+    {
+        $viewerRole = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
+
+        if (in_array($viewerRole, self::NETWORK_WIDE_ROLES, true)) {
+            return [$this->networkMembers($role), true];
+        }
+
+        return [$this->subtreeMembers($user, $role), false];
+    }
+
+    /**
      * The Equipa tab, shared by every dashboard that reports on other people:
      * a DE's consultants, a DDJ's directors, and the CEO's DE's / DDJ's / C's
      * tabs. They all render the same component, so they all build the same
      * payload — only the membership differs.
      */
-    private function buildTeamPayload($members): array
+    private function buildTeamPayload($members, bool $network = false): array
     {
         $memberIds = $members->pluck('id')->all();
 
@@ -1548,6 +1595,13 @@ class DashboardController extends Controller
                 // equipa"). Plurals in Portuguese are not a suffix rule —
                 // "diretor distrital júnior" pluralises in two words — so the
                 // table lives in one place and the tab reads it.
+                // LF-1374 — whether these people are the WHOLE network (every
+                // holder of the role in the company) rather than the viewer's
+                // branch. The tab words its heading and every ⓘ with it: "de
+                // todos os consultores da L&F" is a different claim from "da
+                // equipa", and the Coordenador Nacional has to be able to tell
+                // which one the number is making.
+                'network' => $network,
                 'members_noun' => \App\Services\TeamFilterLabel::noun(
                     $members->pluck('roles')->flatten()->pluck('name')->unique()->count() === 1
                         ? $members->first()?->roles->first()?->name
@@ -1581,14 +1635,14 @@ class DashboardController extends Controller
     /**
      * Render the shared Equipa tab under one of its references.
      */
-    private function renderTeamDashboard($members, string $reference)
+    private function renderTeamDashboard($members, string $reference, bool $network = false)
     {
         $user_role = str_replace(' ', '', Auth::user()->getRoleNames()->first());
 
         return Inertia::render('Dashboard/Index', [
             'role' => $user_role,
             'reference' => $reference,
-            'resultados' => $this->buildTeamPayload($members),
+            'resultados' => $this->buildTeamPayload($members, $network),
         ]);
     }
 
@@ -1635,29 +1689,35 @@ class DashboardController extends Controller
 
     public function ddjs()
     {
-        return $this->guardTeamTab('ddjs')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'JuniorDistrictDirector'),
-                'ddjs'
-            );
+        if ($redirect = $this->guardTeamTab('ddjs')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'JuniorDistrictDirector');
+
+        return $this->renderTeamDashboard($members, 'ddjs', $network);
     }
 
     public function des()
     {
-        return $this->guardTeamTab('des')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'TeamDirector'),
-                'des'
-            );
+        if ($redirect = $this->guardTeamTab('des')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'TeamDirector');
+
+        return $this->renderTeamDashboard($members, 'des', $network);
     }
 
     public function cs()
     {
-        return $this->guardTeamTab('cs')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'Consultant'),
-                'cs'
-            );
+        if ($redirect = $this->guardTeamTab('cs')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'Consultant');
+
+        return $this->renderTeamDashboard($members, 'cs', $network);
     }
 
     public function payments()
