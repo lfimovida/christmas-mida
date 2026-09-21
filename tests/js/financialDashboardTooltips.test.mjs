@@ -33,7 +33,7 @@ const root = resolve(here, '..', '..');
 const INERTIA_STUB = `
 import React from 'react';
 export const router = { post() {}, get() {}, visit() {}, reload() {}, page: { url: '/painel' } };
-export const usePage = () => ({ props: { features: globalThis.__features ?? {} } });
+export const usePage = () => ({ props: { features: globalThis.__features ?? {}, auth: { user: globalThis.__user ?? { can_access_insurance: true } } } });
 export const Link = ({ href, children, ...rest }) => React.createElement('a', { href }, children);
 export const Head = () => null;
 export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, processing: false, errors: {} });
@@ -88,8 +88,9 @@ const decode = (s) => s
     .replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-const render = (reference, resultados, { experimental = false } = {}) => {
+const render = (reference, resultados, { experimental = false, user = { can_access_insurance: true } } = {}) => {
     globalThis.__features = { experimental };
+    globalThis.__user = user;
     return renderToStaticMarkup(
         React.createElement(FinancialDirectorDashboard, { role: 'FinancialDirector', reference, resultados }),
     );
@@ -138,6 +139,45 @@ for (const label of ['Fecho do mês', 'Cobranças', 'Carteiras', 'Produção']) 
 for (const label of ['Contratos', 'Total', 'Despesas', 'Pagamentos']) {
     assert.ok(!on.includes(`>${label}</div>`), `flag ligada: "${label}" tinha de sair da barra`);
 }
+
+// charges() devolve 404 a uma conta só de crédito, por isso o botão não pode
+// lá estar — um atalho que aterra num erro lê-se como página avariada.
+const creditOnly = render('wallets', { global: {}, by_user: {}, chart: {} }, { user: { can_access_insurance: false } });
+assert.ok(!creditOnly.includes('>Cobranças</div>'), 'conta só de crédito não pode ver o botão Cobranças');
+assert.ok(creditOnly.includes('>Carteiras</div>'), 'os restantes separadores continuam lá');
+
+// O painel do CEO tem de saber desenhar o mesmo separador: a rota aceita-o, e
+// um papel autorizado sem ramo apanha um ecrã em branco.
+const ceoOut = await build({
+    entryPoints: [join(root, 'resources/js/Components/Dashboard/CEODashboard.jsx')],
+    outfile: join(dir, 'ceo.mjs'),
+    bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+    define: { 'import.meta.env': '{}' },
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    alias: { '@': join(root, 'resources/js'), '@inertiajs/react': inertiaStub },
+    plugins: [{ name: 'infotip-stub', setup(b) { b.onResolve({ filter: /(^|\/)InfoTip(\.jsx)?$/ }, () => ({ path: infoTipStub })); } }],
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+    loader: { '.jsx': 'jsx', '.js': 'jsx', '.css': 'empty', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
+});
+void ceoOut;
+const { default: CEODashboard } = await import(pathToFileURL(join(dir, 'ceo.mjs')).href);
+const renderCeo = (reference, resultados, experimental) => {
+    globalThis.__features = { experimental };
+    globalThis.__user = { can_access_insurance: true };
+    return renderToStaticMarkup(React.createElement(CEODashboard, { role: 'CEO', reference, resultados }));
+};
+
+const ceoOff = renderCeo('payments', { payments: {} }, false);
+assert.ok(!ceoOff.includes('>Fecho do mês</div>'), 'CEO com a flag desligada não pode ver o Fecho do mês');
+for (const label of ['Contratos', 'Total', 'Despesas', 'Pagamentos', 'Cobranças']) {
+    assert.ok(ceoOff.includes(`>${label}</div>`), `CEO: o separador "${label}" não pode desaparecer`);
+}
+const ceoOn = renderCeo('close', { close: {} }, true);
+assert.ok(ceoOn.includes('>Fecho do mês</div>'), 'CEO com a flag ligada tem de ver o Fecho do mês');
+for (const label of ['Contratos', 'Total', 'Despesas', 'Pagamentos']) {
+    assert.ok(ceoOn.includes(`>${label}</div>`), `CEO: "${label}" continua lá com a flag ligada — a proposta é sobre o painel dela`);
+}
+assert.ok(ceoOn.includes('data-dashboard-card="Escriturados por marcar"'), 'CEO: o Fecho do mês tem de renderizar, não ficar em branco');
 
 // --- Fecho do mês (a proposta) ---------------------------------------------
 

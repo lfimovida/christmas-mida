@@ -112,7 +112,10 @@ export default function PaymentsDashboard({ resultados }) {
                     <p className="text-black text-base sm:text-lg m-2 break-words">{totalGastos.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
                     {variacaoGastos !== 0 && (
                         <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
-                            <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês
+                            {/* LF-1376 — a seta era sempre para cima, mesmo
+                                com a cor a dizer «desceu». Segue a variação,
+                                como o cartão do meio já fazia. */}
+                            {variacaoGastos > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoGastos)}% vs mês
                             passado
                         </p>
                     )}
@@ -130,8 +133,8 @@ export default function PaymentsDashboard({ resultados }) {
                     <p className="text-black text-base sm:text-lg m-2 break-words">{objetivoMensal.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
                     {variacaoObjetivo !== 0 && (
                         <p className={`${variacaoObjetivo > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
-                            <IoCaretUpOutline className="inline" /> {Math.abs(variacaoObjetivo)}% vs mês
-                            passado
+                            {variacaoObjetivo > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoObjetivo)}% vs o
+                            valor calculado
                         </p>
                     )}
                 </BigCard>

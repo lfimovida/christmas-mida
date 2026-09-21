@@ -222,6 +222,23 @@ class FinancialDirectorDashboardTest extends TestCase
         }
     }
 
+    public function test_the_ceo_reaches_the_close_because_his_panel_can_draw_it(): void
+    {
+        // A rota aceita-o (os ecrãs que o separador atalha são todos
+        // CEO|FinancialDirector) e o CEODashboard tem o ramo 'close'. Sem o
+        // ramo, isto passava na mesma e o CEO via uma página em branco — por
+        // isso o teste-irmão em tests/js verifica o botão no painel dele.
+        $this->experimental(true);
+
+        $this->actingAs($this->ceo)
+            ->get(route('dashboard.close'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'close')
+                ->where('role', 'CEO')
+                ->etc());
+    }
+
     public function test_a_consultant_never_reaches_the_close_even_with_the_flag_on(): void
     {
         $this->experimental(true);

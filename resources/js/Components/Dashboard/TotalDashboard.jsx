@@ -13,13 +13,20 @@ import InfoTip from "@/Components/InfoTip";
  * e os seis cartões de número são duas variáveis repetidas três vezes. Não é um
  * bug de dados — é a mesma secção copiada três vezes no ecrã.
  *
+ * A série é a de `DashboardController::total()`: comissões **filtradas a
+ * `users.is_interno`** mais os salários internos do mês. É outra série que a
+ * do separador «Contratos» (comissões de toda a gente, sem filtro de pessoa e
+ * sem salários) — os gráficos são iguais a olho, os números não. Na base de
+ * dev a série do Total é `[]` (4 internos sem comissões, `salary_payments`
+ * vazia) enquanto a de Contratos é 2 426,40 / 2 331,21 / …
+ *
  * Aqui só se acrescenta o ⓘ que diz isso, porque retirar dois dos três blocos é
  * uma proposta: com Features::experimental() ligada o separador não faz parte do
  * painel da Financeira. Ver docs/dashboards/financeira.md.
  */
 const HINTS = {
     chart:
-        "Gasto em comissões da empresa por mês, no ano civil em curso, pelo mês A QUE a comissão diz respeito. Nota: os três gráficos deste separador recebem exatamente o mesmo array — o título muda, os dados não. Só o primeiro está a somar as comissões dos internos no nome; na prática todos somam as comissões de toda a gente, e os salários internos não entram em nenhum.",
+        "Gasto com os INTERNOS por mês, no ano civil em curso: comissões das pessoas marcadas como internas (pelo mês A QUE a comissão diz respeito) MAIS os salários internos lançados nesse mês. Não é o gasto em comissões de toda a gente — esse é o gráfico do separador «Contratos», que é outra série apesar do desenho igual. Nota: os três gráficos desta página recebem exatamente o mesmo array; o título muda, os dados não. Na base de dev há 4 contas internas sem comissões e a tabela de salários está vazia, por isso a série está a zeros.",
     entradas:
         "Soma do prémio total dos recibos de cliente pagos na Real Vida com data de pagamento no mês corrente. É o prémio que o cliente pagou à seguradora, não receita da L&F. O mesmo valor está repetido nos três blocos desta página.",
     gastos:

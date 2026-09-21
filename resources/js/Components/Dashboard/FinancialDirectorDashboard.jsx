@@ -1,5 +1,5 @@
 import NavButton from "@/Components/Dashboard/NavButton";
-import { useForm } from "@inertiajs/react";
+import { useForm, usePage } from "@inertiajs/react";
 import { useEffect } from "react";
 import { useFeatures } from "@/Components/Hooks/useFeatures";
 import PaymentsDashboard from "@/Components/Dashboard/Payments";
@@ -38,6 +38,13 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
     const { experimental } = useFeatures();
     const { get } = useForm();
 
+    // charges() faz `abort_unless($user->can_access_insurance, 404)`: a
+    // cobrança é dado de seguros, por isso uma conta só de crédito não lá
+    // chega. Sem esta guarda o botão levava-a a um 404 — o defeito que o
+    // LF-1390 já tinha corrigido nos atalhos dos cartões (um link que aterra
+    // num erro lê-se como a página estar avariada).
+    const canSeeCharges = usePage().props?.auth?.user?.can_access_insurance !== false;
+
     useEffect(() => {
         if (reference === "people") {
             // A landing de config('lf.role_reference') é «payments»; com a
@@ -64,7 +71,9 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
                             <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
                         </>
                     )}
-                    <NavButton label="Cobranças" path="dashboard.charges" active={reference === 'charges'} />
+                    {canSeeCharges && (
+                        <NavButton label="Cobranças" path="dashboard.charges" active={reference === 'charges'} />
+                    )}
                     <NavButton label="Carteiras" path="dashboard.wallets" params={{ mode: 'god' }} active={reference === 'wallets'} />
                     <NavButton label="Produção" path="dashboard.production" active={reference === 'production'} />
                 </div>

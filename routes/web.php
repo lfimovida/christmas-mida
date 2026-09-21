@@ -344,7 +344,7 @@ Route::middleware('auth')->group(function () {
         // (/financeira/escriturados, /comissoes/gerar, /comissoes/financeira,
         // /pagamentos/interno): CEO e Diretora Financeira.
         Route::get('/fecho', [DashboardController::class, 'close'])
-            ->middleware(['role:CEO|FinancialDirector'])
+            ->middleware(['role:'.implode('|', DashboardController::FINANCIAL_CLOSE_ROLES)])
             ->name('dashboard.close');
     });
 

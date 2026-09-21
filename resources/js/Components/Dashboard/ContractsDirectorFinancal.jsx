@@ -17,7 +17,7 @@ const HINTS = {
     assinados:
         "Apólices da empresa inteira no estado «Ativa» cuja data de início cai no mês corrente. Conta pelo estado e não pela data de cancelamento, pelo que uma apólice já cancelada mas ainda marcada «Ativa» (72 das 1 388 na base de dev) continua a contar aqui. A percentagem compara com o mês anterior.",
     chart:
-        "Apesar do título, não são gastos «em internos»: é o gasto em comissões de TODA a gente, mês a mês, no ano civil em curso, pelo mês A QUE a comissão diz respeito. Os salários internos não entram. É o mesmo gráfico que aparece no separador «Total».",
+        "Apesar do título, não são gastos «em internos»: é o gasto em comissões de TODA a gente, mês a mês, no ano civil em curso, pelo mês A QUE a comissão diz respeito — sem filtro de pessoa e sem salários. O gráfico do separador «Total» é desenhado igual mas é outra série: só as comissões das pessoas internas, mais os salários internos.",
     ranking:
         "Apesar do título, não são consultores novos: é o ranking das pessoas por NÚMERO de apólices ativas com início no mês corrente, as dez primeiras. Não há nenhuma noção de «contrato de consultor» nestes dados. O seletor de campanha ao lado não filtra nada.",
 };

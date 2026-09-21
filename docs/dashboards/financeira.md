@@ -99,7 +99,7 @@ componente, só muda o âmbito (aqui, `ownerIds = null` = empresa inteira).
 | Número | Definição | Verificado | Observações |
 |---|---|---|---|
 | Contratos Assinados Neste Mês | `policies` · `policy_status = Ativa` · `start_date` no mês corrente · `COUNT` | sim — 2026: jan 16 · fev 11 · mar 18 · abr 10 · mai 15 · jun 10 · jul 15 · ago 2 · **set 0** | Conta pelo estado e não por `cancel_date`: 72 das 1 388 apólices estão «Ativa» **com** data de cancelamento (a importação mensal da Real Vida só escreve a data). Ver perguntas. |
-| Total de Gastos em Internos (gráfico) | `commission_policies` · comissões do ano civil · `SUM(total_commission)` por `commissions.month` | **corrigido neste PR** — era por `MONTH(commissions.created_at)` | Não são «internos»: são as comissões de toda a gente. Os salários não entram. É o mesmo gráfico do separador «Total». |
+| Total de Gastos em Internos (gráfico) | `commission_policies` · comissões do ano civil · **sem filtro de pessoa** · `SUM(total_commission)` por `commissions.month` | **corrigido neste PR** — era por `MONTH(commissions.created_at)`; série em dev: 2 426,40 / 2 331,21 / … | Não são «internos»: são as comissões de **toda a gente**, e os salários não entram. **Não é o gráfico do separador «Total»** — esse filtra a `is_interno` e soma salários. Desenho igual, série diferente. |
 | Novos Consultores com Contrato (ranking) | `policies` ativas com `start_date` no mês corrente, agrupadas por `user_id`, top 10 por **número** de apólices | definição lida; mostra nomes | Não são consultores novos. O seletor «Campanha» ao lado não filtra nada. |
 | `porcargo` / `mediadores` / `pdeads` | Três cópias dos mesmos 3 números (Finalizados 1 325 · Pendentes 0 · Rejeitados 63) | calculados, **não usados** por este componente (só pelo `Contracts.jsx` do CEO) | Finalizados inclui as 72 canceladas; Rejeitados exclui-as. |
 
@@ -111,7 +111,7 @@ três vezes.
 
 | Número | Definição | Verificado | Observações |
 |---|---|---|---|
-| Gráfico (×3) | comissões dos utilizadores `is_interno` por mês + salários por mês, ano civil | **corrigido neste PR** (mês da comissão, não da geração) | 4 contas `is_interno` em dev, sem comissões → gráfico a zeros. Os três blocos recebem este array. |
+| Gráfico (×3) | `commission_policies` · comissões do ano civil · **`users.is_interno = true`** · por `commissions.month` · **mais** `salary_payments` do mês | **corrigido neste PR** (mês da comissão, não da geração); série em dev: **vazia** (4 contas `is_interno` sem comissões, `salary_payments` vazia) | Os três blocos recebem este mesmo array. **É outra série que a de Contratos**, que não filtra pessoa nem soma salários (lá a série é 2 426,40 / 2 331,21 / …). |
 | Entradas Neste Mês (×3) | `policy_payments` · `payment_status = paid` · `payment_date` no mês corrente · `SUM(premium_total)` | sim — 2026: fev 25 777,66 · mar 47 960,76 · abr 47 751,83 · mai 24 055,20 · jun 25 657,92 · jul 22 978,88 · **ago e set 0** | Prémio do **cliente**, não receita da L&F. A parte da L&F é `commission_amount`: 47 552,85 € contra 194 119,85 € de prémio. Ver perguntas. |
 | Gastos Neste Mês (×3) | comissões do mês + salários do mês | sim — jul 1 883,41 € · ago e set 0 | |
 
@@ -175,6 +175,69 @@ para sempre) **não afeta a Financeira**.
 
 ---
 
+## Interação com o PR #290 (LF-100124) — invisível ao controlo de versões
+
+`/painel/fecho` fica **dentro do grupo `painel`**. O PR #290 acrescenta
+`DashboardAccess` como **primeiro** middleware desse grupo, e é
+**deny-by-default**: uma rota que não esteja em `ROUTE_ROLES` nem em
+`SELF_SCOPED` leva `abort(403)`. Como o middleware do grupo corre **antes** do
+`role:` da própria rota, a guarda desta rota nunca chega a executar.
+
+Consequência se os dois PRs entrarem sem mais nada: **`/painel/fecho` devolve
+403 a toda a gente**, incluindo à Diretora Financeira — que, com a flag ligada,
+é mandada para lá pelo `index()` e apanha uma recusa como primeiro ecrã.
+
+**Nada disto aparece como conflito**: `routes/web.php` junta-se sem colisão,
+porque os dois PRs escrevem em sítios diferentes do ficheiro. A correção é a
+entrada no mapa do #290 — `'dashboard.close' => ['CEO', 'FinancialDirector']`
+— que está a ser acrescentada lá.
+
+Do mesmo cruzamento, duas boas notícias:
+
+- **O separador Cobranças sobrevive intacto**: `dashboard.charges` já está em
+  `SELF_SCOPED`.
+- A **única** colisão real com o #290 é `HandleInertiaRequests.php`, onde os
+  dois acrescentam uma chave ao mesmo `share()` (`features` deste PR via #335,
+  `deniedDashboardPanels` do #290) — resolve-se mantendo as duas.
+
+---
+
+## Quem mais vê estes números mudar
+
+Os separadores financeiros não são só dela. `CEODashboard.jsx` desenha
+**`Payments`, `ExpensesDashboard`, `TotalDashboard` e `WalletsDashboard`**, e o
+CEO passa pelos **mesmos métodos do controlador**. Por isso, **com a flag
+ligada ou desligada**, mudam também para ele:
+
+| O que muda | Onde ele vê |
+|---|---|
+| Gráfico Entradas/Despesas por mês (mês da comissão) | Despesas |
+| Gráfico de gastos com internos por mês (mês da comissão) | Total |
+| Gráfico de pagamentos de carteira por mês (mês da comissão) | Carteiras |
+| «Grupo Interno · Pendentes» deixa de ser zero permanente | Pagamentos |
+| A percentagem do cartão «Último mês» | Pagamentos |
+| Os três donuts de «Lucros e Prejuízos» (sinal, formato, arco) | Pagamentos |
+| As setas de «Total de Gastos» e «Objetivo Mensal» | Pagamentos |
+| Todos os ⓘ novos | Pagamentos, Despesas, Total, Carteiras |
+
+Nenhum destes é «diferente em vez de certo»: são as correções listadas abaixo,
+e o CEO passa a ver os mesmos números corrigidos que ela.
+
+**O que NÃO muda para o CEO:** o separador **Contratos**. Ele renderiza
+`Contracts.jsx`; `ContractsDirectorFinancal.jsx` está importado no painel dele
+mas **não é usado**. O gráfico de Contratos que este PR corrige e explica é,
+portanto, só da Financeira.
+
+Os restantes papéis que chegam a estes métodos (Coordenadora Administrativa
+via `analyse`/`team`, coordenadores via `wallets`/`production`) não desenham
+nenhum destes quatro componentes, com uma exceção: **`WalletsDashboard`**, que
+o CEO e os coordenadores também veem — aí mudam o gráfico mensal e os ⓘ.
+
+O único separador cujo conjunto muda é o dela, e só com a flag ligada. O CEO
+ganha o **«Fecho do mês»** na barra (também só com a flag ligada) porque a rota
+já o aceitava: sem ramo no painel dele, `/painel/fecho` dava-lhe um ecrã em
+branco. **Nenhum separador é retirado ao CEO.**
+
 ## Correções neste PR
 
 1. **Mês dos gráficos de comissões** (5 consultas): agrupavam por
@@ -197,8 +260,21 @@ para sempre) **não afeta a Financeira**.
 6. **`FinancialDirectorDashboard.jsx`**: o redirecionamento de «people» apontava
    para `/dashboard/payments`, que não é rota nenhuma (as rotas do painel vivem
    sob `/painel`). Passa a `route('dashboard.payments')`.
-7. **Cobranças** ganha botão no painel (decisão de 20/09).
-8. ⓘ em todos os cartões, contadores e títulos de secção dos seis separadores.
+7. **Cobranças** ganha botão no painel (decisão de 20/09), escondido quando a
+   conta não tem `can_access_insurance` — `charges()` devolve-lhe 404, e um
+   atalho que aterra num erro lê-se como a página estar avariada.
+8. **Setas de «Total de Gastos» e «Objetivo Mensal»**: apontavam sempre para
+   cima, mesmo com a cor a dizer que tinha descido. Seguem a variação, como o
+   cartão do meio já fazia.
+9. **`/painel/fecho` para o CEO**: a rota aceitava-o (os ecrãs que o separador
+   atalha são todos `role:CEO|FinancialDirector`) mas `CEODashboard.jsx` não
+   tinha ramo para o desenhar — ecrã em branco. Passa a ter o separador, com a
+   flag ligada. **Nenhum separador é retirado ao CEO.**
+10. ⓘ em todos os cartões, contadores e títulos de secção dos seis separadores.
+11. **Tooltip do gráfico do separador «Total»** dizia que a série somava as
+    comissões de toda a gente sem salários — é o contrário: filtra a
+    `is_interno` e soma os salários. Era texto copiado de `contracts()`, onde
+    está certo. Corrigido nos dois componentes e nas duas linhas desta tabela.
 
 ---
 
@@ -233,7 +309,7 @@ para sempre) **não afeta a Financeira**.
    seletor, e o fecho de um mês corre no mês seguinte — por isso ficam a zeros
    durante semanas. O «Fecho do mês» proposto abre no último mês com comissões:
    é essa a regra que se quer, ou um seletor em todos eles?
-9. **«Total»** desenha o mesmo gráfico três vezes com títulos diferentes. A
+9. **«Total»** desenha o mesmo gráfico três vezes com títulos diferentes (e a série dele — comissões só dos internos mais salários — está vazia em dev, enquanto a de «Contratos» não). A
    proposta retira o separador; se ficar, quais eram os três gráficos que o
    desenho pedia?
 10. **Total Pagamentos Esperados** (Carteiras) soma todas as linhas de carteira

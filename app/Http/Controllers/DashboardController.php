@@ -936,7 +936,7 @@ class DashboardController extends Controller
         // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
         // separador que os substituiu, em vez de num painel que a barra de
         // separadores já não oferece. O CEO mantém-nos.
-        if ($this->financialTabsReorganised($user_role)) {
+        if ($this->financialTabRetired($user_role, 'contracts')) {
             return redirect()->route('dashboard.close');
         }
 
@@ -1700,7 +1700,7 @@ class DashboardController extends Controller
         // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
         // separador que os substituiu, em vez de num painel que a barra de
         // separadores já não oferece. O CEO mantém-nos.
-        if ($this->financialTabsReorganised($user_role)) {
+        if ($this->financialTabRetired($user_role, 'payments')) {
             return redirect()->route('dashboard.close');
         }
 
@@ -1949,7 +1949,7 @@ class DashboardController extends Controller
         // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
         // separador que os substituiu, em vez de num painel que a barra de
         // separadores já não oferece. O CEO mantém-nos.
-        if ($this->financialTabsReorganised($user_role)) {
+        if ($this->financialTabRetired($user_role, 'expenses')) {
             return redirect()->route('dashboard.close');
         }
 
@@ -2167,7 +2167,7 @@ class DashboardController extends Controller
         // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
         // separador que os substituiu, em vez de num painel que a barra de
         // separadores já não oferece. O CEO mantém-nos.
-        if ($this->financialTabsReorganised($user_role)) {
+        if ($this->financialTabRetired($user_role, 'total')) {
             return redirect()->route('dashboard.close');
         }
 
@@ -2881,8 +2881,13 @@ class DashboardController extends Controller
      * /comissoes/gerar, /comissoes/financeira, /pagamentos/interno and
      * /comissoes/divida-cancelados are all `role:CEO|FinancialDirector`. A tab
      * that showed a number nobody could click through to would be a dead end.
+     *
+     * Public because routes/web.php builds the `role:` middleware from it: uma
+     * lista, não duas que podem divergir. Os dois painéis desenham mesmo o
+     * separador (CEODashboard.jsx e FinancialDirectorDashboard.jsx) — um papel
+     * que passe a rota sem ramo para desenhar apanha um ecrã em branco.
      */
-    private const FINANCIAL_CLOSE_ROLES = ['CEO', 'FinancialDirector'];
+    public const FINANCIAL_CLOSE_ROLES = ['CEO', 'FinancialDirector'];
 
     /**
      * Tabs the Financeira's dashboard retires while the experimental proposal
@@ -2902,6 +2907,20 @@ class DashboardController extends Controller
     private function financialTabsReorganised(string $userRole): bool
     {
         return $userRole === 'FinancialDirector' && Features::experimental();
+    }
+
+    /**
+     * True when THIS tab is one of the four the Financeira's dashboard retires.
+     *
+     * Takes the reference so the constant above is the single list — a tab
+     * added to it starts redirecting without touching five call sites, and a
+     * method that redirects without being on the list is a contradiction the
+     * reader can see.
+     */
+    private function financialTabRetired(string $userRole, string $reference): bool
+    {
+        return $this->financialTabsReorganised($userRole)
+            && in_array($reference, self::FINANCIAL_RETIRED_TABS, true);
     }
 
     /**
