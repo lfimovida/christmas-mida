@@ -1117,6 +1117,19 @@ class DashboardController extends Controller
     private function staffContracts(): array
     {
         $labels = Role::query()->pluck('display_name', 'name');
+        $excluded = array_merge(self::NON_STAFF_ROLES, [self::ARCHIVED_ROLE]);
+
+        // ONE rule for the three numbers: a person is staff when they hold at
+        // least one role and none of the excluded ones. Applied to the PERSON,
+        // never to the role row — the three used to disagree (the cards
+        // filtered role rows, the total filtered users, "Arquivados" counted a
+        // role), so someone holding «Consultor» AND «Inativo(a)» appeared in
+        // the Consultor card and in Arquivados while missing from the total,
+        // and the cards stopped adding up. Nobody holds two roles today, but
+        // LF-313 is precisely about giving people two.
+        $isStaff = fn ($query) => $query
+            ->whereHas('roles')
+            ->whereDoesntHave('roles', fn ($q) => $q->whereIn('name', $excluded));
 
         $perRole = DB::table('users')
             ->join('model_has_roles', function ($join) {
@@ -1124,7 +1137,15 @@ class DashboardController extends Controller
                     ->where('model_has_roles.model_type', User::class);
             })
             ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
-            ->whereNotIn('roles.name', array_merge(self::NON_STAFF_ROLES, [self::ARCHIVED_ROLE]))
+            // The person is staff (no excluded role anywhere on the account)…
+            ->whereNotExists(function ($q) use ($excluded) {
+                $q->select(DB::raw(1))
+                    ->from('model_has_roles as excluded_link')
+                    ->join('roles as excluded_roles', 'excluded_roles.id', '=', 'excluded_link.role_id')
+                    ->whereColumn('excluded_link.model_id', 'users.id')
+                    ->where('excluded_link.model_type', User::class)
+                    ->whereIn('excluded_roles.name', $excluded);
+            })
             ->selectRaw('roles.name as role, COUNT(DISTINCT users.id) as total')
             ->groupBy('roles.name')
             ->pluck('total', 'role');
@@ -1140,17 +1161,14 @@ class DashboardController extends Controller
             ->values()
             ->all();
 
-        $archived = User::role(self::ARCHIVED_ROLE)->count();
-        $active = User::query()
-            ->whereDoesntHave('roles', fn ($q) => $q->whereIn('name', array_merge(self::NON_STAFF_ROLES, [self::ARCHIVED_ROLE])))
-            ->whereHas('roles')
-            ->count();
-
         return [
             'staff' => [
                 'by_role' => $byRole,
-                'active' => $active,
-                'archived' => $archived,
+                'active' => $isStaff(User::query())->count(),
+                // The complement of the same rule, so the two always partition
+                // the accounts that have a role at all: anyone carrying an
+                // excluded role is archived (the technical account aside).
+                'archived' => User::role(self::ARCHIVED_ROLE)->count(),
             ],
         ];
     }

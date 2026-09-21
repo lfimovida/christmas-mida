@@ -185,10 +185,40 @@ class AdministrativeCoordinatorDashboardTest extends TestCase
         );
 
         // The CEO's Contratos tab is untouched: still policies.
+        //
+        // (Dual-role accounts have their own test below — LF-313 is about
+        // giving people two roles, and the three numbers must agree then.)
         $this->actingAs($this->ceo)->get(route('dashboard.contracts'))->assertInertia(fn (Assert $page) => $page
             ->where('reference', 'contracts')
             ->has('resultados.porcargo', 3)
             ->missing('resultados.staff')
+        );
+    }
+
+    public function test_the_three_staff_numbers_use_one_rule_for_dual_role_accounts(): void
+    {
+        // Archived while still carrying a job title — the shape LF-313 makes
+        // possible. Before the fix this account was counted in the Consultor
+        // card AND in Arquivados, while missing from «Pessoal ativo», so the
+        // cards no longer added up to the total.
+        $archivedConsultant = $this->person('Saiu Mas Tinha Cargo', 'Consultant');
+        $archivedConsultant->assignRole('Inactive');
+
+        // Two live job titles: counts once in the total, once in each card.
+        $both = $this->person('Acumula Dois Cargos', 'Consultant');
+        $both->assignRole('TeamDirector');
+
+        $this->actingAs($this->admin)->get(route('dashboard.contracts'))->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.staff.by_role', [
+                ['role' => 'CEO', 'label' => 'CEO', 'value' => 1],
+                ['role' => 'AdministrativeCoordinator', 'label' => 'Coordenador(a) Administrativo(a)', 'value' => 1],
+                ['role' => 'TeamDirector', 'label' => 'Diretor(a) de Equipa', 'value' => 1],
+                ['role' => 'Consultant', 'label' => 'Consultor(a)', 'value' => 1],
+            ])
+            // admin + ceo + the dual-title person: the archived one is out of
+            // every card and of the total, counted only under «Arquivados».
+            ->where('resultados.staff.active', 3)
+            ->where('resultados.staff.archived', 1)
         );
     }
 

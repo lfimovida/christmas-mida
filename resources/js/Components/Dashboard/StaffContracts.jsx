@@ -12,7 +12,7 @@ export const HINTS = {
     section:
         `Pessoas da empresa com conta na plataforma, contadas pelo cargo que têm neste momento. Não conta apólices nem propostas — «contratos» aqui são os contratos de pessoal. Ficam de fora as contas arquivadas («Inativo(a)») e a conta técnica de administração. Cargos sem ninguém não aparecem. ${STATE_NOTE}`,
     role: (label) =>
-        `Pessoas com o cargo «${label}» neste momento, excluindo contas arquivadas. Uma conta com dois cargos (não há nenhuma hoje) contaria nos dois. ${STATE_NOTE}`,
+        `Pessoas com o cargo «${label}» neste momento. Conta só quem está ativo: uma conta arquivada («Inativo(a)») não entra, mesmo que também tenha este cargo. Quem tiver dois cargos ativos conta nos dois, por isso os cartões podem somar mais do que «Pessoal ativo» (hoje ninguém tem dois). ${STATE_NOTE}`,
     active:
         `Total de pessoas com conta ativa — todos os cargos somados, cada pessoa contada uma só vez, sem as contas arquivadas («Inativo(a)») nem a conta técnica de administração. ${STATE_NOTE}`,
     archived:

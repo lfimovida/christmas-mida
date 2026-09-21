@@ -17,7 +17,7 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
  *                                   every chart with nothing wired to it, a
  *                                   control that silently did nothing.
  */
-const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, type = 'bar', hint = null, onRangeSelect = null }) => {
+const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, type = 'bar', hint = null, note = null, onRangeSelect = null }) => {
 
     return (
         <div className="w-full" data-dashboard-card={title}>
@@ -38,6 +38,11 @@ const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, t
                 </span>
                 {onRangeSelect && <DateRangePicker onRangeSelect={onRangeSelect} />}
             </div>
+            {/* An empty chart that is empty for a REASON says the reason;
+                otherwise a row of zeros reads as a measured result. */}
+            {note && (
+                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-500">{note}</p>
+            )}
             {type === 'bar' && (
                 <>
                     <Bar

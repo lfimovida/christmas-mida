@@ -19,7 +19,7 @@ ChartJS.register(ArcElement, Tooltip, Legend);
  *                                   one no picker is drawn: it used to sit
  *                                   there with nothing wired to it.
  */
-const WeeklyDoughnutChart = ({ title, weeks, data, colors, hint = null, onRangeSelect = null }) => {
+const WeeklyDoughnutChart = ({ title, weeks, data, colors, hint = null, note = null, onRangeSelect = null }) => {
     // The ring used to be drawn against a fixed 10 ("Totaliza 10 para
     // facilitar o visual"): a week with 12 cancellations got a NEGATIVE rest
     // slice. Against the month's total the ring is always well-defined and
@@ -45,6 +45,10 @@ const WeeklyDoughnutChart = ({ title, weeks, data, colors, hint = null, onRangeS
                 </span>
                 {onRangeSelect && <MonthSelect onRangeSelect={onRangeSelect} />}
             </div>
+            {/* See Chart2: zeros with a cause say the cause. */}
+            {note && (
+                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-500">{note}</p>
+            )}
             <div className="flex flex-wrap justify-center sm:justify-between gap-3 sm:gap-4 overflow-x-auto pb-2">
                 {data.map((value, index) => (
                     <div key={index} className="text-center flex-shrink-0 min-w-[70px] sm:min-w-[80px] max-w-[90px] sm:max-w-[100px]">
