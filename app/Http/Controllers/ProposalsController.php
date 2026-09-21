@@ -130,7 +130,7 @@ class ProposalsController extends Controller
         'birth_date', 'date_of_birth', 'birthdate', 'place_of_birth',
         'citizenship', 'nationality', 'marital_status', 'profession',
         'health_issues', 'health_questionnaire', 'weight', 'height',
-        'email', 'client_email', 'secondary_email',
+        'client_email', 'secondary_email',
         'phone', 'phone_number', 'mobile_phone', 'telephone', 'contact',
         'address', 'zip_code', 'postal_code', 'city', 'county', 'district',
         'iban', 'swift', 'bank_account',
@@ -151,6 +151,19 @@ class ProposalsController extends Controller
         'account_holders', 'accountHolders', 'holders', 'titulars', 'titular',
         'client', 'clients', 'person', 'people', 'beneficiaries', 'beneficiary',
     ];
+
+    /**
+     * Keys that are a person's only inside a client record.
+     *
+     * `name` is the obvious one — half the payload is names of statuses,
+     * insurance types and members of staff. `email` turned out to be the same
+     * problem with a quieter symptom: blanked everywhere, it emptied
+     * `policy.user.email`, which is the CONSULTANT's address, and the policy
+     * screen rendered a blank Email in the "Consultor" card for coordinators.
+     * A client's address still goes, because a policyholder or an insured
+     * person is a client record; a colleague's does not.
+     */
+    private const CLIENT_SCOPED_KEYS = ['name', 'email'];
 
     /**
      * Reference tables that hang off a client record and are not the client.
@@ -225,7 +238,7 @@ class ProposalsController extends Controller
                 continue;
             }
 
-            if ($insideClientRecord && $key === 'name') {
+            if ($insideClientRecord && is_string($key) && in_array($key, self::CLIENT_SCOPED_KEYS, true)) {
                 $node[$key] = null;
             }
         }
@@ -763,7 +776,15 @@ class ProposalsController extends Controller
             $anonymiseRow = function (array $row) {
                 $row = self::withoutClientIdentity($row);
 
-                if (array_key_exists('client_name', $row)) {
+                // Label a field that the strip ALREADY emptied — never an
+                // overwrite. Written the other way round, this line hid the
+                // strip: `client_name` could have stayed in the row with the
+                // real name in it and the label would have covered for it, so
+                // the entry in CLIENT_IDENTITY_KEYS was dead weight that no
+                // test could reach. Now the two guards are independent: remove
+                // the key and the real name survives the relabel, which the
+                // payload sweep sees immediately.
+                if (array_key_exists('client_name', $row) && $row['client_name'] === null) {
                     $row['client_name'] = self::ANONYMOUS_CLIENT;
                 }
 
