@@ -77,9 +77,14 @@ class ProposalsController extends Controller
             return null;
         }
 
-        $role = (string) $request->input('network_role');
+        // Not (string) on the raw input: `?network_role[]=x` arrives as an
+        // array and the cast raises "Array to string conversion", turning a
+        // hand-typed URL into a 500 for any logged-in user — our bug in
+        // GlitchTip, not theirs. Anything that is not a plain string is simply
+        // not one of the three roles.
+        $role = $request->input('network_role');
 
-        if (!in_array($role, ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'], true)) {
+        if (!is_string($role) || !in_array($role, ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'], true)) {
             return null;
         }
 
@@ -148,6 +153,20 @@ class ProposalsController extends Controller
     ];
 
     /**
+     * Reference tables that hang off a client record and are not the client.
+     *
+     * "Feminino" and "Cônjuge" are rows of a lookup table shared by everybody;
+     * blanking them says nothing about who the person is and only leaves the
+     * screen with empty fields. The inheritance stops here.
+     */
+    private const LOOKUP_KEYS = [
+        'gender', 'family_relationship', 'familyRelationship',
+        'status', 'proposal_status', 'policy_status', 'insurance_type',
+        'payment_splitting', 'business_sector', 'plan', 'type', 'risk',
+        'coverage', 'coverages', 'insurance_coverages',
+    ];
+
+    /**
      * Strip the client out of anything serialised for a coordinator.
      *
      * Applied to the ARRAY that goes to the browser, not to what the JSX
@@ -164,14 +183,33 @@ class ProposalsController extends Controller
     }
 
     /**
+     * NOTE, for whoever touches the eager loads above: this is a DENYLIST.
+     *
+     * It removes the keys it knows about, so a client field that arrives under
+     * a key nobody listed goes straight through — which is exactly how
+     * `client_name` leaked the first time. What keeps the lists safe today is
+     * that the relations are loaded narrowly (`policyHolder:id,…,name`), so
+     * very little client data is in the payload to begin with.
+     *
+     * Widening one of those eager loads, or adding a column to policyholders /
+     * insured_people, reopens the hole unless the key is added to
+     * CLIENT_IDENTITY_KEYS. The test that guards this
+     * (NationalCoordinatorDashboardNumbersTest) walks the whole props tree
+     * looking for planted values rather than for known field names, so it will
+     * catch it — but only for the fields the fixture plants.
+     */
+
+    /**
      * @param bool $insideClientRecord whether this node hangs under one of
      *        CLIENT_RECORD_KEYS, which is what makes a bare `name` a client's.
      */
     private static function scrubClientIdentity(array $node, bool $insideClientRecord): array
     {
         foreach ($node as $key => $value) {
-            $isClientRecord = $insideClientRecord
-                || (is_string($key) && in_array($key, self::CLIENT_RECORD_KEYS, true));
+            $isClientRecord = is_string($key) && in_array($key, self::LOOKUP_KEYS, true)
+                ? false
+                : $insideClientRecord
+                    || (is_string($key) && in_array($key, self::CLIENT_RECORD_KEYS, true));
 
             if (is_array($value)) {
                 $node[$key] = self::scrubClientIdentity($value, $isClientRecord);
@@ -236,6 +274,11 @@ class ProposalsController extends Controller
         $proposals = collect();
         $policies = collect();
         $users = collect();
+
+        // Whether this viewer gets the client anonymised. Decided up here
+        // because it governs the QUERY as well as the payload — see the search
+        // blocks below.
+        $anonymise = self::anonymisesClientData($user_role);
 
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
@@ -409,11 +452,27 @@ class ProposalsController extends Controller
                 && $endDate === now()->endOfMonth()->format('Y-m-d');
 
             if ($hasSearch) {
-                $proposalsQuery->where(function ($q) use ($search) {
+                $proposalsQuery->where(function ($q) use ($search, $anonymise) {
                     $q->where('id', 'like', "%{$search}%")
                       ->orWhereHas('creator', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                      ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+
+                    // LF-1374 — NOT by the client's name for a coordinator.
+                    //
+                    // Every row they see reads "Cliente (Anónimo)", so a filter
+                    // on the real name turns the search box into an oracle:
+                    // type a name, and the result count says whether that
+                    // person is a client of the company and which row is
+                    // theirs — letter by letter, without the name ever being
+                    // displayed. The anonymisation would look intact while the
+                    // query gave away exactly what it exists to hide. Same
+                    // mistake as the payload: guarding the output, not the
+                    // question. Number, consultant and status stay: those are
+                    // staff and metadata, and they are what a coordinator has
+                    // any business searching.
+                    if (! $anonymise) {
+                        $q->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                    }
                 });
             } else if ($isDefaultDateRange) {
                 // Default: current month proposals + open/pending proposals from previous months
@@ -548,11 +607,17 @@ class ProposalsController extends Controller
             if ($hasSearch) {
                 // Search bar: match across all months by policy number, consultant,
                 // status or client/policyholder name. No date filter, no hidden count.
-                $policiesQuery->where(function ($q) use ($search) {
+                $policiesQuery->where(function ($q) use ($search, $anonymise) {
                     $q->where('number', 'like', "%{$search}%")
                       ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                      ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+
+                    // See the proposals search above: for a coordinator the
+                    // client's name is not a filter, or the box becomes an
+                    // oracle for the very names the rows hide.
+                    if (! $anonymise) {
+                        $q->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                    }
                 });
 
                 $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
@@ -683,12 +748,12 @@ class ProposalsController extends Controller
         $policiesArray = is_array($policies) ? $policies : $policies->toArray();
         $allPolicies = array_merge($policiesArray, $mockPolicies);
 
-        // LF-1374 — a coordinator reads this list for the whole network now, so
+        // LF-1374 ($anonymise is decided at the top: it governs the search
+        // query too) — a coordinator reads this list for the whole network, so
         // the rows must carry no client identity at all. Done on the payload,
         // not in the JSX: `policies[]` ships whole Policy models ($guarded = [],
         // no $hidden), which means holder_name and taxpayer_number were in the
         // props of every row.
-        $anonymise = self::anonymisesClientData($user_role);
         if ($anonymise) {
             // The label the list shows in place of a name is written back AFTER
             // the strip, from a constant — never from the value that was just
