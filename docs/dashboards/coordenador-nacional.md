@@ -139,9 +139,48 @@ que não existe), mas a um `console.log` de distância.
 
 Neste PR a anonimização passa a ser feita no **payload**, num só sítio
 (`ProposalsController::anonymisesClientData` + `withoutClientIdentity`), e
-aplica-se à lista consolidada (propostas e apólices) e ao detalhe da apólice,
-além do detalhe da proposta que já a tinha. O teste procura o nome e o NIF no
-JSON das props, não no ecrã. Um consultor continua a ver os seus clientes.
+aplica-se à lista consolidada (propostas e apólices), ao detalhe da apólice e
+ao detalhe da proposta. O teste procura o nome e o NIF no JSON das props, não
+no ecrã. Um consultor continua a ver os seus clientes.
+
+A primeira versão desta correção percorria **caminhos conhecidos** e limpava
+uma **lista de campos** — e dois sítios passaram por ela:
+
+- `client_name`, uma cópia achatada do nome do tomador que a lista escreve em
+  cada linha para a caixa de pesquisa (52 de 825 linhas numa staging);
+- o **detalhe da proposta**, que nunca era passado pela limpeza: o ecrã
+  mostrava «Cliente (Anónimo)» enquanto as props levavam o cartão de cidadão,
+  a data de nascimento, a morada, o telefone, o email e os **problemas de
+  saúde** do tomador, os nomes e NIF de todas as pessoas seguras, e uma
+  apólice com o NIF.
+
+Por isso a limpeza passou a ser por **chave, em profundidade**
+(`CLIENT_IDENTITY_KEYS`), em vez de por caminho: uma chave de identificação é
+apagada onde quer que apareça na árvore. `name` é o caso especial — metade do
+payload são nomes de estados, tipos de seguro e pessoal da casa — por isso só
+é apagado dentro de um registo de cliente (`CLIENT_RECORD_KEYS`, herdado para
+baixo). O rótulo que o ecrã mostra («Cliente (Anónimo)») é reposto **depois**
+da limpeza, a partir de uma constante, nunca do valor que acabou de sair.
+
+O teste também deixou de ser por nome de campo: varre a árvore inteira das
+props e falha em **qualquer** string que contenha o nome, o NIF, o cartão de
+cidadão, o email, o telefone, a morada ou os problemas de saúde plantados no
+fixture — e diz em que caminho os encontrou. Verificado por mutação: retirar a
+limpeza do detalhe, ou tirar `client_name` da lista de chaves, faz o teste
+falhar a apontar o sítio exato.
+
+**Auditoria dos restantes sítios** (a pedido da revisão — dois sítios tinham
+escapado a uma correção escrita para isto mesmo):
+
+| Sítio | Estado |
+|---|---|
+| `reviewProposals` (lista), `reviewInsuranceProposal`, `reviewPolicy` | corrigidos aqui |
+| `reviewFundingProposal` / `…Post` | `abort(404)` para os coordenadores — fora de alcance |
+| `cancelInsuranceProposal`, `reactivateInsuranceProposal`, `delete*` | só AdministrativeCoordinator / CEO |
+| `ProposalEmissionController` | fluxo de criação: são dados da própria sessão, não de clientes de terceiros |
+| `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
+| `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
+| `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza nome, email, telefone e NIF dos titulares para os quatro papéis — **mas envia `birth_date` sem condição**. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
 
 **Reatribuição:** o coordenador deixa de poder reatribuir propostas
 (`ProcessAssignmentService::REASSIGN_ROLES`, o middleware da rota e o cartão

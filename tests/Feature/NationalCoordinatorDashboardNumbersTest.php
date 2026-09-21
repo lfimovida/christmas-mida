@@ -29,9 +29,27 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** Planted in every policy so the payload can be searched for it. */
+    /**
+     * Planted in every client record so the payload can be searched for it.
+     *
+     * Distinctive strings, not realistic ones: the assertion walks the whole
+     * props tree and fails on any string containing one of these, so they must
+     * not collide with anything the page legitimately says.
+     */
     private const CLIENT_NAME = 'Tomador Confidencial';
     private const CLIENT_NIF = '249876543';
+    private const CLIENT_CC = 'CC12345678ZZ9';
+    private const CLIENT_EMAIL = 'tomador.confidencial@invalid.example';
+    private const CLIENT_PHONE = '919876543';
+    private const CLIENT_ADDRESS = 'Rua Confidencial 42';
+    private const CLIENT_HEALTH = 'Hipertensao arterial cronica';
+    private const INSURED_NAME = 'Pessoa Segura Confidencial';
+
+    /** Every one of them, for the recursive sweep. */
+    private const PLANTED = [
+        self::CLIENT_NAME, self::CLIENT_NIF, self::CLIENT_CC, self::CLIENT_EMAIL,
+        self::CLIENT_PHONE, self::CLIENT_ADDRESS, self::CLIENT_HEALTH, self::INSURED_NAME,
+    ];
 
     private User $nc1;
     private User $nc2;
@@ -122,6 +140,100 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             'policy_status_id' => $this->active->id,
             'user_id' => $owner->id,
         ]);
+    }
+
+    /**
+     * A real insurance proposal with a full client record behind it.
+     *
+     * Heavier than the rest of the fixtures on purpose: the worst leak in this
+     * PR was on the proposal detail, where the payload carried the holder's
+     * citizen card, birth date, address, phone, email and health issues plus
+     * every insured person's name and NIF — none of which exists unless the
+     * record is really there.
+     */
+    private function insuranceProposalWithClient(User $creator): Proposal
+    {
+        $proposal = Proposal::factory()->insurance()->create([
+            'creator_id' => $creator->id,
+            'proposal_status_id' => ProposalStatus::where('slug', 'insurance-pending-validation')->value('id'),
+        ]);
+
+        // forceCreate: these reference tables guard every attribute.
+        $splitting = \App\Models\PaymentSplitting::firstWhere('name', 'Anual')
+            ?? \App\Models\PaymentSplitting::forceCreate(['name' => 'Anual', 'order' => 1]);
+        $gender = \App\Models\Gender::firstWhere('name', 'Feminino')
+            ?? \App\Models\Gender::forceCreate(['name' => 'Feminino']);
+
+        $insurance = \App\Models\InsuranceProposal::forceCreate([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $this->type->id,
+            'policyholder_first_insured' => false,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => $splitting->id,
+        ]);
+
+        $person = [
+            'taxpayer_number' => self::CLIENT_NIF,
+            'citizen_card' => self::CLIENT_CC,
+            'citizen_card_expiration' => '2030-01-01',
+            'birth_date' => '1980-05-04',
+            'citizenship' => 'Portuguesa',
+            'gender_id' => $gender->id,
+            'email' => self::CLIENT_EMAIL,
+            'phone_number' => self::CLIENT_PHONE,
+            'address' => self::CLIENT_ADDRESS,
+            'zip_code' => '1000-001',
+            'marital_status' => 'Casado',
+            'profession' => 'Engenheira',
+            'weight' => '70',
+            'height' => '170',
+            'health_issues' => self::CLIENT_HEALTH,
+            'insurance_proposal_id' => $insurance->id,
+        ];
+
+        \App\Models\Policyholder::forceCreate(array_merge($person, ['name' => self::CLIENT_NAME]));
+        \App\Models\InsuredPerson::forceCreate(array_merge($person, ['name' => self::INSURED_NAME]));
+
+        return $proposal;
+    }
+
+    /**
+     * Fail on ANY string anywhere in the props that contains planted client
+     * data — not on a list of field names.
+     *
+     * A field-name allowlist is exactly what let `client_name` through the
+     * first version of this fix: it is a flattened copy of the holder's name,
+     * written onto every row of the list for the search box, and the strip did
+     * not know the key existed. A sweep of the whole tree cannot be out of date
+     * in that way, and it reports WHERE it found it.
+     */
+    private function assertNoClientIdentity(array $props, string $where): void
+    {
+        $found = [];
+
+        $walk = function ($node, string $path) use (&$walk, &$found) {
+            if (is_array($node)) {
+                foreach ($node as $key => $value) {
+                    $walk($value, $path === '' ? (string) $key : "{$path}.{$key}");
+                }
+
+                return;
+            }
+
+            if (!is_string($node) && !is_numeric($node)) {
+                return;
+            }
+
+            foreach (self::PLANTED as $secret) {
+                if (str_contains((string) $node, $secret)) {
+                    $found[] = "{$path} = " . (string) $node;
+                }
+            }
+        };
+
+        $walk($props, '');
+
+        $this->assertSame([], $found, "{$where}: dados do cliente no payload do coordenador");
     }
 
     private function deed(User $owner, string $date, float $amount, ?Proposal $process = null): Funding
@@ -496,7 +608,15 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     {
         $this->seedNetwork();
         $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
+
+        // A policy linked to a real proposal, which is what makes the list
+        // write `client_name` onto the row: that flattened copy of the holder's
+        // name is how the first version of this fix leaked (52 of 825 rows on a
+        // staging). Without the link the field is null and the sweep has
+        // nothing to catch.
+        $proposal = $this->insuranceProposalWithClient($this->c2);
         $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
+        $policy->forceFill(['proposal_id' => $proposal->id])->save();
 
         $responses = [
             'lista de apólices' => $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]),
@@ -506,15 +626,16 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         foreach ($responses as $where => $response) {
             $response->assertOk();
-            $json = json_encode($this->props($response), JSON_UNESCAPED_UNICODE);
-
-            $this->assertStringNotContainsString(self::CLIENT_NAME, $json, "{$where}: nome do cliente no payload");
-            $this->assertStringNotContainsString(self::CLIENT_NIF, $json, "{$where}: NIF do cliente no payload");
+            $this->assertNoClientIdentity($this->props($response), $where);
         }
 
         // The page is told, so it can say the names are withheld instead of
         // rendering blanks.
-        $responses['lista de apólices']->assertInertia(fn (Assert $page) => $page->where('isCoordinator', true));
+        $responses['lista de apólices']->assertInertia(fn (Assert $page) => $page
+            ->where('isCoordinator', true)
+            // The label is written back AFTER the strip, from a constant.
+            ->where('policies.0.client_name', 'Cliente (Anónimo)')
+        );
         $responses['detalhe da apólice']->assertInertia(fn (Assert $page) => $page
             ->where('isCoordinator', true)
             ->where('policy.holder_name', null)
@@ -524,18 +645,55 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         );
     }
 
+    /**
+     * The proposal detail: the worst of it. The page showed "Cliente
+     * (Anónimo)" while the props carried the holder's citizen card, birth
+     * date, address, phone, email and HEALTH ISSUES, plus every insured
+     * person's name and NIF, and a policy with the NIF on it.
+     */
+    public function test_the_proposal_detail_carries_no_client_record_for_a_coordinator(): void
+    {
+        $this->seedNetwork();
+        $proposal = $this->insuranceProposalWithClient($this->c2);
+
+        $response = $this->tab($this->nc1, 'proposal.review-insurance-specific', ['id' => $proposal->id]);
+        $response->assertOk();
+
+        $this->assertNoClientIdentity($this->props($response), 'detalhe da proposta');
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('isCoordinator', true)
+            ->where('proposal.proposal_details.policy_holder.name', null)
+            ->where('proposal.proposal_details.policy_holder.health_issues', null)
+            ->where('proposal.proposal_details.policy_holder.citizen_card', null)
+            // What the page prints in place of the name.
+            ->where('proposal.proposal_details.policy_holder.anonymized_name', 'Cliente (Anónimo)')
+            // Still the proposal: its state is exactly what the coordinator is here for.
+            ->where('proposal.id', $proposal->id)
+            ->etc()
+        );
+    }
+
+    /**
+     * The live control: the same sweep over the same pages, for the person who
+     * sold the policy, must FIND the client. Without it, a strip that emptied
+     * the lists altogether would pass every assertion above.
+     */
     public function test_a_consultant_still_gets_their_own_clients_names(): void
     {
         $this->seedNetwork();
+        $proposal = $this->insuranceProposalWithClient($this->c2);
 
-        $response = $this->tab($this->c2, 'proposal.review', ['view' => 'policies']);
-        $response->assertOk();
+        $list = json_encode($this->props($this->tab($this->c2, 'proposal.review', ['view' => 'policies'])), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString(self::CLIENT_NAME, $list, 'a lista do consultor perdeu o nome do cliente');
 
-        $this->assertStringContainsString(
-            self::CLIENT_NAME,
-            json_encode($this->props($response), JSON_UNESCAPED_UNICODE),
-            'a anonimização do coordenador não pode apagar o cliente para quem o vendeu'
+        $detail = json_encode(
+            $this->props($this->tab($this->c2, 'proposal.review-insurance-specific', ['id' => $proposal->id])),
+            JSON_UNESCAPED_UNICODE
         );
+        $this->assertStringContainsString(self::CLIENT_NAME, $detail, 'o detalhe do consultor perdeu o tomador');
+        $this->assertStringContainsString(self::CLIENT_HEALTH, $detail, 'o detalhe do consultor perdeu a informação de saúde');
+        $this->assertStringContainsString(self::INSURED_NAME, $detail, 'o detalhe do consultor perdeu a pessoa segura');
     }
 
     /**
