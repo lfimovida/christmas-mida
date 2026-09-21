@@ -7,6 +7,8 @@ import { handleToast } from "@/Components/toast";
 import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
+import PropertyDocumentsCard from "@/Components/RealEstateProcesses/PropertyDocumentsCard";
+import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -487,6 +489,52 @@ function RemindersCard({ process, canManage }) {
     );
 }
 
+/**
+ * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242).
+ *
+ * Diz em que pé está o automatismo, o que falta para o próximo salto, e dá o
+ * interruptor — a saída de emergência. Recuar a etapa à mão desliga-o sozinho.
+ */
+function AutoAdvanceBand({ process, canManage }) {
+    const auto = process.auto_advance || {};
+    const [saving, setSaving] = useState(false);
+
+    const toggle = () => {
+        setSaving(true);
+        router.patch(route("real-estate.process.update-auto-advance", { id: process.id }), { auto_advance_enabled: !auto.enabled }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: auto.enabled ? "Avanço automático desligado." : "Avanço automático ligado.", type: "success" }),
+            onError: (e) => toastErrors(e, "Não foi possível alterar o avanço automático."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    if (process.is_completed) return null;
+
+    return (
+        <div className={`rounded-2xl border-l-8 px-5 py-4 ${auto.enabled ? "bg-blue-50 border-blue-500" : "bg-gray-100 border-gray-400"}`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <p className="font-extrabold text-black flex items-center gap-2">
+                        <FaCircle className={`w-3 h-3 ${auto.enabled ? "text-blue-500" : "text-gray-400"}`} />
+                        {auto.enabled ? "Avanço automático ligado" : "Avanço automático desligado"}
+                    </p>
+                    <p className="text-sm text-gray-800 mt-1 ml-5">
+                        {auto.enabled
+                            ? (auto.pending_reason || `As etapas avançam sozinhas até «${auto.stop_stage}», onde o processo espera por ti.`)
+                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho até ao marketing."}
+                    </p>
+                </div>
+                {canManage && (
+                    <button type="button" onClick={toggle} disabled={saving} className="shrink-0 text-xs font-bold px-5 py-2 rounded-full bg-white text-primary shadow-below hover:bg-gray-50 disabled:opacity-50">
+                        {saving ? "A guardar…" : auto.enabled ? "Desligar" : "Ligar"}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
+
 function StageHistoryCard({ history }) {
     const [open, setOpen] = useState(false);
     if (!history?.length) return null;
@@ -502,6 +550,8 @@ function StageHistoryCard({ history }) {
                         <li key={h.id} className="flex flex-wrap gap-x-3 gap-y-0.5 border-b border-gray-100 pb-2 last:border-0">
                             <span className="text-gray-500 whitespace-nowrap">{h.at_formatted}</span>
                             <span className="font-bold text-black">{h.from && h.from !== h.to ? `${h.from} → ${h.to}` : h.to}</span>
+                            {/* LF-100242: o histórico diz se foi pessoa ou automatismo. */}
+                            <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full self-center ${h.automatic ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-600"}`}>{h.automatic ? "Automático" : "Manual"}</span>
                             <span className="text-gray-600">{h.user || "—"}{h.description ? ` · ${h.description}` : ""}</span>
                         </li>
                     ))}
@@ -606,8 +656,12 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                             <StageCard constants={constants} currentStage={process.stage} selected={selectedStage} onSelect={setSelectedStage} onSave={saveStage} saving={savingStage} canEdit={permissions.canEditStage} canClose={permissions.canClose} gateBlockReason={process.gate_block_reason} />
                         </section>
 
+                        <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
+
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
                         <HouseCard process={process} permissions={permissions} />
+                        <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} />
+                        <MarketingCard process={process} canManage={permissions.canManageMarketing} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />

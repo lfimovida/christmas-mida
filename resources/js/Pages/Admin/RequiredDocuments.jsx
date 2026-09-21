@@ -1,0 +1,260 @@
+import { useState } from "react";
+import { Head, router } from "@inertiajs/react";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { FaArrowDown, FaArrowUp, FaExclamationTriangle, FaPlus, FaTrash } from "react-icons/fa";
+import { handleToast } from "@/Components/toast";
+
+const toastErrors = (errors, fallback) =>
+    handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+
+/**
+ * Admin → Documentos Exigidos (LF-100242).
+ *
+ * O ecrã que faltava dos dois lados: até aqui mudar a checklist de documentos
+ * pedidos — no imobiliário ou no crédito — obrigava a uma migração e a um
+ * deploy. Agora é a L&F que manda nas duas listas.
+ */
+export default function RequiredDocuments({ auth, property, funding }) {
+    const [tab, setTab] = useState("property");
+
+    return (
+        <AuthenticatedLayout bgColor="bg-secondary" user={auth.user}>
+            <Head title="Documentos Exigidos" />
+            <div className="pt-6 sm:pt-10 pb-16 px-3 sm:px-6 md:px-12 bg-secondary min-h-screen">
+                <div className="max-w-5xl mx-auto space-y-6">
+                    <header>
+                        <h1 className="text-2xl sm:text-3xl font-black text-black">Documentos Exigidos</h1>
+                        <p className="text-sm text-gray-600 mt-2 max-w-3xl">
+                            Define que documentos são pedidos em cada processo. A lista do imóvel é a checklist da etapa
+                            «Requisição de Documentos do Imóvel»; a do financiamento é a que o cliente vê no processo de
+                            crédito. As alterações entram em vigor de imediato, sem ser preciso pedir nada à equipa técnica.
+                        </p>
+                    </header>
+
+                    <div className="flex gap-2">
+                        {[
+                            { id: "property", label: "Documentos do Imóvel" },
+                            { id: "funding", label: "Documentos de Financiamento" },
+                        ].map((t) => (
+                            <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setTab(t.id)}
+                                className={`px-5 py-2.5 rounded-full text-sm font-bold ${tab === t.id ? "bg-accent text-white" : "bg-white text-gray-700 shadow-below hover:bg-gray-50"}`}
+                            >
+                                {t.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {tab === "property" ? (
+                        <>
+                            <div className="rounded-2xl bg-yellow-50 border-l-8 border-accent px-5 py-4 text-sm text-gray-800">
+                                <p className="font-extrabold text-black">Lista inicial, a confirmar</p>
+                                <p className="mt-1">
+                                    Os documentos abaixo são uma sugestão nossa para o produto arrancar — não uma decisão da L&amp;F.
+                                    Ajusta-os à vontade: é aqui que a resposta fica registada.
+                                </p>
+                            </div>
+                            {property.groups.map((group) => (
+                                <ListEditor
+                                    key={group.type}
+                                    list="property"
+                                    group={group}
+                                    genericType={property.genericType}
+                                    genericTypeLabel={property.genericTypeLabel}
+                                />
+                            ))}
+                            <NewTypeCard
+                                list="property"
+                                suggestedTypes={property.suggestedTypes}
+                                existingTypes={property.groups.map((g) => g.type)}
+                            />
+                        </>
+                    ) : (
+                        <>
+                            <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
+                                Um tipo de financiamento sem lista própria usa a lista de
+                                «{funding.fallbackType}». Cada documento pode ser pedido <strong>por titular</strong> (um
+                                ficheiro por pessoa) ou uma vez só para o processo.
+                            </div>
+                            {funding.groups.map((group) => (
+                                <ListEditor key={group.type} list="funding" group={group} withPerHolder />
+                            ))}
+                        </>
+                    )}
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+
+function ListEditor({ list, group, withPerHolder = false, genericType = null, genericTypeLabel = null }) {
+    const [items, setItems] = useState(group.items);
+    const [saving, setSaving] = useState(false);
+    const [errors, setErrors] = useState({});
+
+    const dirty = JSON.stringify(items) !== JSON.stringify(group.items);
+
+    const update = (index, patch) => setItems(items.map((it, i) => (i === index ? { ...it, ...patch } : it)));
+
+    const move = (index, delta) => {
+        const target = index + delta;
+        if (target < 0 || target >= items.length) return;
+        const next = [...items];
+        [next[index], next[target]] = [next[target], next[index]];
+        setItems(next);
+    };
+
+    const removeItem = (index) => {
+        const item = items[index];
+        if (item.uploads > 0) {
+            handleToast({
+                message: `«${item.title}» já tem ${item.uploads} ficheiro(s) carregado(s) e não pode ser removido. Torna-o não obrigatório em vez disso.`,
+                type: "error",
+            });
+            return;
+        }
+        setItems(items.filter((_, i) => i !== index));
+    };
+
+    const addItem = () =>
+        setItems([...items, { id: null, title: "", subtitle: "", is_required: true, is_per_holder: true, uploads: 0 }]);
+
+    const save = () => {
+        setSaving(true);
+        setErrors({});
+        router.post(
+            route("admin.required-documents.update"),
+            { list, type: group.type, items },
+            {
+                preserveScroll: true,
+                onSuccess: () => handleToast({ message: "Lista guardada.", type: "success" }),
+                onError: (e) => { setErrors(e); toastErrors(e, "Não foi possível guardar a lista."); },
+                onFinish: () => setSaving(false),
+            }
+        );
+    };
+
+    const label = genericType && group.type === genericType ? genericTypeLabel : group.label;
+
+    return (
+        <section className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 className="text-primary font-extrabold text-lg">{label} <span className="text-gray-400 text-sm font-normal">({items.length})</span></h2>
+                <div className="flex gap-3">
+                    <button type="button" onClick={() => setItems(group.items)} disabled={!dirty} className="bg-black text-white px-5 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
+                    <button type="button" onClick={save} disabled={!dirty || saving} className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                </div>
+            </div>
+
+            {errors.items && (
+                <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-2.5 mb-4 flex items-start gap-2">
+                    <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />{errors.items}
+                </p>
+            )}
+
+            <ul className="space-y-3">
+                {items.map((item, index) => (
+                    <li key={item.id ?? `novo-${index}`} className="border border-gray-100 rounded-xl p-3 sm:p-4">
+                        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 items-start">
+                            <div>
+                                <label className="block text-xs font-bold text-black mb-1">Nome do documento</label>
+                                <input
+                                    value={item.title}
+                                    onChange={(e) => update(index, { title: e.target.value })}
+                                    maxLength={255}
+                                    className="w-full rounded-xl px-4 py-2.5 text-sm bg-white ring-1 ring-gray-200 border-none focus:ring-2 focus:ring-accent"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-black mb-1">Indicação para quem o entrega</label>
+                                <input
+                                    value={item.subtitle ?? ""}
+                                    onChange={(e) => update(index, { subtitle: e.target.value })}
+                                    maxLength={255}
+                                    className="w-full rounded-xl px-4 py-2.5 text-sm bg-white ring-1 ring-gray-200 border-none focus:ring-2 focus:ring-accent"
+                                />
+                            </div>
+                            <div className="flex items-center gap-1 lg:pt-6">
+                                <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Subir" aria-label={`Subir ${item.title || "documento"}`}><FaArrowUp className="w-3.5 h-3.5" /></button>
+                                <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Descer" aria-label={`Descer ${item.title || "documento"}`}><FaArrowDown className="w-3.5 h-3.5" /></button>
+                                <button type="button" onClick={() => removeItem(index)} className="text-gray-400 hover:text-red-600 p-2" title="Remover" aria-label={`Remover ${item.title || "documento"}`}><FaTrash className="w-3.5 h-3.5" /></button>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-5 mt-3">
+                            <label className="flex items-center gap-2 text-sm cursor-pointer">
+                                <input type="checkbox" checked={!!item.is_required} onChange={(e) => update(index, { is_required: e.target.checked })} />
+                                Obrigatório
+                            </label>
+                            {withPerHolder && (
+                                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                                    <input type="checkbox" checked={!!item.is_per_holder} onChange={(e) => update(index, { is_per_holder: e.target.checked })} />
+                                    Um por titular
+                                </label>
+                            )}
+                            {item.uploads > 0 && (
+                                <span className="text-xs text-gray-500">{item.uploads} ficheiro(s) já carregado(s) — não pode ser removido.</span>
+                            )}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+
+            <button type="button" onClick={addItem} className="mt-4 text-sm font-bold text-accent hover:underline inline-flex items-center gap-2">
+                <FaPlus className="w-3 h-3" />Adicionar documento
+            </button>
+        </section>
+    );
+}
+
+/** Criar uma lista própria para um tipo de imóvel (a lista genérica continua a servir os outros). */
+function NewTypeCard({ list, suggestedTypes = [], existingTypes = [] }) {
+    const [type, setType] = useState("");
+    const [saving, setSaving] = useState(false);
+
+    const available = suggestedTypes.filter((t) => !existingTypes.includes(t));
+
+    const create = () => {
+        const value = type.trim();
+        if (!value) return;
+        setSaving(true);
+        router.post(
+            route("admin.required-documents.update"),
+            { list, type: value, items: [{ id: null, title: "Documento", subtitle: "", is_required: true }] },
+            {
+                preserveScroll: true,
+                onSuccess: () => { setType(""); handleToast({ message: `Lista criada para «${value}».`, type: "success" }); },
+                onError: (e) => toastErrors(e, "Não foi possível criar a lista."),
+                onFinish: () => setSaving(false),
+            }
+        );
+    };
+
+    return (
+        <section className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <h2 className="text-primary font-extrabold text-lg mb-2">Lista própria por tipo de imóvel</h2>
+            <p className="text-sm text-gray-600 mb-4">
+                Se um tipo de imóvel precisar de documentos diferentes, cria-lhe uma lista própria. Os imóveis dos
+                restantes tipos continuam a usar a lista de todos os tipos.
+            </p>
+            <div className="flex flex-wrap gap-3">
+                <input
+                    value={type}
+                    onChange={(e) => setType(e.target.value)}
+                    list={`tipos-${list}`}
+                    maxLength={100}
+                    placeholder="Ex.: Terreno"
+                    className="flex-1 min-w-[220px] rounded-xl px-4 py-2.5 text-sm bg-white ring-1 ring-gray-200 border-none focus:ring-2 focus:ring-accent"
+                />
+                <datalist id={`tipos-${list}`}>
+                    {available.map((t) => <option key={t} value={t} />)}
+                </datalist>
+                <button type="button" onClick={create} disabled={!type.trim() || saving} className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                    {saving ? "A criar…" : "Criar lista"}
+                </button>
+            </div>
+        </section>
+    );
+}
