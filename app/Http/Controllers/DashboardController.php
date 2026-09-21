@@ -1821,7 +1821,8 @@ class DashboardController extends Controller
      * authenticated account can still fetch /painel/pagamentos and read the
      * company payments payload out of the Inertia props, and production()
      * never authorizes ?user_id=. Adding a role here hides an area; it does
-     * not protect one. A real guard on the route group is its own card.
+     * not protect one. The real guard — role middleware on the /painel group
+     * and authorization of ?user_id= — is LF-100124 (PR #290), already open.
      */
     private const PAYMENTS_HIDDEN_ROLES = ['AdministrativeCoordinator'];
 

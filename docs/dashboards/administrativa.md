@@ -22,8 +22,11 @@ separadores e um payload de zeros).
 middleware de papel: qualquer conta autenticada continua a conseguir pedir
 `/painel/pagamentos` e ler o payload nas props do Inertia, e `production()`
 não valida `?user_id=`. Acrescentar um papel a `CHARGES_HIDDEN_ROLES` /
-`PAYMENTS_HIDDEN_ROLES` esconde uma área; não a protege. O guarda a sério é
-card próprio (medido na revisão deste PR).
+`PAYMENTS_HIDDEN_ROLES` esconde uma área; não a protege. O guarda a sério —
+middleware de papel no grupo `/painel` e autorização do `?user_id=` — é o
+[[LF-100124]], já com PR #290 aberto (a revisão deste PR mediu o efeito:
+props de pagamentos da empresa legíveis por um Consultor, e `?user_id=` a
+devolver o nome e o email de outra pessoa).
 
 **Verificação** (coluna «verificado»): recomputação independente em SQL
 puro sobre a base de dev (dump de produção) a 21/09/2026, só contagens e
