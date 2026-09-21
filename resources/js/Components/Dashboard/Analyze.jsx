@@ -38,14 +38,15 @@ export default function AnalyseDashboard({ resultados, showEmissions = true }) {
     const bigNumbers = resultados?.bignumbers || [];
 
     // A chart of twelve zeros reads like a result ("nothing was recovered
-    // this year"). Today it means something else: no reactivation has ever
-    // been RECORDED — the monthly receipt import un-cancels a policy without
+    // this year"). Today it means something else: no reactivation has been
+    // RECORDED — the monthly receipt import un-cancels a policy without
     // writing a history row (LF-100262). Say so on the card rather than let
-    // the zero speak for itself.
+    // the zero speak for itself. The test is on THIS YEAR's series, which is
+    // all the tab knows, so the sentence says "este ano" too.
     const noRecoveriesRecorded =
         recuperadosData.length > 0 && recuperadosData.every((value) => Number(value) === 0);
     const EMPTY_NOTE =
-        "Ainda não há recuperações registadas. Uma apólice que volte a estar ativa só entra aqui se a reativação ficar no histórico da apólice — ver LF-100262.";
+        "Este ano ainda não há recuperações registadas. Uma apólice que volte a estar ativa só entra aqui se a reativação ficar no histórico da apólice — ver LF-100262.";
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">

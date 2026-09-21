@@ -1167,9 +1167,10 @@ class DashboardController extends Controller
             'staff' => [
                 'by_role' => $byRole,
                 'active' => $isStaff(User::query())->count(),
-                // The complement of the same rule, so the two always partition
-                // the accounts that have a role at all: anyone carrying an
-                // excluded role is archived (the technical account aside).
+                // The complement of the same rule for the archived half:
+                // anyone carrying «Inativo(a)». Not a partition of every
+                // account — a SuperAdmin-only account is in neither number,
+                // which is what NON_STAFF_ROLES is for.
                 'archived' => User::role(self::ARCHIVED_ROLE)->count(),
             ],
         ];
@@ -1812,8 +1813,10 @@ class DashboardController extends Controller
      * Narrow on purpose, like CHARGES_HIDDEN_ROLES: it names the role the
      * client took the area away from rather than flipping every other role's
      * URL over in the same breath. For the Administrativa the page answered
-     * 200 with nothing but the tab bar and a payload of zeros — no leak, but
-     * a navigable URL that shows nothing.
+     * 200 with nothing but the tab bar and a payload of zeros: a navigable
+     * URL that shows nothing. (Not "harmless because empty" — payments()
+     * applies no role or user filter at all, which is the point of the
+     * paragraph below.)
      *
      * NOT AUTHORIZATION. This list (like CHARGES_HIDDEN_ROLES and
      * ANALYSE_WITHOUT_EMISSIONS_ROLES) says what a role's dashboard SHOWS, not
