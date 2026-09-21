@@ -2279,7 +2279,10 @@ class DashboardController extends Controller
             return 'só das apólices de que és consultor';
         }
 
-        return 'das apólices da tua carteira e das da tua equipa (' . count($ownerIds) . ' pessoas)';
+        // "(N pessoas)" glued to "a tua equipa" reads as N people BESIDES
+        // the viewer, and N counts the viewer. leads()'s label does not have
+        // the problem because it opens with "Tu e"; here "ao todo" closes it.
+        return 'das apólices da tua carteira e das da tua equipa (' . count($ownerIds) . ' pessoas ao todo)';
     }
 
     public function charges(AtRiskPolicyService $atRisk)

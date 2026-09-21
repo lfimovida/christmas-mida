@@ -455,7 +455,9 @@ class TeamDashboardNumbersTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('reference', 'charges')
                 ->where('resultados.cards.overdue.policies', 3)
-                ->where('resultados.scope_label', 'das apólices da tua carteira e das da tua equipa (3 pessoas)')
+                // "3 pessoas" is the whole book — the DDJ and the two people
+                // under him — so the label says "ao todo".
+                ->where('resultados.scope_label', 'das apólices da tua carteira e das da tua equipa (3 pessoas ao todo)')
                 ->where('resultados.can_sync', false)
             );
 

@@ -300,7 +300,7 @@ export default function CollectionsPanel({ resultados }) {
             {/* Freshness + sync shortcut, top-right like the Apólices em Risco
                 header — it is the first thing whoever doubts the numbers looks
                 for. The button only goes to CEO/FinancialDirector (rvs.sync). */}
-            {(lastSync || canSync) && (
+            {(lastSync || canSync || resultados?.scope_label) && (
                 <div className="flex flex-wrap items-center justify-end gap-3 -mb-4 sm:-mb-6">
                     {lastSync && (
                         <p className="text-xs text-gray-500">

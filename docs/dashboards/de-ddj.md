@@ -147,7 +147,7 @@ do ⓘ. O consultor continua a ler o que lia.
 | Âmbito | Texto |
 |---|---|
 | 1 carteira (consultor, ou diretor sem ninguém ligado) | «só das apólices de que és consultor» |
-| N carteiras (DE, DDJ, Gestora de Crédito) | «das apólices da tua carteira e das da tua equipa (N pessoas)» |
+| N carteiras (DE, DDJ, Gestora de Crédito) | «das apólices da tua carteira e das da tua equipa (N pessoas ao todo)» — N conta o próprio |
 | Toda a empresa (CEO, Financeira, Administrativa) | «de toda a carteira da L&F» |
 
 ## Correções neste PR

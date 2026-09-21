@@ -187,7 +187,7 @@ const leads = {
 };
 
 const card = (policies, receipts, amount) => ({ policies, receipts, amount, label: '', synced_at: null, origin: null });
-const DIRECTOR_SCOPE = 'das apólices da tua carteira e das da tua equipa (8 pessoas)';
+const DIRECTOR_SCOPE = 'das apólices da tua carteira e das da tua equipa (8 pessoas ao todo)';
 const charges = {
     cards: {
         in_collection: card(150, 199, 4966.73),
