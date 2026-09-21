@@ -1357,7 +1357,7 @@ class RealEstateProcessController extends Controller
         // que a linha existe, não que se aplica a este processo — sem isto um id
         // de outra lista era aceite e o ficheiro ficava numa linha que o
         // processo nem mostra (o mesmo cuidado que o crédito tem com holder_id).
-        $checklistIds = PropertyRequiredDocument::forProperty($process->house)->pluck('id');
+        $checklistIds = PropertyRequiredDocument::forProperty($process->resolvedHouse())->pluck('id');
         if (! $checklistIds->contains((int) $validated['property_required_document_id'])) {
             abort(404, 'Esse documento não faz parte da checklist deste imóvel.');
         }
@@ -1446,7 +1446,7 @@ class RealEstateProcessController extends Controller
 
     private function marketingPayload(RealEstateProcess $process): array
     {
-        $house = $process->house;
+        $house = $process->resolvedHouse();
 
         return [
             'listing_text' => $process->marketing_listing_text,
@@ -1484,7 +1484,8 @@ class RealEstateProcessController extends Controller
     {
         $this->checkAccess();
         $process = $this->findVisible($id);
-        if (! $this->canEdit($process, 'marketing') || ! $process->house) {
+        $house = $process->resolvedHouse();
+        if (! $this->canEdit($process, 'marketing') || ! $house) {
             abort(403, 'Não tens permissão para gerir as fotografias deste imóvel.');
         }
 
@@ -1497,7 +1498,6 @@ class RealEstateProcessController extends Controller
             'images.*.max' => 'Cada fotografia não pode exceder 16MB.',
         ]);
 
-        $house = $process->house;
         $maxOrder = $house->images()->max('order') ?? -1;
 
         foreach ($request->file('images') as $index => $image) {
@@ -1516,7 +1516,7 @@ class RealEstateProcessController extends Controller
     {
         $this->checkAccess();
         $process = $this->findVisible($id);
-        if (! $this->canEdit($process, 'marketing') || ! $process->house) {
+        if (! $this->canEdit($process, 'marketing') || ! $process->house_id) {
             abort(403, 'Não tens permissão para gerir as fotografias deste imóvel.');
         }
 

@@ -551,6 +551,24 @@ class RealEstateProcess extends Model
     ];
 
     /**
+     * O imóvel do processo sem depender de quem o carregou.
+     *
+     * `preventLazyLoading` está ligado fora de produção, e estes caminhos
+     * (avanço automático, checklist, texto do anúncio) correm tanto a partir do
+     * detalhe — que faz eager load — como de endpoints que só têm o processo.
+     * Uma query explícita quando a relação não está carregada é o idioma da
+     * casa (ver Document::fieldLabel).
+     */
+    public function resolvedHouse(): ?House
+    {
+        if ($this->relationLoaded('house')) {
+            return $this->house;
+        }
+
+        return $this->house_id ? House::find($this->house_id) : null;
+    }
+
+    /**
      * A checklist deste processo, já com o estado de cada linha: a lista que se
      * aplica ao tipo de imóvel (PropertyRequiredDocument::forProperty) cruzada
      * com os ficheiros já carregados.
@@ -561,7 +579,7 @@ class RealEstateProcess extends Model
      */
     public function propertyDocumentChecklist()
     {
-        $required = PropertyRequiredDocument::forProperty($this->house);
+        $required = PropertyRequiredDocument::forProperty($this->resolvedHouse());
 
         $uploads = $this->propertyDocuments()
             ->with('creator')

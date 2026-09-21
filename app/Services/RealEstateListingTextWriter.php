@@ -42,9 +42,7 @@ class RealEstateListingTextWriter
      */
     public function writeFor(RealEstateProcess $process): string
     {
-        $house = $process->house;
-
-        if (! $house) {
+        if (! $process->resolvedHouse()) {
             throw new RuntimeException('O processo não tem imóvel associado — não há sobre o que escrever.');
         }
 
@@ -97,7 +95,7 @@ PROMPT;
 
     public function userPrompt(RealEstateProcess $process): string
     {
-        $house = $process->house;
+        $house = $process->resolvedHouse();
 
         $lines = ['DADOS DO IMÓVEL'];
 
