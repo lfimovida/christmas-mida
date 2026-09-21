@@ -1,4 +1,5 @@
 import NavButton from "@/Components/Dashboard/NavButton";
+import ChargesNavButton from "@/Components/Dashboard/ChargesNavButton";
 import TeamDashboard from "@/Components/Dashboard/Team";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import PaymentsDashboard from "@/Components/Dashboard/Payments";
@@ -37,7 +38,7 @@ export default function CEODashboard({ role, reference, resultados }) {
                         <NavButton label="Fecho do mês" path="dashboard.close" active={reference === 'close'} />
                     )}
                     <NavButton label="Contratos" path="dashboard.contracts" active={reference === 'contracts'} />
-                    <NavButton label="Cobranças" path="dashboard.charges" active={reference === 'charges'} />
+                    <ChargesNavButton active={reference === 'charges'} />
                     <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
                     <NavButton label="Despesas" path="dashboard.expenses" active={reference === 'expenses'} />
                     <NavButton label="Total" path="dashboard.total" active={reference === 'total'} />

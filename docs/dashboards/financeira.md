@@ -12,8 +12,13 @@ cartão.
 Os textos dos ⓘ vivem em `HINTS` no topo de cada componente.
 
 **Verificação** (coluna «verificado»): agregados recalculados sobre a base de
-dev (dump de produção), sempre contagens e somas — nunca nomes, NIF ou
-e-mails. Testes automáticos:
+**dev** (dump de produção), sempre contagens e somas — nunca nomes, NIF ou
+e-mails. **Todos os números desta página são de dev, a 21/09/2026**, e não
+batem certo com uma staging: cada staging é semeada de um dump saneado
+diferente. Exemplo já observado — «Escriturados por marcar» dá **6 em 17** em
+dev e **5 em 16** na staging do teste em Chrome. É o mesmo número, contado em
+bases diferentes; o que tem de bater certo é o cartão contra a fila de
+`/financeira/escriturados` **no mesmo ambiente**. Testes automáticos:
 `tests/Feature/FinancialDirectorDashboardTest.php` (17 testes: a flag e os
 números) e `tests/js/financialDashboardTooltips.test.mjs` (todos os cartões
 têm ⓘ, nas duas configurações da flag).
@@ -134,7 +139,7 @@ três vezes.
 | Objetivo Mensal | «Último mês» × 1,1 | sim (fórmula) | **Não é uma meta da L&F** — é um valor de exemplo deixado no código («using last month * 1.1 as example»). Não existe meta de custo configurável: `commission_settings` só tem metas de produção. O ⓘ diz isto. Ver perguntas. |
 | Grupo Interno · Aprovadas | `policy_payments` · `paid` · `payment_date` no mês corrente · `COUNT` | sim — set: 0 (jul: 545) | O título e o «Mais >>» apontam para os pagamentos internos, mas o número conta **recibos de cliente da Real Vida**. Ver perguntas. |
 | Grupo Interno · Em falta | idem · `overdue` · `due_date` no mês | sim — set: 0; os 12 recibos em atraso da base vencem em julho | |
-| Grupo Interno · Pendentes | idem · `pending_cancellation` · `due_date` no mês | **corrigido neste PR** — filtrava por `payment_date`, que é NULL nos 54 recibos em processo de anulação da base: dava zero para sempre | |
+| Grupo Interno · Pendentes | idem · `pending_cancellation` · `due_date` no mês | **corrigido neste PR** — filtrava por `payment_date`, que é NULL nos 54 recibos em processo de anulação da base: dava zero para sempre | Passou de **impossível** a **vazio agora**: nenhum recibo em anulação vence em setembro, por isso o ecrã continua a mostrar 0. A diferença é real mas não é observável este mês — só num mês com vencimentos. |
 | Comissões · Aprovadas / Em falta / Pendentes | `commission_policies` das comissões do mês corrente, por estado da comissão (paid / pending-payment / pending-receipt) | sim — set: 0/0/0; jul: 0/0/378 (os 378 são de «Pendente de Recibo», que é o terceiro contador) | Conta **linhas de apólice**, não pessoas: uma pessoa com 60 apólices conta 60 vezes. O «Mais >>» abre a lista, que conta pessoas. |
 | Carteiras · Aprovadas / Em falta / Pendentes | idem, limitado a `type IN (WP, WT)` | sim — set: 0/0/0 | Sem nenhuma linha WT em dev. |
 | Vouchers Entregues | top 10 por `SUM(total_commission)` das comissões **pagas** do mês corrente | sim — set: vazio | Não são vouchers: é o ranking de comissões pagas, com nomes e fotografias. O seletor «Campanha» não filtra nada. |
@@ -266,9 +271,17 @@ branco. **Nenhum separador é retirado ao CEO.**
 6. **`FinancialDirectorDashboard.jsx`**: o redirecionamento de «people» apontava
    para `/dashboard/payments`, que não é rota nenhuma (as rotas do painel vivem
    sob `/painel`). Passa a `route('dashboard.payments')`.
-7. **Cobranças** ganha botão no painel (decisão de 20/09), escondido quando a
-   conta não tem `can_access_insurance` — `charges()` devolve-lhe 404, e um
-   atalho que aterra num erro lê-se como a página estar avariada.
+7. **Cobranças** ganha botão no painel (decisão de 20/09). O botão passou a
+   viver num componente só dele, `ChargesNavButton.jsx`, que esconde o
+   separador quando a conta não tem `can_access_insurance` — `charges()`
+   devolve-lhe 404, e um atalho que aterra num erro lê-se como a página estar
+   avariada. **A primeira versão pôs a guarda só no painel da Financeira e
+   estava errada**: as contas sem seguros que existem são `CreditTeamManager`,
+   papel que o `Pages/Dashboard/Index.jsx` não enumera e que por isso cai no
+   painel de **Consultor** — a guarda tinha ficado no único painel onde nunca
+   faz falta. Agora os **seis** painéis que desenham o botão usam o mesmo
+   componente, e `tests/js/chargesTabCreditOnly.test.mjs` verifica-os painel a
+   painel, descobrindo a lista por quem importa o componente.
 8. **Setas de «Total de Gastos» e «Objetivo Mensal»**: apontavam sempre para
    cima, mesmo com a cor a dizer que tinha descido. Seguem a variação, como o
    cartão do meio já fazia.
@@ -281,6 +294,29 @@ branco. **Nenhum separador é retirado ao CEO.**
     comissões de toda a gente sem salários — é o contrário: filtra a
     `is_interno` e soma os salários. Era texto copiado de `contracts()`, onde
     está certo. Corrigido nos dois componentes e nas duas linhas desta tabela.
+
+---
+
+## O que a validação em Chrome consegue e não consegue mostrar
+
+Três das correções estão certas no código mas **não são observáveis no mês
+corrente**. Dizê-lo é parte do trabalho: um ecrã que continua a mostrar 0 não é
+prova de que o defeito ficou, nem de que foi resolvido.
+
+| Correção | O que se vê hoje | Porquê |
+|---|---|---|
+| «Grupo Interno · Pendentes» | continua **0** | A causa do zero permanente desapareceu (já não filtra por uma coluna que é NULL em 54/54), mas nenhum recibo em anulação vence em setembro. Passou de **impossível** a **vazio agora**. |
+| Donuts de «Lucros e Prejuízos» | **0 / 0 / 0** | Sem valores negativos não há arco invertido para ver. O que **é** visível é o formato: `+0 €` onde o código antigo escrevia `-0`. |
+| Setas de «Total de Gastos» e «Objetivo Mensal» | não aparecem | A linha da percentagem é condicional a variação ≠ 0, e a variação é 0 num mês sem gastos. |
+
+**A que se demonstra bem é a do cartão «Último mês»**: −100 % contra 0 %, seta
+para baixo, a vermelho, e a legenda nova «vs o mês anterior a esse». É por essa
+que se deve começar.
+
+Bem visível também, e pela razão certa: os dois ⓘ dos gráficos de **Total** e
+**Contratos** lêem-se lado a lado como descrevendo séries diferentes e a negar
+explicitamente ser o outro — precisamente porque a série do Total está toda a
+zeros e a de Contratos não.
 
 ---
 
