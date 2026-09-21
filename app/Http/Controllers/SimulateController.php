@@ -12,12 +12,14 @@ use App\Models\Simulation;
 use Inertia\Inertia;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use App\Exceptions\InsurerRejectedSimulationException;
+use App\Exceptions\InsurerUnavailableException;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\HealthPlanPremium;
 use App\Services\Insurance\PersonalAccidentsPremium;
@@ -353,6 +355,23 @@ class SimulateController extends Controller
     }
 
     /**
+     * LOW-3 (revisão #337) — the insurer answered 5xx, or did not answer at
+     * all. Same 503 for the visitor as any other failure, but NOT reported to
+     * GlitchTip: a Real Vida outage is not a bug of ours, and one event per
+     * failed simulation buried the real bugs during the two outages of the
+     * past three days. The log still carries it; the alarm is LF-100261.
+     */
+    private function insurerUnavailable(string $api, ?int $status, ?string $body = null, ?\Throwable $previous = null): InsurerUnavailableException
+    {
+        $detail = $status !== null ? "HTTP {$status}" : 'sem resposta';
+        if ($body !== null && $body !== '') {
+            $detail .= ': ' . Str::limit($body, 300);
+        }
+
+        return new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+    }
+
+    /**
      * LF-1153 — the one answer for every simulator's `catch`.
      *
      * The insurer refused a field → 422 with the translated reason (and the
@@ -378,6 +397,20 @@ class SimulateController extends Controller
                 'error'      => $e->userMessage,
                 'error_type' => $e->errorType,
             ], 422);
+        }
+
+        if ($e instanceof InsurerUnavailableException) {
+            // LOW-3: avaria do fornecedor — fica no log, não vai para o
+            // GlitchTip (ver o docblock da excepção).
+            Log::error("{$label}: " . $e->getMessage(), [
+                'exception'      => get_class($e),
+                'insurer_status' => $e->insurerStatus,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+            ], 503);
         }
 
         // M2 (revisão #337): a resposta fica fixa, mas a exceção segue para o
@@ -417,7 +450,13 @@ class SimulateController extends Controller
 
         $whole = fn (float $amount) => $amount === floor($amount) ? (int) $amount : round($amount, 2);
 
-        $message = $productMinimum !== null && abs($applied - $productMinimum) < 0.5
+        // MED-1 (revisão #337): «subiu para o mínimo do produto» só se pode
+        // dizer de uma SUBIDA. Sem a comparação com o pedido, um capital
+        // BAIXADO para 120 000 (200 000 → 120 000) saía como «ajustou para o
+        // mínimo do produto», que é falso — e, desde que o simulador público
+        // recusa tudo abaixo do mínimo antes de chamar, a descida passou a ser
+        // a ÚNICA forma de um visitante ver essa frase.
+        $message = $productMinimum !== null && $applied > $requested && abs($applied - $productMinimum) < 0.5
             ? 'A Real Vida ajustou o capital para o mínimo do produto: ' . ProductLimits::euros($productMinimum) . '.'
             : sprintf(
                 'A Real Vida ajustou o capital seguro de %s para %s.',
@@ -480,6 +519,25 @@ class SimulateController extends Controller
      */
     private function validatePersonalAccidentsRequest(Request $request)
     {
+        return $this->validatePersonalAccidentsFields($request, withProductLimits: true);
+    }
+
+    /**
+     * LOW-4 (revisão #337) — a FORMA do pedido de Acidentes Pessoais, sem os
+     * limites do produto: é o que o simulador do STAFF valida. Sem isto, um
+     * POST sem `birthday`/`payment`/`version` rebentava dentro do construtor
+     * do payload e saía como 503 «seguradora indisponível» (mais um evento no
+     * GlitchTip) por um erro de input.
+     *
+     * NÃO é um portão de produto: nenhuma idade é recusada aqui (M3).
+     */
+    private function validatePersonalAccidentsShape(Request $request)
+    {
+        return $this->validatePersonalAccidentsFields($request, withProductLimits: false);
+    }
+
+    private function validatePersonalAccidentsFields(Request $request, bool $withProductLimits)
+    {
         $data = $request->all();
 
         $validator = Validator::make($data, [
@@ -503,15 +561,19 @@ class SimulateController extends Controller
             'quoteQuestions.array'   => 'Questionário inválido',
         ]);
 
-        $validator->after(function ($validator) use ($data) {
-            $this->addAgeError(
-                $validator,
-                'birthday',
-                $data['birthday'] ?? null,
-                ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
-                ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
-            );
-        });
+        // M3: os limites do produto (idade) são do simulador PÚBLICO; o do
+        // staff chega aqui por validatePersonalAccidentsShape() e não os corre.
+        if ($withProductLimits) {
+            $validator->after(function ($validator) use ($data) {
+                $this->addAgeError(
+                    $validator,
+                    'birthday',
+                    $data['birthday'] ?? null,
+                    ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
+                    ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
+                );
+            });
+        }
 
         return $validator->fails() ? $this->validationFailure($validator) : null;
     }
@@ -752,10 +814,23 @@ class SimulateController extends Controller
                 'status' => $response->status(),
                 'body' => $response->body()
             ]);
-            throw new \Exception('Failed to retrieve token: HTTP ' . $response->status() . ' - ' . $response->body());
+
+            // LOW-3: 5xx é a seguradora em baixo (não reportado); um 4xx é o
+            // nosso lado do contrato (credenciais) e continua a ir para o
+            // GlitchTip.
+            if ($response->serverError()) {
+                throw $this->insurerUnavailable('Authentication', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('Failed to retrieve token: HTTP ' . $response->status());
+        } catch (InsurerUnavailableException $e) {
+            throw $e;
+        } catch (ConnectionException $e) {
+            Log::error("Token retrieval error: " . $e->getMessage());
+            throw $this->insurerUnavailable('Authentication', null, null, $e);
         } catch (\Exception $e) {
             Log::error("Token retrieval error: " . $e->getMessage());
-            throw new \Exception('Error fetching token: ' . $e->getMessage());
+            throw new \RuntimeException('Error fetching token: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -947,9 +1022,14 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            throw new \RuntimeException('VP API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
-        } catch (InsurerRejectedSimulationException $e) {
+            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
+            // é a seguradora em baixo, não um bug nosso — LOW-3.
+            throw $this->insurerUnavailable('VP', $response->status(), $response->body());
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('VP', null, null, $e);
         } catch (\Exception $e) {
             throw new \RuntimeException('Error calling VP API: ' . $e->getMessage(), 0, $e);
         }
@@ -1025,9 +1105,14 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            throw new \RuntimeException('Health API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
-        } catch (InsurerRejectedSimulationException $e) {
+            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
+            // é a seguradora em baixo, não um bug nosso — LOW-3.
+            throw $this->insurerUnavailable('Health', $response->status(), $response->body());
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('Health', null, null, $e);
         } catch (\Exception $e) {
             throw new \RuntimeException('Error calling Health API: ' . $e->getMessage(), 0, $e);
         }
@@ -1147,9 +1232,14 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            throw new \RuntimeException('Personal Accidents API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
-        } catch (InsurerRejectedSimulationException $e) {
+            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
+            // é a seguradora em baixo, não um bug nosso — LOW-3.
+            throw $this->insurerUnavailable('Personal Accidents', $response->status(), $response->body());
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('Personal Accidents', null, null, $e);
         } catch (\Exception $e) {
             throw new \RuntimeException('Error calling Personal Accidents API: ' . $e->getMessage(), 0, $e);
         }
@@ -1164,7 +1254,20 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVH($formData)
     {
-        $result = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+        try {
+            $result = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+        } catch (\Exception $e) {
+            // O serviço embrulha tudo em \Exception e perde o tipo, mas as duas
+            // frases que lança são ambas do lado da seguradora: «VH API call
+            // failed:» (resposta não-2xx) e «Error calling VH API:» (transporte).
+            // Qualquer outra coisa é nossa e continua a ser reportada (LOW-3).
+            $message = $e->getMessage();
+            if (str_starts_with($message, 'VH API call failed:') || str_starts_with($message, 'Error calling VH API:')) {
+                throw $this->insurerUnavailable('VH', null, Str::limit($message, 300), $e);
+            }
+
+            throw $e;
+        }
 
         // parseSoapResponse() answers ['error' => …] instead of throwing when
         // the XML cannot be read; that is not a quote and must not be saved
@@ -1640,6 +1743,12 @@ class SimulateController extends Controller
 
         // M3 (revisão #337): sem limites de idade no simulador interno — o
         // staff cota o que introduzir; a recusa da seguradora chega como 422.
+        // A FORMA é validada na mesma (LOW-4): campos em falta são um 422, não
+        // uma avaria da seguradora.
+        if ($validationError = $this->validatePersonalAccidentsShape($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 

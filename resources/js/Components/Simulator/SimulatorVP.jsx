@@ -21,12 +21,8 @@ import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
-import { validateVpForm, erroredFieldLabels } from "@/lib/vpFormRules";
+import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
 
-// `minCapital` and `ageLimits` ({ min, max }) come from SimulateController
-// (ProductLimits): the same limits the PUBLIC endpoint enforces before calling
-// Real Vida (LF-1154 / LF-1153), shown as hints so the 422 is not a surprise.
-// The staff simulator receives neither (M3) and quotes what staff enter.
 export default function SimulatorVP({
     paymentSplittings,
     coverages,
@@ -243,7 +239,7 @@ export default function SimulatorVP({
                 setSimulationFailed(true);
                 const errorType = result.error_type || null;
                 const errorMessage = result.error || `Erro: ${response.statusText}`;
-                // Show inline error for specific cases so the user sees actionable guidance
+                setFieldErrors(serverFieldErrors(result.errors)); // LOW-1
                 setSimulationError({ message: errorMessage, type: errorType });
                 handleToast({
                     type: 'error',
@@ -624,10 +620,12 @@ export default function SimulatorVP({
                             </section>
                         )}
                         <section className="mb-8">
+                            {/* LOW-2: a prop chegava da página e nunca era desenhada. */}
                             <InsuredPeople
                                 formData={formData}
                                 onChange={handleInsuredPeopleChange}
                                 errors={fieldErrors}
+                                ageLimits={ageLimits}
                             />
                         </section>
                         <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">

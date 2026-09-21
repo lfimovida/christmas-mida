@@ -235,6 +235,129 @@ class SimulatorInsurerErrorsTest extends TestCase
         Exceptions::assertReportedCount(1);
     }
 
+    /**
+     * LOW-3 (revisão #337): uma avaria da seguradora dá o mesmo 503 ao
+     * visitante, mas NÃO é um bug nosso — não pode encher o GlitchTip a cada
+     * simulação falhada enquanto a Real Vida estiver em baixo. Fica no log.
+     */
+    public function test_an_insurer_outage_is_a_503_but_is_not_reported(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('<html>502 Bad Gateway</html>', 502)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
+            ->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+
+        Exceptions::assertNothingReported();
+    }
+
+    public function test_an_insurer_connection_failure_is_not_reported_either(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([
+            self::PA_QUOTE => fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out'),
+        ]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertStringNotContainsString('cURL', $response->getContent());
+
+        Exceptions::assertNothingReported();
+    }
+
+    /** O mesmo para a autenticação: um 5xx no token é a seguradora, não nós. */
+    public function test_a_token_endpoint_outage_is_not_reported(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida(['*authentication/authenticate*' => Http::response('Service Unavailable', 503)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
+            ->assertStatus(503);
+
+        Exceptions::assertNothingReported();
+    }
+
+    /**
+     * Um 401 a MEIO do voo (token expirado entre a autenticação e a cotação)
+     * é infraestrutura, não um bug nosso: 503 ao visitante, nada no GlitchTip.
+     */
+    public function test_an_expired_token_mid_flight_is_not_reported(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('{"message":"Unauthorized"}', 401)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
+            ->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+
+        Exceptions::assertNothingReported();
+    }
+
+    /**
+     * O corpo que o visitante vê é O MESMO nos dois lados da fronteira do
+     * `report()` — a diferença é só o que chega ao GlitchTip.
+     */
+    public function test_the_503_body_is_identical_whether_or_not_it_is_reported(): void
+    {
+        Exceptions::fake();
+
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('502 Bad Gateway', 502)]);
+        $vendor = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+        $vendor->assertStatus(503);
+
+        $this->fakeRealVida([self::PA_QUOTE => fn () => throw new \TypeError('argument #1 must be of type array, null given')]);
+        $ours = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+        $ours->assertStatus(503);
+
+        $this->assertSame($vendor->getContent(), $ours->getContent());
+        Exceptions::assertReported(\TypeError::class);
+        Exceptions::assertReportedCount(1);
+    }
+
+    /** Mas um 401 na AUTENTICAÇÃO são as NOSSAS credenciais — isso é para ver. */
+    public function test_bad_insurer_credentials_are_reported(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida(['*authentication/authenticate*' => Http::response('Unauthorized', 401)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
+            ->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+
+        Exceptions::assertReported(\RuntimeException::class);
+    }
+
+    /**
+     * LOW-4 (revisão #337): um POST directo ao simulador do staff sem os
+     * campos obrigatórios rebentava lá dentro e saía como 503 «seguradora
+     * indisponível» (mais um evento no GlitchTip) por um erro de input.
+     */
+    public function test_the_staff_personal_accidents_endpoint_rejects_missing_fields_with_a_422(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida();
+        $staff = $this->staffUser();
+
+        foreach ([
+            'birthday' => 'Introduza a data de nascimento',
+            'payment'  => 'Selecione o tipo de pagamento',
+            'version'  => 'Selecione a versão do seguro',
+        ] as $field => $message) {
+            $payload = $this->paPayload();
+            unset($payload[$field]);
+
+            $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $payload)
+                ->assertStatus(422)
+                ->assertJsonPath('error', $message);
+        }
+
+        $this->assertRealVidaNotCalled();
+        Exceptions::assertNothingReported();
+    }
+
     public function test_an_insurer_refusal_is_not_reported_as_an_exception(): void
     {
         Exceptions::fake();

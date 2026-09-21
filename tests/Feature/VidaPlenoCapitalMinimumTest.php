@@ -31,6 +31,9 @@ class VidaPlenoCapitalMinimumTest extends TestCase
 
     private const MIN = ProductLimits::VIDA_PLENO_MIN_CAPITAL;
 
+    /** Capital que a seguradora falsa devolve na cotação seguinte (ver os quadrantes). */
+    private int $quotedCapital = self::MIN;
+
     // ------------------------------------------------------------- (b)
 
     /**
@@ -115,6 +118,8 @@ class VidaPlenoCapitalMinimumTest extends TestCase
             ->assertOk()
             ->assertJsonPath('capital_adjustment.requested', 50000)
             ->assertJsonPath('capital_adjustment.applied', self::MIN)
+            // A SUBIDA até ao mínimo — o único caso em que a frase é verdade,
+            // e que só o simulador do staff consegue produzir (MED-1).
             ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital para o mínimo do produto: 120 000 €.');
 
         $this->assertSame(50000, $this->sentTo('sims/fulllife')['capital']);
@@ -140,13 +145,70 @@ class VidaPlenoCapitalMinimumTest extends TestCase
         $this->assertSame(150000, (int) $simulation->api_response['capital']);
     }
 
-    public function test_an_adjustment_to_the_product_minimum_says_so(): void
+    /**
+     * MED-1 (revisão #337): 130 000 → 120 000 é uma DESCIDA. Dizer «ajustou
+     * para o mínimo do produto» seria falso — o capital não subiu até ao
+     * mínimo, foi baixado até ele. A frase honesta é «de X para Y». (E, desde
+     * que o simulador público recusa tudo abaixo do mínimo antes de chamar, a
+     * descida é a única forma de um visitante ver um ajuste em 120 000.)
+     */
+    public function test_a_capital_lowered_to_the_minimum_is_not_called_a_raise_to_the_minimum(): void
     {
         $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::MIN]), 200)]);
 
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 130000]))
             ->assertOk()
-            ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital para o mínimo do produto: 120 000 €.');
+            ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital seguro de 130 000 € para 120 000 €.');
+    }
+
+    /** Quadrante «desceu, e não para o mínimo»: também é a frase genérica. */
+    public function test_a_capital_lowered_to_a_value_other_than_the_minimum_is_a_plain_adjustment(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => 150000]), 200)]);
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 200000]))
+            ->assertOk()
+            ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital seguro de 200 000 € para 150 000 €.');
+    }
+
+    /**
+     * Os quatro quadrantes de uma vez (MED-1): só «subiu ATÉ ao mínimo» pode
+     * dizer «mínimo do produto»; subidas para outro valor e QUALQUER descida
+     * dizem «de X para Y».
+     */
+    public function test_only_a_raise_up_to_the_minimum_is_called_the_product_minimum(): void
+    {
+        $minimum = 'A Real Vida ajustou o capital para o mínimo do produto: 120 000 €.';
+        $generic = fn (string $from, string $to) => "A Real Vida ajustou o capital seguro de {$from} para {$to}.";
+
+        $cases = [
+            // [pedido, aplicado, mensagem esperada]
+            'sobe até ao mínimo'      => [50000, self::MIN, $minimum],
+            'sobe para outro valor'   => [130000, 150000, $generic('130 000 €', '150 000 €')],
+            'desce até ao mínimo'     => [200000, self::MIN, $generic('200 000 €', '120 000 €')],
+            'desce para outro valor'  => [200000, 150000, $generic('200 000 €', '150 000 €')],
+        ];
+
+        $staff = User::factory()->create(['can_access_insurance' => true]);
+
+        // Um único registo de fake, com o capital devolvido a mudar por
+        // iteração: Http::fake() ACUMULA stubs e o primeiro a casar é que
+        // conta, por isso registá-lo dentro do ciclo devolveria sempre a
+        // resposta do primeiro caso.
+        $this->fakeRealVida([
+            self::VP_QUOTE => fn () => Http::response($this->vpQuote(['capital' => $this->quotedCapital]), 200),
+        ]);
+
+        foreach ($cases as $name => [$requested, $applied, $expected]) {
+            $this->quotedCapital = $applied;
+
+            // Pelo simulador do staff: é o único que aceita um capital abaixo
+            // do mínimo, e portanto o único onde a subida até ao mínimo existe.
+            $this->actingAs($staff)
+                ->postJson(route('simulate-vp'), $this->vpPayload(['capital' => $requested]))
+                ->assertOk()
+                ->assertJsonPath('capital_adjustment.message', $expected, "quadrante: {$name}");
+        }
     }
 
     public function test_no_notice_when_the_insurer_keeps_the_requested_capital(): void

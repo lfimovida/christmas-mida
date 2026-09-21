@@ -4,7 +4,11 @@ import DateInput from "../DateInput";
 
 // `errors` (LF-100259): { birthDay1Insurance?, birthDay2Insurance? } — a
 // mensagem de cada data sai por baixo do respectivo título.
-export default function InsuredPeople({ formData, onChange, errors = {} }) {
+// `ageLimits` ({ min, max }, LF-1153): limites que o simulador PÚBLICO aplica
+// antes de chamar a seguradora, ditos debaixo da data de nascimento — como o
+// simulador de Acidentes Pessoais faz. Null no simulador do staff, que não
+// tem limites nossos (M3).
+export default function InsuredPeople({ formData, onChange, errors = {}, ageLimits = null }) {
     const handleFieldChange = (fields) => {
         onChange({ ...formData, ...fields });
     };
@@ -66,6 +70,11 @@ export default function InsuredPeople({ formData, onChange, errors = {} }) {
                             errorMessage={errors.birthDay1Insurance}
                             optional
                         ></DateInput>
+                        {ageLimits && (
+                            <small className="text-white/80 text-xs block">
+                                Idade entre {ageLimits.min} e {ageLimits.max} anos
+                            </small>
+                        )}
                         <TextInput
                             title="Nome da 1º Pessoa Segura"
                             titleColor="text-white"
