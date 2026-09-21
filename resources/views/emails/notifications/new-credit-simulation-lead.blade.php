@@ -1,7 +1,7 @@
 @extends('emails.layouts.gold-email')
 
 @section('title', 'Nova Lead do Simulador de Crédito')
-@section('preheader', 'Alguém simulou um crédito no site e deixou contacto.')
+@section('preheader', !empty($data['known_person']) ? 'Uma pessoa já conhecida voltou a simular e deixou contacto — lead nova.' : 'Alguém simulou um crédito no site e deixou contacto.')
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
@@ -26,8 +26,23 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Uma pessoa fez uma simulação de crédito no site e deixou os contactos.
-                            Os dados completos estão na listagem de leads, no sistema.
+                            @if(!empty($data['known_person']))
+                                <strong>Pessoa já conhecida</strong>: tinha
+                                {{ (int) ($data['previous_leads_count'] ?? 1) === 1 ? '1 lead anterior' : (int) $data['previous_leads_count'] . ' leads anteriores' }}
+                                do Simulador de Crédito no Centro de Leads — a última{{ !empty($data['previous_lead_reference']) ? ', ' . $data['previous_lead_reference'] . ',' : '' }}
+                                está em «{{ $data['previous_status_label'] ?? 'Fechada' }}»{{ !empty($data['previous_assignee_name']) ? ', responsável ' . $data['previous_assignee_name'] : '' }}.
+                                Voltou a fazer uma simulação de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.
+                                <strong>Esta é uma lead nova</strong>, ligada à mesma pessoa, no centro para a direção distribuir; as leads anteriores
+                                ficam como estão (e estão a um clique no detalhe, em «Outras leads desta pessoa»).
+                            @elseif(!empty($data['returning']))
+                                Uma pessoa que já tinha uma lead no Centro de Leads voltou a fazer uma simulação
+                                de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.
+                                A lead existente foi atualizada com a nova simulação.
+                            @else
+                                Uma pessoa fez uma simulação de crédito no site e pediu para ser contactada
+                                e/ou para receber a simulação por email.
+                            @endif
+                            Os dados completos estão no Centro de Leads (origem «Simulador de Crédito»).
                         </p>
                     </td>
                 </tr>
@@ -48,6 +63,13 @@
                         @if(!empty($data['acquisition_value']))<strong>Valor de Aquisição:</strong> {{ number_format((float) $data['acquisition_value'], 2, ',', '.') }} €<br>@endif
                         @if(!empty($data['term_years']))<strong>Prazo:</strong> {{ $data['term_years'] }} anos<br>@endif
                         <strong>Comunicações comerciais:</strong> {{ !empty($data['marketing_consent']) ? 'Autorizadas' : 'Não autorizadas' }}
+                        @if(!empty($data['request_call']) || !empty($data['request_email']))
+                            <br><strong>Pediu:</strong>
+                            {{ implode(' e ', array_filter([
+                                !empty($data['request_call']) ? 'contacto de um gestor de crédito' : null,
+                                !empty($data['request_email']) ? 'receber a simulação por email' : null,
+                            ])) }}
+                        @endif
                     </td>
                 </tr>
             </table>
@@ -74,7 +96,7 @@
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
                 A pessoa aceitou o tratamento dos dados e a política de privacidade ao submeter a simulação.
-                Se pedir o apagamento, a lead pode ser apagada na listagem de leads do simulador.
+                Se pedir o apagamento, a lead pode ser apagada no detalhe da lead, no Centro de Leads.
             </p>
         </td>
     </tr>

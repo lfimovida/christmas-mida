@@ -3,7 +3,6 @@ import ResponsibilityContainer from "../../ResponsibilityContainer";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import ProcessManagementCard from "../../ResponsibilityCards/ProcessManagement";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../../ResponsibilityCards/CreditSimulator";
 import BancosMutuantesCard from "../../ResponsibilityCards/BancosMutuantes";
 import EmitFundingCard from "../../ResponsibilityCards/EmitFunding";
 import EquipaCard from "../../ResponsibilityCards/Equipa";
@@ -23,7 +22,6 @@ export default function CreditManagementResponsibilities({ isOpen, user }) {
             {showCreditRoleCards && <EquipaCard />}
             <NationalRankingCard />
             {/* <ClientsCard /> */}
-            <CreditSimulatorCard />
         </ResponsibilityContainer>
     );
 }

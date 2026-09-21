@@ -50,8 +50,12 @@ class BankChoiceScenariosTest extends TestCase
      * A funding process with a choice token and the given scenarios.
      *
      * @param  array<int, array{index:int, name?:string, type?:?string, banks:array<int, array<string,mixed>>}>  $scenarios
+     * @param  ?array<int, string>  $banksWithFine  Which bank names get a FINE (LF-100234 requires one to be
+     *     selectable). Null (default) gives every non-pseudo bank a FINE, so tests written before this gate
+     *     existed keep exercising their own concern (value-less columns, pseudo-bank, scenario resolution, …)
+     *     unaffected by it. Pass an explicit list (possibly empty) to test the FINE gate itself.
      */
-    private function makeProcess(array $scenarios, int $sentIndex = 0, string $stage = 'Simulação de Bancos Enviada'): Proposal
+    private function makeProcess(array $scenarios, int $sentIndex = 0, string $stage = 'Simulação de Bancos Enviada', ?array $banksWithFine = null): Proposal
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (! $status) {
@@ -102,6 +106,26 @@ class BankChoiceScenariosTest extends TestCase
             'bank_choice_sent_at'        => now(),
             'bank_choice_scenario_index' => $sentIndex,
         ])->save();
+
+        $banksToFine = $banksWithFine;
+        if ($banksToFine === null) {
+            $banksToFine = [];
+            foreach ($scenarios as $sc) {
+                foreach ($sc['banks'] as $bank) {
+                    $name = trim((string) ($bank['bank_name'] ?? ''));
+                    if ($name !== '' && \App\Support\BankNameMatcher::canonical($name) !== \App\Support\BankNameMatcher::PSEUDO_BANK) {
+                        $banksToFine[] = $name;
+                    }
+                }
+            }
+        }
+        foreach (array_unique($banksToFine) as $bankName) {
+            \App\Models\BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_name'   => $bankName,
+                'path'        => 'test/fake-fine.pdf',
+            ]);
+        }
 
         return $proposal->fresh();
     }
@@ -620,6 +644,73 @@ class BankChoiceScenariosTest extends TestCase
         ])->assertSessionHasErrors('bank_name');
 
         $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    // -- LF-100234: a bank without a FINE is not a choice -------------------
+
+    public function test_a_bank_without_a_fine_is_not_selectable(): void
+    {
+        // CGD tem FINE; BPI tem os mesmos valores completos mas nenhuma FINE
+        // associada — o caso exato do feedback do cliente.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD'), $this->filledBank('BPI')]],
+        ], banksWithFine: ['CGD']);
+
+        $this->assertContains('CGD', SimulationMapService::selectableBankNames($proposal));
+        $this->assertNotContains('BPI', SimulationMapService::selectableBankNames($proposal));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'BPI',
+            'scenario_index' => 0,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+
+        // O banco com FINE continua uma escolha válida.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_bank_without_a_fine_cannot_be_forced_through_the_no_scenario_fallback(): void
+    {
+        // Mesmo sem indicar o cenário (o caminho da união de bancos), a
+        // ausência de FINE continua a recusar a escolha — o gate vive no
+        // conjunto de bancos selecionáveis, não apenas na validação por índice.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('SANTANDER')]],
+        ], banksWithFine: []);
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name' => 'SANTANDER',
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_bank_name_with_incidental_whitespace_still_matches_its_fine(): void
+    {
+        // O nome da coluna vem de texto livre digitado pela GC — "CGD " com um
+        // espaço a mais é a mesma FINE de "CGD", não um banco sem FINE.
+        // finesForScenario() guarda o mapa banco→FINE pela chave em BRUTO (sem
+        // trim); a comparação em selectableBanksInScenario() tem de ser
+        // canónica, não por igualdade exata da chave, ou um espaço incidental
+        // esconderia uma FINE que existe.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD ')]],
+        ], banksWithFine: ['CGD']);
+
+        $this->assertContains('CGD', SimulationMapService::selectableBankNames($proposal));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD ',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
     }
 
     // -- Per-scenario per-bank money (the whole point of the card) ----------

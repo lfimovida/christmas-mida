@@ -215,40 +215,24 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                     </div>
                                 </div>
 
-                                {/* Homepage Simulate Redirect Section */}
+                                {/* Real Vida portal — LF-100246: the homepage «Simular» button always opens
+                                    the Simuladores page now; this address is offered there as a fallback. */}
                                 <div className="border-b border-gray-200 pb-6">
-                                    <h3 className="text-lg font-semibold text-primary mb-4">Botão "Simular" na Página Inicial</h3>
+                                    <h3 className="text-lg font-semibold text-primary mb-4">Portal da Real Vida na Página «Simuladores»</h3>
 
                                     <div className="flex flex-col space-y-4">
                                         <div className="flex items-start gap-4">
                                             <div className="flex-1">
                                                 <TextInput
                                                     name="homepage_simulate_url_normal"
-                                                    title="URL de Redirecionamento (Modo Normal)"
+                                                    title="Endereço do Portal da Real Vida"
                                                     value={data.homepage_simulate_url_normal}
                                                     onChange={(e) => setData("homepage_simulate_url_normal", e.target.value)}
                                                     className="bg-white text-primary p-4 border border-gray-300"
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
-                                                    {settings?.homepage_simulate_url_normal?.description ||
-                                                     'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo normal). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-start gap-4">
-                                            <div className="flex-1">
-                                                <TextInput
-                                                    name="homepage_simulate_url_god"
-                                                    title="URL de Redirecionamento (Modo God)"
-                                                    value={data.homepage_simulate_url_god}
-                                                    onChange={(e) => setData("homepage_simulate_url_god", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300"
-                                                    noUppercase={true}
-                                                />
-                                                <p className="text-sm text-gray-600 mt-1">
-                                                    {settings?.homepage_simulate_url_god?.description ||
-                                                     'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo god). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
+                                                    O botão «Simular» da página inicial abre sempre a página «Simuladores». Se este campo tiver um endereço externo (ex: "https://online.realvidaseguros.pt/AreaReservada/Login/defaultAgente.aspx"), essa página mostra no fundo a alternativa «Simular no portal da Real Vida», para usar quando os simuladores da plataforma tiverem problemas. Sem um endereço começado por http:// ou https://, a alternativa não aparece.
                                                 </p>
                                             </div>
                                         </div>
