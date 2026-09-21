@@ -72,6 +72,17 @@ Additional testing DB data:
 - `php artisan serve`
 - `npm run dev`
 
+### Funcionalidades experimentais (`EXPERIMENTAL_FEATURES`)
+
+O que ainda é proposta nossa e não decisão da L&F (ex.: os painéis dos dashboards de gestão,
+LF-1392/LF-1376) fica atrás de uma única flag por ambiente: `EXPERIMENTAL_FEATURES=true` na Coolify
+de **dev** (`lf-seguros-test`), **ausente em produção** (= desligada; uma variável vazia conta também
+como desligada, aceita-se `true`/`1`/`on`/`yes`). Mudar a variável na Coolify exige **redeploy**, não
+basta restart. No backend pergunta-se
+`App\Support\Features::experimental()`; no frontend `useFeatures()`
+(`resources/js/Components/Hooks/useFeatures.jsx`) — nunca `env()` nem `config()` diretamente.
+Ver LF-100260.
+
 ### Deploy
 
 #### ⚠️ `QUEUE_CONNECTION=sync` é obrigatório (LF-100160)

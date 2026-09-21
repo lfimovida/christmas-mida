@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Features;
 use App\Support\MidaAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -105,6 +106,13 @@ class HandleInertiaRequests extends Middleware
             // this card exists to prevent. It is a static array with no query
             // behind it, so there is nothing to defer.
             'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            // LF-100260: flags por ambiente (EXPERIMENTAL_FEATURES na Coolify,
+            // ligada em dev, ausente em produção). O frontend lê-as por
+            // useFeatures(); o backend por Features::experimental() — a mesma
+            // resposta nos dois lados, por construção.
+            'features' => [
+                'experimental' => Features::experimental(),
+            ],
         ];
     }
 }
