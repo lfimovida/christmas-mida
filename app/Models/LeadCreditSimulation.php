@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\CreditSimulatorService;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -74,7 +75,7 @@ class LeadCreditSimulation extends Model
      */
     public function financingTypeLabel(): string
     {
-        $label = \App\Services\CreditSimulatorService::financingTypeLabel($this->financing_type);
+        $label = CreditSimulatorService::financingTypeLabel($this->financing_type);
 
         return $this->financing_type === null ? $label.' (não registado)' : $label;
     }
