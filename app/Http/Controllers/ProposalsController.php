@@ -784,6 +784,14 @@ class ProposalsController extends Controller
             // that the rows carry for the search box; it survived the first
             // version of this fix because that one listed field names.
             $anonymiseRow = function (array $row) {
+                // Whether there was a client here AT ALL, asked before the
+                // strip. Afterwards the two cases look identical — a hidden
+                // name and no name are both null — and a policy imported
+                // without a proposal has no policyholder behind it, so
+                // labelling it "Cliente (Anónimo)" told the coordinator
+                // something was being withheld when there was nothing there.
+                $hadClient = ($row['client_name'] ?? null) !== null;
+
                 $row = self::withoutClientIdentity($row);
 
                 // Label a field that the strip ALREADY emptied — never an
@@ -794,7 +802,7 @@ class ProposalsController extends Controller
                 // test could reach. Now the two guards are independent: remove
                 // the key and the real name survives the relabel, which the
                 // payload sweep sees immediately.
-                if (array_key_exists('client_name', $row) && $row['client_name'] === null) {
+                if ($hadClient && $row['client_name'] === null) {
                     $row['client_name'] = self::ANONYMOUS_CLIENT;
                 }
 
@@ -1366,7 +1374,18 @@ class ProposalsController extends Controller
 
             foreach (['proposal_details', 'proposalDetails'] as $detailsKey) {
                 foreach (['policy_holder', 'policyHolder'] as $holderKey) {
-                    if (isset($proposalPayload[$detailsKey][$holderKey]) && is_array($proposalPayload[$detailsKey][$holderKey])) {
+                    $holder = $proposalPayload[$detailsKey][$holderKey] ?? null;
+
+                    // Same shape as the list's label (see $anonymiseRow): it
+                    // labels a field the strip ALREADY emptied, and only then.
+                    // Written unconditionally it covers for the strip — pull
+                    // `name` out of CLIENT_SCOPED_KEYS and the SCREEN goes on
+                    // saying "Cliente (Anónimo)" while the payload carries the
+                    // real name, which is exactly the papering-over this PR
+                    // spent three rounds removing. If the name is still there,
+                    // no label: the page shows it, and the payload sweep sees
+                    // it.
+                    if (is_array($holder) && ($holder['name'] ?? null) === null) {
                         $proposalPayload[$detailsKey][$holderKey]['anonymized_name'] = self::ANONYMOUS_CLIENT;
                     }
                 }
