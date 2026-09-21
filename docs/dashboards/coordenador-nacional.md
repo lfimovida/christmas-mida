@@ -169,6 +169,37 @@ fixture — e diz em que caminho os encontrou. Verificado por mutação: retirar
 limpeza do detalhe, ou tirar `client_name` da lista de chaves, faz o teste
 falhar a apontar o sítio exato.
 
+### A pesquisa também era uma forma de chegar ao cliente
+
+Com o payload limpo, sobrava a **caixa de pesquisa**: a consulta continuava a
+filtrar pelo nome do tomador (`orWhereHas('…policyHolder', …)`) enquanto todas
+as linhas do coordenador dizem «Cliente (Anónimo)». Isso torna a caixa num
+**oráculo** — escreve-se um nome e a contagem de resultados diz se aquela
+pessoa é cliente da casa e qual é a linha dela, letra a letra, sem o nome
+aparecer uma única vez. É o mesmo erro do payload uma camada abaixo: o guarda
+estava na saída e não na pergunta.
+
+Para os papéis anonimizados a cláusula do tomador sai da pesquisa; ficam o
+número da apólice / id da proposta, o consultor e o estado — que é o que um
+coordenador tem de procurar. O teste procura o nome exato e dois prefixos
+(um oráculo constrói-se com prefixos), nas duas vistas, e exige **zero**
+linhas; o controlo vivo é o consultor a encontrar o mesmo cliente, e duas
+pesquisas do coordenador (número e consultor) que têm de continuar a devolver
+resultados.
+
+### Duas notas de comportamento (não são regressões)
+
+- **Dados de pessoal nas linhas do coordenador** (`user.email`,
+  `taxpayer_number`, `iban`, `phone_number`, `address`, `birth_date`) passam a
+  vir a `null` também. A limpeza é por chave e não distingue o titular do
+  consultor; é uma melhoria de privacidade, mas é uma mudança de
+  comportamento e fica dita aqui.
+- **Tabelas de referência** (`gender`, `family_relationship`, estados, tipos,
+  planos) ficam **fora** da herança do registo de cliente: «Feminino» ou
+  «Cônjuge» são linhas de uma tabela partilhada e apagá-las só deixava campos
+  vazios. Corrigido depois do segundo passe de Chrome, que apanhou
+  `insured_people[].gender.name` a null.
+
 **Auditoria dos restantes sítios** (a pedido da revisão — dois sítios tinham
 escapado a uma correção escrita para isto mesmo):
 
@@ -180,7 +211,15 @@ escapado a uma correção escrita para isto mesmo):
 | `ProposalEmissionController` | fluxo de criação: são dados da própria sessão, não de clientes de terceiros |
 | `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
-| `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza nome, email, telefone e NIF dos titulares para os quatro papéis — **mas envia `birth_date` sem condição**. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
+| `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza nome, email, telefone e NIF dos titulares para os quatro papéis — **mas envia `birth_date` sem condição** (`:3233`) e **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
+
+> **Aviso para quem mexer nos eager loads:** `withoutClientIdentity` é uma
+> *denylist* — apaga as chaves que conhece, por isso um campo de cliente que
+> chegue com uma chave nova passa (foi assim que `client_name` escapou). O que
+> a mantém segura hoje é o carregamento estreito das relações
+> (`policyHolder:id,…,name`). Alargar um desses carregamentos, ou acrescentar
+> uma coluna a `policyholders` / `insured_people`, reabre o buraco se a chave
+> não for acrescentada a `CLIENT_IDENTITY_KEYS`.
 
 **Reatribuição:** o coordenador deixa de poder reatribuir propostas
 (`ProcessAssignmentService::REASSIGN_ROLES`, o middleware da rota e o cartão

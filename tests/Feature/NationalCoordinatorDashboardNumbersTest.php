@@ -589,6 +589,16 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $this->assertNull($this->props($this->tab($this->nc1, 'proposal.review', [
             'view' => 'policies', 'scope' => 'network', 'network_role' => 'CEO',
         ]))['teamFilter']);
+
+        // ...and neither does a shape the parameter was never meant to have.
+        // `?network_role[]=x` used to reach a (string) cast and 500 the page
+        // for any logged-in user — failing closed, but failing loudly, in our
+        // error tracker rather than theirs.
+        $arrayed = $this->actingAs($this->nc1)->get(
+            route('proposal.review', ['view' => 'policies', 'scope' => 'network']) . '&network_role[]=Consultant'
+        );
+        $arrayed->assertOk();
+        $this->assertNull($this->props($arrayed)['teamFilter']);
     }
 
     // -------------------------------------------------------------------
@@ -694,6 +704,50 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $this->assertStringContainsString(self::CLIENT_NAME, $detail, 'o detalhe do consultor perdeu o tomador');
         $this->assertStringContainsString(self::CLIENT_HEALTH, $detail, 'o detalhe do consultor perdeu a informação de saúde');
         $this->assertStringContainsString(self::INSURED_NAME, $detail, 'o detalhe do consultor perdeu a pessoa segura');
+    }
+
+    /**
+     * The search box must not answer a question the rows refuse to.
+     *
+     * Every row a coordinator sees reads "Cliente (Anónimo)", but the query
+     * still filtered on the holder's real name — so typing a name and reading
+     * the result count told you whether that person is a client of the company
+     * and which row is theirs, letter by letter, without the name ever being
+     * displayed. Same mistake as the payload, one layer down: the guard was on
+     * the output, not on the question.
+     */
+    public function test_the_search_box_is_not_an_oracle_for_client_names(): void
+    {
+        $this->seedNetwork();
+        $proposal = $this->insuranceProposalWithClient($this->c2);
+        $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
+        $policy->forceFill(['proposal_id' => $proposal->id])->save();
+
+        $rows = fn (string $viewer, array $query) => $this->props(
+            $this->tab($viewer === 'nc' ? $this->nc1 : $this->c2, 'proposal.review', $query)
+        );
+
+        // The exact name, and a prefix of it — an oracle is built from prefixes.
+        foreach ([self::CLIENT_NAME, 'Tomador Conf', 'Tomador'] as $needle) {
+            foreach ([['view' => 'policies'], []] as $view) {
+                $props = $rows('nc', $view + ['search' => $needle]);
+
+                $this->assertSame([], $props['policies'], "apólices: «{$needle}» devolveu linhas ao coordenador");
+                $this->assertSame([], $props['proposals'], "propostas: «{$needle}» devolveu linhas ao coordenador");
+            }
+        }
+
+        // Live control: the same search, for the consultant whose client it is.
+        $own = $rows('c2', ['view' => 'policies', 'search' => self::CLIENT_NAME]);
+        $this->assertNotEmpty($own['policies'], 'o consultor deixou de encontrar o seu próprio cliente');
+
+        // And the box still works for the coordinator on what it should: the
+        // policy number, the consultant and the status.
+        $byNumber = $rows('nc', ['view' => 'policies', 'search' => $policy->number]);
+        $this->assertNotEmpty($byNumber['policies'], 'o coordenador deixou de poder procurar por número de apólice');
+
+        $byConsultant = $rows('nc', ['view' => 'policies', 'search' => 'Consultora Dois']);
+        $this->assertNotEmpty($byConsultant['policies'], 'o coordenador deixou de poder procurar por consultor');
     }
 
     /**
