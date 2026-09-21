@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { Head, router } from "@inertiajs/react";
+import { useEffect, useState } from "react";
+import { Head, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { FaArrowDown, FaArrowUp, FaExclamationTriangle, FaPlus, FaTrash } from "react-icons/fa";
-import { handleToast } from "@/Components/toast";
+import { handleToast, toastFlash } from "@/Components/toast";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+
 
 /**
  * Admin → Documentos Exigidos (LF-100242).
@@ -16,6 +17,14 @@ const toastErrors = (errors, fallback) =>
  */
 export default function RequiredDocuments({ auth, property, funding }) {
     const [tab, setTab] = useState("property");
+    const { flash } = usePage().props;
+    // O aviso não pode contar só com o toast: ele desaparece sozinho e isto é
+    // uma consequência sobre processos a decorrer. Fica na página até quem o
+    // leu o fechar — e cada gravação nova volta a armá-lo, senão um «Entendido»
+    // calava todos os avisos seguintes desta sessão.
+    const [warningDismissed, setWarningDismissed] = useState(false);
+    useEffect(() => router.on('success', () => setWarningDismissed(false)), []);
+    const warning = !warningDismissed ? flash?.warning : null;
 
     return (
         <AuthenticatedLayout bgColor="bg-secondary" user={auth.user}>
@@ -30,6 +39,20 @@ export default function RequiredDocuments({ auth, property, funding }) {
                             crédito. As alterações entram em vigor de imediato, sem ser preciso pedir nada à equipa técnica.
                         </p>
                     </header>
+
+                    {warning && (
+                        <div className="rounded-2xl bg-amber-50 border-l-8 border-amber-500 px-5 py-4 text-sm text-amber-900 flex items-start gap-3">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <p className="flex-1">{warning}</p>
+                            <button
+                                type="button"
+                                onClick={() => setWarningDismissed(true)}
+                                className="text-xs font-bold text-amber-900 hover:underline flex-shrink-0"
+                            >
+                                Entendido
+                            </button>
+                        </div>
+                    )}
 
                     <div className="flex gap-2">
                         {[
@@ -140,7 +163,7 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
             { list, type: group.type, items },
             {
                 preserveScroll: true,
-                onSuccess: () => handleToast({ message: "Lista guardada.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Lista guardada."),
                 onError: (e) => { setErrors(e); toastErrors(e, "Não foi possível guardar a lista."); },
                 onFinish: () => setSaving(false),
             }
@@ -262,7 +285,7 @@ function NewTypeCard({ list, suggestedTypes = [], existingTypes = [] }) {
             { list, type: value, items: [{ id: null, title: "Documento", subtitle: "", is_required: true }] },
             {
                 preserveScroll: true,
-                onSuccess: () => { setType(""); handleToast({ message: `Lista criada para «${value}».`, type: "success" }); },
+                onSuccess: (page) => { setType(""); toastFlash(page, `Lista criada para «${value}».`); },
                 onError: (e) => toastErrors(e, "Não foi possível criar a lista."),
                 onFinish: () => setSaving(false),
             }

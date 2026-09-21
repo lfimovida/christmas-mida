@@ -1,13 +1,8 @@
 import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaLock, FaSpinner, FaTrash } from "react-icons/fa";
-import { handleToast } from "@/Components/toast";
+import { handleToast, toastFlash } from "@/Components/toast";
 
-/** A mensagem do SERVIDOR (é ele que sabe se a checklist completou a etapa). */
-const toastFlash = (page, fallback) => handleToast({
-    message: page?.props?.flash?.success || fallback,
-    type: "success",
-});
 
 /**
  * «Requisição de Documentos do Imóvel» (LF-100242).
@@ -63,7 +58,7 @@ export default function PropertyDocumentsCard({ process, canManage }) {
             route("real-estate.process.delete-property-document", { id: process.id, documentId: item.document.id }),
             {
                 preserveScroll: true,
-                onSuccess: () => handleToast({ message: "Documento removido.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Documento removido."),
                 onError: (e) => handleToast({ message: Object.values(e || {})[0] || "Não foi possível remover o documento.", type: "error" }),
                 onFinish: () => setBusyId(null),
             }

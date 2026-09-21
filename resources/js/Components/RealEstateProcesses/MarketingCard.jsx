@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import axios from "axios";
 import { FaChevronDown, FaDownload, FaExclamationTriangle, FaGlobe, FaLock, FaMagic, FaPlus, FaSpinner, FaTrash } from "react-icons/fa";
-import { handleToast } from "@/Components/toast";
+import { handleToast, toastFlash } from "@/Components/toast";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -68,7 +68,7 @@ export default function MarketingCard({ process, canManage }) {
             { listing_text: text, listing_text_source: source },
             {
                 preserveScroll: true,
-                onSuccess: () => handleToast({ message: "Texto do anúncio guardado.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Texto do anúncio guardado."),
                 onError: (e) => toastErrors(e, "Não foi possível guardar o texto."),
                 onFinish: () => setSavingText(false),
             }
@@ -84,7 +84,7 @@ export default function MarketingCard({ process, canManage }) {
             {
                 preserveScroll: true,
                 forceFormData: true,
-                onSuccess: () => handleToast({ message: "Fotografias adicionadas.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Fotografias adicionadas."),
                 onError: (e) => toastErrors(e, "Não foi possível carregar as fotografias."),
                 onFinish: () => {
                     setUploadingPhotos(false);
@@ -98,7 +98,7 @@ export default function MarketingCard({ process, canManage }) {
         if (!window.confirm("Remover esta fotografia do imóvel?")) return;
         router.delete(route("real-estate.process.delete-house-image", { id: process.id, imageId: image.id }), {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: "Fotografia removida.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, "Fotografia removida."),
             onError: (e) => toastErrors(e, "Não foi possível remover a fotografia."),
         });
     };
@@ -112,7 +112,7 @@ export default function MarketingCard({ process, canManage }) {
             {
                 preserveScroll: true,
                 forceFormData: true,
-                onSuccess: () => handleToast({ message: "Material carregado.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Material carregado."),
                 onError: (e) => toastErrors(e, "Não foi possível carregar o material."),
                 onFinish: () => {
                     setUploadingMaterial(false);
@@ -126,7 +126,7 @@ export default function MarketingCard({ process, canManage }) {
         if (!window.confirm(`Remover «${doc.name}»?`)) return;
         router.delete(route("real-estate.process.delete-marketing-material", { id: process.id, documentId: doc.id }), {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: "Material removido.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, "Material removido."),
             onError: (e) => toastErrors(e, "Não foi possível remover o material."),
         });
     };

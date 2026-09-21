@@ -3,7 +3,7 @@ import { Head, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import { FaArrowLeft, FaBars, FaCheck, FaChevronDown, FaExclamationTriangle, FaFilePdf, FaPaperPlane, FaSpinner, FaCircle } from "react-icons/fa";
 import { PersonIcon } from "@/Components/Icons";
-import { handleToast } from "@/Components/toast";
+import { handleToast, toastFlash } from "@/Components/toast";
 import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
@@ -13,18 +13,6 @@ import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionStat
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
-/**
- * A mensagem que o SERVIDOR mandou, com a do cliente só como recurso.
- *
- * Importa mais do que parece (validação em Chrome, passo 6): é o servidor que
- * sabe se o processo avançou sozinho até uma etapa, ou se recuar à mão desligou
- * o avanço automático. Um toast genérico do cliente escondia exactamente isso —
- * quem recuava a etapa nunca era avisado de que tinha desligado o automatismo.
- */
-const toastFlash = (page, fallback) => handleToast({
-    message: page?.props?.flash?.success || fallback,
-    type: "success",
-});
 
 /** Cartão de contacto (Superior Hierárquico / Consultor) — como o ContactCard do crédito. */
 function ContactCard({ title, person, emptyText }) {
