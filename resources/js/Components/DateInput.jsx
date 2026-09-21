@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef } from "react";
+import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 
 export default forwardRef(function DateInput(
@@ -12,6 +13,9 @@ export default forwardRef(function DateInput(
         disabled = null,
         maxDate = null, // Add maxDate prop for birth dates
         noUppercase = false,
+        // LF-100259 — como no NumberInput: a mensagem sai DEBAIXO do campo em
+        // vez de por cima do título (útil nos campos sem título).
+        errorPositionBottom = false,
         ...props
     },
     ref
@@ -36,6 +40,7 @@ export default forwardRef(function DateInput(
                 titleColor={titleColor}
                 disabled={disabled}
                 noUppercase={noUppercase}
+                hideError={errorPositionBottom}
             />
             <input
                 {...props}
@@ -54,6 +59,7 @@ export default forwardRef(function DateInput(
                 disabled={disabled}
 
             />
+            {errorPositionBottom && <InputError message={errorMessage} />}
         </div>
     );
 });

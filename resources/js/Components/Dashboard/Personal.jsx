@@ -43,7 +43,7 @@ const HINTS = {
     deedsDone:
         `Escrituras já realizadas E registadas pela Direção Financeira em teu nome — são estas que contam para a produção e para a meta. Período pela data da escritura. ${PERIOD_NOTE}`,
     deedsAwaitingRegistration:
-        "Processos na fase «Escriturado» de que és responsável mas ainda sem escritura registada pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data em que o processo passou a «Escriturado».",
+        "Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Escriturado» mas ainda sem escritura registada pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data em que o processo passou a «Escriturado».",
     deedsScheduled:
         "Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Escrituras Agendada» — escritura marcada, ainda por realizar. Período pela data de submissão. Também contam em «Pendentes» na Intermediação.",
     deeded:
