@@ -289,7 +289,19 @@ do ⓘ. O consultor continua a ler o que lia.
   dois PR não se contradizem: um alarga o topo da rede, o outro aprofunda o
   ramo.
 - A recursão sem guarda de `User::getAllSubordinates()` (uma query por nó, sem
-  a proteção contra ciclos que `subtreeByRoot()` tem). Alimenta os Leads e as
-  Cobranças. Em dev não há ciclos nenhuns na `supervisor_id` (verificado: 0
-  ciclos, 0 auto-supervisões, 0 órfãos), por isso não é um problema hoje — mas
-  um ciclo bloqueava o pedido, e a Equipa já sabe defender-se disso.
+  a proteção contra ciclos que `subtreeByRoot()` tem). Alimenta os **Leads** e
+  as **Cobranças**, e aí a exposição continua de pé. Em dev não há ciclos
+  nenhuns na `supervisor_id` (verificado: 0 ciclos, 0 auto-supervisões, 0
+  órfãos), por isso não é um problema hoje — mas basta uma linha com
+  `supervisor_id = id` para esgotar a memória do pedido.
+
+  **O separador Equipa é a exceção, e por pouco não deixou de o ser.** A
+  guarda é o `subtreeByRoot()` (limite de 10 níveis + filtro de «já visto»),
+  mas o aviso do «Mais >>» chamava o `getTeamMembers()`, que para um DDJ é
+  precisamente a recursão sem guarda: o mesmo `/painel/equipa` que respondia em
+  **0,14 s** passou a estourar os **512 MB**. O aviso passou a ser calculado só
+  para um `TeamDirector` — onde o `getTeamMembers()` é o
+  `getDirectSubordinates()`, uma única query — e a propriedade ficou reposta.
+  Fixada em teste: `a_supervisor_cycle_does_not_bring_down_the_equipa_tab`.
+  A lição é a do costume: uma propriedade que ninguém testa não sobrevive ao
+  próximo bloco de código, por mais que esteja escrita aqui.

@@ -1097,16 +1097,38 @@ class DashboardController extends Controller
     private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
 
     /**
-     * Roles whose "Mais >>" lists are narrowed by `getTeamMembers()`.
+     * Roles for which the "Mais >>" warning can ever be due.
      *
-     * Mirrors the role list ProposalsController branches on
-     * (ProposalsController.php:321) — the roles for which the policies list
-     * intersects the ids the link carries with the viewer's team. For every
-     * other role the list applies no such intersection, so the counter and the
-     * list cannot disagree and the warning must not be shown. See
-     * $drilldownLimited in buildTeamPayload().
+     * ProposalsController narrows by `getTeamMembers()` for three roles
+     * (ProposalsController.php:321) — TeamDirector, JuniorDistrictDirector and
+     * CreditTeamManager — but only the first can ever come out SHORT, and this
+     * list is the first one only. The other two are not omissions:
+     *
+     *  - JuniorDistrictDirector: getTeamMembers() is already getAllSubordinates(),
+     *    so the destination's set contains this tab's — which is built by
+     *    subtreeByRoot() from the direct reports and capped at 10 levels, so it
+     *    is the SHORTER of the two even in a hierarchy deeper than the cap.
+     *    The comparison can only answer false.
+     *  - CreditTeamManager: never reaches this payload at all. No team tab in
+     *    TEAM_TAB_ROLES lists that role.
+     *
+     * This list is NOT what makes the warning correct — the comparison in
+     * buildTeamPayload() is, and it answers false for these two by itself
+     * (the test pins that for the DDJ). What the narrowing buys is the crash
+     * path: getTeamMembers() for a DDJ is the UNGUARDED recursion in
+     * User::getAllSubordinates(), one query per node and no "already seen"
+     * filter, so a single row with supervisor_id = id exhausted 512 MB on
+     * /painel/equipa — a tab that answered in 0,14 s before this block existed
+     * and whose own defence against cycles (subtreeByRoot) was the property
+     * documented in docs/dashboards/de-ddj.md. Calling it only for a
+     * TeamDirector keeps that property: there getTeamMembers() is
+     * getDirectSubordinates(), a single query.
+     *
+     * (The exposure is not gone from the app — Leads and Cobranças still walk
+     * getAllSubordinates() for a DDJ. It is gone from this tab, which is what
+     * the document claims. See LF-100264.)
      */
-    private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'];
+    private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
 
     /** Which scope the Equipa tab opens in when the query string says nothing. */
     private function defaultTeamScope(): string
@@ -1267,6 +1289,11 @@ class DashboardController extends Controller
         // written down, so it never appears for a DDJ (whose drill-through does
         // match) nor for a DE with a flat team, and so it disappears by itself
         // the day LF-100264 lands.
+        //
+        // The role gate is about COST, not correctness — see
+        // DRILLDOWN_TEAM_SCOPED_ROLES. getTeamMembers() is the unguarded
+        // recursion for every role above a Diretor de Equipa, and this tab is
+        // the one place that had defended itself against a supervisor_id cycle.
         $drilldownLimited = false;
 
         if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {

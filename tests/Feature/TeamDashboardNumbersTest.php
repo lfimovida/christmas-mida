@@ -634,6 +634,50 @@ class TeamDashboardNumbersTest extends TestCase
             );
     }
 
+    /**
+     * A supervisor_id cycle must not take the Equipa tab down.
+     *
+     * subtreeByRoot() carries a depth cap and an "already seen" filter for
+     * exactly this reason, and docs/dashboards/de-ddj.md claims the property.
+     * The drill-through warning briefly broke it: it called getTeamMembers(),
+     * which for a JuniorDistrictDirector is User::getAllSubordinates() — one
+     * query per node, no cycle guard at all — so a single row with
+     * supervisor_id = id turned a 0,14 s page into 512 MB of recursion.
+     *
+     * The warning is now only computed for a TeamDirector, where
+     * getTeamMembers() is getDirectSubordinates(): one query, no recursion.
+     *
+     * Note for whoever sees this test fail: it does not fail politely. A
+     * regression here is a memory exhaustion, not an assertion — that is the
+     * bug, not a flaw in the test.
+     *
+     * Only this tab is covered, because only this tab claims the property:
+     * Leads and Cobranças still walk getAllSubordinates() for a DDJ (LF-100264).
+     */
+    public function test_a_supervisor_cycle_does_not_bring_down_the_equipa_tab(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $this->policy($this->ddjConsultant, $thisMonth, null, 500);
+
+        // The shape found in bad data: a user who is their own supervisor,
+        // sitting inside the viewer's structure.
+        $this->ddjConsultant->forceFill(['supervisor_id' => $this->ddjConsultant->id])->save();
+
+        $this->team($this->ddj)->assertStatus(200);
+
+        // And the viewer themself being the cycle.
+        $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
+
+        $this->team($this->ddj)->assertStatus(200);
+
+        // Same for a Diretor de Equipa, which is the role that DOES compute
+        // the warning — there the call is a single query either way.
+        $this->deConsultant->forceFill(['supervisor_id' => $this->deConsultant->id])->save();
+
+        $this->team($this->de)->assertStatus(200);
+    }
+
     public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void
     {
         $this->actingAs($this->deConsultant)->get(route('dashboard.team'))
