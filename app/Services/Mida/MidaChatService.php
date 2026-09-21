@@ -181,24 +181,42 @@ class MidaChatService
         // diz que está a navegar («Claro! A abrir o calendário… já o tem no
         // ecrã.» com navigation = NULL). Era o bug que esta feature existe para
         // corrigir e só o prompt o travava. Aqui a afirmação deixa de ficar por
-        // verificar: ou executamos a navegação afirmada — e a frase passa a ser
-        // verdade, com a confirmação gerada no servidor a partir da ação
-        // validada, como nos outros dois caminhos — ou a ferramenta recusa e a
-        // afirmação é substituída pelo motivo da recusa.
+        // verificar: ou cumprimos a navegação afirmada — e a frase passa a ser
+        // verdade — ou a ferramenta recusa e a frase que mentiu é substituída
+        // pelo motivo da recusa.
+        //
+        // DUAS condições, e ambas são precisas (revisão da PR #347):
+        //   • o turno do UTILIZADOR tem de parecer um pedido de navegação. Sem
+        //     isto, uma explicação como «Normalmente, quando vou abrir as
+        //     comissões, filtro por mês» era executada — e a explicação (ou um
+        //     total já calculado) era apagada. Uma navegação errada é má; apagar
+        //     a resposta certa é pior do que o bug que isto veio corrigir;
+        //   • a afirmação tem de ser a oração principal de uma frase sem
+        //     condição nem negação (MidaNavigation::claim()).
+        //
+        // E, quando a navegação é CUMPRIDA, o texto do modelo fica como está: a
+        // frase dele passou a ser verdade, e reescrevê-la só podia destruir o
+        // que a acompanhava. A confirmação gerada no servidor continua a ser a
+        // dos outros dois caminhos, onde é o servidor que inventa a frase.
+        // Quando é RECUSADA, trocamos apenas a frase que afirmou a navegação.
         //
         // Só afirmações que nomeiem um destino do catálogo podem ser fechadas
         // assim; uma afirmação vaga não tem nada de executável e continua a
         // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
-        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== '') {
-            $claimed = app(MidaNavigation::class)->claimedDestination($final['content']);
-            if ($claimed !== null) {
-                $result = $this->tools->execute('navigate_platform', ['destination' => $claimed], $user);
+        $navigator = app(MidaNavigation::class);
+        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== ''
+            && $navigator->navigationRequest($userText)) {
+            $claim = $navigator->claim($final['content']);
+            if ($claim !== null) {
+                $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
                 if (($result['ok'] ?? false) && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
-                    $final['content'] = 'A abrir ' . $navigation['label'] . '…';
                 } else {
-                    $final['content'] = json_decode($result['content'], true)['error']
-                        ?? 'Não foi possível abrir essa página.';
+                    $final['content'] = MidaNavigation::replaceSentence(
+                        $final['content'],
+                        $claim['sentence'],
+                        json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.'
+                    );
                 }
                 // Em streaming os deltas já levaram o texto do modelo; é o
                 // `done` que manda (o widget substitui o conteúdo por

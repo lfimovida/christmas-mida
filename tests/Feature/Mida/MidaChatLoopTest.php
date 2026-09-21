@@ -515,30 +515,57 @@ class MidaChatLoopTest extends TestCase
      * O bug reproduzido tal e qual: o modelo não chama navigate_platform e
      * limita-se a dizer que está a abrir a página. Antes desta correção o turno
      * saía com content = «A abrir o calendário…» e navigation = NULL — o texto
-     * mentia. Agora a afirmação ou se cumpre ou é substituída pela recusa.
+     * mentia. Agora a afirmação cumpre-se: navegamos, e a frase dele fica —
+     * passou a ser verdade.
      */
     public function test_a_claim_of_navigating_without_calling_the_tool_is_executed(): void
     {
         $this->provider->willAnswer('Claro! A abrir o calendário… já o tem no ecrã.');
 
         // A frase tem de escapar ao caminho do comando direto para o terceiro
-        // caminho ser mesmo exercitado.
-        $reply = $this->service()->send($this->conversation(), $this->user(), 'e agora?');
+        // caminho ser mesmo exercitado — mas o turno do utilizador continua a
+        // ser um pedido de navegação, que é a condição nova (revisão #347).
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'leva-me ao calendário, por favor');
 
         $this->assertSame(1, $this->provider->turns());
         $this->assertSame('/calendario', $reply->navigation['url']);
-        // A confirmação passa a ser construída no servidor a partir da ação
-        // validada, como nos outros dois caminhos — a frase do modelo não fica.
-        $this->assertSame('A abrir o calendário…', $reply->content);
+        // O texto do modelo NÃO é reescrito: cumprimos exactamente o que ele
+        // disse, logo a frase é verdadeira e reescrevê-la só podia destruir o
+        // que a acompanhava.
+        $this->assertSame('Claro! A abrir o calendário… já o tem no ecrã.', $reply->content);
     }
 
     public function test_a_claim_of_navigating_is_replaced_by_the_refusal_when_access_is_denied(): void
     {
         $this->provider->willAnswer('Vou abrir os processos de crédito para si.');
 
-        $reply = $this->service()->send($this->conversation(), $this->user('MarketingDirector'), 'e agora?');
+        $reply = $this->service()->send(
+            $this->conversation(),
+            $this->user('MarketingDirector'),
+            'mostra-me os processos de crédito, se fizeres favor'
+        );
 
         $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Não tem acesso', $reply->content);
+        $this->assertStringNotContainsString('Vou abrir', $reply->content);
+    }
+
+    /**
+     * Numa recusa trocamos SÓ a frase que mentiu. O resto da resposta — um total
+     * já calculado por uma ferramenta, por exemplo — fica onde estava.
+     */
+    public function test_a_refused_claim_only_replaces_the_sentence_that_lied(): void
+    {
+        $this->provider->willAnswer('Tem 3 processos por rever. Vou abrir os processos de crédito para si.');
+
+        $reply = $this->service()->send(
+            $this->conversation(),
+            $this->user('MarketingDirector'),
+            'mostra-me os processos de crédito, se fizeres favor'
+        );
+
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('Tem 3 processos por rever.', $reply->content);
         $this->assertStringContainsString('Não tem acesso', $reply->content);
         $this->assertStringNotContainsString('Vou abrir', $reply->content);
     }
@@ -547,24 +574,33 @@ class MidaChatLoopTest extends TestCase
     {
         $this->provider->willAnswer('A abrir as comissões…');
         $events = [];
-        $reply = $this->service()->stream($this->conversation(), $this->user(), 'e agora?', function ($event, $data) use (&$events) {
+        $reply = $this->service()->stream($this->conversation(), $this->user(), 'quero ver as comissões deste ano', function ($event, $data) use (&$events) {
             $events[] = [$event, $data];
         });
 
         $this->assertSame('/comissoes', $reply->navigation['url']);
-        // Um delta só: o texto do modelo. O conteúdo corrigido viaja no `done`
-        // (MidaController), que o widget aplica por cima do que já mostrou.
+        // Um delta só: o texto do modelo. O `done` (MidaController) leva o
+        // conteúdo final e a ação; o widget aplica-os por cima do que mostrou.
         $this->assertSame([['delta', ['text' => 'A abrir as comissões…']]], $events);
     }
 
     /**
-     * Uma oferta, uma pergunta ou uma negação não são afirmações de navegação:
-     * fechar o buraco não pode passar a navegar por conta própria.
+     * HIGH 1 da revisão da PR #347, fixado em teste.
+     *
+     * O detector anterior procurava «verbo assertivo + substantivo» em qualquer
+     * ponto da frase. Oito de nove frases explicativas realistas disparavam — e
+     * o pior não era navegar por engano, era que `$final['content']` ERA
+     * SUBSTITUÍDO: a explicação (ou o total que o utilizador tinha pedido)
+     * desaparecia do ecrã.
+     *
+     * Todas as frases das tabelas da revisão estão aqui, nas formas condicional
+     * e subordinada que a versão anterior deixava passar.
      */
     public function test_offers_questions_and_negations_are_not_navigation_claims(): void
     {
         $navigation = app(\App\Services\Mida\MidaNavigation::class);
         foreach ([
+            // As sete da versão original (formas simples).
             'Posso abrir o calendário, se quiser.',
             'Quer que eu abra as notificações?',
             'Não vou abrir o calendário.',
@@ -572,14 +608,118 @@ class MidaChatLoopTest extends TestCase
             'Explico como abrir o calendário: use o menu lateral.',
             'O seu total de comissões deste mês é de 1.234 euros.',
             'A abrir a página dos unicórnios.',
+            // As nove da sondagem da revisão (#347) — oito disparavam.
+            'Segundo o manual («Comissões»), sempre que vou abrir as comissões devo escolher o mês no topo.',
+            'No artigo «Processos de Crédito» do manual: primeiro vou abrir os processos de crédito, depois filtro por estado.',
+            'É simples: eu vou abrir as notificações por si sempre que me pedir.',
+            'Se preferir, vou abrir os documentos; caso contrário, listo-os aqui.',
+            'Assim que confirmar, vou abrir as apólices em risco.',
+            'Da próxima vez que me pedir, vou abrir o calendário.',
+            'Nunca vou abrir os processos sem o seu pedido.',
+            'O seu total de comissões deste mês é 1.234 €. Se quiser, vou abrir as comissões para ver o detalhe.',
+            'Ainda não posso: só depois de confirmar o email é que vou abrir as leads.',
+            // As três sondas de ponta a ponta da revisão.
+            'Normalmente, quando vou abrir as comissões, filtro por mês no topo da tabela. Basta escolher o mês e o ano e a lista actualiza-se.',
+            'Se quiser, vou abrir o calendário — diga-me e eu abro.',
+            'Vou abrir o calendário só depois de confirmar consigo. Confirma?',
+            // Mais subordinação, condição e citação da mesma família.
+            'Quando vou abrir as comissões, escolho sempre o mês primeiro.',
+            'Caso prefira, vou abrir os documentos.',
+            'Em vez de abrir o calendário, mostro-lhe aqui o resumo.',
+            'Talvez vá abrir o calendário mais tarde.',
+            'Enquanto não confirmar, não vou abrir as leads.',
+            'Só vou abrir as comissões depois de escolher o mês.',
+            'Antes de abrir o calendário, confirme a data.',
+            'Devo abrir o calendário primeiro?',
+            '- Vou abrir as comissões (exemplo do manual)',
         ] as $text) {
             $this->assertNull($navigation->claimedDestination($text), $text);
         }
 
         $this->provider->willAnswer('Posso abrir o calendário, se quiser.');
-        $reply = $this->service()->send($this->conversation(), $this->user(), 'e agora?');
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'leva-me ao calendário, por favor');
         $this->assertNull($reply->navigation);
         $this->assertSame('Posso abrir o calendário, se quiser.', $reply->content);
+    }
+
+    /**
+     * A prova de ponta a ponta do HIGH 1: o utilizador pergunta COMO se faz, o
+     * modelo explica — e o turno tem de sair com a explicação intacta e sem
+     * navegação nenhuma. Antes da correção saía com content = «A abrir as
+     * comissões…» e navigation = /comissoes.
+     */
+    public function test_an_explanation_is_never_executed_nor_destroyed(): void
+    {
+        $explanation = 'Normalmente, quando vou abrir as comissões, filtro por mês no topo da tabela. '
+            . 'Basta escolher o mês e o ano e a lista actualiza-se.';
+        $this->provider->willAnswer($explanation);
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'Como é que eu filtro as comissões por mês?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame($explanation, $reply->content);
+    }
+
+    /**
+     * O caso do cliente, invertido: o utilizador pediu um número, a Mida
+     * responde com o número E acrescenta uma oferta condicional. O número tem de
+     * continuar lá.
+     */
+    public function test_a_figure_the_user_asked_for_survives_a_conditional_offer(): void
+    {
+        $answer = 'O seu total de comissões deste mês é 1.234 €. Se quiser, vou abrir as comissões para ver o detalhe.';
+        $this->provider->willAnswer($answer);
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'Quanto é o total das comissões deste mês?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertStringContainsString('1.234 €', $reply->content);
+        $this->assertSame($answer, $reply->content);
+    }
+
+    /**
+     * O segundo travão, isolado: mesmo uma afirmação bem formada não é executada
+     * quando o turno do utilizador não pede navegação nenhuma. O texto dele fica
+     * exactamente como veio — preferimos não navegar a apagar a resposta.
+     */
+    public function test_a_claim_is_not_executed_when_the_user_did_not_ask_to_navigate(): void
+    {
+        $this->provider->willAnswer('A abrir o calendário…');
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'e agora?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame('A abrir o calendário…', $reply->content);
+    }
+
+    /** O turno do utilizador: o que conta como pedido de navegação e o que não conta. */
+    public function test_only_a_navigation_request_from_the_user_can_close_a_claim(): void
+    {
+        $navigation = app(\App\Services\Mida\MidaNavigation::class);
+        foreach ([
+            'leva-me ao calendário, por favor',
+            'abre-me o calendário agora',
+            'mostra-me os processos de crédito, se fizeres favor',
+            'quero ver as comissões deste ano',
+            'Quero saber o total do meu recibo.',
+            'podes abrir-me as comissões?',
+            'gostaria de aceder ao centro de leads',
+        ] as $text) {
+            $this->assertTrue($navigation->navigationRequest($text), $text);
+        }
+        foreach ([
+            'Como é que eu filtro as comissões por mês?',
+            'Quanto é o total das comissões?',
+            'Qual é o link das comissões?',
+            'Porque é que as comissões estão a zero?',
+            'e agora?',
+            'e o calendário?',
+            'olá',
+            'obrigado',
+            'quero perceber como funcionam as comissões',
+        ] as $text) {
+            $this->assertFalse($navigation->navigationRequest($text), $text);
+        }
     }
 
     public function test_a_claim_naming_a_destination_is_recognised_in_its_many_forms(): void
@@ -594,9 +734,38 @@ class MidaChatLoopTest extends TestCase
             'A abrir a página dos processos de crédito…' => 'processes',
             'A abrir os recibos deste mês…' => 'monthly_receipts',
             'Não abri as leads. Vou abrir o calendário.' => 'calendar',
+            'Estou já a abrir o calendário.' => 'calendar',
+            'A abrir o CALENDÁRIO.' => 'calendar',
+            'a abrir o calendario' => 'calendar',
+            'Encontrei 3 processos. A abrir os processos de crédito…' => 'processes',
+            // MEDIUM 2 da revisão #347: morfologia verbal de PT-PT que escapava.
+            'Vou abrir-lhe o calendário.' => 'calendar',
+            'A mostrar-lhe o calendário.' => 'calendar',
+            'Vou mostrar-lhe o calendário.' => 'calendar',
+            'A redirecioná-lo para o calendário.' => 'calendar',
+            'A encaminhá-lo para o calendário.' => 'calendar',
+            'Vou já abrir o calendário.' => 'calendar',
+            'Estou a abrir já o calendário.' => 'calendar',
+            'A abrir, de imediato, o calendário.' => 'calendar',
+            'Abrindo o calendário.' => 'calendar',
+            'Abrirei o calendário.' => 'calendar',
+            'Vamos abrir o calendário.' => 'calendar',
+            'Levo-o ao calendário.' => 'calendar',
+            // `navegar` é o verbo que dá nome à feature e ao bloco do prompt.
+            'Vou navegar para o calendário.' => 'calendar',
+            'Estou a navegar para o calendário.' => 'calendar',
+            'A aceder ao calendário.' => 'calendar',
+            'Vou aceder ao calendário.' => 'calendar',
+            'A carregar o calendário.' => 'calendar',
+            // «Centro de Leads» é o nome do cartão na homepage.
+            'A abrir o Centro de Leads…' => 'leads',
+            'Vou abrir o centro de leads.' => 'leads',
         ] as $text => $destination) {
             $this->assertSame($destination, $navigation->claimedDestination($text), $text);
         }
+
+        // O que continua de fora, por escrito: a Mida responde em pt-PT.
+        $this->assertNull($navigation->claimedDestination('Opening the calendar now.'));
     }
 
     // ------------------------ o que o browser vê durante o stream vs o que fica --
@@ -614,10 +783,11 @@ class MidaChatLoopTest extends TestCase
      * o conteúdo final (o `done` do MidaController, que o widget aplica por
      * cima do que já mostrou).
      *
-     * O que fica por resolver é a voz: em Tier 2 as frases são lidas à medida que
-     * chegam, e o preâmbulo já foi dito em voz alta quando a correção chega.
-     * Corrigir isso exigiria segurar os deltas até se saber se o turno é de
-     * ferramenta — ou seja, deitar fora a razão de existir do streaming.
+     * A voz segue a mesma regra desde a revisão da #347 (MEDIUM 5): o preâmbulo
+     * já foi dito em voz alta quando a correção chega, mas no `done` o widget
+     * compara `data.content` com o texto acumulado e, se diferirem, cala a fila
+     * e fala o que o servidor decidiu — a recusa nunca fica só escrita. Fixado
+     * em tests/js/midaWidgetNavigationWiring.test.mjs.
      */
     public function test_a_model_preamble_streams_before_the_server_built_confirmation(): void
     {

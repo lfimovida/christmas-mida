@@ -272,12 +272,21 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 }
             } else if (evt === "done") {
                 navigation = data.navigation ?? null;
+                const streamed = full;
                 if (data.content) full = data.content;
                 setMessages((m) =>
                     m.map((x) => (x.id === liveId ? { id: data.message_id ?? liveId, role: "assistant", content: full } : x))
                 );
                 setToolStatus(null);
-                if (wantSpoken && speech && pending.trim()) voiceRef.current?.speakNext?.(pending);
+                if (wantSpoken && speech) {
+                    // The server can replace what the model said (a refused
+                    // navigation, above all). A rewritten bubble is recoverable;
+                    // speech is not — so when the answer changed, drop what is
+                    // still queued and say what the server decided instead. Only
+                    // when nothing changed does the un-spoken tail finish.
+                    if (full !== streamed) voiceRef.current?.speak?.(full);
+                    else if (pending.trim()) voiceRef.current?.speakNext?.(pending);
+                }
                 // Browser tier cannot queue, so it speaks the finished answer in one go.
                 if (wantSpoken && !speech) voiceRef.current?.speak?.(full);
             } else if (evt === "error") {

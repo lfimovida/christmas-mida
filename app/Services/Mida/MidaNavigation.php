@@ -57,7 +57,8 @@ class MidaNavigation
         'at_risk_policies' => 'apolices em risco',
         'policies' => 'apolices',
         'documents' => 'documentos',
-        'leads' => 'leads',
+        // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
+        'leads' => '(?:centro de )?leads',
         'monthly_receipts' => 'recibos?(?: (?:do|deste) mes)?',
         'commissions' => 'comissoes',
     ];
@@ -84,65 +85,192 @@ class MidaNavigation
     }
 
     /**
+     * Interjeições que a Mida põe antes da frase que interessa. Não mudam o que
+     * a frase afirma, por isso não podem impedir a ancoragem na oração principal.
+     */
+    private const INTERJECTIONS = 'claro|com certeza|certamente|certo|perfeito|sem problema|sem problemas'
+        . '|ok|okay|muito bem|combinado|entendido|com todo o gosto|com gosto|otimo|excelente|boa|sim'
+        . '|feito|pronto|aqui esta|aqui tem|ora bem|e claro';
+
+    /**
+     * Advérbios que se intrometem entre as peças da forma verbal sem lhe mudar a
+     * força: «vou JÁ abrir», «estou a abrir JÁ», «a abrir, DE IMEDIATO, o …».
+     */
+    private const ADVERBS = 'ja|agora|entao|de imediato|imediatamente|desde ja|de seguida|a seguir'
+        . '|rapidamente|neste momento|em seguida';
+
+    /**
+     * Marcas de que a frase NÃO afirma um facto presente: negação, condição,
+     * frequência, sequência, modalidade. Bastam em qualquer ponto da frase —
+     * «vou abrir o calendário SÓ DEPOIS DE confirmar» tem a condição no fim.
+     *
+     * O `(?<!-)` antes de `se` deixa passar o clítico reflexo («carrega-se»),
+     * que não é a conjunção condicional.
+     */
+    private const NOT_ASSERTIVE = 'nao|nunca|jamais|caso|quando|sempre que|assim que|logo que'
+        . '|depois de|antes de|da proxima vez|so|apenas|somente|normalmente|geralmente|habitualmente'
+        . '|costumo|costumamos|em vez de|ao inves de|talvez|enquanto|desde que|a menos que|embora'
+        . '|apesar|posso|podia|poderia|podemos|devo|deveria|devia|quiser|queira|quisesse|primeiro';
+
+    /**
      * Ler o turno da Mida e devolver o destino que ela AFIRMA estar a abrir.
      *
      * O terceiro caminho do «descrever versus fazer»: o modelo não chama a
      * ferramenta e limita-se a dizer «Claro! A abrir o calendário… já o tem no
      * ecrã.». Nada verificava isso — era exactamente o bug que esta feature
-     * existe para corrigir, mitigado só pelo prompt. Com este detector o
-     * MidaChatService pode executar a navegação afirmada (e a frase passa a ser
-     * verdade) ou recusá-la (e a frase é substituída pelo motivo).
+     * existe para corrigir, mitigado só pelo prompt.
      *
-     * Deliberadamente conservador: só conta como afirmação uma forma assertiva
-     * («a abrir», «vou abrir», «abri», «a redirecionar para», «vou levá-lo a»…)
-     * seguida do nome de um destino conhecido. Ofertas («posso abrir o
-     * calendário»), perguntas e negações não são afirmações e não disparam nada.
-     * Uma afirmação que NÃO nomeie um destino do catálogo continua a depender do
-     * prompt — não há nada que possamos executar em vez dela.
+     * ----------------------------------------------------------------- limites
+     * A primeira versão deste detector procurava «verbo assertivo + substantivo»
+     * em QUALQUER ponto da frase, com `nao` como único filtro. A revisão da PR
+     * #347 mostrou que oito de nove frases explicativas plausíveis disparavam —
+     * incluindo «Nunca vou abrir os processos sem o seu pedido» (promete o
+     * contrário do que fazia) e «O seu total é 1.234 €. Se quiser, vou abrir as
+     * comissões» (que apagava o número pedido). Navegar por engano é mau;
+     * apagar a resposta certa do utilizador é pior do que o bug original.
+     *
+     * Três travões, todos necessários:
+     *   1. a forma assertiva tem de ser a ORAÇÃO PRINCIPAL — ancorada no início
+     *      da frase, tolerando só interjeições e advérbios;
+     *   2. a frase não pode conter marcas de condição, negação, frequência ou
+     *      modalidade (self::NOT_ASSERTIVE), nem ser uma pergunta;
+     *   3. (no MidaChatService) o turno do UTILIZADOR tem de parecer um pedido
+     *      de navegação — ver navigationRequest(). Uma afirmação numa resposta a
+     *      «como é que eu filtro as comissões?» nunca é executada.
+     *
+     * O que continua a escapar, de propósito: o presente simples sem clítico
+     * lido como oferta, frases em inglês, e uma afirmação correcta num turno em
+     * que o utilizador não pediu nada (fica por cumprir, como antes desta PR —
+     * mas o texto dele nunca é destruído). Preferimos deixar a resposta intacta
+     * e não navegar a navegar e apagá-la.
      */
     public function claimedDestination(string $assistantText): ?string
     {
-        // Frase a frase: a negação de uma frase não pode apagar a afirmação de
-        // outra, nem o contrário («Não abri as leads. A abrir o calendário…»).
-        foreach (preg_split('/(?<=[.!?\x{2026}])\s+/u', trim($assistantText), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $sentence) {
+        return $this->claim($assistantText)['destination'] ?? null;
+    }
+
+    /**
+     * Como claimedDestination(), mas devolve também a frase exacta (tal como
+     * aparece no texto original) que faz a afirmação. O MidaChatService precisa
+     * dela para substituir SÓ essa frase quando a navegação é recusada, em vez
+     * de deitar fora a mensagem inteira.
+     *
+     * @return array{destination: string, sentence: string}|null
+     */
+    public function claim(string $assistantText): ?array
+    {
+        // Frase a frase: a condição de uma frase não pode qualificar a afirmação
+        // de outra, nem o contrário («Não abri as leads. A abrir o calendário…»).
+        // Quebras de linha contam como fim de frase: um item de lista não é a
+        // oração principal de nada.
+        $sentences = preg_split('/(?<=[.!?\x{2026}])\s+|\R+/u', trim($assistantText), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach ($sentences as $sentence) {
             $destination = self::claimIn($sentence);
             if ($destination !== null) {
-                return $destination;
+                return ['destination' => $destination, 'sentence' => $sentence];
             }
         }
 
         return null;
     }
 
+    /**
+     * O turno do utilizador parece um pedido de navegação?
+     *
+     * Versão relaxada do explicitCommand(): sem âncoras, tolerando clíticos,
+     * cortesias e complementos («leva-me ao calendário, por favor», «quero ver
+     * as comissões deste ano», «quero saber o total do meu recibo»). Não decide
+     * nada sozinha — só autoriza o MidaChatService a cumprir uma afirmação da
+     * Mida. Perguntas de instrução («como…», «quanto…», «qual…») pedem
+     * explicação, não navegação, e são excluídas antes de mais nada.
+     */
+    public function navigationRequest(string $text): bool
+    {
+        $text = self::normalise($text);
+        if ($text === '') {
+            return false;
+        }
+        if (preg_match('/\b(?:como|porque|por que|quando|qual|quais|quanto|quantos|quanta|quantas)\b/', $text)) {
+            return false;
+        }
+        $clitic = '(?:-(?:me|nos|lhe|lhes|lo|la|los|las))?';
+        $action = '(?:abr(?:e|es|a|am|ir|i|o)|mostr(?:a|as|e|em|ar|o)|ver|veja|vejo|lev(?:a|as|e|em|ar|o)'
+            . '|aced(?:e|es|a|er)|naveg(?:a|as|ar)|consult(?:a|ar)|entr(?:a|ar)|ir|vai|vamos|va)';
+        $desire = '(?:quero|queria|gostaria|preciso|precisava|podes|pode|podia|poderia|consegues|consegue'
+            . '|da-me|de-me|deixa-me)';
+        $asks = preg_match('/\b(?:' . $action . ')' . $clitic . '\b/', $text)
+            || preg_match('/\b' . $desire . '\b/', $text);
+        if (!$asks) {
+            return false;
+        }
+
+        return (bool) preg_match('/\b(?:' . implode('|', self::TARGET_NOUNS) . ')\b/', $text);
+    }
+
+    /**
+     * Substituir, no texto original, apenas a frase indicada. Usado para trocar
+     * uma afirmação recusada pelo motivo da recusa sem destruir o resto da
+     * resposta (um total já calculado, por exemplo).
+     */
+    public static function replaceSentence(string $text, string $sentence, string $replacement): string
+    {
+        $position = mb_strpos($text, $sentence);
+        if ($position === false) {
+            return $replacement;
+        }
+        $rebuilt = trim(mb_substr($text, 0, $position) . $replacement . mb_substr($text, $position + mb_strlen($sentence)));
+
+        return $rebuilt === '' ? $replacement : $rebuilt;
+    }
+
+    /** Minúsculas, sem acentos, sem pontuação (menos o hífen dos clíticos). */
+    private static function normalise(string $text): string
+    {
+        $text = Str::lower(Str::ascii($text));
+
+        return Str::squish((string) preg_replace('/[^a-z0-9\- ]+/', ' ', $text));
+    }
+
     /** O destino afirmado numa única frase, ou null. */
     private static function claimIn(string $sentence): ?string
     {
-        $text = Str::squish(Str::lower(Str::ascii($sentence)));
-        // Uma negação em qualquer ponto da frase desqualifica-a: «não vou abrir
-        // o calendário» descreve o que ela NÃO fez.
-        if (preg_match('/\bnao\b/', $text)) {
+        // Uma pergunta não afirma nada («Abro-lhe o calendário, quer?»).
+        if (str_contains($sentence, '?')) {
             return null;
         }
-        // Formas assertivas. Presente simples («abro o calendário») fica de fora
-        // de propósito: em PT-PT lê-se tantas vezes como oferta como afirmação.
-        $verbs = implode('|', [
-            '(?:ja )?(?:estou )?a abrir',
-            'vou abrir',
-            '(?:ja )?abri',
-            '(?:ja )?(?:estou )?a mostrar',
-            'vou mostrar',
-            '(?:ja )?mostrei',
-            '(?:estou )?a (?:redirecion|encaminh)\w+ (?:para|a|ao|aos)',
-            'vou (?:redirecion|encaminh)\w+ (?:para|a|ao|aos)',
-            '(?:redirecionei|encaminhei)\S* (?:para|a|ao|aos)',
-            '(?:estou )?a leva\S* (?:para|a|ao|aos|as)',
-            'vou leva\S* (?:para|a|ao|aos|as)',
-            'levei\S* (?:para|a|ao|aos|as)',
-        ]);
-        $page = '(?:(?:a pagina|o ecra) (?:de|do|da|dos|das) )?';
-        $article = '(?:(?:o|a|os|as|ao|aos|seu|sua|seus|suas|meu|minha|meus|minhas) )*';
+        $text = self::normalise($sentence);
+        if ($text === '' || preg_match('/(?:(?<!-)\bse\b|\b(?:' . self::NOT_ASSERTIVE . ')\b)/', $text)) {
+            return null;
+        }
+        // As interjeições saem para que a ancoragem veja a oração principal.
+        $text = (string) preg_replace('/\A(?:(?:' . self::INTERJECTIONS . ') )+/', '', $text);
+
+        $adverbs = '(?:(?:' . self::ADVERBS . ') )*';
+        $clitic = '(?:-(?:lhe|lhes|lo|la|los|las|nos|me|o|a|os|as))?';
+        // «abrir-lhe» mantém o infinitivo; «levá-lo» corta o -r (ascii: «leva-lo»).
+        $infinitive = '(?:(?:abrir|mostrar|apresentar|exibir|redirecionar|encaminhar|levar|navegar|aceder|carregar)' . $clitic
+            . '|(?:abri|mostra|apresenta|exibi|redireciona|encaminha|leva|navega|acede|carrega)-(?:lhe|lhes|lo|la|los|las|nos|me))';
+        $preterite = '(?:abri|abrimos|mostrei|mostramos|apresentei|apresentamos|exibi|redirecionei|redirecionamos'
+            . '|encaminhei|encaminhamos|levei|levamos|naveguei|navegamos|acedi|acedemos|carreguei|carregamos)' . $clitic;
+        $future = '(?:abrirei|abriremos|mostrarei|mostraremos|apresentarei|exibirei|redirecionarei|redirecionaremos'
+            . '|encaminharei|levarei|levaremos|navegarei|acederei|carregarei)' . $clitic;
+        $gerund = '(?:abrindo|mostrando|apresentando|exibindo|redirecionando|encaminhando|levando|navegando'
+            . '|acedendo|carregando)' . $clitic;
+        // Presente simples só com clítico: «levo-o ao calendário» afirma, «abro o
+        // calendário» lê-se em PT-PT tantas vezes como oferta que fica de fora.
+        $present = '(?:abro|mostro|apresento|exibo|redireciono|encaminho|levo|navego|acedo|carrego)'
+            . '-(?:lhe|lhes|lo|la|los|las|nos|o|a|os|as)';
+        $assertive = '(?:'
+            . $adverbs . '(?:(?:eu )?(?:estou|estamos) )?' . $adverbs . 'a ' . $adverbs . $infinitive
+            . '|' . $adverbs . '(?:eu )?(?:vou|vamos|irei|iremos) ' . $adverbs . $infinitive
+            . '|' . $adverbs . '(?:eu )?(?:' . $preterite . '|' . $future . '|' . $gerund . '|' . $present . ')'
+            . ')';
+        $preposition = '(?:(?:para|ate|em|a|ao|aos|as|na|no|nas|nos) )?';
+        $page = '(?:(?:o|a) )?(?:(?:pagina|area|seccao|secao|separador|ecra|vista|lista|ecran) (?:de|do|da|dos|das) )?';
+        $article = '(?:(?:o|a|os|as|ao|aos|do|da|dos|das|no|na|nos|nas|seu|sua|seus|suas|meu|minha|meus|minhas) )*';
         foreach (self::TARGET_NOUNS as $destination => $target) {
-            if (preg_match('/\b(?:' . $verbs . ') ' . $page . $article . $target . '\b/', $text)) {
+            // \A: a forma assertiva tem de ser a oração principal da frase.
+            if (preg_match('/\A' . $assertive . ' ' . $adverbs . $preposition . $page . $article . $target . '\b/', $text)) {
                 return $destination;
             }
         }
