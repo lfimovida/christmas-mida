@@ -2261,6 +2261,27 @@ class DashboardController extends Controller
      * scope changes. This replaced the commission-table figures the old
      * ChargesPanel showed (unscoped, and with placeholder receipt counts).
      */
+    /**
+     * Whose books the Cobranças figures cover, worded for a tooltip.
+     *
+     * Mirrors leads()'s `scope_label`: same three cases, same shape, so the two
+     * tabs of the same dashboard describe their scope in the same way.
+     *
+     * @param int[]|null $ownerIds  null = every book in the company.
+     */
+    private function chargesScopeLabel(?array $ownerIds): string
+    {
+        if ($ownerIds === null) {
+            return 'de toda a carteira da L&F';
+        }
+
+        if (count($ownerIds) <= 1) {
+            return 'só das apólices de que és consultor';
+        }
+
+        return 'das apólices da tua carteira e das da tua equipa (' . count($ownerIds) . ' pessoas)';
+    }
+
     public function charges(AtRiskPolicyService $atRisk)
     {
         $user = Auth::user();
@@ -2288,6 +2309,15 @@ class DashboardController extends Controller
                 'cards'      => $summary['cards'],
                 'last_sync'  => $summary['last_sync'],
                 'priorities' => $atRisk->overduePriorities($ownerIds),
+                // WHOSE book these figures are, in the tab's own words —
+                // LF-1391. This tab is the same component for every role and
+                // the scope changes underneath it: a consultant sees only the
+                // policies they are the consultant of, while a Diretor de
+                // Equipa or um DDJ sees their whole structure's (on dev, 150
+                // and 146 apólices against 8 and 10 books). Every ⓘ on the tab
+                // claimed the consultant's scope to all of them. The counters
+                // were right; the sentence under them was not.
+                'scope_label' => $this->chargesScopeLabel($ownerIds),
                 // Shortcut to the RVS sync page for whoever finds the data
                 // stale. Gated by the same roles as the rvs.sync route —
                 // showing it to anyone else would link straight into a 403.
