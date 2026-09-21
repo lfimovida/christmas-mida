@@ -1,0 +1,427 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\Funding;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1374 — the Coordenador Nacional's dashboard, pinned to its definition
+ * (docs/dashboards/coordenador-nacional.md).
+ *
+ * Two coordinators, deliberately with different org-chart branches (one
+ * consultant reports to each, one reports to nobody), because the whole point
+ * is that the C's / DE's / DDJ's tabs must NOT depend on the branch: both
+ * read the same company-wide figures, and each reads their own Pessoal.
+ */
+class NationalCoordinatorDashboardNumbersTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $nc1;
+    private User $nc2;
+    private User $c1;   // consultant under nc1
+    private User $c2;   // consultant under nobody
+    private User $c3;   // consultant under nc2
+    private User $de;   // Diretor de Equipa, under nobody
+    private User $ddj;  // Diretor Distrital Júnior, under nc1
+    private InsuranceType $type;
+    private PolicyStatus $active;
+    private PolicyStatus $cancelled;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['NationalCoordinator', 'Coordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
+
+        $this->type = InsuranceType::forceCreate([
+            'business_sector_id' => 1,
+            'name' => 'Vida Teste',
+            'slug' => 'vida-teste',
+            'rv_code' => 'VT',
+        ]);
+
+        $this->active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+        $this->cancelled = PolicyStatus::firstWhere('slug', 'cancelled')
+            ?? PolicyStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'cancelled']);
+
+        foreach ([
+            [1, 'insurance-approved', 'Aprovada'],
+            [1, 'insurance-pending-validation', 'Pendente de Validação'],
+            [1, 'insurance-refused', 'Recusada'],
+            [2, 'funding-pending-validation', 'Pendente de Validação'],
+        ] as [$sector, $slug, $name]) {
+            if (! ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus())->forceFill([
+                    'slug' => $slug,
+                    'name' => $name,
+                    'business_sector_id' => $sector,
+                ])->save();
+            }
+        }
+
+        $this->nc1 = $this->user('Coordenadora Nacional A', 'NationalCoordinator');
+        $this->nc2 = $this->user('Coordenador Nacional B', 'NationalCoordinator');
+
+        $this->c1 = $this->user('Consultor Um', 'Consultant', $this->nc1);
+        $this->c2 = $this->user('Consultora Dois', 'Consultant');
+        $this->c3 = $this->user('Consultor Três', 'Consultant', $this->nc2);
+        $this->de = $this->user('Diretora de Equipa', 'TeamDirector');
+        $this->ddj = $this->user('Diretor Distrital', 'JuniorDistrictDirector', $this->nc1);
+    }
+
+    private function user(string $name, string $role, ?User $supervisor = null): User
+    {
+        $user = User::factory()->create([
+            'name' => $name,
+            'can_access_insurance' => true,
+            'supervisor_id' => $supervisor?->id,
+        ]);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function policy(User $owner, string $start, ?string $cancel = null, float $api = 100): Policy
+    {
+        static $n = 0;
+
+        return Policy::create([
+            'number' => '07/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
+            'start_date' => $start,
+            'cancel_date' => $cancel,
+            'is_reactivated' => false,
+            'base_api' => $api,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
+            'user_id' => $owner->id,
+        ]);
+    }
+
+    private function deed(User $owner, string $date, float $amount, ?Proposal $process = null): Funding
+    {
+        static $n = 0;
+
+        return Funding::create([
+            'number' => 'LFS.01.' . str_pad((string) ++$n, 3, '0', STR_PAD_LEFT),
+            'deed_date' => $date,
+            'deed_amount' => $amount,
+            'user_id' => $owner->id,
+            'proposal_id' => $process?->id,
+        ]);
+    }
+
+    private function creditProcess(User $responsible, string $stage, array $attributes = []): Proposal
+    {
+        return Proposal::factory()->credit()->stage($stage)->create(array_merge([
+            'creator_id' => $responsible->id,
+        ], $attributes));
+    }
+
+    /**
+     * The network fixture: production spread over consultants with three
+     * different supervisors, a DE and a DDJ, plus the coordinators' own.
+     *
+     * @return array<string, mixed> the expected company-wide figures
+     */
+    private function seedNetwork(): array
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3);
+        $lastYear = now()->subYear()->startOfMonth()->toDateString();
+
+        // Consultants — this month: c1 100 + 200, c2 300; c2 also has one
+        // cancelled this month (Real Vida shape: status still active) and c3
+        // has last year's policy (all-time only).
+        $this->policy($this->c1, $thisMonth->toDateString(), null, 100);
+        $this->policy($this->c1, $thisMonth->toDateString(), null, 200);
+        $this->policy($this->c2, $thisMonth->toDateString(), null, 300);
+        $this->policy($this->c2, $lastYear, $thisMonth->toDateString(), 999);
+        $this->policy($this->c3, $lastYear, null, 50);
+
+        // DE and DDJ — their OWN policies, which the C's tab must not count.
+        $this->policy($this->de, $thisMonth->toDateString(), null, 40);
+        $this->policy($this->ddj, $thisMonth->toDateString(), null, 25);
+
+        // The coordinators' own production — Pessoal only, never in the network tabs.
+        $this->policy($this->nc1, $thisMonth->toDateString(), null, 1000);
+        $this->policy($this->nc2, $thisMonth->toDateString(), null, 10);
+        $this->policy($this->nc2, $thisMonth->toDateString(), null, 20);
+
+        // Credit — c2: deeded and registered; c1: deeded but not registered;
+        // c3: one scheduled and one discontinued; ddj: one deed of his own.
+        $registered = $this->creditProcess($this->c2, 'Escriturado', ['escriturado_at' => $thisMonth]);
+        $this->deed($this->c2, $thisMonth->toDateString(), 150000, $registered);
+        $this->creditProcess($this->c1, 'Escriturado', ['escriturado_at' => $thisMonth]);
+        $this->creditProcess($this->c3, 'Escrituras Agendada');
+        $this->creditProcess($this->c3, 'Descontinuado');
+        $this->deed($this->ddj, $thisMonth->toDateString(), 80000);
+        $this->deed($this->nc1, $thisMonth->toDateString(), 50000);
+
+        return [
+            'cs' => [
+                'members' => [$this->c1->id, $this->c2->id, $this->c3->id],
+                'aprovadas_month' => 3,
+                'aprovadas_all' => 4,
+                'canceladas' => 1,
+                'api_month' => 600.0,
+                'efetuadas' => 1,
+                'aguardam_registo' => 1,
+                'agendadas' => 1,
+                'escriturados' => 2,
+                'descontinuados' => 1,
+                'pendentes' => 1,
+                'deed_month' => 150000.0,
+            ],
+            'des' => ['members' => [$this->de->id], 'aprovadas_month' => 1, 'api_month' => 40.0],
+            'ddjs' => ['members' => [$this->ddj->id], 'aprovadas_month' => 1, 'api_month' => 25.0, 'deed_month' => 80000.0],
+        ];
+    }
+
+    private function tab(User $viewer, string $route, array $query = []): TestResponse
+    {
+        return $this->actingAs($viewer)->get(route($route, $query));
+    }
+
+    private function props(TestResponse $response): array
+    {
+        return $response->viewData('page')['props'];
+    }
+
+    private function money(float $expected): \Closure
+    {
+        return fn ($actual) => abs((float) $actual - $expected) < 0.005;
+    }
+
+    /** The same set of ids, whatever order the rail (by name) put them in. */
+    private function sameIds(array $expected): \Closure
+    {
+        sort($expected);
+
+        return fn ($actual) => collect($actual)->map(fn ($id) => (int) $id)->sort()->values()->all() === $expected;
+    }
+
+    // -------------------------------------------------------------------
+    // Pessoal — each coordinator's own production
+    // -------------------------------------------------------------------
+
+    public function test_each_coordinator_lands_on_their_own_pessoal(): void
+    {
+        $this->seedNetwork();
+        $month = now()->month - 1;
+
+        $this->tab($this->nc1, 'dashboard')->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard/Index')
+            ->where('role', 'NationalCoordinator')
+            ->where('reference', 'people')
+            ->where('resultados.viewer_id', $this->nc1->id)
+            ->where('resultados.policies.aprovadas', 1)
+            ->where('resultados.api.current', $this->money(1000.0))
+            ->where('resultados.funding.current', $this->money(50000.0))
+            ->where('resultados.fundings.efetuadas', 1)
+            ->where('resultados.production.insurance.yearly.' . $month, $this->money(1000.0))
+            // The podium compares the whole sales network; a coordinator is
+            // never in it, but reads it.
+            ->where('resultados.topWorkers.scope_label', 'Toda a rede comercial')
+        );
+
+        $this->tab($this->nc2, 'dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('role', 'NationalCoordinator')
+            ->where('reference', 'people')
+            ->where('resultados.viewer_id', $this->nc2->id)
+            ->where('resultados.policies.aprovadas', 2)
+            ->where('resultados.api.current', $this->money(30.0))
+            ->where('resultados.funding.current', $this->money(0.0))
+            ->where('resultados.fundings.efetuadas', 0)
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // C's / DE's / DDJ's — the whole network, identical for both
+    // -------------------------------------------------------------------
+
+    public function test_the_cs_tab_counts_every_consultant_in_the_company(): void
+    {
+        $expected = $this->seedNetwork()['cs'];
+        $month = now()->month - 1;
+
+        foreach ([$this->nc1, $this->nc2] as $viewer) {
+            $this->tab($viewer, 'dashboard.cs')->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Index')
+                ->where('role', 'NationalCoordinator')
+                ->where('reference', 'cs')
+                ->where('resultados.team.network', true)
+                ->where('resultados.team.members_noun', 'consultores')
+                ->has('resultados.team.members', 3)
+                // Ordered by name on the rail; the ids are what matter here.
+                ->where('resultados.team.scope_ids', $this->sameIds($expected['members']))
+                ->where('resultados.team.roots', $this->sameIds($expected['members']))
+                ->where('resultados.policies.aprovadas', $expected['aprovadas_month'])
+                ->where('resultados.policies.canceladas', $expected['canceladas'])
+                ->where('resultados.production.insurance.yearly.' . $month, $this->money($expected['api_month']))
+                ->where('resultados.fundings.efetuadas', $expected['efetuadas'])
+                ->where('resultados.fundings.aguardam_registo', $expected['aguardam_registo'])
+                ->where('resultados.fundings.aguardam_registo_route', null)
+                ->where('resultados.fundings.agendadas', $expected['agendadas'])
+                ->where('resultados.proposals_funding.escriturados', $expected['escriturados'])
+                ->where('resultados.proposals_funding.descontinuados', $expected['descontinuados'])
+                ->where('resultados.proposals_funding.pendentes', $expected['pendentes'])
+                ->where('resultados.production.funding.yearly.' . $month, $this->money($expected['deed_month']))
+            );
+
+            $this->tab($viewer, 'dashboard.cs', ['period' => 'all'])->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.policies.aprovadas', $expected['aprovadas_all'])
+            );
+        }
+    }
+
+    public function test_both_coordinators_read_byte_identical_network_payloads(): void
+    {
+        $this->seedNetwork();
+
+        foreach (['dashboard.cs', 'dashboard.des', 'dashboard.ddjs'] as $route) {
+            $a = $this->props($this->tab($this->nc1, $route))['resultados'];
+            $b = $this->props($this->tab($this->nc2, $route))['resultados'];
+
+            $this->assertSame($a, $b, "{$route}: the two coordinators see different network numbers");
+        }
+    }
+
+    public function test_the_des_and_ddjs_tabs_list_every_holder_of_the_role(): void
+    {
+        $expected = $this->seedNetwork();
+        $month = now()->month - 1;
+
+        $this->tab($this->nc2, 'dashboard.des')->assertInertia(fn (Assert $page) => $page
+            ->where('reference', 'des')
+            ->where('resultados.team.network', true)
+            ->where('resultados.team.members_noun', 'diretores de equipa')
+            ->where('resultados.team.scope_ids', $expected['des']['members'])
+            ->where('resultados.policies.aprovadas', $expected['des']['aprovadas_month'])
+            ->where('resultados.production.insurance.yearly.' . $month, $this->money($expected['des']['api_month']))
+            ->where('resultados.fundings.efetuadas', 0)
+        );
+
+        // The DDJ reports to nc1 and not to nc2 — nc2 still sees him.
+        $this->tab($this->nc2, 'dashboard.ddjs')->assertInertia(fn (Assert $page) => $page
+            ->where('reference', 'ddjs')
+            ->where('resultados.team.network', true)
+            ->where('resultados.team.scope_ids', $expected['ddjs']['members'])
+            ->where('resultados.policies.aprovadas', $expected['ddjs']['aprovadas_month'])
+            ->where('resultados.production.insurance.yearly.' . $month, $this->money($expected['ddjs']['api_month']))
+            ->where('resultados.fundings.efetuadas', 1)
+            ->where('resultados.production.funding.yearly.' . $month, $this->money($expected['ddjs']['deed_month']))
+        );
+    }
+
+    public function test_the_network_totals_are_the_company_wide_sums_of_the_personal_dashboards(): void
+    {
+        $this->seedNetwork();
+
+        // Every consultant's own Pessoal, summed, must equal the C's tab —
+        // the definition the reference table promises.
+        $sum = ['aprovadas' => 0, 'canceladas' => 0, 'efetuadas' => 0, 'escriturados' => 0, 'pendentes' => 0];
+        foreach ([$this->c1, $this->c2, $this->c3] as $consultant) {
+            $r = $this->props($this->tab($consultant, 'dashboard'))['resultados'];
+            $sum['aprovadas'] += $r['policies']['aprovadas'];
+            $sum['canceladas'] += $r['policies']['canceladas'];
+            $sum['efetuadas'] += $r['fundings']['efetuadas'];
+            $sum['escriturados'] += $r['proposals_funding']['escriturados'];
+            $sum['pendentes'] += $r['proposals_funding']['pendentes'];
+        }
+
+        $network = $this->props($this->tab($this->nc1, 'dashboard.cs'))['resultados'];
+
+        $this->assertSame($sum['aprovadas'], $network['policies']['aprovadas']);
+        $this->assertSame($sum['canceladas'], $network['policies']['canceladas']);
+        $this->assertSame($sum['efetuadas'], $network['fundings']['efetuadas']);
+        $this->assertSame($sum['escriturados'], $network['proposals_funding']['escriturados']);
+        $this->assertSame($sum['pendentes'], $network['proposals_funding']['pendentes']);
+    }
+
+    public function test_picking_someone_narrows_to_them_and_an_outsider_falls_back_to_everyone(): void
+    {
+        $this->seedNetwork();
+
+        $this->tab($this->nc1, 'dashboard.cs', ['team_member' => $this->c2->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.selected', $this->c2->id)
+                ->where('resultados.team.scope_ids', [$this->c2->id])
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.policies.canceladas', 1)
+                ->where('resultados.fundings.efetuadas', 1)
+            );
+
+        // The other coordinator is not a consultant: not on the rail, so the
+        // parameter cannot be used to read them through this tab.
+        $this->tab($this->nc1, 'dashboard.cs', ['team_member' => $this->nc2->id])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.selected', null)
+                ->where('resultados.policies.aprovadas', 3)
+            );
+    }
+
+    // -------------------------------------------------------------------
+    // Untouched neighbours
+    // -------------------------------------------------------------------
+
+    public function test_a_regional_coordinator_still_sees_only_their_own_branch(): void
+    {
+        $this->seedNetwork();
+
+        $regional = $this->user('Coordenador Regional', 'Coordinator');
+        $this->c2->forceFill(['supervisor_id' => $regional->id])->save();
+
+        $this->tab($regional, 'dashboard.cs')->assertInertia(fn (Assert $page) => $page
+            ->where('role', 'Coordinator')
+            ->where('resultados.team.network', false)
+            ->where('resultados.team.scope_ids', [$this->c2->id])
+            ->where('resultados.policies.aprovadas', 1)
+        );
+    }
+
+    public function test_the_team_tabs_stay_closed_to_roles_without_them(): void
+    {
+        $this->seedNetwork();
+
+        $this->tab($this->c1, 'dashboard.cs')->assertRedirect(route('dashboard'));
+        $this->tab($this->de, 'dashboard.des')->assertRedirect(route('dashboard'));
+    }
+
+    // -------------------------------------------------------------------
+    // "Mais >>" — the lists a network counter opens
+    // -------------------------------------------------------------------
+
+    public function test_the_insurance_lists_open_for_the_coordinator_with_the_network_ids(): void
+    {
+        $this->seedNetwork();
+        $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
+
+        // Used to abort(404) for the role — every "Mais >>" of the C's tab was dead.
+        $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids])
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('teamFilter.label', '3 consultores'));
+
+        $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->first();
+        $this->tab($this->nc1, 'proposal.review-policy', ['id' => $policy->id])->assertOk();
+    }
+}
