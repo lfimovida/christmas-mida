@@ -10,6 +10,7 @@ use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -38,6 +39,17 @@ class CreditSimulatorController extends Controller
 
     /** Idade máxima aceite numa data de nascimento (limite inferior sensato). */
     private const MAX_AGE_YEARS = 100;
+
+    /**
+     * LF-100235 (F1/F2 da revisão do #348) — os campos de RENDIMENTO.
+     *
+     * Só o simulador interno os pede. No público não existem, e não basta não
+     * os validar: o Laravel faz flash de TODO o input quando a validação falha,
+     * por isso um `income_1` POSTado à força ao endpoint público ia parar a
+     * `session[_old_input][income_1]` — o caminho do 422 é precisamente o que
+     * ninguém inspeciona. Ver forgetIncome() e o `dontFlash` em bootstrap/app.php.
+     */
+    private const INCOME_FIELDS = ['income_1', 'income_2'];
 
     /** Campo-armadilha do formulário público (invisível para pessoas). */
     private const HONEYPOT_FIELD = 'website';
@@ -112,8 +124,16 @@ class CreditSimulatorController extends Controller
 
     // ---------------------------------------------------------------- público
 
-    public function publicShow()
+    public function publicShow(Request $request)
     {
+        // LF-100235 (F2) — o rendimento não pode viajar no URL. Ver
+        // redirectWithoutIncome(): aqui não há sequer campo de rendimento, mas
+        // o Inertia serializa o URL COMPLETO no `data-page`, e um link colado
+        // com `?income_1=…` ficava escrito no HTML servido.
+        if ($clean = $this->redirectWithoutIncome($request)) {
+            return $clean;
+        }
+
         if ($paused = $this->publicPausedResponse()) {
             return $paused;
         }
@@ -150,6 +170,23 @@ class CreditSimulatorController extends Controller
             return redirect()->route('credit-simulator.public.results');
         }
 
+        // LF-100235 (F1) — o rendimento sai do pedido ANTES de qualquer coisa o
+        // ver. Não basta não ter regra de validação: sem regra ele não entra no
+        // `$validated`, mas continua no Request, e o flash de old input do
+        // Laravel (que corre sobre `$request->input()`, não sobre o
+        // `$validated`) escrevia-o na sessão em TODO o 422. Aqui o endpoint
+        // público deixa de ter forma de lhe tocar.
+        if ($dropped = $this->forgetIncome($request)) {
+            // O formulário público não tem campos de rendimento: se algum
+            // chegou aqui, ou é uma sonda ou é um erro nosso — e nos dois casos
+            // a equipa quer saber. Só os NOMES dos campos: o valor é
+            // exatamente o que não pode ficar escrito em lado nenhum.
+            Log::warning('Simulador de crédito público: campos de rendimento recebidos e descartados antes da validação.', [
+                'rota' => $request->route()?->getName(),
+                'campos' => $dropped,
+            ]);
+        }
+
         $validated = $request->validate($this->simulationRules($request), $this->simulationMessages());
 
         // Uma simulação nova começa do zero: as cotações (B-1) dependem dos
@@ -181,6 +218,13 @@ class CreditSimulatorController extends Controller
 
         return Inertia::render('Public/SimularCreditoResultados', [
             'inputs' => $state['inputs'],
+            // LF-100235 (F5) — a página de resultados tem de dizer O QUE foi
+            // simulado. O tipo de financiamento muda os impostos que estão ali
+            // em baixo e não havia nada no ecrã a confirmá-lo. O rótulo vem do
+            // servidor (uma só definição, CreditSimulatorService).
+            'financingTypeLabel' => CreditSimulatorService::financingTypeLabel(
+                $state['inputs']['financing_type'] ?? null
+            ),
             'scenarios' => $result['scenarios'],
             'insuranceUnavailable' => $result['insurance_unavailable'],
             'creditDisclosure' => $this->creditDisclosure(),
@@ -286,6 +330,13 @@ class CreditSimulatorController extends Controller
             'loan_amount' => $inputs['loan_amount'],
             'acquisition_value' => $inputs['acquisition_value'] ?? null,
             'term_years' => $inputs['term_years'],
+            // LF-100235 (F4 da revisão do #348) — o tipo de financiamento é uma
+            // ESCOLHA do cliente e muda os números que ele viu (numa
+            // transferência ou medida 100% não há IMT nem Selo da aquisição).
+            // Sem ele gravado, a Gestora refazia a simulação a partir do cartão
+            // da lead e obtinha os valores de «Aquisição»: dois conjuntos de
+            // números para o mesmo cliente, sem nada a dizer porquê.
+            'financing_type' => $inputs['financing_type'] ?? CreditSimulatorService::FINANCING_ACQUISITION,
             'birth_date_1' => $inputs['birth_date_1'],
             'birth_date_2' => $inputs['birth_date_2'] ?? null,
         ];
@@ -553,10 +604,14 @@ class CreditSimulatorController extends Controller
     {
         $date = fn ($value) => $value ? Carbon::parse($value)->format('Y-m-d') : null;
 
+        $financingType = $attributes['financing_type'] ?? CreditSimulatorService::FINANCING_ACQUISITION;
+
         return [
             'loan_amount' => (float) $attributes['loan_amount'],
             'acquisition_value' => isset($attributes['acquisition_value']) ? (float) $attributes['acquisition_value'] : null,
             'term_years' => (int) $attributes['term_years'],
+            'financing_type' => $financingType,
+            'financing_type_label' => CreditSimulatorService::financingTypeLabel($financingType),
             'birth_date_1' => $date($attributes['birth_date_1'] ?? null),
             'birth_date_2' => $date($attributes['birth_date_2'] ?? null),
             'request_email' => (bool) $attributes['request_email'],
@@ -570,6 +625,10 @@ class CreditSimulatorController extends Controller
     {
         $parts = [
             number_format((float) $attributes['loan_amount'], 2, ',', '.') . ' € a ' . (int) $attributes['term_years'] . ' anos',
+            // LF-100235 — o tipo de financiamento na primeira linha da
+            // cronologia: é o que explica impostos diferentes para montantes
+            // iguais, e a Gestora lê isto antes de abrir o detalhe.
+            CreditSimulatorService::financingTypeLabel($attributes['financing_type'] ?? null),
         ];
         $request = LeadCreditSimulation::requestLabelFor((bool) $attributes['request_email'], (bool) $attributes['request_call']);
         if ($request !== '') {
@@ -763,12 +822,23 @@ class CreditSimulatorController extends Controller
 
     public function internalShow(Request $request)
     {
+        // LF-100235 (F2) — tirar o rendimento do `$prefill` NÃO o tirava do
+        // URL: o Inertia serializa o URL completo no `data-page`, por isso um
+        // `?income_1=1500` continuava a ficar no histórico do browser, no
+        // Referer, nos registos de acesso — e passava a estar TAMBÉM no HTML.
+        // Um 302 para o mesmo URL sem os campos de rendimento resolve as três
+        // primeiras (um redirect substitui a entrada do histórico, e é o URL
+        // limpo que passa a ser Referer das chamadas seguintes) e a quarta por
+        // inteiro. O que já não se apaga é o registo de acesso do PRIMEIRO
+        // pedido, no servidor: esse teve o rendimento no URL e ficou escrito.
+        if ($clean = $this->redirectWithoutIncome($request)) {
+            return $clean;
+        }
+
         // Pré-preenchível por query string (ex.: link enviado por um colega:
         // /simulador-credito?loan_amount=180000&term_years=30).
         // LF-100235 — o tipo de financiamento entra na lista (a página já o
-        // esperava em `prefill`); o RENDIMENTO fica deliberadamente DE FORA:
-        // uma query string acaba no histórico do browser, no Referer e nos
-        // registos do servidor, e o rendimento do cliente não vai para lá.
+        // esperava em `prefill`); o RENDIMENTO fica de fora (ver acima).
         $prefill = $request->only([
             'financing_type', 'loan_amount', 'acquisition_value', 'term_years', 'birth_date_1', 'birth_date_2',
         ]);
@@ -814,6 +884,50 @@ class CreditSimulatorController extends Controller
         return Inertia::render('Public/SimuladorIndisponivel', [
             'creditDisclosure' => $this->creditDisclosure(),
         ]);
+    }
+
+    /**
+     * LF-100235 (F1) — apaga o rendimento de TODAS as fontes de input do pedido.
+     *
+     * `$request->input()` — que é o que o flash de old input do Laravel lê
+     * (Handler::invalid) — junta a query string e o corpo, por isso limpar só
+     * uma delas deixava a outra passar.
+     */
+    private function forgetIncome(Request $request): array
+    {
+        $removed = [];
+        foreach (self::INCOME_FIELDS as $field) {
+            if ($request->has($field)) {
+                $removed[] = $field;
+            }
+            // As três fontes que `$request->input()` junta. `getInputSource()`
+            // é protegida, por isso nomeiam-se uma a uma — e tem de ser as
+            // três: limpar só o corpo deixava passar `?income_1=…` num POST.
+            $request->query->remove($field);
+            $request->request->remove($field);
+            if ($request->isJson()) {
+                $request->json()->remove($field);
+            }
+        }
+
+        return $removed;
+    }
+
+    /**
+     * LF-100235 (F2) — 302 para o MESMO endereço sem os campos de rendimento,
+     * quando algum deles vem na query string. `null` (o caso normal) quando não
+     * vem nenhum, para não redirecionar toda a gente sem razão.
+     */
+    private function redirectWithoutIncome(Request $request)
+    {
+        $inQuery = array_intersect(self::INCOME_FIELDS, array_keys($request->query->all()));
+        if ($inQuery === []) {
+            return null;
+        }
+
+        $params = Arr::except($request->query->all(), self::INCOME_FIELDS);
+
+        return redirect()->to($request->url().($params ? '?'.http_build_query($params) : ''));
     }
 
     private function simulationRules(Request $request, bool $includeIncome = false): array
@@ -863,10 +977,12 @@ class CreditSimulatorController extends Controller
                     // de dizer isso, senão manda a pessoa procurar um número que
                     // não existe.
                     if ($maxByAge < $minTerm) {
-                        $fail(sprintf(
-                            'Com a idade indicada não é possível simular: para o crédito estar pago aos %d anos sobrariam %d anos, e o prazo mínimo é de %d anos.',
+                        $fail(self::ageMakesSimulationImpossibleMessage(
+                            CreditSimulatorService::oldestAgeOf([
+                                $request->input('birth_date_1'),
+                                $request->input('birth_date_2'),
+                            ]),
                             $maxAgeAtPayoff,
-                            $maxByAge,
                             $minTerm
                         ));
 
@@ -924,6 +1040,42 @@ class CreditSimulatorController extends Controller
     }
 
     /**
+     * LF-100235 — a frase para quem já não tem prazo nenhum possível.
+     *
+     * Duas correções da revisão do #348, ambas da mesma frase:
+     *  - o PLURAL: «sobrariam 1 anos» (o JS já tinha `plural()`, o servidor não);
+     *  - a ARITMÉTICA: com 76 anos a mensagem dizia «sobrariam 0 anos» porque
+     *    `maxTermYearsByAge` corta em 0 — sobram −1. Quem já passou a idade
+     *    limite não ouve um número que não existe, ouve que já a passou.
+     *
+     * A mesma frase vive em resources/js/lib/creditTermByAge.js: são duas
+     * linguagens a dizer o mesmo ao mesmo utilizador, e `termLimitsByAge` no JS
+     * tem de ser mudada em conjunto (é o custo que a pergunta 2 da L&F nomeia).
+     */
+    private static function ageMakesSimulationImpossibleMessage(?int $oldestAge, int $maxAgeAtPayoff, int $minTerm): string
+    {
+        $remaining = $oldestAge === null ? 0 : $maxAgeAtPayoff - $oldestAge;
+
+        if ($remaining <= 0) {
+            return sprintf(
+                'Com %s não é possível simular: o crédito tem de estar pago aos %d anos, idade que já foi atingida.',
+                $oldestAge === null ? 'a idade indicada' : $oldestAge.' anos',
+                $maxAgeAtPayoff
+            );
+        }
+
+        return sprintf(
+            'Com %s não é possível simular: para o crédito estar pago aos %d anos %s apenas %d %s, e o prazo mínimo é de %d anos.',
+            $oldestAge === null ? 'a idade indicada' : $oldestAge.' anos',
+            $maxAgeAtPayoff,
+            $remaining === 1 ? 'sobraria' : 'sobrariam',
+            $remaining,
+            $remaining === 1 ? 'ano' : 'anos',
+            $minTerm
+        );
+    }
+
+    /**
      * M-E — mensagens em português para os pisos. Sem elas o utilizador via a
      * mensagem genérica do Laravel, que explica o número mas não a razão.
      */
@@ -959,11 +1111,7 @@ class CreditSimulatorController extends Controller
             // servidor (uma só fonte de verdade com a validação).
             'maxAgeAtPayoff' => (int) config('credit_simulator.max_age_at_payoff', 75),
             'maxEffortRatePct' => (float) config('credit_simulator.max_effort_rate_pct', 45),
-            'financingTypes' => [
-                ['value' => CreditSimulatorService::FINANCING_ACQUISITION, 'label' => 'Aquisição'],
-                ['value' => CreditSimulatorService::FINANCING_TRANSFER, 'label' => 'Transferência (mudança de banco)'],
-                ['value' => CreditSimulatorService::FINANCING_MEASURE_100, 'label' => 'Medida 100%'],
-            ],
+            'financingTypes' => CreditSimulatorService::financingTypeOptions(),
         ];
     }
 
@@ -1243,8 +1391,15 @@ class CreditSimulatorController extends Controller
 
         // LF-14 — rendimento mensal dos tomadores (soma dos que vierem). null no
         // público, onde não se pede rendimento → sem taxa de esforço.
-        $income = array_sum(array_filter([$inputs['income_1'] ?? null, $inputs['income_2'] ?? null]));
-        $monthlyIncome = $income > 0 ? (float) $income : null;
+        // LF-100235 — 0 escrito à mão NÃO é o mesmo que campo vazio: com o
+        // campo vazio a linha da taxa de esforço não existe (é o caso do
+        // público); com 0 escrito ela some-se sem dizer porquê. Passa-se 0.0
+        // adiante para o motor poder explicar (ver taxa_esforco_nota).
+        $given = array_values(array_filter(
+            [$inputs['income_1'] ?? null, $inputs['income_2'] ?? null],
+            fn ($v) => $v !== null
+        ));
+        $monthlyIncome = $given === [] ? null : (float) array_sum($given);
 
         return [
             'scenarios' => $simulator->buildScenarios(

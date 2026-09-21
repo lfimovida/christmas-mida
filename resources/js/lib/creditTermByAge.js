@@ -77,7 +77,7 @@ const plural = (n, one, many) => (Number(n) === 1 ? one : many);
  * @param {*} o.chosenTerm o prazo que a pessoa já escreveu
  * @param {Date} o.today
  * @returns {{
- *   oldestAge: ?number, maxTermByAge: ?number, effectiveMaxTerm: ?number,
+ *   oldestAge: ?number, yearsLeftToLimit: ?number, maxTermByAge: ?number, effectiveMaxTerm: ?number,
  *   ageLimitsTerm: boolean, impossible: boolean, chosenExceeds: boolean,
  *   hint: string, warning: ?string
  * }}
@@ -95,7 +95,12 @@ export function termLimitsByAge({
     const floor = Number.isFinite(Number(minTermYears)) ? Number(minTermYears) : 5;
 
     const oldestAge = oldestAgeOf(birthDates, today);
-    const maxTermByAge = oldestAge === null ? null : Math.max(0, limitAge - oldestAge);
+    // Os anos que SOBRAM até à idade limite, sem corte: podem ser negativos
+    // (com 76 anos e o limite nos 75 sobram −1). É o `maxTermByAge` que corta
+    // em 0, porque não há prazos negativos — mas a MENSAGEM precisa do número
+    // verdadeiro, senão diz «sobrariam 0 anos» a quem já passou a idade limite.
+    const yearsLeftToLimit = oldestAge === null ? null : limitAge - oldestAge;
+    const maxTermByAge = yearsLeftToLimit === null ? null : Math.max(0, yearsLeftToLimit);
 
     let effectiveMaxTerm = ceiling;
     if (maxTermByAge !== null) {
@@ -119,24 +124,41 @@ export function termLimitsByAge({
                   : ""
           }`;
 
+    const oldestNote =
+        Array.isArray(birthDates) && birthDates.filter(Boolean).length > 1
+            ? " Conta a idade do proponente mais velho."
+            : "";
+
     let warning = null;
     if (impossible) {
+        // A MESMA frase que o servidor devolve no 422
+        // (CreditSimulatorController::ageMakesSimulationImpossibleMessage).
+        // São duas linguagens a dizer o mesmo ao mesmo utilizador: mudar uma sem
+        // a outra é a pergunta 2 da L&F a tornar-se cara.
         warning =
-            `Com ${oldestAge} anos não é possível simular: para o crédito estar pago aos ${limitAge} anos sobrariam ` +
-            `${maxTermByAge} ${plural(maxTermByAge, "ano", "anos")}, e o prazo mínimo é de ${floor} anos.` +
-            (Array.isArray(birthDates) && birthDates.filter(Boolean).length > 1
-                ? " Conta a idade do proponente mais velho."
-                : "");
+            (yearsLeftToLimit !== null && yearsLeftToLimit <= 0
+                ? `Com ${oldestAge} anos não é possível simular: o crédito tem de estar pago aos ${limitAge} anos, ` +
+                  "idade que já foi atingida."
+                : `Com ${oldestAge} anos não é possível simular: para o crédito estar pago aos ${limitAge} anos ` +
+                  `${plural(yearsLeftToLimit, "sobraria", "sobrariam")} apenas ${yearsLeftToLimit} ` +
+                  `${plural(yearsLeftToLimit, "ano", "anos")}, e o prazo mínimo é de ${floor} anos.`) + oldestNote;
     } else if (chosenExceeds && ageLimitsTerm) {
         warning =
             `Um prazo de ${chosen} anos terminaria aos ${oldestAge + chosen} anos. Com ${oldestAge} anos o prazo ` +
-            `máximo é de ${effectiveMaxTerm} anos: o crédito tem de estar pago aos ${limitAge}.` +
-            (Array.isArray(birthDates) && birthDates.filter(Boolean).length > 1
-                ? " Conta a idade do proponente mais velho."
-                : "");
+            `máximo é de ${effectiveMaxTerm} anos: o crédito tem de estar pago aos ${limitAge}.` + oldestNote;
     } else if (chosenExceeds) {
         warning = `O prazo máximo aceite é de ${effectiveMaxTerm} anos.`;
     }
 
-    return { oldestAge, maxTermByAge, effectiveMaxTerm, ageLimitsTerm, impossible, chosenExceeds, hint, warning };
+    return {
+        oldestAge,
+        yearsLeftToLimit,
+        maxTermByAge,
+        effectiveMaxTerm,
+        ageLimitsTerm,
+        impossible,
+        chosenExceeds,
+        hint,
+        warning,
+    };
 }

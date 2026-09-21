@@ -28,6 +28,12 @@ class CreditSimulatorService
     public const FINANCING_TRANSFER = 'transferencia';
     public const FINANCING_MEASURE_100 = 'medida_100';
 
+    /**
+     * LF-100235 — acima desta percentagem a taxa de esforço passa a mostrar-se
+     * como «> 1.000%». Ver effortRateLabel().
+     */
+    public const EFFORT_RATE_DISPLAY_CAP_PCT = 1000.0;
+
     /** @return array<int, string> */
     public static function financingTypes(): array
     {
@@ -38,6 +44,44 @@ class CreditSimulatorService
     public static function paysAcquisitionTaxes(string $financingType): bool
     {
         return $financingType === self::FINANCING_ACQUISITION;
+    }
+
+    /**
+     * LF-100235 — os rótulos PT dos tipos de financiamento, numa só definição.
+     *
+     * São mostrados em três sítios (o seletor dos dois simuladores, a página de
+     * resultados pública e o cartão da lead no Centro de Leads); escritos à mão
+     * em cada um, um dia o cliente escolhe «Medida 100%» e a Gestora lê outra
+     * coisa. Ver financingTypeOptions() para a lista que o frontend consome.
+     *
+     * @return array<string, string>
+     */
+    public static function financingTypeLabels(): array
+    {
+        return [
+            self::FINANCING_ACQUISITION => 'Aquisição',
+            self::FINANCING_TRANSFER => 'Transferência (mudança de banco)',
+            self::FINANCING_MEASURE_100 => 'Medida 100%',
+        ];
+    }
+
+    /** O rótulo PT de um tipo de financiamento (o do tipo desconhecido é ele próprio). */
+    public static function financingTypeLabel(?string $financingType): string
+    {
+        $type = $financingType ?: self::FINANCING_ACQUISITION;
+
+        return self::financingTypeLabels()[$type] ?? $type;
+    }
+
+    /** @return array<int, array<string, string>> `[['value' => …, 'label' => …], …]` */
+    public static function financingTypeOptions(): array
+    {
+        $options = [];
+        foreach (self::financingTypeLabels() as $value => $label) {
+            $options[] = ['value' => $value, 'label' => $label];
+        }
+
+        return $options;
     }
 
     /**
@@ -62,9 +106,31 @@ class CreditSimulatorService
      */
     public static function maxTermYearsByAge(array $birthDates, int $maxAgeAtPayoff, int $ceiling): int
     {
+        $oldestAge = self::oldestAgeOf($birthDates);
+
+        if ($oldestAge === null) {
+            return $ceiling;
+        }
+
+        return max(0, min($ceiling, $maxAgeAtPayoff - $oldestAge));
+    }
+
+    /**
+     * LF-100235 — a idade (anos completos) do proponente MAIS VELHO de entre as
+     * datas legíveis; null quando nenhuma o é.
+     *
+     * Vive à parte de maxTermYearsByAge() porque a MENSAGEM precisa da idade em
+     * bruto: `maxTermYearsByAge` corta o resultado em 0 (não há prazos
+     * negativos), e a mensagem que dizia «sobrariam 0 anos» a quem tem 76 estava
+     * a arredondar a verdade — sobram −1.
+     *
+     * @param  array<int, ?string>  $birthDates
+     */
+    public static function oldestAgeOf(array $birthDates): ?int
+    {
         $oldestAge = null;
         foreach ($birthDates as $birthDate) {
-            if (! $birthDate) {
+            if (! $birthDate || ! is_string($birthDate)) {
                 continue;
             }
             try {
@@ -79,17 +145,18 @@ class CreditSimulatorService
             // negativa a ALARGAR o prazo máximo para lá do limite de idade
             // (com "nasce daqui a 5 anos", 75 − (−5) = 80). Trata-se como
             // ilegível: a validação recusa-a à parte (`before:today`).
+            //
+            // A guarda é INOBSERVÁVEL com os valores de hoje (75 − negativo
+            // excede sempre o teto do segurador, 57) — é o teste
+            // `maxTermYearsByAge([$futuro], 75, 200)` que a pinta de vermelho
+            // quando alguém a apaga. Ver a revisão do #348 (mutação M7).
             if ($age < 0) {
                 continue;
             }
             $oldestAge = $oldestAge === null ? $age : max($oldestAge, $age);
         }
 
-        if ($oldestAge === null) {
-            return $ceiling;
-        }
-
-        return max(0, min($ceiling, $maxAgeAtPayoff - $oldestAge));
+        return $oldestAge;
     }
 
     /**
@@ -519,10 +586,19 @@ class CreditSimulatorService
         // não bloqueia — assinala-se a vermelho no frontend (decisão LF).
         $effortLimit = (float) config('credit_simulator.max_effort_rate_pct', 45);
         $hasIncome = $monthlyIncome !== null && $monthlyIncome > 0;
+        // LF-100235 — rendimento ESCRITO como 0 (≠ campo vazio). A taxa de
+        // esforço não existe, mas a linha não pode desaparecer em silêncio:
+        // é o mesmo defeito que o M-D corrigiu na TAEG — dizer porquê.
+        $incomeIsZero = $monthlyIncome !== null && $monthlyIncome <= 0;
+        // LF-100235 — numa transferência/medida 100% o breakdown já traz o IMT
+        // e o Selo da aquisição a ZERO, logo não entram na TAEG. A FRASE é que
+        // continuava a anunciá-los. Mesmo remédio do M-A para o seguro de vida:
+        // a nota descreve o que ENTROU no cálculo deste cenário.
+        $acquisitionTaxesInTaeg = ($breakdown['imt'] + $breakdown['selo_aquisicao']) > 0;
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $monthlyIncome, $effortLimit) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInTaeg) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
@@ -558,7 +634,7 @@ class CreditSimulatorService
                 // ENTROU no cálculo deste cenário, não o que está ligado na
                 // configuração. Antes a página podia dizer "inclui seguro de
                 // vida" sobre uma TAEG calculada sem prémio nenhum.
-                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg),
+                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg, $acquisitionTaxesInTaeg),
                 // M-D — quando não há TAEG, dizer porquê em vez de a linha
                 // simplesmente desaparecer.
                 'taeg_note' => $taeg === null
@@ -570,6 +646,15 @@ class CreditSimulatorService
                 'taxa_esforco' => $effortRate,
                 'taxa_esforco_excede' => $effortRate !== null && $effortRate > $effortLimit,
                 'taxa_esforco_limite' => $effortLimit,
+                // LF-100235 — o número TAL COMO se escreve. Com 0,01 € de
+                // rendimento a percentagem verdadeira é 9 156 700%, que só
+                // parece uma avaria: acima de 1 000% o valor exato não informa
+                // ninguém e a frase «acima de 45%» já diz o que interessa.
+                'taxa_esforco_label' => self::effortRateLabel($effortRate),
+                // Rendimento escrito a 0 — sem taxa de esforço, mas dito.
+                'taxa_esforco_nota' => $incomeIsZero
+                    ? 'Sem taxa de esforço: o rendimento indicado é 0 €.'
+                    : null,
                 'banks' => [[
                     'bank_name' => self::COLUMN_LABEL,
                     'valor_aquisicao' => $acquisitionValue ? $money($acquisitionValue) : '',
@@ -588,6 +673,28 @@ class CreditSimulatorService
                 ]],
             ];
         }, self::scenarioDefinitions());
+    }
+
+    /**
+     * LF-100235 — a taxa de esforço COMO SE ESCREVE (pt-PT), ou null quando não
+     * há rendimento.
+     *
+     * Acima de 1 000% o número deixa de informar: é o que sai de um rendimento
+     * de 0,01 € e lê-se como uma avaria do simulador, não como um aviso. O
+     * limite (45%) e a caixa vermelha continuam a dizer tudo o que a Gestora
+     * precisa de saber.
+     */
+    public static function effortRateLabel(?float $effortRate): ?string
+    {
+        if ($effortRate === null) {
+            return null;
+        }
+
+        if ($effortRate >= self::EFFORT_RATE_DISPLAY_CAP_PCT) {
+            return '> '.number_format(self::EFFORT_RATE_DISPLAY_CAP_PCT, 0, ',', '.').'%';
+        }
+
+        return number_format($effortRate, 1, ',', '.').'%';
     }
 
     /**

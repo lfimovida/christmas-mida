@@ -97,6 +97,12 @@ function CreditSimulationCard({ lead }) {
                 <Row label="Montante do crédito" value={formatMoney(sim.loan_amount)} />
                 <Row label="Valor de aquisição" value={formatMoney(sim.acquisition_value)} />
                 <Row label="Prazo" value={sim.term_years ? `${sim.term_years} anos` : "—"} />
+                {/* LF-100235 — o tipo de financiamento escolhido pelo cliente.
+                    Muda os impostos de escritura (numa transferência ou medida
+                    100% não há IMT nem Selo da aquisição): sem ele à vista, a
+                    Gestora refazia a simulação em «Aquisição» e obtinha números
+                    diferentes dos que o cliente viu. */}
+                <Row label="Tipo de financiamento" value={sim.financing_type_label || "—"} />
                 <Row label="Nascimento 1.º titular" value={formatDate(sim.birth_date_1)} />
                 <Row label="Nascimento 2.º titular" value={formatDate(sim.birth_date_2)} />
             </dl>
@@ -613,6 +619,12 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 <dd className="text-right">{formatMoney(entry.meta.acquisition_value)}</dd>
                                                 <dt className="text-gray-400">Prazo</dt>
                                                 <dd className="text-right">{entry.meta.term_years ? `${entry.meta.term_years} anos` : "—"}</dd>
+                                                {entry.meta.financing_type_label && (
+                                                    <>
+                                                        <dt className="text-gray-400">Tipo de financiamento</dt>
+                                                        <dd className="text-right">{entry.meta.financing_type_label}</dd>
+                                                    </>
+                                                )}
                                                 <dt className="text-gray-400">Nascimento 1.º titular</dt>
                                                 <dd className="text-right">{formatDate(entry.meta.birth_date_1)}</dd>
                                                 {entry.meta.birth_date_2 && (

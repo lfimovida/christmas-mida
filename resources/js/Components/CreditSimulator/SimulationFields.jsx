@@ -70,7 +70,10 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                 (numa transferência ou medida 100% não há compra a tributar). */}
             <div className={fieldClass}>
                 <label htmlFor="financing_type" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                    Tipo de financiamento *
+                    {/* LF-100235 — sem asterisco: a regra do servidor é
+                        `nullable` (sem escolha vale aquisição). O asterisco
+                        prometia uma obrigatoriedade que não existe. */}
+                    Tipo de financiamento
                 </label>
                 <select
                     id="financing_type"

@@ -84,8 +84,17 @@ export default function SimulationResults({
     const effortRate = scenarios[scenarioIdx]?.taxa_esforco ?? null;
     const effortExceeds = scenarios[scenarioIdx]?.taxa_esforco_excede === true;
     const effortLimit = scenarios[scenarioIdx]?.taxa_esforco_limite ?? 45;
+    // LF-100235 — o texto da percentagem vem JÁ ESCRITO do servidor
+    // (CreditSimulatorService::effortRateLabel): é lá que está o corte acima de
+    // 1 000%, sem o qual um rendimento de 0,01 € produzia «9156700,0%», que só
+    // se lê como uma avaria. O fallback mantém o comportamento antigo se a
+    // chave faltar (sessão aberta antes do deploy).
     const effortLabel =
-        effortRate !== null ? `${Number(effortRate).toFixed(1).replace(".", ",")}%` : null;
+        scenarios[scenarioIdx]?.taxa_esforco_label ??
+        (effortRate !== null ? `${Number(effortRate).toFixed(1).replace(".", ",")}%` : null);
+    // Rendimento escrito a 0: sem taxa de esforço, mas com a razão à vista
+    // (antes a linha desaparecia em silêncio).
+    const effortNote = scenarios[scenarioIdx]?.taxa_esforco_nota ?? null;
 
     const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
     // M-D — quando não há TAEG, o servidor explica porquê; a linha deixa de
@@ -248,6 +257,22 @@ export default function SimulationResults({
                                 </td>
                                 <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right text-neutral-600">
                                     não aplicável
+                                </td>
+                            </tr>
+                        )}
+                        {/* LF-100235 — rendimento escrito a 0: sem taxa de
+                            esforço, mas com a razão à vista. Antes a linha
+                            desaparecia em silêncio. */}
+                        {effortLabel === null && effortNote !== null && (
+                            <tr>
+                                <td className="rounded-lg px-4 py-2 text-sm font-bold bg-secondary text-neutral-900">
+                                    Taxa de esforço
+                                </td>
+                                <td
+                                    data-testid="effort-note"
+                                    className="rounded-lg px-4 py-2 text-sm text-right bg-white border border-neutral-200 text-neutral-600"
+                                >
+                                    {effortNote}
                                 </td>
                             </tr>
                         )}

@@ -147,6 +147,39 @@ test("75 anos ou mais: não há prazo nenhum, e o ecrã di-lo em vez de pedir «
     assert.equal(seventy.warning, null);
 });
 
+// REVISÃO #348 — a frase do servidor e a do browser são a MESMA frase, dita
+// duas vezes em duas linguagens (é o custo que a pergunta 2 da L&F nomeia).
+// Estes testes fixam a redação deste lado; o lado PHP tem
+// `test_the_impossible_age_message_gets_the_plural_and_the_arithmetic_right`.
+test("a frase do «não é possível» leva o plural certo", () => {
+    // 74 anos: sobra exatamente 1 ano.
+    const one = limits({ birthDates: ["1952-09-21"], chosenTerm: 10 });
+    assert.equal(one.yearsLeftToLimit, 1);
+    assert.match(one.warning, /sobraria apenas 1 ano,/);
+    assert.doesNotMatch(one.warning, /1 anos/, "«sobrariam 1 anos» era o que estava lá");
+
+    // 73 anos: sobram 2.
+    const two = limits({ birthDates: ["1953-09-21"], chosenTerm: 10 });
+    assert.equal(two.yearsLeftToLimit, 2);
+    assert.match(two.warning, /sobrariam apenas 2 anos/);
+});
+
+test("com a idade limite já passada a frase não inventa um «0»", () => {
+    // 80 anos: sobram −5, e o max(0,…) do cálculo não pode escorrer para a frase.
+    const past = limits({ birthDates: ["1946-09-21"], chosenTerm: 10 });
+    assert.equal(past.yearsLeftToLimit, -5, "o número verdadeiro é negativo");
+    assert.equal(past.maxTermByAge, 0, "o prazo, esse, continua cortado em 0");
+    assert.match(past.warning, /não é possível simular/);
+    assert.match(past.warning, /já foi atingida/);
+    assert.doesNotMatch(past.warning, /sobrariam 0/);
+    assert.doesNotMatch(past.warning, /-5|−5/);
+
+    // 75 em ponto: sobra 0 — também já foi atingida.
+    const exact = limits({ birthDates: ["1951-09-21"], chosenTerm: 10 });
+    assert.equal(exact.yearsLeftToLimit, 0);
+    assert.match(exact.warning, /já foi atingida/);
+});
+
 test("nunca lança com um estado incompleto", () => {
     assert.doesNotThrow(() => termLimitsByAge());
     assert.doesNotThrow(() => termLimitsByAge({ birthDates: "x", chosenTerm: "abc" }));
@@ -186,7 +219,18 @@ async function loadComponent(relPath) {
 }
 
 const html = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
-const text = (h) => h.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&#x2F;/g, "/").replace(/\s+/g, " ").trim();
+// As entidades voltam a ser caracteres: o React escapa `>` em «> 1.000%» e um
+// teste que procurasse o texto como ele aparece no ecrã não o encontrava.
+const text = (h) =>
+    h
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&#x27;/g, "'")
+        .replace(/&#x2F;/g, "/")
+        .replace(/&gt;/g, ">")
+        .replace(/&lt;/g, "<")
+        .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim();
 
 const SERVER_LIMITS = {
     minLoanAmount: 25000,
@@ -314,8 +358,16 @@ test("SimulationFields: sem `limits` do servidor não rebenta nem inventa um lim
 // a página recebe.
 
 const FIXTURE = JSON.parse(readFileSync(join(root, "tests/fixtures/credit_simulator_scenarios.json"), "utf8"));
-const withEffort = (rate, exceeds) =>
-    FIXTURE.map((sc) => ({ ...sc, taxa_esforco: rate, taxa_esforco_excede: exceeds, taxa_esforco_limite: 45 }));
+// O `taxa_esforco_label` vem JÁ ESCRITO do servidor desde a revisão do #348
+// (é lá que vive o corte acima de 1 000%); a página só o desenha.
+const withEffort = (rate, exceeds, label = `${rate.toFixed(1).replace(".", ",")}%`) =>
+    FIXTURE.map((sc) => ({
+        ...sc,
+        taxa_esforco: rate,
+        taxa_esforco_excede: exceeds,
+        taxa_esforco_limite: 45,
+        taxa_esforco_label: label,
+    }));
 
 const DISPLAY = { taegEnabled: true, taegIncludes: ["capital e juros"], showTotalCost: true };
 
@@ -333,6 +385,34 @@ test("SimulationResults: um esforço confortável mostra-se sem alarme", async (
     assert.match(text(h), /Taxa de esforço 30,5%/);
     assert.doesNotMatch(text(h), /acima de 45%/);
     assert.doesNotMatch(h, /bg-red-600/);
+});
+
+test("SimulationResults: um rendimento de 0,01 € não pinta «9156700,0%» no ecrã", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    // O que o servidor manda para um rendimento de 0,01 €: a percentagem
+    // verdadeira no payload, e a frase cortada para o ecrã.
+    const h = html(Results, { scenarios: withEffort(9156700.0, true, "> 1.000%"), display: DISPLAY });
+    const t = text(h);
+
+    assert.match(t, /Taxa de esforço > 1\.000%/);
+    assert.doesNotMatch(t, /9156700/, "o número exato não vai para o ecrã: lê-se como uma avaria");
+    assert.match(t, /acima de 45%/, "o aviso continua lá — é o que a Gestora precisa de ler");
+});
+
+test("SimulationResults: rendimento escrito a 0 diz porquê, em vez de a linha sumir", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const scenarios = FIXTURE.map((sc) => ({
+        ...sc,
+        taxa_esforco: null,
+        taxa_esforco_label: null,
+        taxa_esforco_nota: "Sem taxa de esforço: o rendimento indicado é 0 €.",
+    }));
+
+    const h = html(Results, { scenarios, display: DISPLAY });
+    assert.match(h, /data-testid="effort-note"/);
+    assert.match(text(h), /o rendimento indicado é 0 €/);
 });
 
 test("SimulationResults: acima de 45% assinala a vermelho — e mostra na mesma", async () => {

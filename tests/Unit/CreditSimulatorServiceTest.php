@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\CreditSimulatorService;
+use App\Services\CreditSimulatorSettings;
 use Tests\TestCase;
 
 /**
@@ -1015,11 +1016,133 @@ class CreditSimulatorServiceTest extends TestCase
         // LF-100235 — o diffInYears do Carbon 3 é COM SINAL: uma data futura
         // dava uma idade negativa e 75 − (−5) = 80 ALARGAVA o prazo máximo para
         // lá do limite. Uma data futura trata-se como ilegível.
+        //
+        // REVISÃO #348 (mutação M7): com o teto do segurador (57) à frente, este
+        // teste passava IDENTICAMENTE com e sem a guarda — 75 − (idade negativa)
+        // excede sempre 57, e o teto tapava tudo. A guarda estava certa e
+        // inobservável: apagá-la deixava 58 unitários e 16 de feature verdes.
+        //
+        // É preciso um teto ALTO para a ver. Com 200, a guarda devolve 200 (a
+        // data não conta, o limite de idade não se aplica) e sem ela devolve
+        // 79 (= 75 + 4, a idade negativa a ALARGAR o prazo). Esta é a asserção
+        // que fica vermelha quando alguém apaga o `if ($age < 0) continue;`.
         $future = now()->addYears(5)->format('Y-m-d');
         $birth60 = now()->subYears(60)->format('Y-m-d');
 
+        $this->assertSame(
+            200,
+            CreditSimulatorService::maxTermYearsByAge([$future], 75, 200),
+            'sem a guarda da idade negativa isto dá 79: a data futura ALARGA o prazo máximo'
+        );
+
         $this->assertSame(57, CreditSimulatorService::maxTermYearsByAge([$future], 75, 57));
         $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([$future, $birth60], 75, 57));
+    }
+
+    /**
+     * REVISÃO #348, nota à margem do F3: uma data futura a MENOS de um ano dá
+     * `(int) -0.49 = 0` e não entra na guarda — conta como recém-nascido. É
+     * inofensivo (o `max()` nunca a escolhe, e sozinha o limite fica no teto na
+     * mesma), mas a afirmação «data futura é tratada como ilegível» só é
+     * verdadeira a partir de um ano. Fica escrito no teste, para não voltar a
+     * ser descoberto.
+     */
+    public function test_a_birth_date_less_than_a_year_in_the_future_reads_as_a_newborn(): void
+    {
+        $soon = now()->addMonths(6)->format('Y-m-d');
+        $birth60 = now()->subYears(60)->format('Y-m-d');
+
+        // Idade 0 → 75 − 0 = 75, cortado pelo teto. Não ALARGA nada.
+        $this->assertSame(57, CreditSimulatorService::maxTermYearsByAge([$soon], 75, 57));
+        $this->assertSame(75, CreditSimulatorService::maxTermYearsByAge([$soon], 75, 200));
+        // E ao lado de uma data boa continua a mandar o mais velho.
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([$soon, $birth60], 75, 57));
+    }
+
+    /**
+     * LF-100235 — `oldestAgeOf` é o que a MENSAGEM usa, e o que a mensagem
+     * precisa é da idade em bruto: `maxTermYearsByAge` corta em 0 e a frase
+     * dizia «sobrariam 0 anos» a quem tem 76 (sobram −1).
+     */
+    public function test_the_oldest_age_is_read_without_the_zero_floor(): void
+    {
+        $this->assertSame(76, CreditSimulatorService::oldestAgeOf([now()->subYears(76)->format('Y-m-d')]));
+        $this->assertSame(
+            60,
+            CreditSimulatorService::oldestAgeOf([
+                now()->subYears(40)->format('Y-m-d'),
+                now()->subYears(60)->format('Y-m-d'),
+            ])
+        );
+        $this->assertNull(CreditSimulatorService::oldestAgeOf([null, '', 'xpto']));
+        $this->assertNull(CreditSimulatorService::oldestAgeOf([now()->addYears(5)->format('Y-m-d')]));
+    }
+
+    /**
+     * REVISÃO #348 — um rendimento de 0,01 € dava uma taxa de esforço de
+     * 9 156 700%, escrita tal e qual. O número está certo e não informa
+     * ninguém: lê-se como uma avaria do simulador.
+     */
+    public function test_an_absurd_effort_rate_is_written_as_a_ceiling(): void
+    {
+        $this->assertSame('> 1.000%', CreditSimulatorService::effortRateLabel(9156700.0));
+        $this->assertSame('> 1.000%', CreditSimulatorService::effortRateLabel(1000.0));
+        $this->assertSame('999,9%', CreditSimulatorService::effortRateLabel(999.9));
+        $this->assertSame('45,0%', CreditSimulatorService::effortRateLabel(45.0));
+        $this->assertSame('22,9%', CreditSimulatorService::effortRateLabel(22.85));
+        $this->assertNull(CreditSimulatorService::effortRateLabel(null));
+    }
+
+    /**
+     * REVISÃO #348 — numa transferência (ou medida 100%) o IMT e o Selo da
+     * aquisição vêm a ZERO do breakdown e não entram na TAEG; a FRASE
+     * continuava a anunciá-los. Mesmo remédio do M-A para o seguro de vida.
+     */
+    public function test_the_taeg_note_does_not_announce_purchase_taxes_that_did_not_enter(): void
+    {
+        $charges = [
+            'seguro_vida' => false,
+            'custos_contratuais' => false,
+            'dpa' => false,
+            'imposto_selo_credito' => true,
+            'impostos_aquisicao' => true,
+        ];
+
+        $this->assertContains(
+            'IMT e Selo da aquisição',
+            CreditSimulatorSettings::taegChargeLabels(null, true, $charges)
+        );
+        $this->assertNotContains(
+            'IMT e Selo da aquisição',
+            CreditSimulatorSettings::taegChargeLabels(null, false, $charges)
+        );
+        // Sem a resposta explícita (null) a lista descreve só a configuração,
+        // como antes — é o que a página de definições continua a fazer.
+        $this->assertContains(
+            'IMT e Selo da aquisição',
+            CreditSimulatorSettings::taegChargeLabels(null, null, $charges)
+        );
+        // E o Selo do CRÉDITO, que é devido nos três tipos, não é apanhado no
+        // mesmo laço.
+        $this->assertContains(
+            'Imposto do Selo do crédito',
+            CreditSimulatorSettings::taegChargeLabels(null, false, $charges)
+        );
+    }
+
+    /** LF-100235 — os rótulos dos tipos de financiamento, numa só definição. */
+    public function test_the_financing_type_labels_have_one_definition(): void
+    {
+        $this->assertSame('Aquisição', CreditSimulatorService::financingTypeLabel(null));
+        $this->assertSame('Aquisição', CreditSimulatorService::financingTypeLabel('aquisicao'));
+        $this->assertSame('Transferência (mudança de banco)', CreditSimulatorService::financingTypeLabel('transferencia'));
+        $this->assertSame('Medida 100%', CreditSimulatorService::financingTypeLabel('medida_100'));
+
+        $this->assertSame(
+            CreditSimulatorService::financingTypes(),
+            array_column(CreditSimulatorService::financingTypeOptions(), 'value'),
+            'a lista que o frontend recebe e a lista que a validação aceita têm de ser a mesma'
+        );
     }
 
     public function test_the_limit_never_goes_below_zero_or_above_the_ceiling(): void

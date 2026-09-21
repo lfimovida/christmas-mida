@@ -26,6 +26,10 @@ class LeadCreditSimulation extends Model
         'loan_amount',
         'acquisition_value',
         'term_years',
+        // LF-100235 — o tipo de financiamento escolhido (aquisição /
+        // transferência / medida 100%). `null` nas simulações anteriores a esta
+        // coluna: ver financingTypeLabel().
+        'financing_type',
         'birth_date_1',
         'birth_date_2',
         'data_consent',
@@ -37,6 +41,9 @@ class LeadCreditSimulation extends Model
         'last_submitted_at',
         'legacy_id',
     ];
+
+    /** LF-100235 — ver getFinancingTypeLabelAttribute(). */
+    protected $appends = ['financing_type_label'];
 
     protected $casts = [
         'loan_amount' => 'decimal:2',
@@ -53,6 +60,23 @@ class LeadCreditSimulation extends Model
         'last_submitted_at' => 'datetime',
         'legacy_id' => 'integer',
     ];
+
+    /**
+     * LF-100235 — o rótulo PT do tipo de financiamento desta simulação, para o
+     * cartão da lead. Vai em `$appends` porque o Centro de Leads serializa o
+     * modelo diretamente para o Inertia, e escrever os rótulos outra vez no JSX
+     * era a terceira cópia da mesma lista.
+     *
+     * `null` = simulação anterior a esta coluna, quando o simulador só sabia
+     * fazer aquisições: lê-se como aquisição, mas fica dito que é uma suposição,
+     * para a Gestora não a confundir com uma escolha do cliente.
+     */
+    public function getFinancingTypeLabelAttribute(): string
+    {
+        $label = \App\Services\CreditSimulatorService::financingTypeLabel($this->financing_type);
+
+        return $this->financing_type === null ? $label.' (não registado)' : $label;
+    }
 
     public function lead()
     {
