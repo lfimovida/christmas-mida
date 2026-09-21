@@ -123,8 +123,11 @@ class GeneralSettingsController extends Controller
             GeneralSetting::setValue($lifeKey, (bool) $validated[$lifeKey]);
         }
 
-        if (isset($validated['homepage_simulate_url_normal'])) {
-            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal']);
+        // LF-100246 — the Real Vida portal fallback on the Simuladores page. An
+        // emptied field arrives as null (ConvertEmptyStringsToNull) and must be
+        // saved, or the link could never be removed.
+        if (array_key_exists('homepage_simulate_url_normal', $validated)) {
+            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal'] ?? '');
         }
 
         if (isset($validated['homepage_simulate_url_god'])) {

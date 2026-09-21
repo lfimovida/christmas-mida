@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
+use App\Models\GeneralSetting;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
@@ -13,14 +15,25 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use App\Services\CreditSimulatorSettings;
+use App\Services\Insurance\HealthPlanPremium;
+use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class SimulateController extends Controller
 {
     /** Holds the detected error type from the last API call (used to enrich error responses) */
     private ?string $lastApiErrorType = null;
+
+    /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
+    private const RV_RELATIONSHIP_SPOUSE = 2;
+
+    /** Health simulator: youngest spouse the form accepts (mirrors SimulatorHealth.jsx). */
+    private const HEALTH_SPOUSE_MIN_AGE = 16;
 
     /**
      * Simulator fields that may be written to the log by value.
@@ -119,9 +132,23 @@ class SimulateController extends Controller
      * @param bool $isOptional Whether the NIF is optional (empty allowed)
      * @return string|null Error message or null if valid
      */
-    private function validateNIF(?string $nif, bool $isForeign = false, bool $isOptional = true): ?string
+    private function validateNIF(mixed $nif, bool $isForeign = false, bool $isOptional = true): ?string
     {
-        if (empty($nif)) {
+        // LF-1136 (revisão 05/09) — o pedido vem de um formulário público: o
+        // valor pode ser null, só espaços, um array (`policyHolderNIF[]=…`) ou
+        // "0". Só espaços conta como «não preenchido»; um array nunca é um
+        // NIF (antes rebentava com TypeError → 500 fora do try); e "0" já não
+        // passa por vazio (era o que `empty("0")` fazia — ficava guardado
+        // um NIF "0").
+        if ($nif !== null && !is_scalar($nif)) {
+            return $isForeign
+                ? 'O NIF estrangeiro deve conter apenas letras e números.'
+                : 'O NIF deve ter exatamente 9 dígitos.';
+        }
+
+        $nif = trim((string) $nif);
+
+        if ($nif === '') {
             return $isOptional ? null : 'O NIF é obrigatório.';
         }
 
@@ -297,21 +324,133 @@ class SimulateController extends Controller
     }
 
     /**
+     * Server-side rules for the health simulator (LF-100177).
+     *
+     * These mirror the rules `SimulatorHealth.jsx` / `SimulatorHealthRVS.jsx`
+     * already enforce in the browser — the Real Vida API itself validates
+     * nothing (it quoted a 70-year-old policyholder and two spouses during the
+     * LF-100173 review), so without this any direct POST got a quote the
+     * commercial table does not allow.
+     *
+     * Rules deliberately NOT added here because the form does not have them
+     * either: «all members ≤ 66» and «only one spouse» (the Real Vida site
+     * simulator enforces both). TODO(LF-100173, question 7 to Real Vida):
+     * confirm they are commercial rules, then add them here and in the form.
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validateHealthRequest(Request $request)
+    {
+        $data = $request->all();
+
+        // Shape first: a non-array `houseHolders` (string, number) used to slip
+        // past the rules below — they only ever saw the normalised copy — and
+        // blew up in getSimulationResultForHealth's foreach as a 500, after the
+        // Real Vida token had already been fetched (revisão #272).
+        if (array_key_exists('houseHolders', $data) && $data['houseHolders'] !== null && ! is_array($data['houseHolders'])) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Agregado familiar inválido',
+                'errors' => ['houseHolders' => ['Agregado familiar inválido']],
+            ], 422);
+        }
+
+        // The form posts one blank household row while the household toggle
+        // is off; only rows the visitor actually filled in are validated.
+        $filled = fn ($value) => $value !== null && $value !== '';
+        $houseHolders = is_array($data['houseHolders'] ?? null) ? $data['houseHolders'] : [];
+        $data['houseHolders'] = array_values(array_filter($houseHolders, function ($row) use ($filled) {
+            return is_array($row) && ($filled($row['age'] ?? null) || $filled($row['relationship'] ?? null));
+        }));
+
+        // The form's NumberInput accepts a decimal point and validateForm()
+        // reads ages with parseInt(), so "31." or "31.5" is 31 in the browser;
+        // truncate numeric strings the same way (the API payload builder casts
+        // with (int) too) so the server never rejects an age the form accepted.
+        $truncate = fn ($value) => (is_string($value) && is_numeric($value)) ? (int) $value : $value;
+        $data['policyHolderAge'] = $truncate($data['policyHolderAge'] ?? null);
+        foreach ($data['houseHolders'] as $index => $row) {
+            $data['houseHolders'][$index]['age'] = $truncate($row['age'] ?? null);
+        }
+
+        // Same options the household dropdown offers (HouseholdInput.jsx hides
+        // Tomador and Nenhum); the codes are the API's grauParentesco.
+        $allowedRelationships = FamilyRelationship::query()
+            ->whereNotIn('name', ['Tomador', 'Nenhum'])
+            ->pluck('rv_code')
+            ->map(fn ($code) => (int) $code)
+            ->all();
+
+        $validator = Validator::make($data, [
+            'policyHolderAge' => ['nullable', 'integer', 'min:18', 'max:66'],
+            'amount' => ['nullable', 'numeric', 'min:0'],
+            'houseHolders' => ['array'],
+            'houseHolders.*.age' => ['required', 'integer', 'min:0'],
+            'houseHolders.*.relationship' => ['required', 'integer', Rule::in($allowedRelationships)],
+        ], [
+            'policyHolderAge.integer' => 'Limite de idade entre os 18 e os 66 anos',
+            'policyHolderAge.min' => 'Limite de idade entre os 18 e os 66 anos',
+            'policyHolderAge.max' => 'Limite de idade entre os 18 e os 66 anos',
+            'amount.numeric' => 'O valor pretendido tem de ser um número',
+            'amount.min' => 'O valor pretendido tem de ser um número',
+            'houseHolders.*.age.required' => 'Introduza a idade',
+            'houseHolders.*.age.integer' => 'Introduza a idade',
+            'houseHolders.*.age.min' => 'Introduza a idade',
+            'houseHolders.*.relationship.required' => 'Selecione o grau de parentesco',
+            'houseHolders.*.relationship.integer' => 'Selecione o grau de parentesco',
+            'houseHolders.*.relationship.in' => 'Selecione o grau de parentesco',
+        ]);
+
+        $validator->after(function ($validator) use ($data, $filled) {
+            if (! $filled($data['policyHolderAge'] ?? null) && $data['houseHolders'] === []) {
+                $validator->errors()->add('policyHolderAge', 'Indique a idade do tomador ou o agregado familiar');
+                return;
+            }
+
+            foreach ($data['houseHolders'] as $index => $row) {
+                $relationship = $row['relationship'] ?? null;
+                $age = $row['age'] ?? null;
+
+                if (is_numeric($relationship) && (int) $relationship === self::RV_RELATIONSHIP_SPOUSE
+                    && is_numeric($age) && (int) $age < self::HEALTH_SPOUSE_MIN_AGE) {
+                    $validator->errors()->add(
+                        "houseHolders.$index.age",
+                        'Idade do cônjuge deve ser igual ou superior a 16 anos'
+                    );
+                }
+            }
+        });
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'error' => $validator->errors()->first(),
+                'errors' => $validator->errors()->toArray(),
+            ], 422);
+        }
+
+        return null;
+    }
+
+    /**
      * Get authentication token for VP/Saúde/Acidentes Pessoais APIs
      */
     private function getRVToken($apiType = 'vp')
     {
         $url = 'https://sims.realvidaseguros.pt/authentication/authenticate';
 
-        // Use different credentials based on API type
+        // Use different credentials based on API type. The values come from
+        // config/services.php (real_vida.vh / real_vida.vp), which is where the
+        // RV_USERNAME*/RV_PASSWORD* env vars are read — env() here would return
+        // null under `config:cache` (LF-100177).
         if ($apiType === 'vh') {
             // VH uses different credentials
-            $username = env("RV_USERNAME_VH", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VH", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vh.username');
+            $password = config('services.real_vida.vh.password');
         } else {
             // VP, Saúde, Acidentes Pessoais use the same credentials
-            $username = env("RV_USERNAME_VP", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VP", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vp.username');
+            $password = config('services.real_vida.vp.password');
         }
 
         $credentials = [
@@ -571,12 +710,16 @@ class SimulateController extends Controller
             $amount = (int) $filteredFormData['amount'];
         }
 
-        foreach ($filteredFormData['houseHolders'] ?? [] as $holder) {
-            if (!empty($holder['age']) && !empty($holder['relationship'])) {
-            $houseHolders[] = [
-                'idade' => (int) $holder['age'],
-                'grauParentesco' => (int) $holder['relationship'],
-            ];
+        $rows = is_array($filteredFormData['houseHolders'] ?? null) ? $filteredFormData['houseHolders'] : [];
+        foreach ($rows as $holder) {
+            // is_numeric, not !empty: a newborn is age "0", which !empty()
+            // treated as "no age" and silently dropped from the quote
+            // (revisão #272). Relationship codes start at 1, so !empty is fine.
+            if (is_array($holder) && is_numeric($holder['age'] ?? null) && !empty($holder['relationship'])) {
+                $houseHolders[] = [
+                    'idade' => (int) $holder['age'],
+                    'grauParentesco' => (int) $holder['relationship'],
+                ];
             }
         }
 
@@ -767,6 +910,74 @@ class SimulateController extends Controller
         return app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
     }
 
+    /** Customer-facing names of the insurance simulators, for lead notes. */
+    private const SIMULATION_TYPE_LABELS = [
+        'vp' => 'Vida Pleno',
+        'vh' => 'Vida Habitação',
+        'health' => 'Saúde',
+        'personal-accidents' => 'Acidentes Pessoais',
+    ];
+
+    private function simulationTypeLabel(?string $type): string
+    {
+        return self::SIMULATION_TYPE_LABELS[$type] ?? (string) $type;
+    }
+
+    /**
+     * LF-100249 — find-or-create the Lead Centre lead for a public insurance
+     * simulation and link the simulation to it. A returning visitor lands on
+     * their open simulator lead (same email or phone) and the new simulation is
+     * a timeline note there. Never throws.
+     */
+    private function captureSimulationLead(Simulation $simulation, ?string $email, ?string $phone): ?Lead
+    {
+        try {
+            $note = 'Simulação de seguro no site: ' . $this->simulationTypeLabel($simulation->simulation_type);
+            if ($simulation->premium_total !== null && $simulation->premium_total !== '') {
+                $note .= ' · prémio ' . number_format((float) $simulation->premium_total, 2, ',', ' ') . ' €';
+            }
+            if ($simulation->capital !== null && $simulation->capital !== '') {
+                $note .= ' · capital ' . $simulation->capital;
+            }
+
+            $lead = LeadCaptureService::capture([
+                // Public website, no login → Centro de Leads da L&F (not the
+                // per-agent microsite).
+                'source' => 'centro_lf',
+                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                'interest' => 'seguro',
+                'email' => $email,
+                'phone' => $phone,
+                'notes' => $note,
+            ]);
+
+            if ($lead) {
+                $simulation->forceFill(['lead_id' => $lead->id])->save();
+            }
+
+            return $lead;
+        } catch (\Throwable $e) {
+            Log::warning('Failed to capture a lead from a public simulation: ' . $e->getMessage(), [
+                'simulation_id' => $simulation->id,
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * LF-100249 — the consultant already working an existing lead, if any. A
+     * freshly created lead has nobody yet (management is told by role).
+     */
+    private function leadAssignee(?Lead $lead): ?\App\Models\User
+    {
+        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+
+        return \App\Models\User::find($lead->assigned_consultant_id);
+    }
+
     // Public route methods
     public function index()
     {
@@ -781,7 +992,33 @@ class SimulateController extends Controller
             // cartão volta ao caminho antigo, em vez de convidar o visitante
             // para uma página "temporariamente indisponível".
             'creditSimulatorEnabled' => (bool) CreditSimulatorSettings::all()['simulador_publico_ativo'],
+            // LF-100246 — the homepage «Simular» card always lands here now.
+            // Credit-only users only get the credit section (the insurance
+            // simulators 404 for them), and the Real Vida agent portal the card
+            // used to redirect to is offered as a fallback link.
+            'canAccessInsurance' => (bool) (Auth::user()?->can_access_insurance ?? true),
+            'realVidaPortalUrl' => $this->realVidaPortalUrl(),
         ]);
+    }
+
+    /**
+     * The Real Vida agent portal, from the setting the homepage «Simular» button
+     * used to redirect to. Only for signed-in users who can reach insurance, and
+     * only when the setting holds an external http(s) address — a route name
+     * (the setting's factory value, "simulate") means there is no portal to offer.
+     * Trainees simulate in practice mode and are never sent to the real agent
+     * portal (the old homepage card kept them on the internal route too).
+     */
+    private function realVidaPortalUrl(): ?string
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can_access_insurance || $user->hasRole('Trainee')) {
+            return null;
+        }
+
+        $url = trim((string) GeneralSetting::getValue('homepage_simulate_url_normal', ''));
+
+        return preg_match('#^https?://#i', $url) && filter_var($url, FILTER_VALIDATE_URL) ? $url : null;
     }
 
     public function vp()
@@ -792,7 +1029,10 @@ class SimulateController extends Controller
             'type' => 'vp',
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
-            'paymentOptions' => PaymentOption::all()
+            // LF-100238 — o Multibanco foi retirado dos meios de pagamento; fica só
+            // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
+            // partir simulações/propostas antigas que ainda referenciem o rv_code.
+            'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
         ];
 
         return Inertia::render('Simulate/Index', $props);
@@ -890,6 +1130,10 @@ class SimulateController extends Controller
                 'success' => false,
                 'error' => $nifError,
             ], 400);
+        }
+
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
         }
 
         try {
@@ -1167,6 +1411,16 @@ class SimulateController extends Controller
             if (is_array($apiResponse)) {
                 $premiumTotal = $apiResponse['premioTotalAnual'] ?? $apiResponse['premiumTotal'] ?? null;
                 $premiumFractioned = $apiResponse['premioTotalFracionado'] ?? $apiResponse['premiumTotalFracionado'] ?? $apiResponse['premiumFractioned'] ?? null;
+
+                // The health API answers with three plans (opcoesPlano) and no
+                // top-level premium, so the generic keys above never match and
+                // premium_total stayed NULL for every health simulation
+                // (LF-100177). Summarise it the way the result screens do.
+                if ($simulationType === 'health') {
+                    $healthPremium = HealthPlanPremium::summary($apiResponse);
+                    $premiumTotal = $healthPremium['annual'];
+                    $premiumFractioned = $healthPremium['monthly'];
+                }
             }
 
             // Check if mock mode is enabled
@@ -1225,16 +1479,30 @@ class SimulateController extends Controller
                 );
             }
 
+            // LF-100249 — every public simulation with a contact feeds the Lead
+            // Centre. Best-effort: capture() swallows its own failures and the
+            // visitor still gets the result.
+            $lead = null;
+            if ($isPublic && ($email || $phone)) {
+                $lead = $this->captureSimulationLead($simulation, $email, $phone);
+            }
+
             // Send email notification if this is a public simulation with contact info
             if ($isPublic && ($email || $phone)) {
                 try {
-                    \App\Services\EmailNotificationService::send('new_lead_created', [
+                    $alert = [
                         'simulation_type' => $simulationType,
                         'email' => $email,
                         'phone' => $phone,
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
-                    ], $simulation);
+                        'detail_url' => $lead ? route('leads.show', $lead->id) : null,
+                    ];
+                    // A returning visitor whose lead is already being worked:
+                    // the assignee hears about it directly, not twice.
+                    $assignee = $this->leadAssignee($lead);
+                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -1258,7 +1526,10 @@ class SimulateController extends Controller
             'isPublic' => true,
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
-            'paymentOptions' => PaymentOption::all()
+            // LF-100238 — o Multibanco foi retirado dos meios de pagamento; fica só
+            // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
+            // partir simulações/propostas antigas que ainda referenciem o rv_code.
+            'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
         ];
 
         return Inertia::render('Simulate/Index', $props);
@@ -1453,6 +1724,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1500,6 +1775,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1537,6 +1816,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1570,6 +1853,22 @@ class SimulateController extends Controller
     public function simulatePersonalAccidentsPublic(Request $request)
     {
         Log::info("Personal Accidents Public Simulation Request", $this->simulationLogContext($request->all()));
+
+        // LF-1136 (revisão 05/09) — era o único dos cinco simuladores públicos
+        // sem validação do NIF no servidor: um NIF malformado enviado
+        // directamente ao endpoint ficava guardado na simulação. Mesmo
+        // contrato dos outros quatro: opcional, formato exigido se preenchido.
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
 
         try {
             $token = $this->getRVToken('personal-accidents');
@@ -1843,28 +2142,129 @@ class SimulateController extends Controller
      */
     public function updateContactPreference(Request $request, string $token)
     {
-        $request->validate([
+        // LF-100257 — desde que o contacto saiu do formulário (só aparece na
+        // caixa «contacte-me» pós-resultados), é aqui que ele chega: email
+        // e/ou telefone mais o consentimento de marketing. Simulações antigas
+        // já trazem contacto do passo 1 — nesse caso só o booleano muda.
+        $data = $request->validate([
             'wants_contact' => 'required|boolean',
+            'email' => ['nullable', 'email:rfc', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:255'],
+            'marketing_consent' => ['nullable', 'boolean'],
         ]);
 
         $simulation = Simulation::where('public_token', $token)
             ->where('is_public', true)
             ->firstOrFail();
 
-        $oldWantsContact = $simulation->wants_contact;
-        $simulation->wants_contact = $request->wants_contact;
-        $simulation->save();
+        $email = isset($data['email']) && trim((string) $data['email']) !== ''
+            ? Str::lower(trim((string) $data['email']))
+            : null;
+        $phone = isset($data['phone']) && trim((string) $data['phone']) !== ''
+            ? trim((string) $data['phone'])
+            : null;
 
-        // Send email notification if wants_contact changed to true
-        if (!$oldWantsContact && $simulation->wants_contact) {
-            try {
-                \App\Services\EmailNotificationService::send('lead_wants_contact', [
+        if ($data['wants_contact'] && !$email && !$phone && !$simulation->email && !$simulation->phone) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Indique um email ou um telefone para podermos contactar.',
+            ], 422);
+        }
+
+        $oldWantsContact = $simulation->wants_contact;
+
+        // O consentimento e a lead só se tocam quando chega contacto NOVO
+        // neste pedido. Simulações legadas (contacto do passo 1) mantêm o
+        // comportamento anterior: só o booleano muda, sem reescrever o
+        // registo de consentimento — um «sim» sem email novo não pode
+        // fabricar uma recusa.
+        //
+        // Dois cliques rápidos no «Confirmar» (ou retry de rede) corriam em
+        // paralelo e ambos viam lead_id a null — duas leads gémeas. O lock
+        // de linha serializa-os: o segundo já encontra a lead do primeiro.
+        $lead = null;
+        if ($data['wants_contact'] && ($email || $phone)) {
+            $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
+                $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
+                $fresh->forceFill([
+                    'email' => $email ?? $fresh->email,
+                    'phone' => $phone ?? $fresh->phone,
+                    'wants_contact' => true,
+                ])->save();
+                $simulation->setRawAttributes($fresh->getAttributes(), true);
+
+                \App\Models\MarketingConsent::record(
+                    \App\Models\MarketingConsent::SOURCE_SIMULATOR,
+                    $fresh->email,
+                    (bool) ($data['marketing_consent'] ?? false),
+                    $fresh,
+                );
+
+                // A lead nasce aqui quando ainda não existe (fluxo novo: o
+                // quote correu sem contacto) — espelha o que saveSimulation()
+                // fazia no passo 1. Sem contacto continua a não haver lead.
+                if (!$fresh->lead_id && ($fresh->email || $fresh->phone)) {
+                    return $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone);
+                }
+
+                return $fresh->lead;
+            });
+            if ($lead) {
+                $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
                     'phone' => $simulation->phone,
                     'premium_total' => $simulation->premium_total,
                     'capital' => $simulation->capital,
-                ], $simulation);
+                    'detail_url' => route('leads.show', $lead->id),
+                ];
+                $assignee = $this->leadAssignee($lead);
+                \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                try {
+                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to send new lead notification: ' . $e->getMessage());
+                }
+            }
+        }
+
+        // Fora da transação (flip legado, «não»): só o booleano muda. No
+        // caminho transacionado já vem a true sincronizado — regravar é
+        // inócuo e mantém um só ponto de escrita.
+        $simulation->wants_contact = $data['wants_contact'];
+        $simulation->save();
+
+        // Send email notification if wants_contact changed to true
+        if (!$oldWantsContact && $simulation->wants_contact) {
+            // LF-100249 — the request lands on the lead as well, where the team
+            // works it.
+            try {
+                $simulation->lead?->logActivity(
+                    'note',
+                    null,
+                    'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
+                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
+                    'simulation_id' => $simulation->id,
+                ]);
+            }
+
+            try {
+                $alert = [
+                    'simulation_type' => $simulation->simulation_type,
+                    'email' => $simulation->email,
+                    'phone' => $simulation->phone,
+                    'premium_total' => $simulation->premium_total,
+                    'capital' => $simulation->capital,
+                ];
+                $lead = $simulation->lead;
+                $assignee = $lead && $lead->assigned_consultant_id
+                    ? \App\Models\User::find($lead->assigned_consultant_id)
+                    : null;
+                \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
+                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

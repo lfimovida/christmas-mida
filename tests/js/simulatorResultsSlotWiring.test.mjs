@@ -1,0 +1,141 @@
+// Review of #263/#268 (04/09) — source contract for the simulators' results slot.
+//
+// `simulatorResultsSlot.test.mjs` proves the pure rule, but reverting
+// SimulatorHealth.jsx to the main branch left every JS test green: nothing
+// checked that the components actually USE the rule. There is no DOM test
+// harness in this repo (no jsdom / react-test-renderer), so this test reads the
+// component sources and asserts the wiring that the pure test cannot see:
+//
+//   1. the old `window.scrollTo({ top: document.body.scrollHeight })` is gone
+//      (it scrolled 2.3 s past the results and made the footer jump);
+//   2. the slot is resolved by `resultsSlotState(...)` and renders the
+//      skeleton, the error panel and the result from that single value;
+//   3. `setLoading(true)` runs in exactly one place, after the validations;
+//   4. every failure branch (`!response.ok` / catch) marks the slot as failed,
+//      and a new submit clears the flag right before `setLoading(true)`.
+//
+//   node --test tests/js/simulatorResultsSlotWiring.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const dir = join(root, 'resources/js/Components/Simulator');
+
+// Every simulator with a results slot (#263: saúde; #268: VH / VP / Acidentes Pessoais).
+const CONVERTED = [
+    'SimulatorHealth.jsx',
+    'SimulatorHealthRVS.jsx',
+    'SimulatorVH.jsx',
+    'SimulatorVP.jsx',
+    'SimulatorPersonalAccidents.jsx',
+];
+
+for (const file of CONVERTED) {
+    const src = readFileSync(join(dir, file), 'utf8');
+
+    test(`${file}: no scroll to the bottom of the page`, () => {
+        assert.doesNotMatch(src, /document\.body\.scrollHeight/);
+    });
+
+    test(`${file}: the slot is driven by resultsSlotState and renders all three states from it`, () => {
+        assert.match(src, /resultsSlotState\(\{\s*loading,\s*failed:\s*simulationFailed,\s*isResult,\s*resultData\s*\}\)/);
+        assert.match(src, /resultsSlot === "loading" && <SimulatorResultSkeleton/);
+        assert.match(src, /resultsSlot === "error" && <SimulatorResultError/);
+        assert.match(src, /resultsSlot === "results" &&/);
+        assert.equal((src.match(/scrollIntoView\(/g) || []).length, 1, 'exactly one scrollIntoView');
+    });
+
+    test(`${file}: a new submit clears the failure flag and only then turns loading on`, () => {
+        assert.match(src, /setSimulationFailed\(false\);\s*\n\s*setLoading\(true\);/);
+        assert.equal((src.match(/setLoading\(true\)/g) || []).length, 1, 'loading is switched on in exactly one place');
+    });
+
+    // Post-Chrome fix of 05/09: the error panel is the skeleton with a message
+    // laid over it, so it only keeps the skeleton's footprint if the slot hands
+    // BOTH elements the same props (cards / variant / wrapperClassName / …).
+    test(`${file}: skeleton and error panel receive identical props`, () => {
+        const skeleton = src.match(/resultsSlot === "loading" && <SimulatorResultSkeleton([^>]*)\/>/);
+        const error = src.match(/resultsSlot === "error" && <SimulatorResultError([^>]*)\/>/);
+        assert.ok(skeleton && error, 'both slot elements are self-closing JSX tags');
+        assert.equal(error[1].trim(), skeleton[1].trim());
+    });
+
+    test(`${file}: every failure branch marks the slot as failed`, () => {
+        // Each `setLoading(false)` that is followed by an error toast (the
+        // `!response.ok` branch and the `catch`) must also flag the failure.
+        const starts = [...src.matchAll(/setLoading\(false\);/g)].map((m) => m.index);
+        const failing = starts.filter((i) => /type:\s*'error'/.test(src.slice(i, i + 500)));
+        assert.ok(failing.length >= 2, `expected the !ok and catch branches, found ${failing.length}`);
+        for (const i of failing) {
+            const branch = src.slice(i, i + 800);
+            assert.match(branch, /setSimulationFailed\(true\)/, `branch without setSimulationFailed(true):\n${branch}`);
+        }
+    });
+}
+
+// Post-Chrome fix of 05/09 (#268): the skeleton must sit in the result's own
+// box. Measured on lf-staging-pr268: VH / VP wrap the result in `mt-4 md:mt-8`
+// + `lg:px-40` the skeleton lacked (heading 123 → 160 / 128 px on the swap);
+// Acidentes Pessoais swapped a blue 3+1 skeleton for a white 4-column card
+// under a full-page Loader overlay (read as a flash).
+// LF-285: the VH result block moved into PrintableVHResult (printed on its own
+// by useReactToPrint, like VP), so the wrapper to match is that component's
+// root. `print:` utilities only apply under @media print and are ignored here.
+test('SimulatorVH.jsx: the skeleton wrapper is the result block wrapper, heading spacing included', () => {
+    const src = readFileSync(join(dir, 'SimulatorVH.jsx'), 'utf8');
+    assert.match(src, /resultsSlot === "results" && \(\s*<PrintableVHResult\s+ref=\{printRef\}/, 'result block is PrintableVHResult');
+    const printable = readFileSync(join(dir, 'PrintableVHResult.jsx'), 'utf8');
+    const result = printable.match(/ref=\{ref\}\s*className="([^"]+)"/);
+    assert.ok(result, 'PrintableVHResult root wrapper found');
+    const screenClasses = result[1].split(/\s+/).filter((c) => !c.startsWith('print:')).join(' ');
+    const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
+    assert.match(props, new RegExp(`wrapperClassName: "${screenClasses.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+    assert.match(props, /headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4"/);
+    assert.match(props, /align: "left"/);
+});
+
+test('SimulatorVP.jsx: the skeleton wrapper carries the mt-8 / pb-12 spacing and PrintableVPResult padding', () => {
+    const src = readFileSync(join(dir, 'SimulatorVP.jsx'), 'utf8');
+    assert.match(src, /resultsSlot === "results" && \(\s*<div className="mt-8 pb-12">/);
+    const printable = readFileSync(join(dir, 'PrintableVPResult.jsx'), 'utf8');
+    const outer = printable.match(/className="(pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue)"/);
+    assert.ok(outer, 'PrintableVPResult outer classes found');
+    const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
+    assert.match(props, new RegExp(`wrapperClassName: "mt-8 mb-12 ${outer[1]}"`));
+    assert.match(props, /align: "left"/);
+});
+
+test('SimulatorPersonalAccidents.jsx: card variant with 4 shapes and the result h2, no Loader overlay', () => {
+    const src = readFileSync(join(dir, 'SimulatorPersonalAccidents.jsx'), 'utf8');
+    assert.match(src, /const resultsSlotProps = \{ variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" \};/);
+    assert.match(src, /<h2 className="text-xl md:text-2xl font-bold text-primary mb-6">\s*Resultado da Simulação - Acidentes Pessoais/);
+    assert.doesNotMatch(src, /<Loader/);
+    assert.doesNotMatch(src, /import Loader/);
+    // The card skeleton uses the same h2 classes as the result.
+    const skeleton = readFileSync(join(dir, 'SimulatorResultSkeleton.jsx'), 'utf8');
+    assert.match(skeleton, /<h2 className="text-xl md:text-2xl font-bold text-primary mb-6">\{title\}<\/h2>/);
+});
+
+// Post-Chrome fix of 05/09 (#263): the error panel used to be its own section
+// with `min-h-[70vh]` (537 px at 768 tall) replacing a 768–1176 px skeleton —
+// the slot shrank and the footer entered the viewport (CLS 0.051 / 0.025 /
+// 0.142). It must now BE the skeleton (same wrapper, cards, grid) with the
+// message laid over the shapes, and forward every layout prop it receives.
+test('SimulatorResultError renders SimulatorResultSkeleton and owns no box of its own', () => {
+    const src = readFileSync(join(dir, 'SimulatorResultError.jsx'), 'utf8');
+    assert.match(src, /import SimulatorResultSkeleton from "\.\/SimulatorResultSkeleton"/);
+    assert.match(src, /<SimulatorResultSkeleton \{\.\.\.skeletonProps\} error=\{message\} \/>/);
+    assert.doesNotMatch(src, /min-h-/);
+    assert.doesNotMatch(src, /className=/);
+});
+
+test('SimulatorResultSkeleton takes its classes from resultSkeletonClasses and overlays the error panel', () => {
+    const src = readFileSync(join(dir, 'SimulatorResultSkeleton.jsx'), 'utf8');
+    assert.match(src, /resultSkeletonClasses\(\{ variant, align, wrapperClassName, headingClassName, error: Boolean\(error\) \}\)/);
+    assert.match(src, /role="alert" className="absolute inset-0/);
+    // The two variants render the same outer element from the same class hook.
+    assert.equal((src.match(/<section \{\.\.\.live\} className=\{c\.wrapper\}>/g) || []).length, 2);
+});
