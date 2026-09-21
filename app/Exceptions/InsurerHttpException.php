@@ -15,7 +15,17 @@ namespace App\Exceptions;
  *  - 401 ou 5xx → seguradora indisponível (503, fora do GlitchTip);
  *  - tudo o resto (404, 405, 429…) → bug NOSSO, reportado.
  */
-class InsurerHttpException extends \RuntimeException
+/*
+ * Estende \Exception, NÃO \RuntimeException, e isso é carregado:
+ * ProcessManagementController::quoteLifeInsurance() separa de propósito
+ * `catch (\RuntimeException)` — as NOSSAS frases em pt-PT, que podem ir para o
+ * ecrã da Gestora de Crédito — de `catch (\Throwable)`, que recebe um texto
+ * fixo porque a mensagem pode trazer coisas do segurador. Como esta mensagem é
+ * técnica e em inglês («VH API call failed: HTTP 500»), tem de cair no segundo
+ * ramo, como caía a \Exception que esta classe substituiu. Ver
+ * ProcessManagementControllerInsurerErrorTest.
+ */
+class InsurerHttpException extends \Exception
 {
     public function __construct(
         public readonly int $status,

@@ -78,8 +78,13 @@ for (const file of CONVERTED) {
             `esperados os ramos !ok e catch, encontrados ${branches.length}`
         );
         for (const { name, body } of branches) {
-            assert.match(body, /type:\s*'error'/, `o ramo ${name} nao avisa o utilizador`);
-            assert.match(body, /setSimulationFailed\(true\)/, `o ramo ${name} nao marca setSimulationFailed(true)`);
+            // Linhas que sao SO comentario nao contam: senao um
+            // `// setSimulationFailed(true);` comentado passava por chamada.
+            // (Nao apaga comentarios de fim de linha nem `//` dentro de
+            // strings, que e o que se quer.)
+            const code = body.replace(/^\s*\/\/.*$/gm, '');
+            assert.match(code, /type:\s*'error'/, `o ramo ${name} nao avisa o utilizador`);
+            assert.match(code, /setSimulationFailed\(true\)/, `o ramo ${name} nao marca setSimulationFailed(true)`);
         }
     });
 }
