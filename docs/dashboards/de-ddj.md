@@ -66,9 +66,11 @@ Exemplo mínimo, um DE com **C1** abaixo e **C2** abaixo de C1:
 
 Os dois «2» são **conjuntos diferentes** — um tem o C2 e não o DE, o outro tem
 o DE e não o C2. Em dev isto nunca se vê porque a equipa do único DE com gente
-ligada é **plana** (7 consultores, nenhum com subordinados), e por isso os três
-âmbitos coincidem lá. Num DDJ a diferença é só o próprio (a `getTeamMembers()`
-de um DDJ já é a subárvore): Equipa 9, Leads e Cobranças 10.
+ligada é **plana** (7 consultores, nenhum com subordinados): sem ninguém a dois
+níveis, a diferença entre os três reduz-se ao **próprio** — DE 14: Equipa 7,
+Leads 8, Cobranças 8. É a mesma diferença que um DDJ tem sempre, porque a
+`getTeamMembers()` de um DDJ já é a subárvore — DDJ 7: Equipa 9, Leads 10,
+Cobranças 10. (Medido na base de dev a 21/09/2026.)
 
 Ver as perguntas de produto 4 e 7: é uma decisão da L&F, não uma escolha
 técnica, se as Cobranças de um DE devem ser a estrutura toda ou só os diretos.
