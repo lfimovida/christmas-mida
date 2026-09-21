@@ -13,7 +13,6 @@ import NumberInput from "../NumberInput";
 import CheckboxInput from "../CheckboxInput";
 import NifInput from "../NifInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
-import { validateNIF } from "@/Utils/nifValidation";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
@@ -21,6 +20,8 @@ import { handleToast } from "@/Components/toast";
 import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import InputError from "../InputError";
+import { validateVpForm, erroredFieldLabels } from "@/lib/vpFormRules";
 
 // `minCapital` and `ageLimits` ({ min, max }) come from SimulateController
 // (ProductLimits): the same bounds the server enforces before calling Real
@@ -62,6 +63,22 @@ export default function SimulatorVP({
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
+    // LF-100259 — erros de validação POR CAMPO ({ campo: mensagem }), desenhados
+    // debaixo de cada campo e resumidos junto ao botão «Simular». Antes cada
+    // `return` do handleSubmit só disparava um toast e, em dev, «Simular» sem
+    // Fracionamento não mostrava nada ao visitante.
+    const [fieldErrors, setFieldErrors] = useState({});
+    const fieldErrorLabels = erroredFieldLabels(fieldErrors);
+
+    // O erro de um campo desaparece assim que o visitante lhe mexe.
+    const clearFieldErrors = (...names) => {
+        setFieldErrors((prev) => {
+            if (!names.some((name) => prev[name])) return prev;
+            const next = { ...prev };
+            names.forEach((name) => delete next[name]);
+            return next;
+        });
+    };
 
     // LF-100176 — results slot (same rule as the health simulator, LF-100172).
     // While the API runs the slot holds a skeleton of the result's size and the
@@ -91,6 +108,7 @@ export default function SimulatorVP({
     });
 
     const handleChange = (name, value) => {
+        clearFieldErrors(name);
         setFormData((prevData) => ({
             ...prevData,
             [name]: value,
@@ -100,6 +118,7 @@ export default function SimulatorVP({
     const handleInputChange = (e) => {
         const { name, value } = e.target;
 
+        clearFieldErrors(name);
         setFormData((prevData) => ({
             ...prevData,
             [name]: value,
@@ -107,6 +126,14 @@ export default function SimulatorVP({
     };
 
     const handleInsuredPeopleChange = (updatedData) => {
+        clearFieldErrors(
+            ...["birthDay1Insurance", "birthDay2Insurance"].filter(
+                (name) => updatedData[name] !== formData[name]
+            ),
+            // Com 1 pessoa a 2.ª data sai do ecrã — o erro dela sai também
+            // (senão ficava no resumo junto ao botão até ao próximo «Simular»).
+            ...(Number(updatedData.numberOfInsurances) === 2 ? [] : ["birthDay2Insurance"])
+        );
         setFormData(updatedData);
     };
 
@@ -115,117 +142,17 @@ export default function SimulatorVP({
         setSimulationError(null);
         setCapitalAdjustment(null);
 
-        // Validate required fields
-        if (!formData.birthDay1Insurance) {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, preencha a data de nascimento do 1º titular.'
-            });
+        // LF-100259 — as regras (campos obrigatórios, NIF, data de início,
+        // riscos 18/52) vivem em @/lib/vpFormRules e devolvem um erro por campo.
+        // ÚNICO `return` de validação: tudo o que falha fica visível debaixo do
+        // campo e no resumo junto ao botão; o toast é só um reforço.
+        const validation = validateVpForm(formData, { validRisk52Codes: getValidRisk52Codes() });
+        setFieldErrors(validation.errors);
+        if (!validation.isValid) {
+            handleToast({ type: 'warning', ...validation.toast });
             return;
         }
-        
-        if (formData.numberOfInsurances === 2 && !formData.birthDay2Insurance) {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, preencha a data de nascimento do 2º titular.'
-            });
-            return;
-        }
-        
-        if (!formData.capital || formData.capital === '') {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, preencha o Capital Seguro.'
-            });
-            return;
-        }
-        
-        if (!formData.parcel || formData.parcel === '') {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, selecione o Fraccionamento.'
-            });
-            return;
-        }
-        
-        if (!formData.date || formData.date === '') {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, preencha a Data de Início do Contrato.'
-            });
-            return;
-        }
-        
-        // LF-100257 — o quote público corre sem contacto; email/telefone/
-        // consentimento chegam depois, na caixa «contacte-me» (update-contact).
-        // Validate NIF format if provided - optional field
-        const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
-        if (nifError) {
-            handleToast({
-                type: 'warning',
-                message: 'NIF inválido',
-                description: nifError
-            });
-            return;
-        }
-        
-        // Validate contract start date must be tomorrow or later
-        const selectedDate = new Date(formData.date);
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        tomorrow.setHours(0, 0, 0, 0);
-        selectedDate.setHours(0, 0, 0, 0);
-        
-        if (selectedDate < tomorrow) {
-            handleToast({
-                type: 'warning',
-                message: 'Data inválida',
-                description: 'A data de início do contrato deve ser amanhã ou uma data futura.'
-            });
-            return;
-        }
-        
-        // Validate risk18value if risk 18 is selected (must be between 10-50 euros)
-        if (formData.risks.includes('18') || formData.risks.includes(18)) {
-            const risk18value = parseFloat(formData.risk18value);
-            if (isNaN(risk18value) || risk18value < 10 || risk18value > 50) {
-                handleToast({
-                    type: 'warning',
-                    message: 'Valor inválido',
-                    description: 'O valor do Subsídio Diário por Hospitalização por Acidente deve estar entre 10 e 50 euros.'
-                });
-                return;
-            }
-        }
-        
-        // Validate risk52Value if risk 52 is selected
-        // API expects codes 1-6, not percentage values
-        if (formData.risks.includes('52') || formData.risks.includes(52)) {
-            if (!formData.risk52Value) {
-                handleToast({
-                    type: 'warning',
-                    message: 'Percentagem obrigatória',
-                    description: 'Deve selecionar a percentagem do Capital Seguro para Doenças Graves.'
-                });
-                return;
-            }
-            const validCodes = getValidRisk52Codes();
-            const risk52Code = parseInt(formData.risk52Value);
-            if (!validCodes.includes(risk52Code)) {
-                handleToast({
-                    type: 'warning',
-                    message: 'Percentagem inválida',
-                    description: 'A percentagem selecionada não é válida para o capital indicado.'
-                });
-                return;
-            }
-        }
-        
+
         setSimulationFailed(false);
         setLoading(true);
 
@@ -420,7 +347,12 @@ export default function SimulatorVP({
         // Check if this coverage is mandatory - if so, don't allow removal
         const coverageName = coverages.find(item => `${item.rv_code}` === value)?.name;
         const isMandatory = coverageName && isMandatoryConverage(coverageName);
-        
+
+        // LF-100259 — o valor do risco 18 e a percentagem do 52 só contam com o
+        // risco marcado: ao (des)marcar, o erro desse campo deixa de fazer sentido.
+        if (String(value) === "18") clearFieldErrors("risk18value");
+        if (String(value) === "52") clearFieldErrors("risk52Value");
+
         setFormData((prevFormData) => {
             let updatedRisks = [...prevFormData.risks];
             if (!isCoverageChecked(value)) {
@@ -667,7 +599,8 @@ export default function SimulatorVP({
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             isForeign={formData.policyHolderNIFIsForeign}
-                                            onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
+                                            onForeignChange={(v) => { clearFieldErrors("policyHolderNIF"); setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v })); }}
+                                            errorMessage={fieldErrors.policyHolderNIF}
                                         />
                                     </div>
                                 </div>
@@ -682,7 +615,8 @@ export default function SimulatorVP({
                                     value={formData.policyHolderNIF}
                                     onChange={handleInputChange}
                                     isForeign={formData.policyHolderNIFIsForeign}
-                                    onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
+                                    onForeignChange={(v) => { clearFieldErrors("policyHolderNIF"); setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v })); }}
+                                    errorMessage={fieldErrors.policyHolderNIF}
                                     optional
                                     noUppercase={true}
                                 />
@@ -692,6 +626,7 @@ export default function SimulatorVP({
                             <InsuredPeople
                                 formData={formData}
                                 onChange={handleInsuredPeopleChange}
+                                errors={fieldErrors}
                             />
                         </section>
                         <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
@@ -710,6 +645,8 @@ export default function SimulatorVP({
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.capital}
+                                            errorMessage={fieldErrors.capital}
+                                            errorPositionBottom
                                         ></NumberInput>
                                         {minCapital && (
                                             <small className="text-gray-500 text-xs mt-1 block">
@@ -725,6 +662,7 @@ export default function SimulatorVP({
                                         onChange={(option) =>
                                             handleChange("parcel", option)
                                         }
+                                        errorMessage={fieldErrors.parcel}
                                     />
                                 </div>
                             </div>
@@ -747,6 +685,8 @@ export default function SimulatorVP({
                                                 tomorrow.setDate(tomorrow.getDate() + 1);
                                                 return tomorrow.toISOString().split('T')[0];
                                             })()}
+                                            errorMessage={fieldErrors.date}
+                                            errorPositionBottom
                                         ></DateInput>
                                     </div>
                                 </div>
@@ -892,6 +832,8 @@ export default function SimulatorVP({
                                             value={formData.risk18value}
                                             min={10}
                                             max={50}
+                                            errorMessage={fieldErrors.risk18value}
+                                            errorPositionBottom
                                         ></NumberInput>
                                     </div>
                                 </div>
@@ -918,6 +860,7 @@ export default function SimulatorVP({
                                                     );
                                                 })}
                                             </select>
+                                            <InputError message={fieldErrors.risk52Value} />
                                         </div>
                                     )}
                                 </div>
@@ -968,6 +911,16 @@ export default function SimulatorVP({
                                         </p>
                                     )}
                                 </div>
+                            </div>
+                        )}
+                        {fieldErrorLabels.length > 0 && (
+                            // LF-100259 — resumo dos campos assinalados, ao pé do
+                            // botão: o campo em falta pode estar fora do ecrã.
+                            <div className="w-full mb-4 px-2 md:px-0" role="alert">
+                                <InputError
+                                    className="text-center"
+                                    message={`Verifique os campos assinalados: ${fieldErrorLabels.join(", ")}.`}
+                                />
                             </div>
                         )}
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
