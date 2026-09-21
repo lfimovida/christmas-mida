@@ -67,7 +67,7 @@ Não há utilizadores `NationalCoordinator` em dev (0; há 1 CEO, 1 DDJ, 4 DE,
 | Número | Definição (tabela · filtro · data · período) | Verificado (dev, mês atual / desde sempre) | Observações |
 |---|---|---|---|
 | Rede L&F (carrossel) | `users` com papel `Consultant`, ordenados por nome; `team.network = true`. | sim — 377 (SQL = Eloquent) | Subárvore do CEO daria 9. |
-| Apólices · Ativas | `policies` · `user_id IN rede` · `policy_status_id = active` · `cancel_date IS NULL` · por `start_date` · período. | sim — 0 / 907 | «Mais >>» abre `/rever-propostas?view=policies&user_ids=…` — ver «Mais >>» abaixo. |
+| Apólices · Ativas | `policies` · `user_id IN rede` · `policy_status_id = active` · `cancel_date IS NULL` · por `start_date` · período. | sim — 0 / 907 | «Mais >>» abre `/proposta/revisao?view=policies&user_ids=…` — ver «Mais >>» abaixo. |
 | Apólices · Canceladas | `policies` · `user_id IN rede` · `cancel_date IS NOT NULL` · por `cancel_date` · período. | sim — 0 / 86 | Por `cancel_date`, não por estado (regra da importação Real Vida). |
 | Propostas · Recusadas | `proposals` · `creator_id IN rede` · `business_sector = insurances` · `insurance-refused` · por `created_at` · período. | sim — 0 / 0 | As 95 propostas de seguro de dev estão «Aprovada». |
 | Propostas · Pendentes | idem · `ProposalStatus::insurancePendingIds()` (6 estados). | sim — 0 / 0 | |
@@ -123,7 +123,7 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 
 | Contador | Destino | Estado para o Coordenador Nacional |
 |---|---|---|
-| Apólices Ativas / Canceladas, Propostas Recusadas / Pendentes | `proposal.review` (`/rever-propostas`) com `user_ids` = ids da rede | **Corrigido neste PR**: a página fazia `abort(404)` ao papel (só CEO / Coordinator / FinancialDirector). Passa a tratar o Coordenador Nacional como o Coordinator: lista de toda a empresa, restringida aos `user_ids` recebidos; detalhe com tomador anonimizado e **sem** documentos (CC / «Documento Importante» já escondidos por `$isCoordinator`). Idem `proposal.review-policy`. |
+| Apólices Ativas / Canceladas, Propostas Recusadas / Pendentes | `proposal.review` (`/proposta/revisao`) com `user_ids` = ids da rede | **Corrigido neste PR**: a página fazia `abort(404)` ao papel (só CEO / Coordinator / FinancialDirector). Passa a tratar o Coordenador Nacional como o Coordinator: lista de toda a empresa, restringida aos `user_ids` recebidos; detalhe com tomador anonimizado e **sem** documentos (CC / «Documento Importante» já escondidos por `$isCoordinator`). Idem `proposal.review-policy`. |
 | Agendadas / Escriturados / Descontinuados / Cancelados / RGPD / Pendentes | `process.stage` / `process.completed` / `processes` com `consultant_ids` | **Depende do LF-100236** (branch `task15`, pr-approved, ainda não em main): em main o Coordenador Nacional só vê os processos da sua subárvore, por isso um contador de rede abre uma lista mais curta até esse branch entrar. Não se duplicou aqui (o `task15` traz também os guards dos documentos, que não podem ficar de fora). |
 | Por registar | `financial.escriturados` | Só CEO / Financeira; sem link para o coordenador (como no consultor). |
 
@@ -137,7 +137,7 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
    <nome>» quando alguém está escolhido, «e das respetivas equipas» em «Com
    equipa». Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) o texto
    continua «da equipa».
-3. **`/rever-propostas`** e o detalhe de proposta / apólice deixam de dar 404
+3. **`/proposta/revisao`** e o detalhe de proposta / apólice deixam de dar 404
    ao Coordenador Nacional (privacidade do Coordinator).
 
 ## Perguntas de produto (não alteradas)
