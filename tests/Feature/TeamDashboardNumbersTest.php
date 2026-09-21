@@ -635,47 +635,131 @@ class TeamDashboardNumbersTest extends TestCase
     }
 
     /**
-     * A supervisor_id cycle must not take the Equipa tab down.
+     * The only supervisor_id cycle this page can reach: the viewer supervising
+     * themselves.
      *
      * subtreeByRoot() carries a depth cap and an "already seen" filter for
      * exactly this reason, and docs/dashboards/de-ddj.md claims the property.
      * The drill-through warning briefly broke it: it called getTeamMembers(),
      * which for a JuniorDistrictDirector is User::getAllSubordinates() — one
-     * query per node, no cycle guard at all — so a single row with
-     * supervisor_id = id turned a 0,14 s page into 512 MB of recursion.
+     * query per node, no cycle guard at all — so a single row turned a 0,14 s
+     * page into 512 MB of recursion. The warning is now computed only for a
+     * TeamDirector, where getTeamMembers() is getDirectSubordinates(): one
+     * query, no recursion.
      *
-     * The warning is now only computed for a TeamDirector, where
-     * getTeamMembers() is getDirectSubordinates(): one query, no recursion.
+     * WHY ONLY THE VIEWER. A cycle among the people BELOW the viewer cannot be
+     * reached from here, and not by luck: closing a cycle requires the entry
+     * node's supervisor to be inside the cycle, which is precisely what
+     * detaches that node from the viewer's subordinates. Set supervisor_id = id
+     * on a consultant and they stop being their director's subordinate at all —
+     * the scope comes back empty and the block never runs (that behaviour has
+     * its own test below). So the viewer supervising themselves is the whole
+     * of the reachable surface, and this test is the whole of the tripwire.
      *
-     * Note for whoever sees this test fail: it does not fail politely. A
-     * regression here is a memory exhaustion, not an assertion — that is the
-     * bug, not a flaw in the test.
+     * A regression here is a memory exhaustion, not an assertion — that is the
+     * bug, not a flaw in the test. The limit is therefore pinned to a small
+     * margin over what the suite is already using, because the failure MODE
+     * matters as much as the failure: the container caps PHP at 512M
+     * (Dockerfile:114), but a developer's and a CI runner's CLI usually has
+     * memory_limit=-1, and unbounded the runaway recursion does not blow up —
+     * it crawls. Measured at 30 minutes of silence and then a kill, which
+     * reads as a broken runner rather than as a failing test. Bounded, it is
+     * 75 seconds and a fatal error naming HasRelationships.php.
      *
      * Only this tab is covered, because only this tab claims the property:
-     * Leads and Cobranças still walk getAllSubordinates() for a DDJ (LF-100264).
+     * Leads and Cobranças still walk getAllSubordinates() for a DDJ, with no
+     * tripwire at all (LF-100264).
      */
-    public function test_a_supervisor_cycle_does_not_bring_down_the_equipa_tab(): void
+    public function test_a_self_supervising_viewer_does_not_bring_down_the_equipa_tab(): void
+    {
+        // Relative, not a literal: the floor is whatever the suite has already
+        // allocated by the time this test runs, so the margin cannot be eaten
+        // by an unrelated test growing the baseline. 64 MB is far more than two
+        // dashboard renders need and far less than an unguarded walk of a cycle
+        // takes.
+        $previousLimit = ini_get('memory_limit');
+        // A bare integer is already bytes; a "B" suffix is not a multiplier PHP
+        // knows and only earns a deprecation notice.
+        ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1024 * 1024));
+
+        try {
+            // O DDJ: the role whose getTeamMembers() is the unguarded
+            // recursion. Supervising himself puts him among his own
+            // subordinates, so the scope is not empty and the block runs.
+            $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
+
+            // Non-empty scope is what makes the block run at all — the DDJ is
+            // now among his own subordinates, alongside the real ones.
+            $this->team($this->ddj)
+                ->assertStatus(200)
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('resultados.team.scope_ids', function ($ids) {
+                        return in_array($this->ddj->id, collect($ids)->all(), true);
+                    })
+                );
+
+            // And the Diretor de Equipa, the role that actually computes the
+            // warning: the block runs here and must still terminate, because
+            // there getTeamMembers() is a single query.
+            $this->de->forceFill(['supervisor_id' => $this->de->id])->save();
+
+            $this->team($this->de)
+                ->assertStatus(200)
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('resultados.team.scope_ids', function ($ids) {
+                        return in_array($this->de->id, collect($ids)->all(), true);
+                    })
+                );
+        } finally {
+            ini_set('memory_limit', $previousLimit);
+        }
+    }
+
+    /**
+     * A consultant who is their own supervisor vanishes from their director's
+     * Equipa — silently, and taking their production with them.
+     *
+     * This is NOT a crash and NOT the cycle tripwire above; it is what those
+     * two cases turned out to prove. `teamMembers()` is
+     * `users.supervisor_id = viewer`, so writing `supervisor_id = id` on a
+     * consultant removes them from their director's direct reports. The page
+     * does not fail and says nothing: the director simply sees a smaller team,
+     * fewer apólices and less production, with no way to tell why.
+     *
+     * Pre-existing and not fixed here — the same family as the hierarchy not
+     * being configured at all (349 of 377 consultants on dev have no
+     * supervisor_id). Recorded on LF-1414. Pinned so that whoever does fix it
+     * can see this behaviour change on purpose rather than by accident.
+     */
+    public function test_a_self_supervising_member_disappears_from_the_equipa_with_their_production(): void
     {
         $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
 
-        $this->policy($this->ddjConsultant, $thisMonth, null, 500);
+        $this->policy($this->deConsultant, $thisMonth, null, 500);
 
-        // The shape found in bad data: a user who is their own supervisor,
-        // sitting inside the viewer's structure.
-        $this->ddjConsultant->forceFill(['supervisor_id' => $this->ddjConsultant->id])->save();
+        // Before: one consultant, his 500 API.
+        $this->team($this->de)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.members', function ($members) {
+                return count(collect($members)->all()) === 1;
+            })
+            ->where('resultados.policies.aprovadas', 1)
+            ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(500.0))
+        );
 
-        $this->team($this->ddj)->assertStatus(200);
-
-        // And the viewer themself being the cycle.
-        $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
-
-        $this->team($this->ddj)->assertStatus(200);
-
-        // Same for a Diretor de Equipa, which is the role that DOES compute
-        // the warning — there the call is a single query either way.
         $this->deConsultant->forceFill(['supervisor_id' => $this->deConsultant->id])->save();
 
-        $this->team($this->de)->assertStatus(200);
+        // After: gone, and so is the production. No error, no explanation.
+        $this->team($this->de)
+            ->assertStatus(200)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.members', [])
+                ->where('resultados.team.scope_ids', [])
+                ->where('resultados.policies.aprovadas', 0)
+                ->where('resultados.production.insurance.yearly', array_fill(0, 12, 0))
+                // The carousel does explain that it is empty — it just cannot
+                // know that somebody used to be there.
+                ->where('resultados.team.scope_available', false)
+            );
     }
 
     public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void

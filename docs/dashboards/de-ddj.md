@@ -302,6 +302,18 @@ do ⓘ. O consultor continua a ler o que lia.
   **0,14 s** passou a estourar os **512 MB**. O aviso passou a ser calculado só
   para um `TeamDirector` — onde o `getTeamMembers()` é o
   `getDirectSubordinates()`, uma única query — e a propriedade ficou reposta.
-  Fixada em teste: `a_supervisor_cycle_does_not_bring_down_the_equipa_tab`.
+  Fixada em teste: `a_self_supervising_viewer_does_not_bring_down_the_equipa_tab`.
   A lição é a do costume: uma propriedade que ninguém testa não sobrevive ao
   próximo bloco de código, por mais que esteja escrita aqui.
+
+  **O único ciclo que esta página consegue alcançar é o observador a
+  supervisionar-se a si próprio** — e não por sorte: fechar um ciclo obriga a
+  que o superior do nó de entrada esteja dentro do ciclo, que é exatamente o
+  que desliga esse nó dos subordinados do observador. Pôr `supervisor_id = id`
+  num consultor não provoca ciclo nenhum aqui: **faz a pessoa desaparecer da
+  Equipa do seu diretor**, calada, e leva a produção dela atrás. Não estoira —
+  esconde. O diretor vê uma equipa mais pequena e não tem como saber porquê. É
+  pré-existente, é da mesma família de «a hierarquia não está configurada», e
+  está registado no [[LF-1414]]; fixado em
+  `a_self_supervising_member_disappears_from_the_equipa_with_their_production`
+  para que quem o corrigir veja o comportamento mudar de propósito.
