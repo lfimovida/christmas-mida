@@ -699,6 +699,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/contrato', [\App\Http\Controllers\RealEstateProcessController::class, 'saveListingContract'])->whereNumber('id')->name('save-contract');
         Route::patch('/{id}/lembretes', [\App\Http\Controllers\RealEstateProcessController::class, 'updateReminders'])->whereNumber('id')->name('update-reminders');
         Route::post('/{id}/lembretes/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendReminderNow'])->whereNumber('id')->name('send-reminder');
+
+        // LF-100242 — documentos do imóvel, marketing e avanço automático.
+        Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->whereNumber('id')->name('upload-property-document');
+        Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
+        Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->whereNumber('id')->name('upload-house-images');
+        Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
+        Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->whereNumber('id')->name('save-marketing-text');
+        Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->whereNumber('id')->name('generate-marketing-text');
+        Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->whereNumber('id')->name('upload-marketing-material');
+        Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
+        Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->whereNumber('id')->name('update-auto-advance');
     });
 
     // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
@@ -979,6 +990,13 @@ Route::middleware('auth')->group(function () {
         Route::post('/pre-visualizar', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'preview'])->name('admin.credit-simulator-settings.preview');
         // H-B — histórico de alterações, só de leitura.
         Route::get('/historico', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'history'])->name('admin.credit-simulator-settings.history');
+    });
+
+    // LF-100242 — Documentos Exigidos: as duas checklists (documentos do
+    // imóvel e documentos de financiamento) editáveis pela L&F. CEO/SuperAdmin.
+    Route::group(['prefix' => 'admin/documentos-exigidos', 'middleware' => [\App\Http\Middleware\RequiredDocumentsSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'index'])->name('admin.required-documents.index');
+        Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'update'])->name('admin.required-documents.update');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

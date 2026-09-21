@@ -1,0 +1,187 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\RealEstateProcess;
+use App\Models\RealEstateProcessStageHistory;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * As etapas iniciais do imobiliário avançam sozinhas até ao marketing.
+ *
+ * Requisito do Francisco (18/09, épico LF-1148): «Os processos iniciais do
+ * Imobiliário terão de ser automáticos até ao marketing do imóvel […] não pode
+ * estar na pendência do Consultor a ação do processo.»
+ *
+ * A leitura que este serviço implementa: da abertura até ao marketing não há
+ * **decisão** nenhuma a tomar, só **acontecimentos**. Cada acontecimento fecha
+ * uma etapa; o funil para em «Marketing do Imóvel», que é onde é mesmo precisa
+ * uma pessoa (fotografias, texto do anúncio, drone).
+ *
+ *   Novo                                → Angariação do Imóvel
+ *       acontecimento: o pedido de RGPD saiu para o proprietário. É o que o
+ *       consultor tinha a fazer em «Novo»; a partir daí a bola é do
+ *       proprietário, que é exactamente o que distingue as duas etapas no
+ *       modelo (STAGE_TO_PENDING_SIDE: C → Proprietário).
+ *
+ *   Angariação do Imóvel                → Requisição de Documentos do Imóvel
+ *       acontecimento: RGPD assinado E contrato de angariação registado — o
+ *       mesmo portão (GATE_STAGE) que já travava o avanço manual. O processo
+ *       passa a pedir os documentos sem ninguém carregar num botão.
+ *
+ *   Requisição de Documentos do Imóvel  → Marketing do Imóvel
+ *       acontecimento: a checklist de documentos do imóvel está completa
+ *       (todas as linhas marcadas como obrigatórias têm ficheiro).
+ *
+ *   Marketing do Imóvel                 → PARA AQUI. Nunca avança sozinho.
+ *
+ * **Onde NÃO há acontecimento, não se inventa um.** De «Marketing do Imóvel»
+ * em diante cada passagem depende de trabalho humano ou de coisas que só
+ * existem nas fatias seguintes (anúncio publicado, propostas recebidas, CPCV
+ * assinado, escritura) — essas continuam manuais, e é assim de propósito.
+ *
+ * **Saída de emergência.** O avanço manual (updateStage) nunca desaparece.
+ * Recuar a etapa à mão desliga o automatismo DESTE processo
+ * (`auto_advance_enabled = false`), senão o acontecimento que já aconteceu
+ * voltaria a empurrá-lo para a frente no instante seguinte — quem recua fá-lo
+ * por alguma razão. Volta a ligar-se no detalhe, num clique.
+ *
+ * **Rasto.** Cada avanço automático escreve uma linha no histórico de etapas
+ * com `trigger_type = 'auto'`, user_id null e a razão por extenso. É essa
+ * distinção que torna o funil depurável daqui a três meses.
+ */
+class RealEstateStageAutoAdvance
+{
+    /** O funil automático para aqui — a etapa onde é precisa uma pessoa. */
+    public const STOP_STAGE = 'Marketing do Imóvel';
+
+    public const TRIGGER_AUTO = 'auto';
+
+    public const TRIGGER_MANUAL = 'manual';
+
+    /**
+     * Um passo de cada vez, para o histórico mostrar o caminho todo em vez de
+     * um salto. O teto protege contra um ciclo se alguém acrescentar uma regra
+     * mal formada; o funil tem 4 etapas até à paragem.
+     */
+    private const MAX_STEPS = 6;
+
+    /**
+     * Avalia o processo e avança-o o que der. Devolve as etapas por onde
+     * passou, pela ordem (vazio = ficou onde estava).
+     *
+     * Chamado depois de cada acontecimento: pedido de RGPD enviado, RGPD
+     * assinado na página pública, contrato registado, documento do imóvel
+     * carregado ou apagado, checklist alterada no backoffice.
+     *
+     * @return array<int, string>
+     */
+    public static function evaluate(RealEstateProcess $process): array
+    {
+        if (! $process->auto_advance_enabled || $process->isCompleted()) {
+            return [];
+        }
+
+        $moved = [];
+
+        for ($step = 0; $step < self::MAX_STEPS; $step++) {
+            $next = self::nextStageFor($process);
+            if ($next === null) {
+                break;
+            }
+
+            [$stage, $reason] = $next;
+            self::applyAdvance($process, $stage, $reason);
+            $moved[] = $stage;
+        }
+
+        return $moved;
+    }
+
+    /**
+     * A etapa seguinte e a razão, ou null quando não há acontecimento que feche
+     * a etapa atual. Só olha para a frente: um processo que já está à frente da
+     * etapa que a regra sugere nunca recua por aqui.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public static function nextStageFor(RealEstateProcess $process): ?array
+    {
+        $current = $process->stage;
+
+        // Fora do funil (terminais) ou já na paragem/à frente dela: nada a fazer.
+        $currentIndex = array_search($current, RealEstateProcess::STAGES, true);
+        $stopIndex = array_search(self::STOP_STAGE, RealEstateProcess::STAGES, true);
+        if ($currentIndex === false || $currentIndex >= $stopIndex) {
+            return null;
+        }
+
+        return match ($current) {
+            'Novo' => $process->rgpdRequested()
+                ? ['Angariação do Imóvel', 'Pedido de consentimento RGPD enviado ao proprietário.']
+                : null,
+
+            'Angariação do Imóvel' => $process->gateBlockReason() === null
+                ? ['Requisição de Documentos do Imóvel', 'Consentimento RGPD assinado e contrato de angariação registado.']
+                : null,
+
+            'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
+                ? [self::STOP_STAGE, 'Checklist de documentos do imóvel completa.']
+                : null,
+
+            default => null,
+        };
+    }
+
+    /**
+     * Grava o avanço. Sem utilizador (user_id null é «não foi ninguém») e com
+     * `trigger_type = 'auto'`, que é o que o histórico mostra como «Automático».
+     */
+    private static function applyAdvance(RealEstateProcess $process, string $stage, string $reason): void
+    {
+        DB::transaction(function () use ($process, $stage, $reason) {
+            $from = $process->stage;
+            $process->stage = $stage;
+            $process->save();
+
+            RealEstateProcessStageHistory::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => null,
+                'from_stage' => $from,
+                'to_stage' => $stage,
+                'trigger_type' => self::TRIGGER_AUTO,
+                'description' => $reason,
+            ]);
+        });
+    }
+
+    /**
+     * O que falta para o processo avançar sozinho — a frase que o detalhe
+     * mostra por baixo do cartão de etapa. Null quando não há automatismo
+     * aplicável à etapa atual (ou quando está desligado).
+     */
+    public static function pendingReason(RealEstateProcess $process): ?string
+    {
+        if (! $process->auto_advance_enabled || $process->isCompleted()) {
+            return null;
+        }
+
+        return match ($process->stage) {
+            'Novo' => $process->rgpdRequested()
+                ? null
+                : 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Angariação do Imóvel».',
+
+            'Angariação do Imóvel' => $process->gateBlockReason() === null
+                ? null
+                : 'Assim que o proprietário assinar o RGPD e o contrato de angariação estiver registado, o processo avança sozinho para «Requisição de Documentos do Imóvel».',
+
+            'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
+                ? null
+                : 'Assim que a checklist de documentos do imóvel estiver completa, o processo avança sozinho para «Marketing do Imóvel».',
+
+            self::STOP_STAGE => 'O avanço automático para aqui: daqui para a frente é o consultor que decide quando o processo segue.',
+
+            default => null,
+        };
+    }
+}

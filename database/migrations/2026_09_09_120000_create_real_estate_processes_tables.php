@@ -21,9 +21,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // O sector de negócio que o seeder também cria — idempotente para as
+        // O sector de negócio que o seeder também cria — idempotente, para as
         // instalações que migram sem correr seeders (produção).
+        //
+        // SÓ numa tabela que JÁ tem sectores (LF-100242, ao fundir com a main).
+        // Numa tabela vazia — uma instalação de raiz, e toda e qualquer base de
+        // testes — este insert ficava com o id 1, e há testes na main que fixam
+        // os ids dos sectores base de propósito (ProcessManagementController::store()
+        // grava business_sector_id = 2 à mão). Com a tabela vazia quem cria os
+        // três sectores é o BusinessSectorSeeder, que é o que essas instalações
+        // correm de qualquer maneira.
         if (Schema::hasTable('business_sectors')
+            && DB::table('business_sectors')->exists()
             && ! DB::table('business_sectors')->where('slug', 'real-estate')->exists()) {
             DB::table('business_sectors')->insert(['name' => 'Imobiliário', 'slug' => 'real-estate']);
         }

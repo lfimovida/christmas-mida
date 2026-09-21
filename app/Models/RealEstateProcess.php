@@ -45,6 +45,10 @@ class RealEstateProcess extends Model
         'last_reminder_sent_on' => 'date',
         'escriturado_at' => 'datetime',
         'closed_at' => 'datetime',
+        // LF-100242 — marketing do imóvel e avanço automático das etapas.
+        'marketing_listing_text_updated_by' => 'integer',
+        'marketing_listing_text_updated_at' => 'datetime',
+        'auto_advance_enabled' => 'boolean',
     ];
 
     /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
@@ -302,6 +306,25 @@ class RealEstateProcess extends Model
         return $this->hasMany(Document::class, 'real_estate_process_id');
     }
 
+    /** Os ficheiros carregados para as linhas da checklist do imóvel (LF-100242). */
+    public function propertyDocuments(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id')
+            ->whereNotNull('property_required_document_id');
+    }
+
+    /** O material de marketing carregado no processo (flyers, plantas comerciais, vídeos). */
+    public function marketingDocuments(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id')
+            ->where('document_type', self::MARKETING_DOCUMENT_TYPE);
+    }
+
+    public function marketingTextAuthor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'marketing_listing_text_updated_by');
+    }
+
     // ------------------------------------------------------------------- scopes
 
     /**
@@ -509,5 +532,95 @@ class RealEstateProcess extends Model
     public function responsibleConsultant(): ?User
     {
         return $this->assignee ?? $this->creator;
+    }
+
+    // ------------------------------------------- documentos do imóvel (F3)
+
+    /** `documents.document_type` do material de marketing do imóvel. */
+    public const MARKETING_DOCUMENT_TYPE = 'real_estate_marketing';
+
+    /** `documents.document_type` de um documento da checklist do imóvel. */
+    public const PROPERTY_DOCUMENT_TYPE = 'property_document';
+
+    /** Origens possíveis do texto do anúncio (Margarida, 09/09). */
+    public const LISTING_TEXT_SOURCES = ['mida', 'consultor'];
+
+    public const LISTING_TEXT_SOURCE_LABELS = [
+        'mida' => 'Escrito pela Mida',
+        'consultor' => 'Escrito pelo consultor',
+    ];
+
+    /**
+     * A checklist deste processo, já com o estado de cada linha: a lista que se
+     * aplica ao tipo de imóvel (PropertyRequiredDocument::forProperty) cruzada
+     * com os ficheiros já carregados.
+     *
+     * Uma consulta para a lista e uma para os ficheiros — nunca uma por linha.
+     *
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    public function propertyDocumentChecklist()
+    {
+        $required = PropertyRequiredDocument::forProperty($this->house);
+
+        $uploads = $this->propertyDocuments()
+            ->with('creator')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('property_required_document_id');
+
+        return $required->map(function (PropertyRequiredDocument $item) use ($uploads) {
+            $doc = $uploads->get($item->id)?->first();
+
+            return [
+                'id' => $item->id,
+                'title' => $item->title,
+                'subtitle' => $item->subtitle,
+                'is_required' => (bool) $item->is_required,
+                'document' => $doc ? [
+                    'id' => $doc->id,
+                    'name' => $doc->name,
+                    'uploaded_by' => $doc->creator?->name,
+                    'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+                ] : null,
+            ];
+        })->values();
+    }
+
+    /**
+     * A checklist está completa? Completa = todas as linhas **obrigatórias**
+     * têm ficheiro. É este o acontecimento que leva o processo ao marketing.
+     *
+     * Uma lista vazia NÃO conta como completa: uma instalação sem checklist
+     * semeada empurraria todos os processos para o marketing sem que ninguém
+     * tivesse entregue nada (é o mesmo raciocínio do recurso de segurança do
+     * crédito, que nunca deixa um processo sem lista).
+     */
+    public function propertyDocumentsComplete(): bool
+    {
+        $checklist = $this->propertyDocumentChecklist();
+
+        if ($checklist->isEmpty()) {
+            return false;
+        }
+
+        $mandatory = $checklist->where('is_required', true);
+
+        if ($mandatory->isEmpty()) {
+            // Todas opcionais (decisão da L&F no backoffice): a entrega deixa
+            // de ser um acontecimento verificável, por isso a etapa fica manual.
+            return false;
+        }
+
+        return $mandatory->every(fn (array $row) => $row['document'] !== null);
+    }
+
+    /** Quantas linhas obrigatórias faltam — para a frase do detalhe. */
+    public function propertyDocumentsMissingCount(): int
+    {
+        return $this->propertyDocumentChecklist()
+            ->where('is_required', true)
+            ->filter(fn (array $row) => $row['document'] === null)
+            ->count();
     }
 }

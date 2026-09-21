@@ -205,6 +205,15 @@ class Document extends Model
         return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');
     }
 
+    /**
+     * A linha da checklist de documentos do imóvel que este ficheiro preenche
+     * (LF-100242). Null para tudo o resto — o contrato de angariação incluído.
+     */
+    public function propertyRequiredDocument()
+    {
+        return $this->belongsTo(PropertyRequiredDocument::class, 'property_required_document_id');
+    }
+
     public function house()
     {
         return $this->belongsTo(House::class);

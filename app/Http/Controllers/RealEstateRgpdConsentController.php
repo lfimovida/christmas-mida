@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessStageHistory;
+use App\Services\RealEstateStageAutoAdvance;
 use App\Models\RealEstateRgpdConsent;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
@@ -117,6 +118,21 @@ class RealEstateRgpdConsentController extends Controller
 
             $consent->refresh();
             $process = $consent->process?->fresh(['house']);
+
+            // LF-100242 — a assinatura é um acontecimento: se for a última
+            // coisa que faltava, o processo avança sozinho (para, no máximo,
+            // «Marketing do Imóvel»). Fora da transacção acima de propósito: um
+            // avanço que falhe não desfaz a assinatura do proprietário.
+            if ($process) {
+                try {
+                    RealEstateStageAutoAdvance::evaluate($process);
+                } catch (\Throwable $e) {
+                    Log::warning('Avanço automático falhou depois da assinatura RGPD', [
+                        'process_id' => $process->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
 
             try {
                 EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
