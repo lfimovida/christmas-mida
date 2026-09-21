@@ -75,15 +75,27 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // She walks in the first time it opens, then stands and gestures while she talks.
     const [stage, setStage] = useState(false);
     const [entering, setEntering] = useState(false);
+    // O bloqueio do scroll é feito por CLASSE (.mida-stage-open, em resources/css/app.css) e
+    // nunca pelo style inline do <body>. O react-remove-scroll do Radix — que entra em ação
+    // assim que a Sheet volta a ser modal (stage: true → false) — fotografa e repõe o style
+    // INLINE do body; se escrevêssemos lá, bastava a ordem trocar para ele guardar o nosso
+    // "hidden" e repô-lo depois, deixando a página sem scroll para sempre. Uma classe não entra
+    // nessa fotografia, e removê-la é idempotente: não depende de nenhum valor anterior nem da
+    // ordem em que os efeitos correm. Isto importa à PR #326 (navegação da Mida), que faz
+    // setStage(false) seguido de router.visit() no mesmo tick.
+    const stageRef = useRef(null);
     useEffect(() => {
         if (!stage) return undefined;
-        const previous = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
+        document.body.classList.add("mida-stage-open");
+        // A Sheet fica `inert` enquanto o palco está aberto, e o foco podia estar lá dentro
+        // (no botão que abriu o ecrã inteiro): sem isto o browser larga-o no <body> e o Tab
+        // seguinte recomeça no topo da página, por trás do palco.
+        stageRef.current?.focus?.();
         setEntering(true);
         const id = setTimeout(() => setEntering(false), 2600);   // length of the walk-in clip
         return () => {
             clearTimeout(id);
-            document.body.style.overflow = previous;
+            document.body.classList.remove("mida-stage-open");
         };
     }, [stage]);
     // The canvas height has to FOLLOW the viewport. Reading window.innerHeight once during render
@@ -111,6 +123,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // even when the read-aloud toggle is off (you talk → she talks).
     const lastInputVoiceRef = useRef(false);
     const [open, setOpen] = useState(false);
+    const handleOpenChange = useCallback((nextOpen) => {
+        if (!nextOpen) setStage(false);
+        setOpen(nextOpen);
+    }, []);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
@@ -155,6 +171,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
 
+        // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
+        // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
+        // deixou de ser chamado: escrever a 2.ª pergunta enquanto a 1.ª ainda estava a
+        // ser lida punha as frases da 2.ª na mesma fila, atrás da resposta velha.
+        // A guarda `loading` não apanha isto — o texto acaba muito antes do áudio.
+        // Em mãos livres o barge-in já fazia o mesmo; aqui cobrimos o teclado também.
+        voiceRef.current?.cancelSpeech?.();
+
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
         setLoading(true);
@@ -168,8 +192,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     apiUrl(`/web-api/mida/conversations/${id}/messages`),
                     { message: text }
                 );
-                setMessages((m) => [...m, res.data.message]);
-                navigate(res.data.message?.navigation);
+                const assistant = res.data.message;
+                setMessages((m) => [...m, assistant]);
+                const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+                if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
+                    voiceRef.current?.speak?.(assistant.content);
+                }
+                navigate(assistant?.navigation);
             }
         } catch (e) {
             const msg =
@@ -180,6 +209,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 { id: `e-${Date.now()}`, role: "assistant", content: `⚠️ ${msg}` },
             ]);
         } finally {
+            lastInputVoiceRef.current = false;
             setLoading(false);
         }
     }, [input, loading, ensureConversation, navigate]);
@@ -310,7 +340,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const voiceTier = !voice ? NO_VOICE : speech ? azureVoice : browserVoice;
     const voiceRef = useRef(null);
     voiceRef.current = voiceTier;
-    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } = voiceTier;
+    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, cancelSpeech } = voiceTier;
     const startListeningRef = useRef(null);
     startListeningRef.current = voiceTier.startListening;
 
@@ -344,16 +374,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [conversation]);
-
-    useEffect(() => {
-        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
-        lastInputVoiceRef.current = false;
-        if (!wantSpoken) return;
-        const last = messages[messages.length - 1];
-        if (last?.role === "assistant" && !String(last.content).startsWith("⚠️")) {
-            speak(last.content);
-        }
-    }, [messages, speak]);
 
     // Leaving the conversation shouldn't leave the mic hot or a reply talking.
     useEffect(() => {
@@ -461,7 +481,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             {avatar && stage && open && typeof document !== "undefined" && createPortal(
                 // Rendered on <body>: inside the layout it sat under the app sidebar, which has its
                 // own stacking context, so "full screen" was not full screen.
-                <div className="fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c]">
+                <div
+                    ref={stageRef}
+                    tabIndex={-1}
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <span className="flex items-center gap-1">
@@ -481,10 +505,26 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                     <FaHeadset className="h-4 w-4" />
                                 </button>
                             )}
-                            {/* No voice on/off here: `speech` is a page prop (the backend has an Azure
-                                key), not state — there is no setter to call. The sheet header shows it
-                                as a read-only indicator and this used to call a setSpeech that does not
-                                exist, which threw on click. */}
+                            {ttsSupported && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSpeakReplies((v) => !v)}
+                                    aria-pressed={speakReplies}
+                                    aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
+                                    title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
+                                    className={`flex items-center justify-center h-9 w-9 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
+                                        speakReplies
+                                            ? "bg-neutral-900 text-white"
+                                            : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                    }`}
+                                >
+                                    {speakReplies ? (
+                                        <FaVolumeUp className="h-4 w-4" />
+                                    ) : (
+                                        <FaVolumeMute className="h-4 w-4" />
+                                    )}
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={() => setStage(false)}
@@ -512,7 +552,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         </div>
 
                         <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 flex flex-col max-h-[45vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
-                            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
                                 {messages.slice(-6).map((m) => (
                                     <MidaMessage key={m.id} role={m.role} content={m.content} />
@@ -530,10 +570,26 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 document.body
             )}
 
-            <Sheet open={open} onOpenChange={setOpen}>
+            <Sheet open={open} onOpenChange={handleOpenChange} modal={!stage}>
                 <SheetContent
                     side="right"
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh]"
+                    onInteractOutside={(event) => {
+                        if (stage) event.preventDefault();
+                    }}
+                    onEscapeKeyDown={(event) => {
+                        // Em ecrã inteiro o Esc devolve ao painel; não fecha a Mida toda.
+                        // A Sheet fica não-modal com o palco aberto, mas o Radix continua a
+                        // ouvir o Esc no documento e o onOpenChange limpa `stage` E `open`.
+                        if (!stage) return;
+                        event.preventDefault();
+                        setStage(false);
+                    }}
+                    // Com o palco aberto a Sheet fica não-modal (senão o Radix bloquearia os
+                    // cliques no portal em ecrã inteiro) e perde o aprisionamento do foco: o
+                    // Tab a partir do compositor do palco chegava aos botões da Sheet escondida
+                    // por trás. `inert` tira-a da ordem de tabulação sem a desmontar.
+                    {...(stage ? { inert: "" } : {})}
+                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20"
                 >
                     <SheetHeader className="p-0 gap-0 border-b text-left">
                         <div
