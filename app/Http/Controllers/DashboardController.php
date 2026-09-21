@@ -561,6 +561,8 @@ class DashboardController extends Controller
      * (LF-1375, decision 5 of 20/09: those numbers stay on the CEO only). The
      * figures are not shipped to them at all, so the tab cannot show them by
      * accident.
+     *
+     * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
     private const ANALYSE_WITHOUT_EMISSIONS_ROLES = ['AdministrativeCoordinator'];
 
@@ -1812,6 +1814,14 @@ class DashboardController extends Controller
      * URL over in the same breath. For the Administrativa the page answered
      * 200 with nothing but the tab bar and a payload of zeros — no leak, but
      * a navigable URL that shows nothing.
+     *
+     * NOT AUTHORIZATION. This list (like CHARGES_HIDDEN_ROLES and
+     * ANALYSE_WITHOUT_EMISSIONS_ROLES) says what a role's dashboard SHOWS, not
+     * what it may reach: the /painel group carries no role middleware, so any
+     * authenticated account can still fetch /painel/pagamentos and read the
+     * company payments payload out of the Inertia props, and production()
+     * never authorizes ?user_id=. Adding a role here hides an area; it does
+     * not protect one. A real guard on the route group is its own card.
      */
     private const PAYMENTS_HIDDEN_ROLES = ['AdministrativeCoordinator'];
 
@@ -2371,6 +2381,8 @@ class DashboardController extends Controller
      * of 20/09: collections stay with the CEO and the Financeira). Typing the
      * URL sends them home instead of shipping the whole company's receipts to
      * a screen with nothing to draw them.
+     *
+     * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
     private const CHARGES_HIDDEN_ROLES = ['AdministrativeCoordinator'];
 

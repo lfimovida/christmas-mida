@@ -18,6 +18,13 @@ ProductionDashboard.jsx) e `KPI_HINTS` / `PROPOSAL_STAGE_HINTS` (Leads.jsx).
 devolvem este papel ao início (Pagamentos respondia 200 com a barra de
 separadores e um payload de zeros).
 
+**Estas listas são apresentação, não autorização.** O grupo `/painel` não tem
+middleware de papel: qualquer conta autenticada continua a conseguir pedir
+`/painel/pagamentos` e ler o payload nas props do Inertia, e `production()`
+não valida `?user_id=`. Acrescentar um papel a `CHARGES_HIDDEN_ROLES` /
+`PAYMENTS_HIDDEN_ROLES` esconde uma área; não a protege. O guarda a sério é
+card próprio (medido na revisão deste PR).
+
 **Verificação** (coluna «verificado»): recomputação independente em SQL
 puro sobre a base de dev (dump de produção) a 21/09/2026, só contagens e
 somas — nunca dados pessoais. Testes automáticos:
