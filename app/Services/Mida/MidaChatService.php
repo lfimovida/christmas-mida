@@ -176,6 +176,36 @@ class MidaChatService
             $final = $response;
         }
 
+        // ------------------------------------------- «descrever versus fazer» --
+        // Terceiro caminho: o modelo NÃO chamou navigate_platform e mesmo assim
+        // diz que está a navegar («Claro! A abrir o calendário… já o tem no
+        // ecrã.» com navigation = NULL). Era o bug que esta feature existe para
+        // corrigir e só o prompt o travava. Aqui a afirmação deixa de ficar por
+        // verificar: ou executamos a navegação afirmada — e a frase passa a ser
+        // verdade, com a confirmação gerada no servidor a partir da ação
+        // validada, como nos outros dois caminhos — ou a ferramenta recusa e a
+        // afirmação é substituída pelo motivo da recusa.
+        //
+        // Só afirmações que nomeiem um destino do catálogo podem ser fechadas
+        // assim; uma afirmação vaga não tem nada de executável e continua a
+        // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
+        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== '') {
+            $claimed = app(MidaNavigation::class)->claimedDestination($final['content']);
+            if ($claimed !== null) {
+                $result = $this->tools->execute('navigate_platform', ['destination' => $claimed], $user);
+                if (($result['ok'] ?? false) && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $final['content'] = 'A abrir ' . $navigation['label'] . '…';
+                } else {
+                    $final['content'] = json_decode($result['content'], true)['error']
+                        ?? 'Não foi possível abrir essa página.';
+                }
+                // Em streaming os deltas já levaram o texto do modelo; é o
+                // `done` que manda (o widget substitui o conteúdo por
+                // data.content). Emitir outro delta duplicaria a frase.
+            }
+        }
+
         $assistant = $conversation->messages()->create([
             'role' => 'assistant',
             'content' => $final['content'] ?: 'Não consegui gerar uma resposta. Tente reformular a pergunta.',
