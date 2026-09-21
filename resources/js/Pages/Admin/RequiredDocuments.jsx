@@ -106,11 +106,14 @@ export default function RequiredDocuments({ auth, property, funding }) {
                                     </button>
                                 </div>
                             )}
+                            {/* A frase é sobre uma lista concreta. Depois de alguém a
+                                editar, «confirmada por X em Y» é verdade sobre um estado
+                                que já não existe — diz-se outra coisa, honesta. */}
                             {property.confirmation && (
                                 <p className="text-xs text-gray-500">
-                                    Checklist confirmada pela L&amp;F
-                                    {property.confirmation.confirmed_by ? ` por ${property.confirmation.confirmed_by}` : ""}
-                                    {property.confirmation.confirmed_at_formatted ? ` em ${property.confirmation.confirmed_at_formatted}` : ""}.
+                                    {property.confirmation.still_matches
+                                        ? `Checklist confirmada pela L&F${property.confirmation.confirmed_by ? ` por ${property.confirmation.confirmed_by}` : ""}${property.confirmation.confirmed_at_formatted ? ` em ${property.confirmation.confirmed_at_formatted}` : ""}.`
+                                        : `Lista alterada depois da confirmação${property.confirmation.confirmed_by ? ` de ${property.confirmation.confirmed_by}` : ""}${property.confirmation.confirmed_at_formatted ? ` em ${property.confirmation.confirmed_at_formatted}` : ""}.`}
                                 </p>
                             )}
                             <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">

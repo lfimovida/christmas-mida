@@ -5,7 +5,7 @@
         "dev": "vite",
         "build": "vite build && cp public/build/.vite/manifest.json public/build/manifest.json || copy public\\build\\.vite\\manifest.json public\\build\\manifest.json",
         "mock": "node json-server.js",
-        "test:js": "node tests/js/healthOptionSelection.test.mjs && node tests/js/simBlankScenarioBanks.test.mjs && node tests/js/printableVHResult.test.mjs && node --test \"tests/js/*.test.mjs\""
+        "test:js": "node --test \"tests/js/*.test.mjs\""
     },
     "devDependencies": {
         "@headlessui/react": "^2.0.0",

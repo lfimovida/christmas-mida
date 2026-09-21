@@ -54,6 +54,10 @@ class RequiredDocumentsController extends Controller
                 'confirmation' => ($c = PropertyChecklistConfirmation::current()) ? [
                     'confirmed_by' => $c->confirmer?->name,
                     'confirmed_at_formatted' => $c->confirmed_at?->format('d-m-Y H:i'),
+                    // A lista de hoje ainda é a que foi confirmada? Sem isto, a
+                    // frase «confirmada por X em Y» ficava a descrever uma lista
+                    // que já mudou.
+                    'still_matches' => $c->matchesCurrentList(),
                 ] : null,
                 // Tipos de imóvel já usados nos imóveis registados, para o
                 // ecrã sugerir uma lista em vez de pedir texto livre.
@@ -83,10 +87,7 @@ class RequiredDocumentsController extends Controller
         PropertyChecklistConfirmation::create([
             'confirmed_by' => Auth::id(),
             'confirmed_at' => now(),
-            'confirmed_titles' => PropertyRequiredDocument::orderBy('property_type')->orderBy('order')
-                ->get()
-                ->map(fn (PropertyRequiredDocument $row) => $row->property_type . ' · ' . $row->title)
-                ->implode("\n"),
+            'confirmed_titles' => PropertyChecklistConfirmation::snapshotTitles(),
         ]);
 
         return redirect()->back()->with('success', 'Checklist de documentos do imóvel confirmada.');

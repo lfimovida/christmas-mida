@@ -320,6 +320,43 @@ class AdminRequiredDocumentsTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('process.property_documents_initial_list', false));
     }
 
+    public function test_the_confirmation_line_stops_claiming_a_list_that_has_since_changed(): void
+    {
+        $this->actingAs($this->ceo)->post(route('admin.required-documents.confirm'));
+
+        // Logo a seguir, a frase é verdade: é esta a lista confirmada.
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page->where('property.confirmation.still_matches', true));
+
+        // Depois de a editarem, «confirmada por X em Y» seria verdade sobre um
+        // estado que já não existe — o mesmo género de frase certa-mas-enganadora
+        // que este trabalho todo andou a apagar.
+        PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first()
+            ->update(['title' => 'Caderneta Predial (nova redação)']);
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page
+                ->where('property.confirmation.still_matches', false)
+                // O aviso «lista inicial» continua calado, e bem: a partir da
+                // confirmação as edições são da L&F, não sugestões nossas.
+                ->where('property.isInitialList', false));
+    }
+
+    public function test_acrescentar_uma_lista_por_tipo_tambem_desfaz_a_correspondencia(): void
+    {
+        $this->actingAs($this->ceo)->post(route('admin.required-documents.confirm'));
+
+        PropertyRequiredDocument::create([
+            'property_type' => 'Terreno',
+            'order' => 1,
+            'title' => 'Certidão de Teor Matricial',
+            'is_required' => true,
+        ]);
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page->where('property.confirmation.still_matches', false));
+    }
+
     public function test_only_the_ceo_and_superadmin_can_confirm(): void
     {
         $this->actingAs($this->userWithRole('RealEstateManager'))
