@@ -1,0 +1,162 @@
+# Dashboard do Coordenador Nacional — número → definição → verificado
+
+Referência do LF-1374 (21/09/2026), pelo método do LF-1390
+(`docs/dashboards/consultor.md`). Papel: **`NationalCoordinator`** — a L&F
+passa a ter dois coordenadores nacionais e ambos usam este papel
+(`Coordinator` já não se usa; o código fica, mas não se constrói para ele).
+
+Código: `app/Http/Controllers/DashboardController.php` (`index()` para o
+Pessoal; `cs()` / `des()` / `ddjs()` → `tabMembers()` → `networkMembers()` →
+`buildTeamPayload()` para a rede), `resources/js/Components/Dashboard/`
+`{NationalCoordinatorDashboard,Personal,Team,TeamProduction}.jsx`. Os textos
+dos tooltips vivem em `HINTS` (Personal.jsx) e `hintsFor(whose)` (Team.jsx).
+
+## O que o coordenador vê
+
+| Separador | Quem | De onde vem |
+|---|---|---|
+| **Pessoal** | A produção **própria** do coordenador (apólices, propostas, escrituras e processos em seu nome). | Exatamente o Pessoal do consultor (LF-1390): mesma rota, mesmo código, mesmos tooltips. Os dois coordenadores veem aqui números **distintos**. |
+| **C's** | **Todos os consultores da L&F** (todos os utilizadores com o papel `Consultant`), seja qual for o seu superior. | `networkMembers('Consultant')`. Os dois coordenadores veem aqui números **iguais**. |
+| **DE's** | Todos os Diretores de Equipa da L&F. | `networkMembers('TeamDirector')`. |
+| **DDJ's** | Todos os Diretores Distritais Júnior da L&F. | `networkMembers('JuniorDistrictDirector')`. |
+
+**Correção deste PR — rede inteira, não subárvore.** Até aqui os separadores
+C's / DE's / DDJ's mostravam a *subárvore* do coordenador
+(`getAllSubordinates()`, pela `supervisor_id`). Isso nunca podia dar «toda a
+rede»: na base de dev (dump de produção) **349 dos 377 consultores não têm
+superior** e a subárvore do próprio CEO tem 14 pessoas (9 consultores, 4 DE,
+0 DDJ). Dois coordenadores com ramos diferentes viam números «nacionais»
+diferentes, e um coordenador sem subordinados via tudo a zero. Agora cada
+separador lista **todos os detentores do papel na empresa**; o cabeçalho do
+carrossel diz «Rede L&F», o número de pessoas, e cada ⓘ diz «de todos os
+consultores da L&F» em vez de «da equipa». Escolher alguém no carrossel
+continua a restringir tudo a essa pessoa; um id que não está na rede cai em
+«Todos».
+
+**O que não muda:** o Coordenador regional (`Coordinator`) e o CEO continuam
+a ver a subárvore (o CEO tem o mesmo problema; fica para o LF-1378 — basta
+acrescentar `'CEO'` a `NETWORK_WIDE_ROLES`).
+
+Convenções (iguais ao consultor): **período por defeito** = mês atual
+(`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada
+bloco tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
+`assigned_id ?? creator_id`. **Atribuição de seguros** = `policies.user_id` /
+`proposals.creator_id`. **Rede** = `scope_ids` = todos os ids do papel; em
+«Com equipa» cada pessoa soma também a sua estrutura (`subtreeByRoot`).
+
+## Verificação
+
+Não há utilizadores `NationalCoordinator` em dev (0; há 1 CEO, 1 DDJ, 4 DE,
+377 consultores, 5 estagiários). Por isso:
+
+- **Pessoal**: é o mesmo código que o Pessoal do consultor, verificado no
+  LF-1390 com dois consultores (0 diferenças). Não se repetiu a amostra.
+- **Rede**: recomputação **em SQL puro** sobre a base de dev, para o conjunto
+  de todos os detentores de cada papel (o que `networkMembers` devolve),
+  comparada com as mesmas expressões Eloquent que `buildTeamPayload` usa
+  (`whereIn('user_id', $scopeIds)` etc.). Só contagens e somas; nunca dados
+  pessoais. Corrida a 21/09/2026 (mês atual = setembro de 2026).
+- **Testes automáticos**: `tests/Feature/NationalCoordinatorDashboardNumbersTest.php`
+  (dois coordenadores com ramos diferentes: mesma rede, Pessoal distinto,
+  rede = soma dos Pessoais de todos os consultores, regional continua na
+  subárvore, «Mais >>» abre) e `tests/js/nationalCoordinatorDashboardTooltips.test.mjs`
+  (todos os cartões dos quatro separadores têm ⓘ e dizem de quem é o número).
+
+### Separador C's (todos os consultores — 377 em dev)
+
+| Número | Definição (tabela · filtro · data · período) | Verificado (dev, mês atual / desde sempre) | Observações |
+|---|---|---|---|
+| Rede L&F (carrossel) | `users` com papel `Consultant`, ordenados por nome; `team.network = true`. | sim — 377 (SQL = Eloquent) | Subárvore do CEO daria 9. |
+| Apólices · Ativas | `policies` · `user_id IN rede` · `policy_status_id = active` · `cancel_date IS NULL` · por `start_date` · período. | sim — 0 / 907 | «Mais >>» abre `/rever-propostas?view=policies&user_ids=…` — ver «Mais >>» abaixo. |
+| Apólices · Canceladas | `policies` · `user_id IN rede` · `cancel_date IS NOT NULL` · por `cancel_date` · período. | sim — 0 / 86 | Por `cancel_date`, não por estado (regra da importação Real Vida). |
+| Propostas · Recusadas | `proposals` · `creator_id IN rede` · `business_sector = insurances` · `insurance-refused` · por `created_at` · período. | sim — 0 / 0 | As 95 propostas de seguro de dev estão «Aprovada». |
+| Propostas · Pendentes | idem · `ProposalStatus::insurancePendingIds()` (6 estados). | sim — 0 / 0 | |
+| Escrituras · Efetuadas | `fundings` · `user_id IN rede` · por `deed_date` · período · `COUNT`. | sim — 0 / 5 | |
+| Escrituras · Por registar | processos de crédito atribuídos à rede · `stage = Escriturado` · sem `Funding` · por `escriturado_at` · período. | sim — 1 / 3 | O 1 do mês: processo antigo que passou a «Escriturado» este mês — por isso conta aqui e não em «Escriturados» (que filtra por `created_at`). |
+| Escrituras · Agendadas | idem · `stage = Escrituras Agendada` · por `created_at`. | sim — 0 / 4 | |
+| Intermediação · Escriturados | idem · `stage = Escriturado` · por `created_at`. | sim — 0 / 8 | Efetuadas + Por registar = 5 + 3 = 8 ✓ |
+| Intermediação · Descontinuados / Cancelados / RGPD recusado | idem · `stage` = `Descontinuado` / `Cancelado` / `Recusado RGPD`. | sim — 0 / 49 · 0 / 11 · 0 / 7 | |
+| Intermediação · Pendentes | idem · `stage NOT IN (4 fechados)` ou `NULL`. | sim — 0 / 22 | 8 + 49 + 11 + 7 + 22 = 97 processos atribuídos a consultores. |
+| Produção · Seguros (gráfico) | `policies` · rede · ativas · sem `cancel_date` · `YEAR(start_date) = ano` · `SUM(API)` por mês. | sim — 2026: jan 2 293,93 · fev 1 288,32 · mar 2 570,98 · abr 5 039,07 · mai 4 134,24 · jun 3 954,68 · jul 3 743,97 (total 23 025,19 = SQL) | Líquida de cancelamentos. |
+| Produção · Financiamentos (gráfico) | `fundings` · rede · `YEAR(deed_date) = ano` · `SUM(deed_amount)` por mês. | sim — 2026: mar 283 500 · abr 133 278,81 · mai 350 000 · jul 74 860,56 (total 841 639,37 = SQL) | |
+| Produção por consultor (lista) | `SUM(API)` / `SUM(deed_amount)` por `user_id` na rede, no período do bloco «Apólices» / «Escrituras», ordenada; os sem produção contam-se («Outros N …»). | sim (definição lida; soma por pessoa das mesmas linhas dos contadores) | Com 377 pessoas a lista só mostra quem produziu. |
+| Individual / Com equipa | Só aparece se alguém do carrossel tiver subordinados (`scope_available`). Em «Com equipa» cada consultor soma a sua estrutura. | — | Em dev há consultores com pessoas por baixo, por isso o interruptor aparece. |
+
+### Separador DE's (todos os Diretores de Equipa — 4 em dev)
+
+| Número | Verificado (mês / desde sempre) |
+|---|---|
+| Ativas · Canceladas | 0 / 141 · 0 / 22 |
+| Recusadas · Pendentes (seguros) | 0 / 0 · 0 / 0 |
+| Efetuadas · Por registar · Agendadas | 0 / 0 · 0 / 3 · 0 / 0 |
+| Escriturados · Descontinuados · Cancelados · RGPD · Pendentes | 0 / 3 · 0 / 8 · 0 / 0 · 0 / 0 · 0 / 2 |
+| Produção · Seguros 2026 | jan 2 199,00 · fev 79,08 · mar 1 533,36 · abr 385,32 · mai 530,61 · jul 744,72 (5 472,09 = SQL) |
+| Produção · Financiamentos 2026 | — (0) |
+
+Definições iguais às do C's com `rede` = detentores de `TeamDirector`. A
+subárvore do CEO daria os mesmos 4 DE — por acaso, porque em dev os 4 têm o
+CEO como superior; não é garantido.
+
+### Separador DDJ's (todos os Diretores Distritais Júnior — 1 em dev)
+
+| Número | Verificado (mês / desde sempre) |
+|---|---|
+| Ativas · Canceladas | 0 / 62 · 0 / 9 |
+| Escriturados · Descontinuados · Pendentes | 0 / 0 · 0 / 1 · 0 / 0 |
+| Produção · Seguros 2026 / Financiamentos 2026 | — / — |
+
+A subárvore do CEO daria **0** DDJ (o único DDJ de dev não tem superior) —
+com a subárvore o separador aparecia vazio até para o CEO.
+
+### Separador Pessoal (produção própria do coordenador)
+
+A tabela é a de `docs/dashboards/consultor.md` — mesma rota (`index()`),
+mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
+
+| Cartão | Para o Coordenador Nacional |
+|---|---|
+| Carteira pessoal (barra API) | Mesmo limiar da linha Consultant (20 000 API, ou valor individual). Mas `WalletUnlockVerifier::supportsRole()` só conhece Consultant e TeamDirector: a flag `wallet_unlocked` de um coordenador **nunca é escrita automaticamente** — a barra pode encher e dizer sempre «por desbloquear». Ver perguntas. |
+| Meta de financiamentos | `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
+| Top 3 Seguros / Financiamentos | Grupo «Toda a rede comercial» (DDJ + DE + consultores, mês anterior). O coordenador lê o pódio mas nunca aparece nele. |
+
+## «Mais >>» — as listas que cada contador abre
+
+| Contador | Destino | Estado para o Coordenador Nacional |
+|---|---|---|
+| Apólices Ativas / Canceladas, Propostas Recusadas / Pendentes | `proposal.review` (`/rever-propostas`) com `user_ids` = ids da rede | **Corrigido neste PR**: a página fazia `abort(404)` ao papel (só CEO / Coordinator / FinancialDirector). Passa a tratar o Coordenador Nacional como o Coordinator: lista de toda a empresa, restringida aos `user_ids` recebidos; detalhe com tomador anonimizado e **sem** documentos (CC / «Documento Importante» já escondidos por `$isCoordinator`). Idem `proposal.review-policy`. |
+| Agendadas / Escriturados / Descontinuados / Cancelados / RGPD / Pendentes | `process.stage` / `process.completed` / `processes` com `consultant_ids` | **Depende do LF-100236** (branch `task15`, pr-approved, ainda não em main): em main o Coordenador Nacional só vê os processos da sua subárvore, por isso um contador de rede abre uma lista mais curta até esse branch entrar. Não se duplicou aqui (o `task15` traz também os guards dos documentos, que não podem ficar de fora). |
+| Por registar | `financial.escriturados` | Só CEO / Financeira; sem link para o coordenador (como no consultor). |
+
+## Correções neste PR
+
+1. **Rede inteira nos separadores C's / DE's / DDJ's** do Coordenador
+   Nacional (era a subárvore; ver acima). `team.network` no payload.
+2. **Tooltips** em todos os cartões e gráficos dos separadores de rede (os
+   gráficos não tinham; a lista «Produção por …» passou a ser cartão
+   marcado), com o «de quem» correto: «de todos os consultores da L&F», «de
+   <nome>» quando alguém está escolhido, «e das respetivas equipas» em «Com
+   equipa». Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) o texto
+   continua «da equipa».
+3. **`/rever-propostas`** e o detalhe de proposta / apólice deixam de dar 404
+   ao Coordenador Nacional (privacidade do Coordinator).
+
+## Perguntas de produto (não alteradas)
+
+1. **Trainees e outros papéis** — a rede tem 3 separadores (C's, DE's,
+   DDJ's). Os 5 estagiários (`Trainee`) e um eventual `Coordinator` regional
+   não aparecem em nenhum. Acrescentar separador, ou juntá-los aos C's?
+2. **CEO** — tem o mesmo problema da subárvore (vê 9 dos 377 consultores e 0
+   DDJ). Aplicar a mesma regra em LF-1378?
+3. **Carteira pessoal do coordenador** — a barra existe mas o desbloqueio
+   automático não corre para este papel. Esconder a barra, ou passar a
+   verificar o papel?
+4. **Meta de financiamentos** — 375 000 € por defeito faz sentido para a
+   produção própria de um coordenador? Se não, definir a linha
+   `NationalCoordinator` em `commission_settings` (ou esconder a barra).
+5. **Top 3 no Pessoal** — o coordenador nunca aparece; manter como leitura
+   da rede, ou substituir por outra coisa?
+6. **«Mais >>» de crédito** — só bate certo depois do LF-100236; confirmar
+   a ordem de merge (#338 → este → `task15`, ou `task15` primeiro).
+7. As perguntas do LF-1390 (ano civil vs 12 meses, carteira sem janela,
+   propostas «Cancelada», funil de propostas, produção líquida) aplicam-se
+   igualmente.
