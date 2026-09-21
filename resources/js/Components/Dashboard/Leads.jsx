@@ -53,6 +53,13 @@ const stageHint = (title) =>
 const PROPOSAL_FUNNEL_NOTE =
     "Contadas por quem submeteu a proposta, pela data de submissão e no mesmo período do funil de leads. As etapas não são exclusivas: a mesma proposta pode contar em várias e por isso não somam o primeiro cartão.";
 
+// Credit processes carry two states: the administrative status this funnel
+// reads (proposal_status, no longer maintained past the first steps) and the
+// real workflow stage the Pessoal tab reads. Said in plain words — no field
+// names on screen.
+const FUNDING_STATUS_NOTE =
+    "Atenção: este estado administrativo não acompanha a fase real do processo, que é a que o separador Pessoal usa.";
+
 const PROPOSAL_STAGE_HINTS = {
     insurances: {
         "Preenchimento de Formulário": `Todas as propostas de seguro, em qualquer estado. ${PROPOSAL_FUNNEL_NOTE}`,
@@ -64,11 +71,11 @@ const PROPOSAL_STAGE_HINTS = {
     },
     fundings: {
         "Preenchimento de Formulário": `Todos os processos de crédito, em qualquer estado. ${PROPOSAL_FUNNEL_NOTE}`,
-        "Aprovados para Apresentação": `Processos de crédito no estado «Escriturado» (proposal_status) — o mesmo número de «Inscreveram-se na L&F». ${PROPOSAL_FUNNEL_NOTE}`,
-        "Atenderam a 1º Contacto": `Processos de crédito num estado cujo código começa por «funding-pending». Atenção: este estado (proposal_status) não acompanha a fase real do processo, que vive em «stage» e é o que a aba Pessoal usa. ${PROPOSAL_FUNNEL_NOTE}`,
+        "Aprovados para Apresentação": `Processos de crédito com o estado administrativo «Escriturado» — o mesmo número de «Inscreveram-se na L&F». ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
+        "Atenderam a 1º Contacto": `Processos de crédito em qualquer estado administrativo pendente (validação, documentos, aceitação, aprovação, avaliação, assinatura de documentação ou escritura pendente). ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
         "Receberam 2º Contacto": `Processos de crédito nos estados «Pendente de Aceitação» ou «Pendente de Validação». ${PROPOSAL_FUNNEL_NOTE}`,
         "Participaram na Apresentação": `Processos de crédito no estado «Escritura Pendente». ${PROPOSAL_FUNNEL_NOTE}`,
-        "Inscreveram-se na L&F": `Processos de crédito no estado «Escriturado» (proposal_status) — o mesmo número de «Aprovados para Apresentação». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Inscreveram-se na L&F": `Processos de crédito com o estado administrativo «Escriturado» — o mesmo número de «Aprovados para Apresentação». ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
     },
 };
 
