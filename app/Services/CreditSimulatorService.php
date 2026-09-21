@@ -50,6 +50,14 @@ class CreditSimulatorService
      * crédito à habitação. Datas vazias/inválidas são ignoradas; sem nenhuma
      * data válida, o limite de idade não se aplica e devolve `$ceiling`.
      *
+     * LF-100235 — ignorar a data ilegível é o lado seguro APENAS porque
+     * `birth_date_1` é obrigatória e validada (`required|date|before:today`) em
+     * CreditSimulatorController::simulationRules(): uma data que aqui não conta
+     * faz o pedido inteiro falhar ali, e nenhuma simulação passa sem a regra da
+     * idade ter corrido sobre uma data boa. Se um dia a data deixar de ser
+     * obrigatória, esta função passa a deixar passar qualquer prazo — é o que o
+     * teste `birth_date_1 continua obrigatória` guarda.
+     *
      * @param  array<int, ?string>  $birthDates
      */
     public static function maxTermYearsByAge(array $birthDates, int $maxAgeAtPayoff, int $ceiling): int
@@ -65,6 +73,13 @@ class CreditSimulatorService
                 // `maxAge − idade` acabava a perder um ano no cast final a int.
                 $age = (int) \Carbon\Carbon::parse($birthDate)->diffInYears(now());
             } catch (\Throwable $e) {
+                continue;
+            }
+            // Uma data no FUTURO não é uma idade negativa — seria uma idade
+            // negativa a ALARGAR o prazo máximo para lá do limite de idade
+            // (com "nasce daqui a 5 anos", 75 − (−5) = 80). Trata-se como
+            // ilegível: a validação recusa-a à parte (`before:today`).
+            if ($age < 0) {
                 continue;
             }
             $oldestAge = $oldestAge === null ? $age : max($oldestAge, $age);

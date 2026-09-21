@@ -21,9 +21,12 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
         term_years: prefill.term_years || "",
         birth_date_1: prefill.birth_date_1 || "",
         birth_date_2: prefill.birth_date_2 || "",
-        // LF-14 — rendimento por tomador (taxa de esforço), só no interno.
-        income_1: prefill.income_1 || "",
-        income_2: prefill.income_2 || "",
+        // LF-100235 — rendimento por tomador (taxa de esforço), só no interno e
+        // só escrito à mão: não é pré-preenchível por query string, ao
+        // contrário dos outros campos. Um link com o rendimento do cliente
+        // deixava-o no histórico do browser e nos registos do servidor.
+        income_1: "",
+        income_2: "",
     });
     const setData = (key, value) => setDataState((d) => ({ ...d, [key]: value }));
 

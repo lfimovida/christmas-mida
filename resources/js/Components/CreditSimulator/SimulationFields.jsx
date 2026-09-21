@@ -1,4 +1,5 @@
 import InputError from "@/Components/InputError";
+import { termLimitsByAge } from "@/lib/creditTermByAge";
 
 // LF-264 — os cinco inputs da simulação de crédito, partilhados entre a página
 // pública (/simular-credito) e a interna (/simulador-credito).
@@ -32,18 +33,6 @@ const inputClass =
 const fieldRowClass = "grid grid-cols-1 gap-4 sm:gap-6 sm:gap-y-0 sm:grid-rows-3";
 const fieldClass = "sm:grid sm:grid-rows-subgrid sm:row-span-3";
 
-// LF-14 — idade (anos completos) a partir de uma data ISO; null se vazia/inválida.
-function ageFromBirthDate(value) {
-    if (!value) return null;
-    const birth = new Date(value);
-    if (Number.isNaN(birth.getTime())) return null;
-    const today = new Date();
-    let age = today.getFullYear() - birth.getFullYear();
-    const m = today.getMonth() - birth.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
-    return age;
-}
-
 export default function SimulationFields({ data, setData, errors = {}, limits = {}, showIncome = false }) {
     // M-E — os pisos vêm do servidor (config/credit_simulator.php) como todos
     // os outros limites: este é um motor de crédito à HABITAÇÃO, e abaixo da
@@ -60,17 +49,16 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
         financingTypes = [],
     } = limits;
 
-    // LF-14 — prazo máximo pela idade do proponente MAIS VELHO (o servidor
-    // valida o mesmo). Sem datas ainda, mostra-se o teto do segurador.
-    const oldestAge = Math.max(
-        ...[ageFromBirthDate(data.birth_date_1), ageFromBirthDate(data.birth_date_2)]
-            .filter((a) => a !== null && a >= 0),
-        -Infinity
-    );
-    const maxTermByAge = Number.isFinite(oldestAge) ? Math.max(0, maxAgeAtPayoff - oldestAge) : null;
-    const effectiveMaxTerm =
-        maxTermByAge !== null ? Math.min(maxTermYears ?? maxTermByAge, maxTermByAge) : maxTermYears;
-    const ageLimitsTerm = maxTermByAge !== null && maxTermYears != null && maxTermByAge < maxTermYears;
+    // LF-100235 — prazo máximo pela idade do proponente MAIS VELHO (o servidor
+    // valida o mesmo). Sem datas ainda, mostra-se o teto do segurador. As
+    // regras e as frases vivem em @/lib/creditTermByAge, para serem testáveis.
+    const { effectiveMaxTerm, hint: termHint, warning: termWarning } = termLimitsByAge({
+        birthDates: [data.birth_date_1, data.birth_date_2],
+        maxAgeAtPayoff,
+        maxTermYears,
+        minTermYears,
+        chosenTerm: data.term_years,
+    });
 
     const financingOptions = financingTypes.length
         ? financingTypes
@@ -171,12 +159,20 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         placeholder="Ex: 30"
                     />
                     <div>
-                        <p className="text-xs text-neutral-500 mt-1">
-                            Entre {minTermYears} e {effectiveMaxTerm} anos.
-                            {ageLimitsTerm
-                                ? ` Máximo ${effectiveMaxTerm} pela idade — o crédito tem de estar pago aos ${maxAgeAtPayoff}.`
-                                : ""}
-                        </p>
+                        <p className="text-xs text-neutral-500 mt-1">{termHint}</p>
+                        {/* LF-100235 — o limite de idade tem de ser EXPLICADO, não
+                            só calculado: antes o campo baixava o `max` em silêncio
+                            e quem já tinha escrito 40 anos só via o balão nativo do
+                            browser, que não diz porquê. O prazo escrito não é
+                            truncado à socapa — fica como está, com a razão à vista. */}
+                        {termWarning && (
+                            <p
+                                data-testid="term-age-warning"
+                                className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2 mt-1 leading-relaxed"
+                            >
+                                {termWarning}
+                            </p>
+                        )}
                         <InputError message={errors.term_years} />
                     </div>
                 </div>

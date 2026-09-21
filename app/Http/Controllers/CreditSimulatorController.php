@@ -765,8 +765,12 @@ class CreditSimulatorController extends Controller
     {
         // Pré-preenchível por query string (ex.: link enviado por um colega:
         // /simulador-credito?loan_amount=180000&term_years=30).
+        // LF-100235 — o tipo de financiamento entra na lista (a página já o
+        // esperava em `prefill`); o RENDIMENTO fica deliberadamente DE FORA:
+        // uma query string acaba no histórico do browser, no Referer e nos
+        // registos do servidor, e o rendimento do cliente não vai para lá.
         $prefill = $request->only([
-            'loan_amount', 'acquisition_value', 'term_years', 'birth_date_1', 'birth_date_2',
+            'financing_type', 'loan_amount', 'acquisition_value', 'term_years', 'birth_date_1', 'birth_date_2',
         ]);
 
         return Inertia::render('Simulate/CreditSimulator', [
@@ -845,12 +849,30 @@ class CreditSimulatorController extends Controller
                 // prazo máximo sai da idade do proponente mais velho). Datas
                 // inválidas/ausentes não fazem falhar aqui — a regra própria da
                 // data trata disso.
-                function ($attribute, $value, $fail) use ($request, $maxAgeAtPayoff) {
+                function ($attribute, $value, $fail) use ($request, $maxAgeAtPayoff, $minTerm) {
                     $maxByAge = CreditSimulatorService::maxTermYearsByAge(
                         [$request->input('birth_date_1'), $request->input('birth_date_2')],
                         $maxAgeAtPayoff,
                         RealVidaHabitacaoSimulator::MAX_TERM_YEARS
                     );
+
+                    // LF-100235 — com o proponente já na idade limite (ou perto
+                    // dela) o máximo pela idade cai ABAIXO do piso do crédito à
+                    // habitação, e "o prazo máximo é de 0 anos" não é uma
+                    // instrução: não há prazo nenhum que sirva. A mensagem tem
+                    // de dizer isso, senão manda a pessoa procurar um número que
+                    // não existe.
+                    if ($maxByAge < $minTerm) {
+                        $fail(sprintf(
+                            'Com a idade indicada não é possível simular: para o crédito estar pago aos %d anos sobrariam %d anos, e o prazo mínimo é de %d anos.',
+                            $maxAgeAtPayoff,
+                            $maxByAge,
+                            $minTerm
+                        ));
+
+                        return;
+                    }
+
                     if ((int) $value > $maxByAge) {
                         $fail(sprintf(
                             'Com a idade indicada, o prazo máximo é de %d anos: o crédito tem de estar pago aos %d anos.',
