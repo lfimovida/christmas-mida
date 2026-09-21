@@ -573,6 +573,67 @@ class TeamDashboardNumbersTest extends TestCase
         );
     }
 
+    /**
+     * The chip on the destination page describes the list it is actually on.
+     *
+     * "Mais >>" carries the ids the counters used; the destination intersects
+     * them with getTeamMembers() and then labelled the result from the
+     * REQUESTED ids, so a Diretor de Equipa read "3 consultores · Inclui as
+     * respetivas equipas." over a list that had just excluded those teams. The
+     * Equipa tab telling the truth is worth little if the page one click away
+     * contradicts it.
+     *
+     * TeamFilterLabel already had the right sentence and its docblock already
+     * promised the ids "the query actually used" — the caller was the one not
+     * keeping the promise. Nothing about visibility changes here: the list is
+     * the same list, it just stops mis-describing itself.
+     */
+    public function test_the_destination_chip_describes_the_list_it_is_on(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $de = $this->person('DE da etiqueta', 'TeamDirector');
+        $directA = $this->person('Direta A da etiqueta', 'Consultant', $de);
+        $deepA = $this->person('Funda A da etiqueta', 'Consultant', $directA);
+        $directB = $this->person('Direta B da etiqueta', 'Consultant', $de);
+
+        $this->policy($directA, $thisMonth, null, 100);
+        $this->policy($deepA, $thisMonth, null, 200);
+        $this->policy($directB, $thisMonth, null, 400);
+
+        // Exactly what the Equipa tab's "Mais >>" builds: the counted ids, plus
+        // the carousel entries they grew from.
+        $link = [
+            'view' => 'policies',
+            'user_ids' => implode(',', [$directA->id, $deepA->id, $directB->id]),
+            'team_roots' => implode(',', [$directA->id, $directB->id]),
+            'start_date' => now()->startOfMonth()->toDateString(),
+            'end_date' => now()->endOfMonth()->toDateString(),
+        ];
+
+        $this->actingAs($de)->get(route('proposal.review', $link))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('teamFilter.label', '2 consultores')
+                // The deep consultant is intersected away by the page's own
+                // scope, so the chip must NOT promise the teams came along.
+                ->where('teamFilter.note', 'Não inclui as respetivas equipas.')
+                // And what the page echoes back is what it filtered on, so the
+                // next filter change does not re-ask for the wider set.
+                ->where('selectedUserIds', implode(',', [$directA->id, $directB->id]))
+            );
+
+        // O DDJ's drill-through really does include them, so there the sentence
+        // must stay affirmative — the fix must not flip it for everybody.
+        $link['user_ids'] = implode(',', [$this->ddjConsultant->id, $this->grandchild->id]);
+        $link['team_roots'] = (string) $this->ddjConsultant->id;
+
+        $this->actingAs($this->ddj)->get(route('proposal.review', $link))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('teamFilter.label', '1 consultor')
+                ->where('teamFilter.note', 'Inclui a respetiva equipa.')
+            );
+    }
+
     public function test_equipa_is_closed_to_roles_whose_dashboard_has_no_such_tab(): void
     {
         $this->actingAs($this->deConsultant)->get(route('dashboard.team'))
