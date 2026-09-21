@@ -179,7 +179,19 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                             <div className="flex items-center gap-1 lg:pt-6">
                                 <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Subir" aria-label={`Subir ${item.title || "documento"}`}><FaArrowUp className="w-3.5 h-3.5" /></button>
                                 <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Descer" aria-label={`Descer ${item.title || "documento"}`}><FaArrowDown className="w-3.5 h-3.5" /></button>
-                                <button type="button" onClick={() => removeItem(index)} className="text-gray-400 hover:text-red-600 p-2" title="Remover" aria-label={`Remover ${item.title || "documento"}`}><FaTrash className="w-3.5 h-3.5" /></button>
+                                {/* Uma linha com ficheiros carregados não se
+                                    remove (as FKs são nullOnDelete e os
+                                    ficheiros ficariam órfãos). O servidor já o
+                                    recusa; o ícone desativado evita convidar o
+                                    clique. */}
+                                <button
+                                    type="button"
+                                    onClick={() => removeItem(index)}
+                                    disabled={item.uploads > 0}
+                                    className="text-gray-400 hover:text-red-600 p-2 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-gray-400"
+                                    title={item.uploads > 0 ? "Já tem ficheiros carregados — torna-o não obrigatório em vez de o remover" : "Remover"}
+                                    aria-label={`Remover ${item.title || "documento"}`}
+                                ><FaTrash className="w-3.5 h-3.5" /></button>
                             </div>
                         </div>
 

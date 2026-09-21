@@ -803,12 +803,16 @@ class RealEstateProcessController extends Controller
                 'gate_block_reason' => $process->gateBlockReason(),
                 // LF-100242 — checklist de documentos do imóvel, marketing e
                 // estado do avanço automático.
+                // `array_replace` e NÃO `+`: a união de arrays guarda o operando
+                // da ESQUERDA, por isso `$row + ['document' => …]` descartava em
+                // silêncio o `url` acrescentado — a linha da checklist mostrava
+                // «Ver» sem destino nenhum. Apanhado na validação em Chrome.
                 'property_documents' => $process->propertyDocumentChecklist()
-                    ->map(fn (array $row) => $row + [
-                        'document' => $row['document'] ? $row['document'] + [
+                    ->map(fn (array $row) => array_replace($row, [
+                        'document' => $row['document'] ? array_replace($row['document'], [
                             'url' => route('documents.view', ['id' => $row['document']['id']]),
-                        ] : null,
-                    ])->values(),
+                        ]) : null,
+                    ]))->values(),
                 'property_documents_complete' => $process->propertyDocumentsComplete(),
                 'property_documents_missing' => $process->propertyDocumentsMissingCount(),
                 'marketing' => $this->marketingPayload($process),

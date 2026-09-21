@@ -210,11 +210,13 @@ class AdminRequiredDocumentsTest extends TestCase
         $this->assertSame('Requisição de Documentos do Imóvel', $process->fresh()->stage);
 
         // A L&F decide que, afinal, só a caderneta é obrigatória.
+        // array_replace e não `+`: a união guarda o operando da ESQUERDA, por
+        // isso `['is_required' => …] + $i` funcionava por acaso e o contrário
+        // não — a mesma armadilha que escondeu o url do documento no payload.
         $items = array_map(
-            fn (array $i) => $i['id'] === $first->id ? $i : $i + [],
+            fn (array $i) => array_replace($i, ['is_required' => $i['id'] === $first->id]),
             $this->genericItems()
         );
-        $items = array_map(fn (array $i) => ['is_required' => $i['id'] === $first->id] + $i, $items);
 
         $this->save([
             'list' => 'property',

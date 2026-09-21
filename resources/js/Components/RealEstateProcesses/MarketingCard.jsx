@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import axios from "axios";
-import { FaChevronDown, FaDownload, FaMagic, FaPlus, FaSpinner, FaTrash } from "react-icons/fa";
+import { FaChevronDown, FaDownload, FaExclamationTriangle, FaGlobe, FaLock, FaMagic, FaPlus, FaSpinner, FaTrash } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 
 const toastErrors = (errors, fallback) =>
@@ -141,7 +141,19 @@ export default function MarketingCard({ process, canManage }) {
                     {/* ------------------------------------------------ fotografias */}
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                            <h4 className="font-bold text-black text-sm">Fotografias do Imóvel <span className="text-gray-400 font-normal">({images.length})</span></h4>
+                            <div className="min-w-0">
+                                <h4 className="font-bold text-black text-sm">Fotografias do Anúncio <span className="text-gray-400 font-normal">({images.length})</span></h4>
+                                {/* Este é o ÚNICO sítio destes ecrãs onde um
+                                    ficheiro fica público. Os documentos do
+                                    imóvel (caderneta, certidão, certificado
+                                    energético) são do proprietário e vão para o
+                                    disco privado — carregá-los aqui por engano
+                                    punha-os à vista de toda a gente. */}
+                                <p className="text-xs font-bold text-amber-700 mt-1 flex items-center gap-1.5">
+                                    <FaGlobe className="w-3 h-3" />
+                                    Públicas — são as fotografias do anúncio do imóvel.
+                                </p>
+                            </div>
                             {canManage && (
                                 <>
                                     <input ref={photosRef} id="marketing-fotos" type="file" accept="image/*" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
@@ -152,6 +164,16 @@ export default function MarketingCard({ process, canManage }) {
                                 </>
                             )}
                         </div>
+                        {canManage && (
+                            <p className="text-xs text-amber-800 bg-amber-50 rounded-xl px-4 py-2.5 mb-3 flex items-start gap-2">
+                                <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                <span>
+                                    Carrega aqui <strong>só fotografias do imóvel</strong>. Documentos —
+                                    caderneta predial, certidão, certificado energético, cartão de cidadão —
+                                    vão no cartão <strong>Documentos do Imóvel</strong>, acima, onde ficam privados.
+                                </span>
+                            </p>
+                        )}
                         {images.length === 0 ? (
                             <p className="text-sm text-gray-500">Ainda não há fotografias do imóvel.</p>
                         ) : (
@@ -219,7 +241,13 @@ export default function MarketingCard({ process, canManage }) {
                     {/* --------------------------------------------------- material */}
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                            <h4 className="font-bold text-black text-sm">Material de Marketing <span className="text-gray-400 font-normal">({materials.length})</span></h4>
+                            <div className="min-w-0">
+                                <h4 className="font-bold text-black text-sm">Material de Marketing <span className="text-gray-400 font-normal">({materials.length})</span></h4>
+                                <p className="text-xs font-bold text-green-700 mt-1 flex items-center gap-1.5">
+                                    <FaLock className="w-3 h-3" />
+                                    Privado — só quem tem acesso a este processo o consegue abrir.
+                                </p>
+                            </div>
                             {canManage && (
                                 <>
                                     <input ref={materialRef} id="marketing-material" type="file" className="hidden" onChange={(e) => uploadMaterial(e.target.files?.[0] || null)} />

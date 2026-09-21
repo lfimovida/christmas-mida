@@ -13,6 +13,19 @@ import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionStat
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
+/**
+ * A mensagem que o SERVIDOR mandou, com a do cliente só como recurso.
+ *
+ * Importa mais do que parece (validação em Chrome, passo 6): é o servidor que
+ * sabe se o processo avançou sozinho até uma etapa, ou se recuar à mão desligou
+ * o avanço automático. Um toast genérico do cliente escondia exactamente isso —
+ * quem recuava a etapa nunca era avisado de que tinha desligado o automatismo.
+ */
+const toastFlash = (page, fallback) => handleToast({
+    message: page?.props?.flash?.success || fallback,
+    type: "success",
+});
+
 /** Cartão de contacto (Superior Hierárquico / Consultor) — como o ContactCard do crédito. */
 function ContactCard({ title, person, emptyText }) {
     return (
@@ -169,7 +182,7 @@ function OwnerCard({ process, permissions, constants }) {
         setSendingRgpd(true);
         router.post(route("real-estate.process.send-rgpd", { id: process.id }), {}, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: "Pedido RGPD enviado ao proprietário.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, "Pedido RGPD enviado ao proprietário."),
             onError: (e) => toastErrors(e, "Não foi possível enviar o pedido RGPD."),
             onFinish: () => setSendingRgpd(false),
         });
@@ -183,7 +196,7 @@ function OwnerCard({ process, permissions, constants }) {
         if (contractFile) payload.file = contractFile;
         router.post(route("real-estate.process.save-contract", { id: process.id }), payload, {
             preserveScroll: true, forceFormData: true,
-            onSuccess: () => { setContractFile(null); if (fileRef.current) fileRef.current.value = ""; setContractOpen(false); handleToast({ message: "Contrato de angariação registado.", type: "success" }); },
+            onSuccess: (page) => { setContractFile(null); if (fileRef.current) fileRef.current.value = ""; setContractOpen(false); toastFlash(page, "Contrato de angariação registado."); },
             onError: (errors) => { setContractErrors(errors || {}); toastErrors(errors, "Não foi possível registar o contrato."); },
             onFinish: () => setContractSaving(false),
         });
@@ -503,7 +516,7 @@ function AutoAdvanceBand({ process, canManage }) {
         setSaving(true);
         router.patch(route("real-estate.process.update-auto-advance", { id: process.id }), { auto_advance_enabled: !auto.enabled }, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: auto.enabled ? "Avanço automático desligado." : "Avanço automático ligado.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, auto.enabled ? "Avanço automático desligado." : "Avanço automático ligado."),
             onError: (e) => toastErrors(e, "Não foi possível alterar o avanço automático."),
             onFinish: () => setSaving(false),
         });
@@ -586,7 +599,7 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         setSavingStage(true);
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: `Etapa atualizada para «${selectedStage}».`, type: "success" }),
+            onSuccess: (page) => toastFlash(page, `Etapa atualizada para «${selectedStage}».`),
             onError: (errors) => { setSelectedStage(process.stage); toastErrors(errors, "Não foi possível alterar a etapa."); },
             onFinish: () => setSavingStage(false),
         });

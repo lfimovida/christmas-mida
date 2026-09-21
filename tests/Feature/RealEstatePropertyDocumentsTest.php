@@ -128,6 +128,33 @@ class RealEstatePropertyDocumentsTest extends TestCase
                 ->whereNot('process.property_documents.0.document.uploaded_at_formatted', null));
     }
 
+    /**
+     * O ficheiro guardado em segurança não vale nada se ninguém o conseguir
+     * abrir. O payload tinha `$row + ['document' => …]`, e a união de arrays
+     * guarda o operando da ESQUERDA — o `url` era descartado em silêncio e o
+     * «Ver» aparecia sem destino. Apanhado na validação em Chrome; este teste
+     * é o que faltava para o ter apanhado antes.
+     */
+    public function test_the_detail_gives_each_uploaded_document_the_authorised_url(): void
+    {
+        $item = $this->checklist()->first();
+        $this->upload($item);
+        $document = Document::where('property_required_document_id', $item->id)->sole();
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                // A rota autorizada, nunca um caminho no disco nem /storage/.
+                ->where('process.property_documents.0.document.url', route('documents.view', ['id' => $document->id]))
+                // As linhas por preencher continuam sem documento nenhum.
+                ->where('process.property_documents.1.document', null));
+
+        // E o url que o ecrã dá serve mesmo o ficheiro a quem vê o processo.
+        $this->actingAs($this->consultant)
+            ->get(route('documents.view', ['id' => $document->id]))
+            ->assertOk();
+    }
+
     public function test_uploading_again_replaces_the_previous_file(): void
     {
         $item = $this->checklist()->first();

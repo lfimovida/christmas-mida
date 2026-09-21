@@ -1,7 +1,13 @@
 import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
-import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaSpinner, FaTrash } from "react-icons/fa";
+import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaLock, FaSpinner, FaTrash } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
+
+/** A mensagem do SERVIDOR (é ele que sabe se a checklist completou a etapa). */
+const toastFlash = (page, fallback) => handleToast({
+    message: page?.props?.flash?.success || fallback,
+    type: "success",
+});
 
 /**
  * «Requisição de Documentos do Imóvel» (LF-100242).
@@ -40,7 +46,7 @@ export default function PropertyDocumentsCard({ process, canManage }) {
             {
                 preserveScroll: true,
                 forceFormData: true,
-                onSuccess: () => handleToast({ message: "Documento carregado.", type: "success" }),
+                onSuccess: (page) => toastFlash(page, "Documento carregado."),
                 onError: (e) => handleToast({ message: Object.values(e || {})[0] || "Não foi possível carregar o documento.", type: "error" }),
                 onFinish: () => {
                     setBusyId(null);
@@ -70,12 +76,24 @@ export default function PropertyDocumentsCard({ process, canManage }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between gap-3 mb-4">
-                <h3 className="text-primary font-extrabold text-lg sm:text-xl">
-                    Documentos do Imóvel
-                    <span className="ml-2 text-gray-400 text-sm font-normal">
-                        ({items.filter((i) => i.document).length}/{items.length})
-                    </span>
-                </h3>
+                <div className="min-w-0">
+                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">
+                        Documentos do Imóvel
+                        <span className="ml-2 text-gray-400 text-sm font-normal">
+                            ({items.filter((i) => i.document).length}/{items.length})
+                        </span>
+                    </h3>
+                    {/* O cartão do Marketing fica logo a seguir e tem botões de
+                        carregar parecidos, mas as fotografias do anúncio são
+                        PÚBLICAS. Uma fotografia da caderneta predial carregada
+                        no sítio errado fica visível para toda a gente — por isso
+                        cada cartão diz, em letra bem visível, onde é que o
+                        ficheiro vai parar. */}
+                    <p className="text-xs font-bold text-green-700 mt-1 flex items-center gap-1.5">
+                        <FaLock className="w-3 h-3" />
+                        Privados — só quem tem acesso a este processo os consegue abrir.
+                    </p>
+                </div>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
@@ -134,7 +152,7 @@ export default function PropertyDocumentsCard({ process, canManage }) {
                                                     {item.document ? "Substituir" : "Carregar"}
                                                 </label>
                                                 {item.document && (
-                                                    <button type="button" onClick={() => remove(item)} className="text-gray-400 hover:text-red-600 p-1" title="Remover ficheiro">
+                                                    <button type="button" onClick={() => remove(item)} className="text-gray-400 hover:text-red-600 p-1" title="Remover ficheiro" aria-label={`Remover o ficheiro de ${item.title}`}>
                                                         <FaTrash className="w-3.5 h-3.5" />
                                                     </button>
                                                 )}
