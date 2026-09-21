@@ -393,7 +393,7 @@ class RecruitmentDirectorAccessTest extends TestCase
      * as "top management" who see every academy_specific document — which would
      * hand any of those director-tier roles a policy-free read of ANY candidate's
      * certidão de registo criminal by enumerating document ids, defeating the
-     * scoped viewDocuments ability. The candidate route must exclude candidate_id
+     * scoped viewDocuments ability. The academy route must refuse candidate_id
      * so these docs are served ONLY through the scoped documents.view path.
      */
     public function test_candidate_docs_are_not_readable_through_the_academy_documents_route(): void
@@ -417,16 +417,15 @@ class RecruitmentDirectorAccessTest extends TestCase
             ->assertForbidden();
 
         // The academy-documents path must NOT be a back door: a candidate doc is
-        // not an academy training document and must 404 here regardless of role.
-        // (JSON requests so the framework returns the bare 404 status rather than
-        // rendering the Inertia Private404 page, which needs a built Vite manifest
-        // the test environment does not have.)
+        // not an academy training document and is refused here regardless of
+        // role (403 — the same answer the formando scope gives in
+        // AcademyTraineeDocumentAccessTest, which shares these controller methods).
         $this->actingAs($coordinator)
             ->getJson(route('academy.documents.view', $document->id))
-            ->assertNotFound();
+            ->assertForbidden();
 
         $this->actingAs($coordinator)
             ->getJson(route('academy.documents.download', $document->id))
-            ->assertNotFound();
+            ->assertForbidden();
     }
 }
