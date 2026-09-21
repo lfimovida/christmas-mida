@@ -85,11 +85,19 @@ porque o `getTeamMembers()` desse papel já é a subárvore — a mesma navegaç
 deu 236 = 236.
 
 Não se corrigiu aqui, porque `getTeamMembers()` é a **fronteira de autorização
-da empresa** (24 chamadas em 13 ficheiros: o `StaffController` faz `abort(403)`
-com ela quando um diretor mexe no cargo de alguém, e dela dependem também os
-documentos, os recibos de comissão, os processos de crédito e o que a Mida
-revela). Alargá-la para o `TeamDirector` dava-lhe, sem ninguém decidir, poder
-para mudar o cargo de um subordinado de 2.º nível. É o [[LF-100264]].
+da empresa** — **22 chamadas em 11 ficheiros** fora deste PR (contagem de
+21/09/2026, linhas de comentário excluídas; mais a que este PR acrescenta).
+São **três** no `StaffController`: a guarda `assertCanManageRoleFor()` que faz
+`abort(403, 'Só pode alterar cargos de membros da sua equipa.')` (:97), a flag
+`$canEditRole` do ecrã (:775) e a própria rota de escrita `update()` (:823).
+Dela dependem ainda os documentos (`DocumentsController:174`,
+`CCDocumentController:937`), os recibos de comissão
+(`CommissionReceiptController:63`), os processos de crédito
+(`ProposalsController` ×5, `ProcessManagementController` ×4), o
+`User::canViewUserPerformance()` e o que a Mida revela (`MidaToolRegistry` ×3,
+`MidaDigestService:308`). Alargá-la para o `TeamDirector` dava-lhe, sem ninguém
+decidir, poder para **mudar o cargo de um subordinado de 2.º nível** e para ler
+os documentos e os processos dele. É o [[LF-100264]].
 
 O que se corrigiu foi a **promessa**: `team.drilldown_limited` é calculado no
 servidor — compara os `scope_ids` contados com o que o destino vai honrar — e o
