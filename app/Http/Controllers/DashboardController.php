@@ -1057,10 +1057,51 @@ class DashboardController extends Controller
      * TeamDirectorWalletUnlock::teamPolicies() measures the team wallet against
      * $teamDirector->subordinates(). The same route serves both levels, so a DE
      * gets consultants here and a DDJ gets the DEs below them.
+     *
+     * The RAIL is direct reports; the NUMBERS are not necessarily. See
+     * defaultTeamScope(): for a DE / DDJ the tab opens in "Com equipa", where
+     * each card on the rail stands for that person plus everyone under them, so
+     * the counters cover the whole subtree without the rail growing a second
+     * row of faces for people the viewer does not manage directly.
      */
     private function teamMembers(User $user)
     {
         return $user->subordinates()->with('roles')->orderBy('name')->get();
+    }
+
+    /**
+     * Roles whose Equipa tab is about their HIERARCHY, not just their direct
+     * reports — so it opens already counting it.
+     *
+     * LF-1391 (decisão do cliente de 20/09): o DE e o DDJ têm o dashboard do
+     * consultor MAIS a vista da sua hierarquia. "Hierarquia" is the subtree:
+     * a DDJ's Diretores de Equipa AND their consultants.
+     *
+     * Until here the tab opened in "Individual", where each card on the rail
+     * counted only that person's own sales, so anyone deeper than a direct
+     * report was in no number on the tab at all. On dev the DDJ has 8 direct
+     * consultants and one of them has a consultant of their own: 9 people in
+     * the structure, 8 in every counter, and nothing on screen said so. The
+     * switch was there — one click away, defaulted off, and by definition
+     * invisible to whoever did not already know the number was short.
+     *
+     * "Individual" stays available and is now written into the query string
+     * explicitly (Team.jsx), so the choice survives this default.
+     *
+     * Only these two roles: the CEO and the Coordenadora Administrativa reach
+     * the same tab and their dashboards are validated under their own cards
+     * (LF-1378, LF-1375). When nobody on the rail has people under them the
+     * two modes return the same numbers and the switch is not even offered
+     * (team.scope_available), so for a DE with a flat team nothing moves.
+     */
+    private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
+
+    /** Which scope the Equipa tab opens in when the query string says nothing. */
+    private function defaultTeamScope(): string
+    {
+        $role = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
+
+        return in_array($role, self::TEAM_TAB_SUBTREE_ROLES, true) ? 'team' : 'personal';
     }
 
     /**
@@ -1157,8 +1198,14 @@ class DashboardController extends Controller
         // a Diretor de Equipa asks (those consultants are what he manages), but
         // not the one a Diretor de Distrito Júnior asks: his three directors sold
         // 6 policies this month while the district sold 22, and the district was
-        // nowhere on screen. Default stays "pessoal", so nothing moves unasked.
-        $teamScope = request()->get('team_scope') === 'team';
+        // nowhere on screen.
+        //
+        // LF-1391: which mode the tab OPENS in now depends on the viewer —
+        // see defaultTeamScope(). For a DE / DDJ the Equipa tab is the
+        // hierarchy, so it opens counting it; everyone else keeps "Individual".
+        // Team.jsx writes `team_scope=personal` explicitly when the switch is
+        // turned off, so the default never overrides a deliberate choice.
+        $teamScope = (request()->get('team_scope') ?? $this->defaultTeamScope()) === 'team';
 
         $roots = $selectedMember ? [$selectedMember] : $memberIds;
 

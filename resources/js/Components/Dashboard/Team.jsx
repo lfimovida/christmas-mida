@@ -165,14 +165,33 @@ export default function TeamDashboard({ resultados }) {
     const teamScope = resultados?.team?.scope === 'team';
     const scopeAvailable = resultados?.team?.scope_available ?? false;
 
+    // The two production charts carry `data-dashboard-card` but had no ⓘ: the
+    // only cards on this tab without one (LF-1391 — the counters got theirs in
+    // the same pass that gave the Pessoal tab its own). They say WHAT is summed
+    // and by which date, and whether the people on the rail are standing for
+    // themselves or for their structures, because that is what the figures jump
+    // by. NOTE for whoever merges #340 (LF-1374): that PR replaces every hint
+    // on this tab with a `hintsFor(whose)` table that also re-words them for
+    // the Coordenador Nacional's network tabs, and covers these two charts.
+    // On merge, keep #340's version of these two lines — it is a superset.
+    const chartSubject = teamScope && scopeAvailable
+        ? (selectedName ? `${selectedName} e da respetiva equipa` : 'da equipa e das respetivas equipas')
+        : (selectedName ? selectedName : 'da equipa');
+    const CHART_HINTS = {
+        insurance: `API (base + complementar) das apólices ${chartSubject} no estado «Ativa» e sem data de cancelamento, somada por mês da data de início, no ano escolhido. Uma apólice cancelada deixa de contar no mês em que começou — é produção líquida de cancelamentos, a mesma regra das comissões. O ano deste gráfico é independente do período escolhido nos blocos acima.`,
+        funding: `Valor das escrituras ${chartSubject} registadas pela Direção Financeira, somado por mês da data da escritura, no ano escolhido. Escrituras feitas mas ainda por registar não entram. O ano deste gráfico é independente do período escolhido nos blocos acima.`,
+    };
+
+    // Both sides write the parameter. Turning the switch OFF used to just
+    // delete it and let the backend's default decide — which was fine while the
+    // default was "Individual" for everybody, and silently broke the switch the
+    // moment a role got a different one (LF-1391: the DE's and o DDJ's Equipa
+    // tab now opens on "Com equipa", because that tab IS their hierarchy).
+    // A deliberate choice has to survive a reload, so it is written down.
     const setTeamScope = (scope) => {
         const params = new URLSearchParams(window.location.search);
 
-        if (scope === 'team') {
-            params.set('team_scope', 'team');
-        } else {
-            params.delete('team_scope');
-        }
+        params.set('team_scope', scope === 'team' ? 'team' : 'personal');
 
         reload(params);
     };
@@ -413,6 +432,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Seguros"
                             subtitle={productionSubject}
+                            hint={CHART_HINTS.insurance}
                             scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
@@ -445,14 +465,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Por registar"
-                            hint="Escrituras da equipa já feitas mas ainda por registar pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data da escritura."
+                            hint="Escrituras da equipa já feitas mas ainda por registar pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data em que o processo passou a «Escriturado» — não pela data da escritura, que ainda não existe no sistema."
                             numberOfPolicies={resultados?.fundings?.aguardam_registo ?? 0}
                             plusHyperLinkRoute={resultados?.fundings?.aguardam_registo_route ?? undefined}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                         <PolicyStatusCounter
                             status="Agendadas"
-                            hint="Processos da equipa na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
+                            hint="Processos da equipa na fase «Escrituras Agendada» — escritura marcada, ainda por realizar. Período pela data de submissão da proposta. Também contam em «Pendentes» na Intermediação."
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
                             plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -517,6 +537,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
+                            hint={CHART_HINTS.funding}
                             scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
