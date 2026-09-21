@@ -1,7 +1,7 @@
 import { router } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import HousesCard from "../ResponsibilityCards/Houses";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function RealEstateAgentResponsibilities({ isOpen = true, user }) {
     return (
@@ -25,7 +25,7 @@ export default function RealEstateAgentResponsibilities({ isOpen = true, user })
                     <p className="text-sm text-gray-600">Gerir potenciais compradores</p>
                 </div>
             </div>
-            <CreditSimulatorCard />
+            <SimulateCard />
         </ResponsibilityContainer>
     );
 }

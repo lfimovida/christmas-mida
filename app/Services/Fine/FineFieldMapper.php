@@ -74,6 +74,15 @@ class FineFieldMapper
     public const FINE_FIELDS = self::DOCUMENT_FIELDS + self::SCENARIO_FIELDS;
 
     /**
+     * Fields the model returns as a `parcelas` list that the system sums:
+     * the escritura taxes (LF-100211 N2) and, since LF-100232, the DPA —
+     * each bank bundles a different set of post-escritura costs into it —
+     * and the bank's initial commissions, which the model started returning
+     * as parts too (a real Santander FINE lost its Custos Contratuais 3/3).
+     */
+    public const PARCEL_FIELDS = ['impostos_escritura', 'despesas_escritura', 'comissoes_iniciais'];
+
+    /**
      * Map columns that must NEVER be auto-filled from a FINE, whatever the
      * model returns. seguroVida: Excel row 340 — "O campo do seguro de vida da
      * FINE não será tido em conta, sendo que o seguro de vida aplicado é o
@@ -266,7 +275,7 @@ class FineFieldMapper
             // total variava 0,1–0,9 % entre execuções, sem aparecer em lado
             // nenhum do PDF. Agora devolve as parcelas e a soma é feita aqui.
             $summedParcels = null;
-            if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
+            if (in_array($field, self::PARCEL_FIELDS, true) && is_array($parcels) && $parcels !== []) {
                 $summedParcels = self::sumParcels($parcels);
                 if ($summedParcels === null) {
                     // Uma parcela ilegível ou em percentagem: fica o total do
@@ -285,7 +294,7 @@ class FineFieldMapper
                 'value' => $value,
                 'raw' => is_scalar($rawValue) ? (string) $rawValue : null,
             ];
-            if ($field === 'impostos_escritura' && is_array($parcels) && $parcels !== []) {
+            if (in_array($field, self::PARCEL_FIELDS, true) && is_array($parcels) && $parcels !== []) {
                 $extracted[$field]['parcelas'] = array_values(array_filter(
                     array_map(fn ($parcel) => is_array($parcel) ? self::parcelAmount($parcel) : $parcel, $parcels),
                     'is_scalar'

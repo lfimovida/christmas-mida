@@ -7,19 +7,25 @@ export default function TitleWithErrorInput({
     titleColor= "text-primary",
     hideError = false,
     disabled,
-    noUppercase = false
+    noUppercase = false,
+    // LF-1136 — id do campo a que o título pertence. Com ele o título sai
+    // como <label htmlFor>, o que dá nome acessível ao input (leitores de
+    // ecrã) e faz o clique no título focar o campo. Sem ele fica o <span> de
+    // sempre — nenhum dos outros usos muda.
+    htmlFor = null
 }) {
     const uppercaseClass = noUppercase ? '' : 'uppercase';
+    const TitleTag = htmlFor ? 'label' : 'span';
     return (
         <div>
             {title && (
                 <div className="inline-flex">
-                    <span className={`${uppercaseClass} font-bold ${titleColor} ${disabled && 'opacity-50'}`}>
+                    <TitleTag htmlFor={htmlFor || undefined} className={`${uppercaseClass} font-bold ${titleColor} ${disabled && 'opacity-50'}`}>
                         {title}{!optional && (
                         <span className={`text-accent ${uppercaseClass} font-bold ${disabled && 'opacity-50'}`}>
                         *
                         </span>)}
-                    </span>
+                    </TitleTag>
                 </div>
             )}
             {!hideError &&

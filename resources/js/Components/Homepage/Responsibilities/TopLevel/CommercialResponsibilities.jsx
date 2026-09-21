@@ -1,6 +1,7 @@
 import ResponsibilityContainer from "../../ResponsibilityContainer";
 import SimulateCard from "../../ResponsibilityCards/Simulate";
 import SimulationsCard from "../../ResponsibilityCards/Simulations";
+import LeadCenterCard from "../../ResponsibilityCards/LeadCenter";
 import OrganizationalChartCard from "../../ResponsibilityCards/OrganizationalChart";
 import EmitProposalsCard from "../../ResponsibilityCards/EmitProposals";
 import RecruitmentCard from "../../ResponsibilityCards/Recruitment";
@@ -35,6 +36,7 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             {<DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" />}
             <SimulateCard />
             <SimulationsCard />
+            <LeadCenterCard />
             {<OrganizationalChartCard />}
             <EmitProposalsCard />
             {<RecruitmentCard />}

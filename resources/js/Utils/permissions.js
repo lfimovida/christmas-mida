@@ -106,3 +106,24 @@ export function hasHousingManagementAccess(user) {
 		return false;
 	});
 }
+
+// True only for the CEO role itself. The CEO homepage is also rendered for
+// SuperAdmin and (without the financial area) for the OperationsDirector, and
+// not every page reachable by the CEO lets those two in — so cards that exist
+// only because "the CEO sees every area" (LF-100241) gate on this.
+export function isCEO(user) {
+	if (!user || !user.roles) {
+		return false;
+	}
+
+	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }
+	return user.roles.some((role) => {
+		if (typeof role === 'string') {
+			return role === 'CEO';
+		}
+		if (role && typeof role === 'object' && 'name' in role) {
+			return role.name === 'CEO';
+		}
+		return false;
+	});
+}

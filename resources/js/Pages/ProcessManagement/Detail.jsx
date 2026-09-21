@@ -61,6 +61,8 @@ import {
     simBankCanonical,
     simBankMatches,
     simBankIsCurrentLoan,
+    simDpaCompositionFor,
+    simDpaPartsToText,
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -2359,7 +2361,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [] }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2467,6 +2469,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const visibleExpenseRows = simRowsForView(view);
     const rowEditable = (expense) =>
         canEdit && (expense.kind === "onetime" ? view === "primeiroMes" : view === "mensal");
+
+    // LF-100232 — what this bank bundles into its DPA, under the DPA cell. A plain
+    // function returning JSX (not an inline component), so inputs keep focus.
+    const dpaCompositionHint = (bank) => {
+        const parts = simDpaCompositionFor(dpaCompositions, bank);
+        if (parts.length === 0) return null;
+        const text = simDpaPartsToText(parts);
+        return (
+            <span
+                className="text-[9px] sm:text-[10px] text-gray-500 leading-tight text-center"
+                title={`O DPA deste banco é a soma de: ${text}. Composição definida pela L&F nas definições do simulador.`}
+            >
+                {text}
+            </span>
+        );
+    };
 
     // Mutate the active scenario immutably (data is tiny — clone is cheap).
     const setActive = (mutator) => {
@@ -3372,9 +3390,21 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
     // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
     // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    //
+    // Piso de legibilidade por coluna: a etiqueta precisa de ~160px para não
+    // partir cada palavra, cada banco de ~130px para o input/valor não ficar
+    // espremido. Abaixo da soma, a tabela ganha scroll horizontal EM QUALQUER
+    // viewport — antes só havia `min-w-[600px]` abaixo de `sm`, por isso entre
+    // 640px e a largura natural do mapa as colunas espremiam-se sem scroll
+    // (o "desformatado" ao reduzir a janela). O teto de ~220px por coluna
+    // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
+    const LABEL_COL_MIN = 160;
+    const BANK_COL_MIN = 130;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
     const gridStyle = {
-        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
+        minWidth: `${gridMinWidth}px`,
     };
 
     // Um total só se mostra quando TODAS as parcelas de que depende estão
@@ -3520,9 +3550,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </p>
             )}
 
-            {/* Expenses Table */}
+            {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
+                uma única região de scroll para as colunas dos bancos nunca se
+                desalinharem (antes cada tabela rolava por si). */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div className="min-w-[600px] sm:min-w-full">
+                <div style={{ minWidth: gridMinWidth }}>
                     {/* Table Header */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
@@ -3615,6 +3647,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             copiar para as outras colunas
                                         </button>
                                     )}
+                                    {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
                                         Vida), nunca copiado da FINE do banco (linha 340).
                                         LF-1099: a simulação corre sozinha quando uma FINE
@@ -3643,8 +3676,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     )}
                                     </div>
                                 ) : (
+                                    <div key={bankIndex} className="flex flex-col gap-1">
                                     <div
-                                        key={bankIndex}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
                                         {expense.kind === 'duration'
@@ -3654,6 +3687,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 const v = simCellValueOrNull(activeScenario, expense.key, expense.kind, bankIndex, view);
                                                 return v === null ? '—' : simFmtMoney(v);
                                             })()}
+                                    </div>
+                                    {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     </div>
                                 )
                             ))}
@@ -3714,6 +3749,47 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             ))}
                         </div>
                     )}
+                    {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
+                        estrutura acompanham sempre as colunas dos bancos. */}
+                    <div className="mt-6">
+                        {SIM_RATE_ROWS.map((rate) => (
+                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
+                                <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                                    {rate.label}
+                                    {rate.key === 'estruturaTaxa' && (
+                                        <span
+                                            className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                            title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
+                                        >
+                                            (em vez de prestações futuras)
+                                        </span>
+                                    )}
+                                </div>
+                                {banks.map((bank, bankIndex) => (
+                                    editableInputs ? (
+                                        <input
+                                            key={bankIndex}
+                                            type="text"
+                                            value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
+                                            onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
+                                            // A estrutura da taxa é texto livre; as outras linhas
+                                            // são percentagens e formatam-se ao sair do campo.
+                                            onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                            placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                        />
+                                    ) : (
+                                        <div
+                                            key={bankIndex}
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                        >
+                                            {activeScenario.rates[rate.key]?.[bankIndex] || ''}
+                                        </div>
+                                    )
+                                ))}
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </div>
 
@@ -3721,7 +3797,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 mensalidade do PERÍODO INICIAL por todo o prazo. Num cenário misto
                 ou variável isso é uma projeção à taxa de hoje; a GC vê aqui o
                 mesmo pressuposto que o cliente vê no PDF e na página pública.
-                Suprimir a vista para cenários variáveis é decisão de produto. */}
+                Suprimir a vista para cenários variáveis é decisão de produto.
+                (Fora da região de scroll: texto corrido a largura total.) */}
             {view === "final" && (
                 <p className="text-[10px] sm:text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
                     Os totais até ao fim do empréstimo assumem que a mensalidade do período
@@ -3730,49 +3807,6 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     vigor nessa data — que hoje é desconhecida.
                 </p>
             )}
-
-            {/* Rates Table */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div className="min-w-[600px] sm:min-w-full">
-                    {SIM_RATE_ROWS.map((rate) => (
-                        <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
-                                {rate.label}
-                                {rate.key === 'estruturaTaxa' && (
-                                    <span
-                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
-                                        title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
-                                    >
-                                        (em vez de prestações futuras)
-                                    </span>
-                                )}
-                            </div>
-                            {banks.map((bank, bankIndex) => (
-                                editableInputs ? (
-                                    <input
-                                        key={bankIndex}
-                                        type="text"
-                                        value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                        onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
-                                        // A estrutura da taxa é texto livre; as outras linhas
-                                        // são percentagens e formatam-se ao sair do campo.
-                                        onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
-                                        placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
-                                    />
-                                ) : (
-                                    <div
-                                        key={bankIndex}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
-                                    >
-                                        {activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                    </div>
-                                )
-                            ))}
-                        </div>
-                    ))}
-                </div>
-            </div>
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
@@ -5713,7 +5747,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -7543,6 +7577,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onFineAnalyzingChange={setFineAnalyzing}
                                     onFineErrorChange={setFineAnalyzeError}
                                     bankFines={bankFines}
+                                    dpaCompositions={dpaCompositions}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
