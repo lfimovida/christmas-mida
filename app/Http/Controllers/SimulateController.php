@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use App\Exceptions\InsurerHttpException;
 use App\Exceptions\InsurerRejectedSimulationException;
 use App\Exceptions\InsurerUnavailableException;
 use App\Services\CreditSimulatorSettings;
@@ -361,6 +362,18 @@ class SimulateController extends Controller
      * failed simulation buried the real bugs during the two outages of the
      * past three days. The log still carries it; the alarm is LF-100261.
      */
+    /**
+     * Estados HTTP que são avaria DELES: 5xx, e o 401 a meio do voo (o token
+     * expirou entre a autenticação e a cotação — sessão deles, não bug nosso).
+     * Um 401 na AUTENTICAÇÃO é outra coisa: são as nossas credenciais, e essa
+     * é reportada (senão o simulador ficava em baixo indefinidamente com a
+     * cara do fornecedor).
+     */
+    private function isInsurerOutage(?int $status): bool
+    {
+        return $status !== null && ($status >= 500 || $status === 401);
+    }
+
     private function insurerUnavailable(string $api, ?int $status, ?string $body = null, ?\Throwable $previous = null): InsurerUnavailableException
     {
         $detail = $status !== null ? "HTTP {$status}" : 'sem resposta';
@@ -1022,9 +1035,16 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
-            // é a seguradora em baixo, não um bug nosso — LOW-3.
-            throw $this->insurerUnavailable('VP', $response->status(), $response->body());
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('VP', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('VP API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
         } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
         } catch (ConnectionException $e) {
@@ -1105,9 +1125,16 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
-            // é a seguradora em baixo, não um bug nosso — LOW-3.
-            throw $this->insurerUnavailable('Health', $response->status(), $response->body());
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('Health', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('Health API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
         } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
         } catch (ConnectionException $e) {
@@ -1232,9 +1259,16 @@ class SimulateController extends Controller
             if (in_array($response->status(), [400, 422], true)) {
                 throw $this->insurerRejection($response);
             }
-            // 5xx (ou qualquer outro código que não seja uma recusa de campo)
-            // é a seguradora em baixo, não um bug nosso — LOW-3.
-            throw $this->insurerUnavailable('Personal Accidents', $response->status(), $response->body());
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('Personal Accidents', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('Personal Accidents API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
         } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
         } catch (ConnectionException $e) {
@@ -1256,17 +1290,29 @@ class SimulateController extends Controller
     {
         try {
             $result = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
-        } catch (\Exception $e) {
-            // O serviço embrulha tudo em \Exception e perde o tipo, mas as duas
-            // frases que lança são ambas do lado da seguradora: «VH API call
-            // failed:» (resposta não-2xx) e «Error calling VH API:» (transporte).
-            // Qualquer outra coisa é nossa e continua a ser reportada (LOW-3).
-            $message = $e->getMessage();
-            if (str_starts_with($message, 'VH API call failed:') || str_starts_with($message, 'Error calling VH API:')) {
-                throw $this->insurerUnavailable('VH', null, Str::limit($message, 300), $e);
+        } catch (InsurerHttpException $e) {
+            // Mesmo critério dos outros três simuladores, agora pelo ESTADO
+            // HTTP e não por um prefixo de mensagem (revisão 3 do #337): o VH
+            // classificava por texto e, com o serviço a re-embrulhar tudo, até
+            // um 400 saía como «seguradora indisponível» — enquanto os irmãos
+            // o transformavam num 422 legível.
+            if (in_array($e->status, [400, 422], true)) {
+                throw new InsurerRejectedSimulationException(
+                    $this->parseApiError($e->body),
+                    Str::limit($e->body, 500),
+                    null,
+                    $e->status,
+                );
             }
 
+            if ($this->isInsurerOutage($e->status)) {
+                throw $this->insurerUnavailable('VH', $e->status, $e->body, $e);
+            }
+
+            // 404 / 405 / 429: bug nosso, reportado.
             throw $e;
+        } catch (ConnectionException $e) {
+            throw $this->insurerUnavailable('VH', null, null, $e);
         }
 
         // parseSoapResponse() answers ['error' => …] instead of throwing when

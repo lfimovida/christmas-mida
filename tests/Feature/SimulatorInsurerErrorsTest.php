@@ -317,6 +317,42 @@ class SimulatorInsurerErrorsTest extends TestCase
         Exceptions::assertReportedCount(1);
     }
 
+    /**
+     * O silêncio do LOW-3 é só para as avarias DELES. Um 404 (mudaram a rota,
+     * ou escrevemos mal o URL), um 405 (verbo errado) e um 429 são bugs
+     * NOSSOS: o visitante vê o mesmo 503, mas a exceção tem de chegar ao
+     * GlitchTip — senão desaparece com a cara do fornecedor, que é exactamente
+     * o que o M2 veio impedir (revisão 3 do #337).
+     */
+    public static function ourHttpMistakes(): array
+    {
+        return ['404 rota mudada' => [404], '405 verbo errado' => [405], '429 excesso de pedidos' => [429], '418' => [418]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ourHttpMistakes')]
+    public function test_a_status_that_is_not_an_insurer_outage_is_reported(int $status): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::PA_QUOTE => Http::response('nope', $status)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
+            ->assertStatus(503)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+
+        Exceptions::assertReported(\RuntimeException::class);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ourHttpMistakes')]
+    public function test_the_same_holds_for_vida_pleno(int $status): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::VP_QUOTE => Http::response('nope', $status)]);
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload())->assertStatus(503);
+
+        Exceptions::assertReported(\RuntimeException::class);
+    }
+
     /** Mas um 401 na AUTENTICAÇÃO são as NOSSAS credenciais — isso é para ver. */
     public function test_bad_insurer_credentials_are_reported(): void
     {
@@ -498,6 +534,47 @@ class SimulatorInsurerErrorsTest extends TestCase
 
         $response->assertStatus(400)->assertJsonPath('error', 'Idade do 1º titular inválida');
         $this->assertSame(0, Simulation::count());
+    }
+
+    /**
+     * O VH classificava por prefixo de mensagem e mandava TUDO para o silêncio
+     * — até um 400, que nos irmãos vira um 422 legível. Agora classifica pelo
+     * estado HTTP, como eles (revisão 3 do #337).
+     */
+    public function test_vida_habitacao_turns_an_insurer_400_into_a_readable_422(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::VH_QUOTE => Http::response('<error>bad request</error>', 400, ['Content-Type' => 'text/xml'])]);
+
+        $response = $this->postJson(route('simulate-vh-public'), $this->vhPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'A seguradora não aceitou os dados introduzidos. Verifique-os e tente novamente.');
+        $this->assertStringNotContainsString('bad request', $response->getContent());
+        $this->assertSame(0, Simulation::count());
+        Exceptions::assertNothingReported();
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ourHttpMistakes')]
+    public function test_vida_habitacao_reports_our_own_http_mistakes(int $status): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::VH_QUOTE => Http::response('nope', $status)]);
+
+        $this->postJson(route('simulate-vh-public'), $this->vhPayload())->assertStatus(503);
+
+        Exceptions::assertReported(\App\Exceptions\InsurerHttpException::class);
+    }
+
+    public function test_vida_habitacao_outages_stay_silent(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::VH_QUOTE => Http::response('<html>502</html>', 502)]);
+
+        $this->postJson(route('simulate-vh-public'), $this->vhPayload())->assertStatus(503);
+
+        Exceptions::assertNothingReported();
     }
 
     public function test_the_internal_vida_habitacao_simulator_gets_the_same_503(): void

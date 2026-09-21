@@ -64,14 +64,22 @@ for (const file of CONVERTED) {
     });
 
     test(`${file}: every failure branch marks the slot as failed`, () => {
-        // Each `setLoading(false)` that is followed by an error toast (the
-        // `!response.ok` branch and the `catch`) must also flag the failure.
-        const starts = [...src.matchAll(/setLoading\(false\);/g)].map((m) => m.index);
-        const failing = starts.filter((i) => /type:\s*'error'/.test(src.slice(i, i + 500)));
-        assert.ok(failing.length >= 2, `expected the !ok and catch branches, found ${failing.length}`);
-        for (const i of failing) {
-            const branch = src.slice(i, i + 800);
-            assert.match(branch, /setSimulationFailed\(true\)/, `branch without setSimulationFailed(true):\n${branch}`);
+        // As duas saidas de falha do handleSubmit - a resposta nao-OK e o
+        // `catch` - tem de marcar o slot como falhado.
+        //
+        // A assercao segue a CHAVETA de cada ramo, nao um numero de caracteres.
+        // A versao anterior olhava 500 caracteres a seguir a cada
+        // `setLoading(false)`: com 87 de folga, um comentario um pouco mais
+        // longo dentro do ramo punha a suite vermelha com uma mensagem que nao
+        // apontava a causa (revisao do #337).
+        const branches = failureBranches(src);
+        assert.ok(
+            branches.length >= 2,
+            `esperados os ramos !ok e catch, encontrados ${branches.length}`
+        );
+        for (const { name, body } of branches) {
+            assert.match(body, /type:\s*'error'/, `o ramo ${name} nao avisa o utilizador`);
+            assert.match(body, /setSimulationFailed\(true\)/, `o ramo ${name} nao marca setSimulationFailed(true)`);
         }
     });
 }
@@ -139,3 +147,48 @@ test('SimulatorResultSkeleton takes its classes from resultSkeletonClasses and o
     // The two variants render the same outer element from the same class hook.
     assert.equal((src.match(/<section \{\.\.\.live\} className=\{c\.wrapper\}>/g) || []).length, 2);
 });
+
+/**
+ * Os ramos de falha do handleSubmit, cada um delimitado pelas suas chavetas:
+ *  - `if (!response.ok || !result.success) { ... }`
+ *  - `catch (error) { ... }`
+ *
+ * Delimitar pelo bloco (e nao por N caracteres) e o que torna a assercao
+ * estavel quando o corpo do ramo cresce - um comentario a mais deixou de ser
+ * um teste vermelho enganador.
+ */
+function failureBranches(src) {
+    const found = [];
+    const openers = [
+        // A condicao pode ter parenteses aninhados - `if (!response.ok ||
+        // (result.success === false))` - por isso procura-se a PALAVRA e
+        // salta-se para a chaveta do bloco, em vez de tentar apanhar a
+        // condicao inteira com uma expressao regular.
+        ['!response.ok', /if \(!response\.ok/g],
+        ['catch', /\}\s*catch\s*\(/g],
+    ];
+
+    for (const [name, pattern] of openers) {
+        for (const match of src.matchAll(pattern)) {
+            const brace = src.indexOf('{', match.index + match[0].length);
+            if (brace === -1) continue;
+            found.push({ name, body: blockAt(src, brace) });
+        }
+    }
+
+    return found.filter(({ body }) => /setLoading\(false\)/.test(body));
+}
+
+/** O texto do bloco que comeca na chaveta em `start`, contando chavetas. */
+function blockAt(src, start) {
+    let depth = 0;
+    for (let i = start; i < src.length; i += 1) {
+        if (src[i] === '{') depth += 1;
+        else if (src[i] === '}') {
+            depth -= 1;
+            if (depth === 0) return src.slice(start, i + 1);
+        }
+    }
+
+    return src.slice(start);
+}
