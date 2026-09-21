@@ -849,6 +849,25 @@ class MidaChatLoopTest extends TestCase
         $this->assertSame('Tem 7 processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
     }
 
+    /**
+     * O travão 1 sozinho, isolado do travão 2.
+     *
+     * Aqui o utilizador NOMEIA o ecrã (o travão do destino deixa passar) e a
+     * afirmação é uma oração principal limpa (os travões 3 e 4 deixam passar) —
+     * só que ele perguntou COMO se abre, não pediu que se abrisse. É o custo
+     * declarado do travão 1, e é a única coisa entre a explicação e uma
+     * navegação que ninguém pediu.
+     */
+    public function test_an_instruction_question_never_fulfils_a_claim_about_the_same_screen(): void
+    {
+        $this->provider->willAnswer('A abrir as comissões…');
+
+        $reply = $this->service()->send($this->conversation(), $this->user(), 'Como abro as comissões?');
+
+        $this->assertNull($reply->navigation);
+        $this->assertSame('A abrir as comissões…', $reply->content);
+    }
+
     /** O turno do utilizador: que destinos nomeia, e a sinonímia recibos/comissões. */
     public function test_the_user_turn_names_which_destinations_are_open_to_a_claim(): void
     {
