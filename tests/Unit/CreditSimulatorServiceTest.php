@@ -954,4 +954,80 @@ class CreditSimulatorServiceTest extends TestCase
         $birth76 = now()->subYears(76)->format('Y-m-d');
         $this->assertSame(0, CreditSimulatorService::maxTermYearsByAge([$birth76], 75, 40));
     }
+
+    // ------------------------------- LF-100235: os limites da regra da idade
+
+    public function test_the_client_example_holds_with_the_real_insurer_ceiling(): void
+    {
+        // O caso do feedback, com o teto REAL do segurador (57) e não um teto
+        // de teste: «eu que tenho 50 anos não posso fazer um crédito com a
+        // vigência do contrato de mais 40 anos». 75 − 50 = 25.
+        $ceiling = \App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS;
+        $birth50 = now()->subYears(50)->format('Y-m-d');
+
+        $this->assertSame(25, CreditSimulatorService::maxTermYearsByAge([$birth50], 75, $ceiling));
+        $this->assertLessThan(40, CreditSimulatorService::maxTermYearsByAge([$birth50], 75, $ceiling));
+    }
+
+    public function test_the_age_limit_is_exact_on_the_birthday_and_the_day_before(): void
+    {
+        // Anos COMPLETOS: quem faz 50 hoje tem 25; quem os faz amanhã tem 49 e
+        // ainda apanha 26. Um erro de um ano aqui é um ano de crédito.
+        $today50 = now()->subYears(50)->format('Y-m-d');
+        $tomorrow50 = now()->subYears(50)->addDay()->format('Y-m-d');
+
+        $this->assertSame(25, CreditSimulatorService::maxTermYearsByAge([$today50], 75, 57));
+        $this->assertSame(26, CreditSimulatorService::maxTermYearsByAge([$tomorrow50], 75, 57));
+    }
+
+    public function test_exactly_at_the_limit_age_leaves_zero(): void
+    {
+        // 75 em ponto → 0 (não 1, nem negativo); 74 → 1.
+        $birth75 = now()->subYears(75)->format('Y-m-d');
+        $birth74 = now()->subYears(74)->format('Y-m-d');
+
+        $this->assertSame(0, CreditSimulatorService::maxTermYearsByAge([$birth75], 75, 57));
+        $this->assertSame(1, CreditSimulatorService::maxTermYearsByAge([$birth74], 75, 57));
+    }
+
+    public function test_only_one_of_two_holders_has_a_date(): void
+    {
+        // A data em falta é ignorada, mas a que existe manda: dois titulares em
+        // que só um tem data dão o mesmo que esse sozinho — nunca "sem limite".
+        $birth60 = now()->subYears(60)->format('Y-m-d');
+
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([$birth60, null], 75, 57));
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([null, $birth60], 75, 57));
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([$birth60, ''], 75, 57));
+    }
+
+    public function test_an_unreadable_date_is_ignored_but_a_readable_one_still_rules(): void
+    {
+        // Lixo no campo não pode APAGAR o limite quando há outra data boa.
+        $birth60 = now()->subYears(60)->format('Y-m-d');
+
+        $this->assertSame(57, CreditSimulatorService::maxTermYearsByAge(['não-é-uma-data'], 75, 57));
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge(['xpto', $birth60], 75, 57));
+    }
+
+    public function test_a_future_birth_date_does_not_lift_the_limit(): void
+    {
+        // LF-100235 — o diffInYears do Carbon 3 é COM SINAL: uma data futura
+        // dava uma idade negativa e 75 − (−5) = 80 ALARGAVA o prazo máximo para
+        // lá do limite. Uma data futura trata-se como ilegível.
+        $future = now()->addYears(5)->format('Y-m-d');
+        $birth60 = now()->subYears(60)->format('Y-m-d');
+
+        $this->assertSame(57, CreditSimulatorService::maxTermYearsByAge([$future], 75, 57));
+        $this->assertSame(15, CreditSimulatorService::maxTermYearsByAge([$future, $birth60], 75, 57));
+    }
+
+    public function test_the_limit_never_goes_below_zero_or_above_the_ceiling(): void
+    {
+        $birth120 = now()->subYears(120)->format('Y-m-d');
+        $birth18 = now()->subYears(18)->format('Y-m-d');
+
+        $this->assertSame(0, CreditSimulatorService::maxTermYearsByAge([$birth120], 75, 57));
+        $this->assertSame(57, CreditSimulatorService::maxTermYearsByAge([$birth18], 75, 57));
+    }
 }
