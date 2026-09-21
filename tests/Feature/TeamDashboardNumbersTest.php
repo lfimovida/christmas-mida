@@ -260,6 +260,82 @@ class TeamDashboardNumbersTest extends TestCase
         );
     }
 
+    /**
+     * The DE's half of the main fix, on a DE that can actually show it.
+     *
+     * Every other DE assertion in this file uses a FLAT team — the shape of
+     * DE 14 on dev — and `test_equipa_of_a_de_with_a_flat_team_is_the_same_in
+     * _both_scopes` proves on purpose that the two modes agree there. By
+     * construction none of them can tell which mode is active, so dropping
+     * 'TeamDirector' from TEAM_TAB_SUBTREE_ROLES used to leave the whole file
+     * green while the DE silently lost half the fix.
+     *
+     * Fixture modelled on the staging the browser validation ran against:
+     * a Diretor de Equipa with TWO direct consultants, each of whom has a
+     * consultant of their own (DE 15 → 136 → 228 and 44 → 119).
+     */
+    public function test_equipa_of_a_de_with_a_two_level_structure_opens_on_the_hierarchy(): void
+    {
+        $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
+
+        $de = $this->person('DE com estrutura', 'TeamDirector');
+        $directA = $this->person('Direto A', 'Consultant', $de);
+        $deepA = $this->person('Fundo A', 'Consultant', $directA);
+        $directB = $this->person('Direto B', 'Consultant', $de);
+        $deepB = $this->person('Fundo B', 'Consultant', $directB);
+
+        // Distinct powers of two, so any subset that is counted is readable
+        // straight off the total.
+        $this->policy($directA, $thisMonth, null, 100);
+        $this->policy($deepA, $thisMonth, null, 200);
+        $this->policy($directB, $thisMonth, null, 400);
+        $this->policy($deepB, $thisMonth, null, 800);
+        // The viewer's own production belongs to Pessoal, never to Equipa.
+        $this->policy($de, $thisMonth, null, 1600);
+        $this->policy($this->stranger, $thisMonth, null, 3200);
+
+        // No query parameter at all: this is what the DE sees on arrival.
+        $this->team($de)->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.team.scope', 'team')
+            ->where('resultados.team.scope_available', true)
+            // The rail stays on the two directs...
+            ->where('resultados.team.members', function ($members) use ($directA, $directB) {
+                $ids = collect($members)->pluck('id')->sort()->values()->all();
+
+                return $ids === collect([$directA->id, $directB->id])->sort()->values()->all();
+            })
+            // ...and each says what it is carrying.
+            ->where('resultados.team.members.0.team_size', 1)
+            ->where('resultados.team.members.1.team_size', 1)
+            // ...while the counters reach both deep consultants.
+            ->where('resultados.team.scope_ids', function ($ids) use ($directA, $deepA, $directB, $deepB) {
+                $ids = collect($ids)->sort()->values()->all();
+
+                return $ids === collect([$directA->id, $deepA->id, $directB->id, $deepB->id])
+                    ->sort()->values()->all();
+            })
+            ->where('resultados.policies.aprovadas', 4)
+            // 100 + 200 + 400 + 800 — the viewer's 1600 is not in it.
+            ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1500.0))
+            ->where('resultados.teamProduction.seguros', function ($rows) {
+                $rows = collect($rows)->values()->all();
+                $total = array_sum(array_map(fn ($row) => (float) $row['value'], $rows));
+
+                // Two rows, one per person on the rail, each standing for
+                // their branch: 100+200 and 400+800.
+                return count($rows) === 2 && abs($total - 1500.0) < 0.005;
+            })
+        );
+
+        // And the switch still takes it back to the directs alone.
+        $this->team($de, ['team_scope' => 'personal'])
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope', 'personal')
+                ->where('resultados.policies.aprovadas', 2)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(500.0))
+            );
+    }
+
     public function test_equipa_individual_scope_stays_reachable_and_excludes_the_deeper_levels(): void
     {
         $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();

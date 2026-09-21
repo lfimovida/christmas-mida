@@ -170,10 +170,14 @@ export default function TeamDashboard({ resultados }) {
     // the same pass that gave the Pessoal tab its own). They say WHAT is summed
     // and by which date, and whether the people on the rail are standing for
     // themselves or for their structures, because that is what the figures jump
-    // by. NOTE for whoever merges #340 (LF-1374): that PR replaces every hint
-    // on this tab with a `hintsFor(whose)` table that also re-words them for
-    // the Coordenador Nacional's network tabs, and covers these two charts.
-    // On merge, keep #340's version of these two lines — it is a superset.
+    // by.
+    //
+    // SUPERSEDED BY #340 (LF-1374): that PR replaces every hint on this tab
+    // with a `hintsFor(whose)` table that covers these two charts AND re-words
+    // them for the Coordenador Nacional's network tabs. Take its side in the
+    // conflict and let this whole block go. (Do not read this as the merge
+    // instruction for the file — it is the block being dropped. The one that
+    // matters is on setTeamScope below, which the merge does NOT flag.)
     const chartSubject = teamScope && scopeAvailable
         ? (selectedName ? `${selectedName} e da respetiva equipa` : 'da equipa e das respetivas equipas')
         : (selectedName ? selectedName : 'da equipa');
@@ -188,6 +192,12 @@ export default function TeamDashboard({ resultados }) {
     // moment a role got a different one (LF-1391: the DE's and o DDJ's Equipa
     // tab now opens on "Com equipa", because that tab IS their hierarchy).
     // A deliberate choice has to survive a reload, so it is written down.
+    //
+    // MERGING THIS FILE: this body does NOT come up as a conflict — it merges
+    // in silently — so only a whole-file "take theirs" can lose it, and losing
+    // it breaks the switch for the DE and o DDJ without anything looking
+    // wrong. Resolve the flagged hunks in favour of #340 and keep this.
+    // tests/js/teamDashboardScopeSwitch.test.mjs fails if it goes.
     const setTeamScope = (scope) => {
         const params = new URLSearchParams(window.location.search);
 
