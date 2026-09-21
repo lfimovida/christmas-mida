@@ -290,6 +290,20 @@ class SimulateController extends Controller
         $data = json_decode($responseBody, true);
 
         if (json_last_error() === JSON_ERROR_NONE && is_array($data)) {
+            // ASP.NET ProblemDetails keeps the field errors under `errors` and
+            // metadata (`status`, `title`, `traceId`) at the top level — the
+            // loop below would otherwise read `status: 400` as an error code
+            // on a field called «status» (LF-1153).
+            if (isset($data['errors']) && is_array($data['errors']) && $data['errors'] !== []) {
+                $data = $data['errors'];
+            }
+
+            // Real Vida's ErrorDto ({code, message, requestId}, ApiSimsApg.json):
+            // `code` is the error, not a field.
+            if (isset($data['code']) && ! is_array($data['code']) && is_numeric($data['code']) && (int) $data['code'] > 0) {
+                return $this->getErrorMessage((int) $data['code']);
+            }
+
             // Check for error codes in response
             foreach ($data as $key => $value) {
                 if (is_array($value) && isset($value[0])) {

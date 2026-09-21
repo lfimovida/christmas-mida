@@ -67,6 +67,40 @@ class SimulatorInsurerErrorsTest extends TestCase
         $this->assertNoRawInsurerText($response->getContent());
     }
 
+    public function test_a_problem_details_body_names_the_field_not_the_status_key(): void
+    {
+        // ASP.NET ProblemDetails: `status: 400` at the top level must not be
+        // read as an error code on a field called «status».
+        $this->fakeRealVida([self::PA_QUOTE => Http::response([
+            'type' => 'https://tools.ietf.org/html/rfc7231#section-6.5.1',
+            'title' => 'One or more validation errors occurred.',
+            'status' => 400,
+            'traceId' => '00-abc-01',
+            'errors' => ['Birthday' => ['The field Birthday is invalid.']],
+        ], 400)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error', 'A seguradora não aceitou o campo «Data de Nascimento». Verifique o valor e tente novamente.');
+        $this->assertStringNotContainsString('status', $response->json('error'));
+        $this->assertStringNotContainsString('The field', $response->getContent());
+    }
+
+    public function test_an_error_dto_body_is_a_generic_sentence_not_a_field_called_code(): void
+    {
+        // Real Vida's documented ErrorDto ({code, message, requestId}).
+        $this->fakeRealVida([self::PA_QUOTE => Http::response([
+            'code' => 1002, 'message' => 'Validation error - Birthday', 'requestId' => 'r-1',
+        ], 400)]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error', 'A seguradora não aceitou os dados introduzidos. Verifique-os e tente novamente.');
+        $this->assertNoRawInsurerText($response->getContent());
+    }
+
     public function test_personal_accidents_insurer_outage_is_not_a_raw_500(): void
     {
         $this->fakeRealVida([self::PA_QUOTE => Http::response('<html>Internal Server Error — stack trace</html>', 500)]);
