@@ -72,6 +72,10 @@ export default function PropertyDocumentsCard({ process, canManage }) {
 
     const missing = process.property_documents_missing ?? 0;
     const complete = !!process.property_documents_complete;
+    // Linhas que a lista atual já não pede mas o proprietário entregou. Ficam
+    // visíveis e descarregáveis, fora da contagem (M1).
+    const current = items.filter((i) => i.applies_now !== false);
+    const delivered = items.filter((i) => i.applies_now === false);
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -80,7 +84,7 @@ export default function PropertyDocumentsCard({ process, canManage }) {
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                         Documentos do Imóvel
                         <span className="ml-2 text-gray-400 text-sm font-normal">
-                            ({items.filter((i) => i.document).length}/{items.length})
+                            ({items.filter((i) => i.applies_now !== false && i.document).length}/{items.filter((i) => i.applies_now !== false).length})
                         </span>
                     </h3>
                     {/* O cartão do Marketing fica logo a seguir e tem botões de
@@ -111,7 +115,7 @@ export default function PropertyDocumentsCard({ process, canManage }) {
                     </div>
 
                     <ul className="space-y-3">
-                        {items.map((item) => (
+                        {current.map((item) => (
                             <li key={item.id} className="border border-gray-100 rounded-xl p-3 sm:p-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="min-w-0">
@@ -164,8 +168,37 @@ export default function PropertyDocumentsCard({ process, canManage }) {
                         ))}
                     </ul>
 
+                    {delivered.length > 0 && (
+                        <div className="mt-5 pt-4 border-t border-gray-100">
+                            <p className="text-sm font-bold text-black">
+                                Já entregues, fora da checklist atual
+                                <span className="ml-2 text-gray-400 text-xs font-normal">({delivered.length})</span>
+                            </p>
+                            <p className="text-xs text-gray-500 mt-0.5 mb-3">
+                                O proprietário entregou estes documentos quando a checklist deste imóvel era outra.
+                                Continuam guardados e não contam para a checklist de agora.
+                            </p>
+                            <ul className="space-y-2">
+                                {delivered.map((item) => (
+                                    <li key={`entregue-${item.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 rounded-xl px-4 py-2.5">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-bold text-gray-700 break-words">{item.title}</p>
+                                            <p className="text-[11px] text-gray-500 break-all">
+                                                {item.document?.name} · carregado por {item.document?.uploaded_by || "—"} em {item.document?.uploaded_at_formatted}
+                                            </p>
+                                        </div>
+                                        {item.document?.url && (
+                                            <a href={item.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline flex-shrink-0">Ver</a>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+
                     <p className="text-[11px] text-gray-400 mt-4">
-                        Esta lista é gerida em Administração &rsaquo; Documentos Exigidos. Lista inicial a confirmar pela L&amp;F.
+                        Esta lista é gerida em Administração &rsaquo; Documentos Exigidos.
+                        {process.property_documents_initial_list ? " Lista inicial, a confirmar pela L&F." : ""}
                     </p>
                 </>
             )}

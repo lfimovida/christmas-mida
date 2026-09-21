@@ -815,6 +815,9 @@ class RealEstateProcessController extends Controller
                     ]))->values(),
                 'property_documents_complete' => $process->propertyDocumentsComplete(),
                 'property_documents_missing' => $process->propertyDocumentsMissingCount(),
+                // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
+                // L&F editar a lista.
+                'property_documents_initial_list' => PropertyRequiredDocument::listIsUntouched(),
                 'marketing' => $this->marketingPayload($process),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
@@ -1471,7 +1474,31 @@ class RealEstateProcessController extends Controller
             // «Pilotar o Drone» entra na interface apenas como «Brevemente»
             // (decisão de 06/09). Sem backend, de propósito.
             'drone_available' => false,
+            // M3 — o marketing só abre depois do RGPD e do contrato. Null = aberto.
+            'locked_reason' => $process->gateBlockReason(),
         ];
+    }
+
+    /**
+     * O marketing só abre depois do portão (M3).
+     *
+     * As fotografias do anúncio vão para o disco **público** — carregá-las é,
+     * na prática, publicá-las. Aceitar fotografias, texto ou material de um
+     * imóvel para o qual a L&F ainda não tem consentimento RGPD nem contrato de
+     * angariação assinado é fazer marketing de uma casa que ninguém nos
+     * autorizou a vender. É a mesma regra que já trava o avanço de etapa
+     * (`gateBlockReason`), aplicada ao mesmo sítio — não uma regra nova.
+     *
+     * **Apagar nunca é travado**: tirar do ar uma fotografia que não devia ter
+     * entrado tem de funcionar sempre, e com mais razão quando ela é pública.
+     */
+    private function assertMarketingUnlocked(RealEstateProcess $process): void
+    {
+        if ($reason = $process->gateBlockReason()) {
+            throw ValidationException::withMessages([
+                'marketing' => $reason . ' O marketing do imóvel abre quando essas duas coisas estiverem tratadas.',
+            ]);
+        }
     }
 
     /**
@@ -1492,6 +1519,7 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing') || ! $house) {
             abort(403, 'Não tens permissão para gerir as fotografias deste imóvel.');
         }
+        $this->assertMarketingUnlocked($process);
 
         $request->validate([
             'images' => 'required|array|min:1|max:20',
@@ -1540,6 +1568,7 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing')) {
             abort(403, 'Não tens permissão para editar o marketing deste processo.');
         }
+        $this->assertMarketingUnlocked($process);
 
         $validated = $request->validate([
             'listing_text' => 'nullable|string|max:8000',
@@ -1573,6 +1602,7 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing')) {
             abort(403, 'Não tens permissão para editar o marketing deste processo.');
         }
+        $this->assertMarketingUnlocked($process);
 
         try {
             $draft = $writer->writeFor($process);
@@ -1600,6 +1630,7 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing')) {
             abort(403, 'Não tens permissão para editar o marketing deste processo.');
         }
+        $this->assertMarketingUnlocked($process);
 
         $request->validate([
             'file' => 'required|file|max:' . self::CONTRACT_MAX_KB,

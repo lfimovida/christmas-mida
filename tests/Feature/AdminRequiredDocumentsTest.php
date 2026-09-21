@@ -187,6 +187,34 @@ class AdminRequiredDocumentsTest extends TestCase
         $this->assertFalse((bool) $added->is_per_holder);
     }
 
+    public function test_creating_a_per_type_list_warns_about_the_processes_it_will_govern(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
+        $type = $process->house->property_type;
+
+        // M1 — quem grava tem de ver a consequência, não descobri-la depois.
+        $this->save([
+            'list' => 'property',
+            'type' => $type,
+            'items' => [['id' => null, 'title' => 'Certidão de Infraestruturas', 'subtitle' => null, 'is_required' => true]],
+        ])->assertSessionHas('warning', fn (string $warning) => str_contains($warning, '1 processo'));
+    }
+
+    public function test_a_closed_process_is_not_counted_in_the_warning(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
+        $type = $process->house->property_type;
+        $process->forceFill(['stage' => 'Recusado', 'closed_at' => now()])->save();
+
+        $this->save([
+            'list' => 'property',
+            'type' => $type,
+            'items' => [['id' => null, 'title' => 'Certidão de Infraestruturas', 'subtitle' => null, 'is_required' => true]],
+        ])->assertSessionMissing('warning');
+    }
+
     public function test_making_the_list_shorter_lets_a_stuck_process_move_on(): void
     {
         $consultant = $this->userWithRole('Consultant');

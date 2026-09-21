@@ -97,6 +97,38 @@ class PropertyRequiredDocument extends Model
         return self::forType(self::GENERIC_TYPE)->get();
     }
 
+    /**
+     * A checklist ainda é exactamente a que semeámos?
+     *
+     * Serve o aviso «lista inicial, a confirmar pelo Francisco»: enquanto for
+     * verdade mostra-se, e assim que a L&F lhe mexer cala-se — repetir que a
+     * lista é sugestão nossa depois de ela a ter editado seria falso (M2).
+     *
+     * Só a genérica conta, e basta existir uma lista de tipo para a resposta
+     * ser não: nessa altura a L&F já decidiu alguma coisa.
+     */
+    public static function listIsUntouched(): bool
+    {
+        if (self::where('property_type', '!=', self::GENERIC_TYPE)->exists()) {
+            return false;
+        }
+
+        $current = self::forType(self::GENERIC_TYPE)->get()
+            ->map(fn (self $row) => [
+                'title' => $row->title,
+                'subtitle' => $row->subtitle,
+                'is_required' => (bool) $row->is_required,
+            ])->all();
+
+        $seeded = array_map(fn (array $doc) => [
+            'title' => $doc['title'],
+            'subtitle' => $doc['subtitle'],
+            'is_required' => true,
+        ], self::INITIAL_LIST);
+
+        return $current === $seeded;
+    }
+
     /** Os tipos que têm lista própria, para o ecrã de backoffice. */
     public static function knownTypes(): array
     {

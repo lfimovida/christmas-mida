@@ -257,4 +257,132 @@ class RealEstatePropertyDocumentsTest extends TestCase
 
         $this->assertFalse($this->process->fresh()->propertyDocumentsComplete());
     }
+
+    // ------------------------------------------------------------------- M1
+    // Configurar a checklist não pode apagar trabalho já entregue.
+
+    public function test_a_new_per_type_list_does_not_lose_what_was_already_delivered(): void
+    {
+        foreach ($this->checklist() as $item) {
+            $this->upload($item);
+        }
+        $this->assertTrue($this->process->fresh()->propertyDocumentsComplete());
+
+        // Alguém cria, no backoffice, uma lista própria para este tipo de imóvel
+        // com OS MESMOS documentos. Os ids são novos.
+        foreach (PropertyRequiredDocument::INITIAL_LIST as $i => $doc) {
+            PropertyRequiredDocument::create([
+                'property_type' => $this->process->house->property_type,
+                'order' => $i + 1,
+                'title' => $doc['title'],
+                'is_required' => true,
+            ]);
+        }
+
+        $fresh = $this->process->fresh();
+        $checklist = $fresh->propertyDocumentChecklist();
+
+        // Nenhuma linha fica por preencher e a etapa NÃO volta a incompleta.
+        $this->assertSame(6, $checklist->count());
+        $this->assertSame(0, $checklist->filter(fn (array $r) => $r['document'] === null)->count());
+        $this->assertTrue($fresh->propertyDocumentsComplete());
+        $this->assertSame(0, $fresh->propertyDocumentsMissingCount());
+        // E diz de onde veio, em vez de fingir que sempre esteve ali.
+        $this->assertSame(
+            PropertyRequiredDocument::GENERIC_TYPE,
+            $checklist->first()['delivered_under']
+        );
+    }
+
+    public function test_a_document_the_new_list_no_longer_asks_for_stays_visible(): void
+    {
+        $item = $this->checklist()->first();
+        $this->upload($item);
+
+        // A lista nova deste tipo de imóvel não pede a caderneta.
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 1,
+            'title' => 'Certidão de Infraestruturas',
+            'is_required' => true,
+        ]);
+
+        $checklist = $this->process->fresh()->propertyDocumentChecklist();
+
+        $this->assertSame(2, $checklist->count());
+        $entregue = $checklist->firstWhere('applies_now', false);
+        $this->assertNotNull($entregue, 'O documento entregue tem de continuar visível.');
+        $this->assertSame($item->title, $entregue['title']);
+        $this->assertNotNull($entregue['document']);
+        // Visível, mas fora da contagem: a L&F decidiu que já não é pedido.
+        $this->assertFalse($entregue['is_required']);
+        $this->assertSame(1, $this->process->fresh()->propertyDocumentsMissingCount());
+    }
+
+    public function test_changing_the_property_type_does_not_hide_delivered_documents(): void
+    {
+        foreach ($this->checklist() as $item) {
+            $this->upload($item);
+        }
+
+        PropertyRequiredDocument::create([
+            'property_type' => 'Terreno',
+            'order' => 1,
+            'title' => 'Caderneta Predial',
+            'is_required' => true,
+        ]);
+        $this->process->house->update(['property_type' => 'Terreno']);
+
+        $fresh = $this->process->fresh();
+        $checklist = $fresh->propertyDocumentChecklist();
+
+        // A caderneta preenche-se pelo título; as outras cinco ficam visíveis.
+        $this->assertNotNull($checklist->firstWhere('title', 'Caderneta Predial')['document']);
+        $this->assertSame(5, $checklist->where('applies_now', false)->count());
+        $this->assertTrue($fresh->propertyDocumentsComplete());
+    }
+
+    public function test_the_delivered_rows_carry_the_authorised_url_too(): void
+    {
+        $item = $this->checklist()->first();
+        $this->upload($item);
+        $document = Document::where('property_required_document_id', $item->id)->sole();
+
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 1,
+            'title' => 'Certidão de Infraestruturas',
+            'is_required' => true,
+        ]);
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('process.property_documents.1.applies_now', false)
+                ->where('process.property_documents.1.document.url', route('documents.view', ['id' => $document->id])));
+    }
+
+    // ------------------------------------------------------------------- M2
+
+    public function test_the_initial_list_warning_stops_once_the_list_is_edited(): void
+    {
+        $this->assertTrue(PropertyRequiredDocument::listIsUntouched());
+
+        PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first()
+            ->update(['title' => 'Caderneta Predial atualizada']);
+
+        $this->assertFalse(PropertyRequiredDocument::listIsUntouched());
+    }
+
+    public function test_creating_a_per_type_list_also_ends_the_initial_warning(): void
+    {
+        PropertyRequiredDocument::create([
+            'property_type' => 'Terreno',
+            'order' => 1,
+            'title' => 'Certidão de Teor Matricial',
+            'is_required' => true,
+        ]);
+
+        $this->assertFalse(PropertyRequiredDocument::listIsUntouched());
+    }
 }

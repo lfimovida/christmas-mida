@@ -187,6 +187,95 @@ class RealEstateMarketingTest extends TestCase
                 ->has('process.marketing.materials'));
     }
 
+    // ------------------------------------------------------------------- M3
+    // O marketing só abre depois do RGPD e do contrato: as fotografias do
+    // anúncio são públicas, e carregá-las é publicá-las.
+
+    private function lockedProcess(): RealEstateProcess
+    {
+        // Sem RGPD assinado nem contrato registado — o portão fechado.
+        return $this->makeProcess($this->consultant);
+    }
+
+    public function test_photos_are_refused_while_the_gate_is_closed(): void
+    {
+        $process = $this->lockedProcess();
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-house-images', ['id' => $process->id]),
+            ['images' => [UploadedFile::fake()->image('sala.jpg')]]
+        )->assertSessionHasErrors('marketing');
+
+        $this->assertSame(0, HouseImage::where('house_id', $process->house_id)->count());
+    }
+
+    public function test_the_listing_text_the_mida_draft_and_the_material_are_refused_too(): void
+    {
+        $process = $this->lockedProcess();
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.save-marketing-text', ['id' => $process->id]),
+            ['listing_text' => 'Moradia T3', 'listing_text_source' => 'consultor']
+        )->assertSessionHasErrors('marketing');
+
+        $this->app->bind(MidaProvider::class, fn () => new FakeListingProvider('texto'));
+        $this->actingAs($this->consultant)
+            ->postJson(route('real-estate.process.generate-marketing-text', ['id' => $process->id]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('marketing');
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-marketing-material', ['id' => $process->id]),
+            ['file' => UploadedFile::fake()->create('flyer.pdf', 10, 'application/pdf')]
+        )->assertSessionHasErrors('marketing');
+
+        $this->assertNull($process->fresh()->marketing_listing_text);
+        $this->assertSame(0, Document::where('document_type', RealEstateProcess::MARKETING_DOCUMENT_TYPE)->count());
+    }
+
+    public function test_taking_a_photo_down_is_never_blocked_by_the_gate(): void
+    {
+        // Uma fotografia que entrou antes (ou por outro caminho) tem de poder
+        // sair sempre — com mais razão por ser pública.
+        $process = $this->lockedProcess();
+        $image = HouseImage::create(['house_id' => $process->house_id, 'image_path' => '/storage/houses/x.jpg', 'order' => 0]);
+
+        $this->actingAs($this->consultant)
+            ->delete(route('real-estate.process.delete-house-image', ['id' => $process->id, 'imageId' => $image->id]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseMissing('house_images', ['id' => $image->id]);
+    }
+
+    public function test_the_gate_opening_unlocks_the_marketing(): void
+    {
+        $process = $this->lockedProcess();
+        $this->signRgpd($process);
+        $this->registerContract($process);
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-house-images', ['id' => $process->id]),
+            ['images' => [UploadedFile::fake()->image('sala.jpg')]]
+        )->assertSessionHasNoErrors();
+
+        $this->assertSame(1, HouseImage::where('house_id', $process->house_id)->count());
+    }
+
+    public function test_the_detail_says_why_the_marketing_is_closed(): void
+    {
+        $process = $this->lockedProcess();
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->whereNot('process.marketing.locked_reason', null));
+
+        // E aberto quando o portão abre.
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.marketing.locked_reason', null));
+    }
+
     public function test_a_stranger_cannot_touch_the_marketing(): void
     {
         $this->actingAs($this->userWithRole('Consultant'))->post(

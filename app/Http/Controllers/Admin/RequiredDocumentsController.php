@@ -44,6 +44,10 @@ class RequiredDocumentsController extends Controller
                 'genericType' => PropertyRequiredDocument::GENERIC_TYPE,
                 'genericTypeLabel' => PropertyRequiredDocument::GENERIC_TYPE_LABEL,
                 'groups' => $this->propertyGroups(),
+                // M2 — o aviso «lista inicial, a confirmar» só faz sentido
+                // enquanto a lista for de facto a nossa sugestão. Depois de a
+                // L&F lhe mexer, repeti-lo é mentira.
+                'isInitialList' => PropertyRequiredDocument::listIsUntouched(),
                 // Tipos de imóvel já usados nos imóveis registados, para o
                 // ecrã sugerir uma lista em vez de pedir texto livre.
                 'suggestedTypes' => DB::table('houses')
@@ -221,7 +225,53 @@ class RequiredDocumentsController extends Controller
             $this->reevaluateRealEstateProcesses();
         }
 
-        return redirect()->back()->with('success', 'Lista de documentos guardada.');
+        $redirect = redirect()->back()->with('success', 'Lista de documentos guardada.');
+
+        // M1 — passar a haver uma lista própria para um tipo de imóvel muda a
+        // lista **por baixo** dos processos desse tipo que já estavam a correr.
+        // Os documentos entregues continuam visíveis no processo (o cruzamento
+        // por título trata disso), mas se a lista nova pedir documentos que
+        // ninguém entregou, a checklist deixa de estar completa — e isso é uma
+        // consequência que quem grava tem de ver, não descobrir depois.
+        if ($isProperty && ($affected = $this->affectedProcessCount($type)) > 0) {
+            $redirect->with('warning', $affected === 1
+                ? 'Atenção: 1 processo a decorrer passa a usar esta lista. Os documentos já entregues continuam visíveis no processo, mas se a lista pedir documentos novos a checklist deixa de estar completa.'
+                : "Atenção: {$affected} processos a decorrer passam a usar esta lista. Os documentos já entregues continuam visíveis em cada processo, mas se a lista pedir documentos novos a checklist deixa de estar completa.");
+        }
+
+        return $redirect;
+    }
+
+    /**
+     * Quantos processos a decorrer passam a ser governados por esta lista.
+     *
+     * A genérica serve os imóveis cujo tipo não tem lista própria; uma lista de
+     * tipo serve os imóveis desse tipo. Conta só processos abertos — os
+     * fechados já não mudam de etapa.
+     */
+    private function affectedProcessCount(string $type): int
+    {
+        $query = RealEstateProcess::query()
+            ->active()
+            ->whereHas('house', function ($q) use ($type) {
+                if ($type === PropertyRequiredDocument::GENERIC_TYPE) {
+                    // A genérica governa quem não tem lista própria.
+                    $ownTypes = PropertyRequiredDocument::query()
+                        ->where('property_type', '!=', PropertyRequiredDocument::GENERIC_TYPE)
+                        ->distinct()
+                        ->pluck('property_type');
+
+                    $q->where(function ($inner) use ($ownTypes) {
+                        $inner->whereNull('property_type')->orWhereNotIn('property_type', $ownTypes);
+                    });
+
+                    return;
+                }
+
+                $q->where('property_type', $type);
+            });
+
+        return $query->count();
     }
 
     /**

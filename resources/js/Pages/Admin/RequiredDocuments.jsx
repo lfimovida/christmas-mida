@@ -49,12 +49,23 @@ export default function RequiredDocuments({ auth, property, funding }) {
 
                     {tab === "property" ? (
                         <>
-                            <div className="rounded-2xl bg-yellow-50 border-l-8 border-accent px-5 py-4 text-sm text-gray-800">
-                                <p className="font-extrabold text-black">Lista inicial, a confirmar</p>
-                                <p className="mt-1">
-                                    Os documentos abaixo são uma sugestão nossa para o produto arrancar — não uma decisão da L&amp;F.
-                                    Ajusta-os à vontade: é aqui que a resposta fica registada.
-                                </p>
+                            {/* Só enquanto a lista for mesmo a nossa sugestão:
+                                depois de a L&F lhe mexer, repetir isto é falso. */}
+                            {property.isInitialList && (
+                                <div className="rounded-2xl bg-yellow-50 border-l-8 border-accent px-5 py-4 text-sm text-gray-800">
+                                    <p className="font-extrabold text-black">Lista inicial, a confirmar</p>
+                                    <p className="mt-1">
+                                        Os documentos abaixo são uma sugestão nossa para o produto arrancar — não uma decisão da L&amp;F.
+                                        Ajusta-os à vontade: é aqui que a resposta fica registada.
+                                    </p>
+                                </div>
+                            )}
+                            <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
+                                Os documentos marcados <strong>Obrigatórios</strong> são o que faz um processo de
+                                imobiliário avançar sozinho da «Requisição de Documentos do Imóvel» para o
+                                «Marketing do Imóvel»: a etapa muda quando todos eles estiverem entregues.
+                                Alterar esta lista muda-a também nos processos que já estão a decorrer — o que já
+                                foi entregue continua visível em cada processo.
                             </div>
                             {property.groups.map((group) => (
                                 <ListEditor
@@ -151,6 +162,20 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
             {errors.items && (
                 <p className="text-sm text-red-600 bg-red-50 rounded-lg px-4 py-2.5 mb-4 flex items-start gap-2">
                     <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />{errors.items}
+                </p>
+            )}
+
+            {/* M2 — a consequência de desticar o último «Obrigatório» é grande e
+                silenciosa: sem nenhum documento obrigatório a entrega deixa de
+                ser um acontecimento verificável e a etapa nunca mais avança
+                sozinha. Dizê-lo aqui, onde a pessoa está a desticar. */}
+            {list === "property" && items.length > 0 && !items.some((i) => i.is_required) && (
+                <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-2.5 mb-4 flex items-start gap-2">
+                    <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                    <span>
+                        Sem nenhum documento obrigatório, os processos deste tipo de imóvel deixam de avançar
+                        sozinhos para o «Marketing do Imóvel» — a etapa passa a ter de ser mudada à mão.
+                    </span>
                 </p>
             )}
 

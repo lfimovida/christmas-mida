@@ -23,6 +23,10 @@ const toastErrors = (errors, fallback) =>
  */
 export default function MarketingCard({ process, canManage }) {
     const marketing = process.marketing || {};
+    // M3 — sem RGPD assinado e contrato registado não se faz marketing deste
+    // imóvel. As fotografias são públicas: carregá-las é publicá-las.
+    const locked = !!marketing.locked_reason;
+    const canWrite = canManage && !locked;
     const [collapsed, setCollapsed] = useState(false);
     const [text, setText] = useState(marketing.listing_text || "");
     const [source, setSource] = useState(marketing.listing_text_source || "consultor");
@@ -138,6 +142,18 @@ export default function MarketingCard({ process, canManage }) {
 
             {!collapsed && (
                 <div className="space-y-7">
+                    {locked && (
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <span>
+                                <strong className="block">Marketing fechado</strong>
+                                {marketing.locked_reason} As fotografias do anúncio ficam visíveis publicamente,
+                                por isso só se carregam depois de a L&amp;F ter autorização para anunciar o imóvel.
+                                Podes continuar a remover o que já cá esteja.
+                            </span>
+                        </p>
+                    )}
+
                     {/* ------------------------------------------------ fotografias */}
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -154,7 +170,7 @@ export default function MarketingCard({ process, canManage }) {
                                     Públicas — são as fotografias do anúncio do imóvel.
                                 </p>
                             </div>
-                            {canManage && (
+                            {canWrite && (
                                 <>
                                     <input ref={photosRef} id="marketing-fotos" type="file" accept="image/*" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
                                     <label htmlFor="marketing-fotos" className="cursor-pointer text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
@@ -164,7 +180,7 @@ export default function MarketingCard({ process, canManage }) {
                                 </>
                             )}
                         </div>
-                        {canManage && (
+                        {canWrite && (
                             <p className="text-xs text-amber-800 bg-amber-50 rounded-xl px-4 py-2.5 mb-3 flex items-start gap-2">
                                 <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                 <span>
@@ -202,7 +218,7 @@ export default function MarketingCard({ process, canManage }) {
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                             <h4 className="font-bold text-black text-sm">Texto do Anúncio</h4>
-                            {canManage && (
+                            {canWrite && (
                                 <button
                                     type="button"
                                     onClick={generate}
@@ -217,7 +233,7 @@ export default function MarketingCard({ process, canManage }) {
                         <textarea
                             value={text}
                             onChange={(e) => { setText(e.target.value); setSource("consultor"); }}
-                            disabled={!canManage}
+                            disabled={!canWrite}
                             rows={8}
                             placeholder="Escreve aqui o texto do anúncio, ou pede à Mida para o escrever a partir dos dados e dos documentos do imóvel."
                             className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 resize-y border-0 focus:ring-2 focus:ring-accent"
@@ -229,7 +245,7 @@ export default function MarketingCard({ process, canManage }) {
                                     : "Ainda não há texto guardado."}
                                 {source === "mida" && dirty ? " · rascunho da Mida por rever" : ""}
                             </p>
-                            {canManage && (
+                            {canWrite && (
                                 <div className="flex gap-3">
                                     <button type="button" onClick={() => setText(marketing.listing_text || "")} disabled={!dirty} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
                                     <button type="button" onClick={saveText} disabled={savingText || !dirty} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{savingText ? "A guardar…" : "Guardar"}</button>
@@ -248,7 +264,7 @@ export default function MarketingCard({ process, canManage }) {
                                     Privado — só quem tem acesso a este processo o consegue abrir.
                                 </p>
                             </div>
-                            {canManage && (
+                            {canWrite && (
                                 <>
                                     <input ref={materialRef} id="marketing-material" type="file" className="hidden" onChange={(e) => uploadMaterial(e.target.files?.[0] || null)} />
                                     <label htmlFor="marketing-material" className="cursor-pointer text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">

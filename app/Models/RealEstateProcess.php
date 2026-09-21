@@ -568,12 +568,37 @@ class RealEstateProcess extends Model
         return $this->house_id ? House::find($this->house_id) : null;
     }
 
+    /** Chave de comparação de um título de documento (M1). */
+    private static function documentTitleKey(?string $title): string
+    {
+        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $title)));
+    }
+
     /**
      * A checklist deste processo, já com o estado de cada linha: a lista que se
      * aplica ao tipo de imóvel (PropertyRequiredDocument::forProperty) cruzada
      * com os ficheiros já carregados.
      *
      * Uma consulta para a lista e uma para os ficheiros — nunca uma por linha.
+     *
+     * **O que já foi entregue nunca desaparece (M1).** A lista que se aplica ao
+     * processo pode mudar por baixo dele — basta alguém criar no backoffice uma
+     * lista própria para o tipo do imóvel, ou mudar o tipo do imóvel — e as
+     * linhas novas têm ids novos. Cruzar só por id fazia os seis documentos que
+     * o proprietário entregou desaparecerem do processo e a etapa voltar a
+     * «incompleta». Por isso o cruzamento é em dois tempos:
+     *
+     *  1. **por id** — o caso normal;
+     *  2. **por título** — um ficheiro entregue para «Caderneta Predial» numa
+     *     lista antiga preenche a «Caderneta Predial» da lista nova. É
+     *     literalmente o mesmo documento, e o título é a identidade que a pessoa
+     *     vê. A linha mostra de onde veio (`delivered_under`), para não haver
+     *     magia escondida.
+     *
+     * O que sobra — entregue e sem correspondência na lista atual — vem no fim,
+     * com `applies_now = false` e `is_required = false`: fica visível e
+     * descarregável, mas não conta para a checklist estar completa, porque a
+     * L&F decidiu que já não é pedido.
      *
      * @return \Illuminate\Support\Collection<int, array<string, mixed>>
      */
@@ -582,27 +607,80 @@ class RealEstateProcess extends Model
         $required = PropertyRequiredDocument::forProperty($this->resolvedHouse());
 
         $uploads = $this->propertyDocuments()
-            ->with('creator')
+            ->with(['creator', 'propertyRequiredDocument'])
             ->orderByDesc('id')
-            ->get()
-            ->groupBy('property_required_document_id');
+            ->get();
 
-        return $required->map(function (PropertyRequiredDocument $item) use ($uploads) {
-            $doc = $uploads->get($item->id)?->first();
+        $byRequiredId = $uploads->groupBy('property_required_document_id');
+        $currentIds = $required->pluck('id')->all();
 
-            return [
-                'id' => $item->id,
-                'title' => $item->title,
-                'subtitle' => $item->subtitle,
-                'is_required' => (bool) $item->is_required,
-                'document' => $doc ? [
-                    'id' => $doc->id,
-                    'name' => $doc->name,
-                    'uploaded_by' => $doc->creator?->name,
-                    'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
-                ] : null,
-            ];
+        // Ficheiros cuja linha já não faz parte da lista deste imóvel.
+        $orphans = $uploads
+            ->reject(fn (Document $d) => in_array((int) $d->property_required_document_id, $currentIds, true))
+            ->groupBy(fn (Document $d) => self::documentTitleKey($d->propertyRequiredDocument?->title));
+
+        $claimed = [];
+
+        $rows = $required->map(function (PropertyRequiredDocument $item) use ($byRequiredId, $orphans, &$claimed) {
+            $doc = $byRequiredId->get($item->id)?->first();
+            $deliveredUnder = null;
+
+            if (! $doc) {
+                $key = self::documentTitleKey($item->title);
+                $doc = $orphans->get($key)?->first();
+                if ($doc) {
+                    $claimed[] = $doc->id;
+                    $deliveredUnder = $doc->propertyRequiredDocument?->property_type;
+                }
+            }
+
+            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder);
         })->values();
+
+        // O que foi entregue e já não é pedido: visível, mas fora da contagem.
+        $extras = $orphans->flatten()
+            ->reject(fn (Document $d) => in_array($d->id, $claimed, true))
+            ->unique('property_required_document_id')
+            ->map(fn (Document $d) => self::checklistRow(
+                $d->property_required_document_id,
+                $d->propertyRequiredDocument?->title ?? 'Documento entregue',
+                'Entregue pelo proprietário. Já não faz parte da checklist deste imóvel.',
+                false,
+                false,
+                $d,
+                $d->propertyRequiredDocument?->property_type
+            ))
+            ->values();
+
+        return $rows->concat($extras)->values();
+    }
+
+    /** Uma linha da checklist, na forma que o ecrã recebe. */
+    private static function checklistRow(
+        $id,
+        string $title,
+        ?string $subtitle,
+        bool $isRequired,
+        bool $appliesNow,
+        ?Document $doc,
+        ?string $deliveredUnder
+    ): array {
+        return [
+            'id' => $id,
+            'title' => $title,
+            'subtitle' => $subtitle,
+            'is_required' => $isRequired,
+            // false = entregue mas já não pedido nesta lista; não conta para a
+            // checklist estar completa e o ecrã mostra-o à parte.
+            'applies_now' => $appliesNow,
+            'delivered_under' => $deliveredUnder,
+            'document' => $doc ? [
+                'id' => $doc->id,
+                'name' => $doc->name,
+                'uploaded_by' => $doc->creator?->name,
+                'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+            ] : null,
+        ];
     }
 
     /**
@@ -622,7 +700,12 @@ class RealEstateProcess extends Model
             return false;
         }
 
-        $mandatory = $checklist->where('is_required', true);
+        // `applies_now` exclui o que foi entregue e já não é pedido: essas
+        // linhas existem para não perder o trabalho do proprietário, não para
+        // contar (e `is_required` já é false nelas — a dupla condição é
+        // deliberada, para que acrescentar uma linha dessas nunca possa passar
+        // a contar por engano).
+        $mandatory = $checklist->where('applies_now', true)->where('is_required', true);
 
         if ($mandatory->isEmpty()) {
             // Todas opcionais (decisão da L&F no backoffice): a entrega deixa
@@ -637,6 +720,7 @@ class RealEstateProcess extends Model
     public function propertyDocumentsMissingCount(): int
     {
         return $this->propertyDocumentChecklist()
+            ->where('applies_now', true)
             ->where('is_required', true)
             ->filter(fn (array $row) => $row['document'] === null)
             ->count();
