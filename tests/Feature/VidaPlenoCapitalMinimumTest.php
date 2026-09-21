@@ -16,10 +16,10 @@ use Tests\TestCase;
  * controlador subia o capital para 120 000 em silêncio antes de chamar a API,
  * e a página mostrava o valor ajustado como se fosse o pedido.
  *
- *  (b) M1 (revisão #337): o «bump» silencioso desapareceu, mas NÃO o
- *      substituímos por uma recusa nossa — 120 000 € nunca foi confirmado
- *      como mínimo da Real Vida (sondagem de 20/09 impossível: API em
- *      500/502). O capital pedido vai tal e qual; recusa dela = 422 pt-PT;
+ *  (b) o mínimo do produto (120 000 €, limite real da Real Vida — ver o
+ *      docblock de ProductLimits::VIDA_PLENO_MIN_CAPITAL) é uma RECUSA
+ *      VISÍVEL do nosso lado, antes da chamada: 422 com a mensagem no campo
+ *      do capital, mais a dica no formulário. Nunca uma subida silenciosa;
  *  (a) quando, ainda assim, o capital devolvido difere do pedido, a resposta
  *      traz `capital_adjustment` e a página diz ao visitante;
  *  (c) o VH tem a mesma verificação sobre o capital do 1.º ano da projeção.
@@ -34,42 +34,26 @@ class VidaPlenoCapitalMinimumTest extends TestCase
     // ------------------------------------------------------------- (b)
 
     /**
-     * M1 (revisão #337): NÃO recusamos um capital por baixo de um número que
-     * nunca foi confirmado. 120 000 € era o valor que o controlador já usava
-     * no «bump» silencioso, mas a sondagem à API de 20/09 não chegou a correr
-     * (fulllife e saúde em 500/502 ao fim de ~25 s). O pedido segue para a
-     * seguradora: ou ela cota, ou recusa — e a recusa é um 422 em português.
+     * O «bump» silencioso (100 000 → 120 000 sem o dizer) era o bug do
+     * LF-1154. O limite em si é real: passa a ser uma recusa visível, antes
+     * de se gastar um token da seguradora.
      */
-    public function test_a_low_capital_is_not_refused_by_us_and_reaches_the_insurer(): void
+    public function test_a_capital_below_the_minimum_is_refused_with_the_value_before_the_insurer_is_called(): void
     {
-        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => 100000]), 200)]);
+        $this->fakeRealVida();
 
-        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 100000]))
-            ->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('capital_adjustment', null);
-
-        $this->assertSame(100000, $this->sentTo('sims/fulllife')['capital']);
-        $this->assertSame(1, Simulation::count());
-    }
-
-    /** Se a seguradora é que recusa o capital, isso continua a ser um 422 pt-PT. */
-    public function test_an_insurer_refusal_of_the_capital_is_a_422_in_portuguese(): void
-    {
-        $this->fakeRealVida([self::VP_QUOTE => Http::response(['capital' => [913]], 400)]);
-
-        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 20000]));
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 100000]));
 
         $response->assertStatus(422)
             ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'O capital mínimo deste produto é 120 000 €.')
             ->assertJsonPath('error_type', 'capital_invalid');
-        $this->assertStringContainsString('Capital', $response->json('error'));
-        $this->assertStringNotContainsString('API call failed', $response->getContent());
+        $this->assertArrayHasKey('capital', $response->json('errors'), 'O erro tem de apontar ao campo para sair debaixo dele.');
+        $this->assertRealVidaNotCalled();
         $this->assertSame(0, Simulation::count());
     }
 
-    /** Um capital em falta ou sem sentido continua a ser nosso (não se gasta um token). */
-    public function test_a_missing_or_non_numeric_capital_is_still_ours_to_reject(): void
+    public function test_a_missing_or_non_numeric_capital_is_rejected_too(): void
     {
         $this->fakeRealVida();
 
@@ -78,9 +62,19 @@ class VidaPlenoCapitalMinimumTest extends TestCase
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 'muito']))
             ->assertStatus(422)->assertJsonPath('error', 'Introduza o capital seguro');
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 0]))
-            ->assertStatus(422)->assertJsonPath('error', 'Introduza o capital seguro');
+            ->assertStatus(422)->assertJsonPath('error', 'O capital mínimo deste produto é 120 000 €.');
 
         $this->assertRealVidaNotCalled();
+    }
+
+    public function test_the_minimum_itself_is_accepted_and_sent_unchanged(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::MIN]), 200)]);
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => self::MIN]))
+            ->assertOk()->assertJsonPath('capital_adjustment', null);
+
+        $this->assertSame(self::MIN, $this->sentTo('sims/fulllife')['capital']);
     }
 
     public function test_the_requested_capital_is_what_reaches_the_insurer(): void
@@ -93,9 +87,24 @@ class VidaPlenoCapitalMinimumTest extends TestCase
         $this->assertSame(150000, $this->sentTo('sims/fulllife')['capital']);
     }
 
+    /** Se a seguradora é que recusa o capital, isso continua a ser um 422 pt-PT. */
+    public function test_an_insurer_refusal_of_the_capital_is_a_422_in_portuguese(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response(['capital' => [913]], 400)]);
+
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 130000]));
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error_type', 'capital_invalid');
+        $this->assertStringContainsString('Capital', $response->json('error'));
+        $this->assertStringNotContainsString('API call failed', $response->getContent());
+        $this->assertSame(0, Simulation::count());
+    }
+
     /**
-     * M3 (revisão #337, decisão do André): o simulador interno também cota o
-     * que o staff introduzir; se a seguradora ajustar, o aviso aparece.
+     * M3 (decisão do André): o mínimo é do simulador PÚBLICO. Um GC pode
+     * precisar de outro valor — cota-se, e se a seguradora recusar é um 422.
      */
     public function test_the_internal_simulator_quotes_whatever_capital_the_staff_enters(): void
     {
@@ -199,13 +208,12 @@ class VidaPlenoCapitalMinimumTest extends TestCase
 
     // ------------------------------------------------------------- página
 
-    public function test_the_public_page_tells_the_form_the_age_limits_and_no_capital_minimum(): void
+    public function test_the_public_page_tells_the_form_the_minimum_capital_and_the_age_limits(): void
     {
         $this->get(route('simulate.vp.public'))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                // M1: nenhuma dica de capital mínimo — o valor não está confirmado.
-                ->missing('minCapital')
+                ->where('minCapital', self::MIN)
                 ->where('ageLimits.min', ProductLimits::VIDA_PLENO_MIN_AGE)
                 ->where('ageLimits.max', ProductLimits::VIDA_PLENO_MAX_AGE));
 

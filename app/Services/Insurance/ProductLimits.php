@@ -34,15 +34,29 @@ final class ProductLimits
     public const VIDA_PLENO_MAX_AGE = 70;
 
     /**
-     * Vida Pleno — capital seguro que a seguradora parecia impor como mínimo.
+     * Vida Pleno — capital seguro MÍNIMO do produto, em euros.
      *
-     * NÃO é uma regra nossa: NADA é recusado com base neste número (M1 da
-     * revisão do #337). Serve só para reconhecer o ajuste da seguradora e
-     * dizer «ajustou o capital para o mínimo do produto: 120 000 €» em vez de
-     * «de X para Y» — se o valor vier a ser outro, a frase muda sozinha.
-     * O mínimo real continua POR CONFIRMAR: a sondagem à API de 20/09 não
-     * chegou a correr (fulllife e saúde a responder 500/502 ao fim de ~25 s).
-     * TODO(LF-100173 §8): sondar quando a Real Vida estiver de pé.
+     * É um limite real da Real Vida, apurado contra a API a sério — não um
+     * palpite nosso:
+     *  - o commit que o introduziu (183116bbb, 03/12/2025, André) di-lo em
+     *    tantas palavras: «If capital < 120000, send 120000 to API (minimum
+     *    required), but keep original in formData for storage» — o chão foi
+     *    estabelecido empiricamente contra a API;
+     *  - o próprio ecrã já ensinava os valores que a API aceita: a sugestão do
+     *    erro `capital_invalid` em SimulatorVP.jsx é «experimente valores como
+     *    120.000€, 150.000€ ou 200.000€».
+     *
+     * O que o LF-1154 proibiu NÃO foi o limite: foi a forma como era aplicado
+     * (subida silenciosa de 100 000 → 120 000, com a página a mostrar o valor
+     * ajustado como se fosse o pedido). Agora é uma recusa visível: 422 com a
+     * mensagem no campo do capital, mais a dica no formulário.
+     *
+     * Só no simulador PÚBLICO (M3): o staff cota o que introduzir.
+     *
+     * POR CONFIRMAR (LF-100173 §8): a fronteira exacta — 119 999 é recusado?
+     * e 100 000? As sondagens de 20/09 não conseguiram arbitrar (fulllife a
+     * responder 500/502 ao fim de ~25 s e, mais tarde, 503 do IIS para todos
+     * os capitais testados: 120k, 100k, 60k, 50k).
      */
     public const VIDA_PLENO_MIN_CAPITAL = 120000;
 

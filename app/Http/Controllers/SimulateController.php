@@ -517,19 +517,20 @@ class SimulateController extends Controller
     }
 
     /**
-     * Server-side rules for the PUBLIC Vida Pleno simulator (LF-1153 age).
-     * Only the fields the two cards are about — the fulllife API validates the
-     * rest and its refusal now arrives as a readable 422.
+     * Server-side rules for the PUBLIC Vida Pleno simulator (LF-1153 age,
+     * LF-1154 capital). Only the fields the two cards are about — the fulllife
+     * API validates the rest and its refusal now arrives as a readable 422.
      *
-     * M1 (revisão #337): NO minimum capital of our own. The silent bump to
-     * 120 000 is gone (LF-1154), but 120 000 was never confirmed as a Real
-     * Vida minimum — the live probe of 20/09 could not run (fulllife answered
-     * 500/502 after ~25 s, the health endpoint too: outage). Refusing a
-     * capital on a number we invented would be the same mistake in reverse.
-     * Reality is already covered: the insurer refusing a low capital becomes a
-     * 422 pt-PT (insurerRejection), and a capital it raises in silence shows
-     * as `capital_adjustment` on the results. TODO(LF-100173 §8): probe the
-     * real minimum when Real Vida is back.
+     * The capital minimum (ProductLimits::VIDA_PLENO_MIN_CAPITAL) is a REAL
+     * product limit, established against the live API — see the constant's
+     * docblock for the evidence. What LF-1154 forbids is the way it used to be
+     * applied: getSimulationResultForVP raised anything below it to 120 000 in
+     * SILENCE and the page showed the adjusted figure as if it were the one
+     * asked for. So it is now a visible refusal — 422 with the value, on the
+     * `capital` field, plus the hint on the form — never a bump.
+     *
+     * M3: the staff simulator does not run this. A GC may legitimately need
+     * another value; if the insurer refuses it, that is a 422 pt-PT too.
      *
      * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
      */
@@ -542,8 +543,7 @@ class SimulateController extends Controller
             'numberOfInsurances' => ['nullable', Rule::in([1, 2])],
             'birthDay1Insurance' => ['required', 'string', 'date'],
             'birthDay2Insurance' => [Rule::requiredIf($twoInsured), 'nullable', 'string', 'date'],
-            // `min:` deliberately absent — see M1 in the docblock.
-            'capital'            => ['required', 'numeric', 'gt:0'],
+            'capital'            => ['required', 'numeric', 'min:' . ProductLimits::VIDA_PLENO_MIN_CAPITAL],
         ], [
             'numberOfInsurances.in'       => 'Selecione o número de pessoas seguras',
             'birthDay1Insurance.required' => 'Introduza a data de nascimento do 1.º titular',
@@ -554,7 +554,7 @@ class SimulateController extends Controller
             'birthDay2Insurance.date'     => 'Introduza uma data de nascimento válida para o 2.º titular',
             'capital.required'            => 'Introduza o capital seguro',
             'capital.numeric'             => 'Introduza o capital seguro',
-            'capital.gt'                  => 'Introduza o capital seguro',
+            'capital.min'                 => 'O capital mínimo deste produto é ' . ProductLimits::euros(ProductLimits::VIDA_PLENO_MIN_CAPITAL) . '.',
         ]);
 
         $validator->after(function ($validator) use ($data, $twoInsured) {
@@ -574,15 +574,16 @@ class SimulateController extends Controller
     }
 
     /**
-     * Vida Pleno PUBLIC page props (LF-1153; M3: the staff form shows none).
+     * Vida Pleno PUBLIC page props (LF-1153 / LF-1154).
      *
-     * M1: no `minCapital` — the 120 000 € minimum is unconfirmed, so the form
-     * states no figure it cannot back (LF-100173 §8).
+     * M3: the staff form receives none of these — the limits are the public
+     * simulator's, and staff quote what they enter.
      */
     private function vpLimitsProps(): array
     {
         return [
-            'ageLimits' => ['min' => ProductLimits::VIDA_PLENO_MIN_AGE, 'max' => ProductLimits::VIDA_PLENO_MAX_AGE],
+            'minCapital' => ProductLimits::VIDA_PLENO_MIN_CAPITAL,
+            'ageLimits'  => ['min' => ProductLimits::VIDA_PLENO_MIN_AGE, 'max' => ProductLimits::VIDA_PLENO_MAX_AGE],
         ];
     }
 
