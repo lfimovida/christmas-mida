@@ -121,8 +121,8 @@ export default function PaymentsDashboard({ resultados }) {
                     <p className="text-black text-base sm:text-lg m-2 break-words">{ultimoMes.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
                     {variacaoUltimoMes !== 0 && (
                         <p className={`${variacaoUltimoMes > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
-                            {variacaoUltimoMes > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoUltimoMes)}% vs mês
-                            passado
+                            {variacaoUltimoMes > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoUltimoMes)}% vs o mês
+                            anterior a esse
                         </p>
                     )}
                 </BigCard>
