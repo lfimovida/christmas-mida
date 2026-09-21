@@ -7,6 +7,7 @@ use App\Models\RealEstateProcess;
 use App\Models\User;
 use Database\Seeders\BusinessSectorSeeder;
 use Database\Seeders\EmailNotificationTypesSeeder;
+use Database\Seeders\PropertyRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 
 /**
@@ -21,6 +22,9 @@ trait MakesRealEstateProcesses
         $this->seed(RolesSeeder::class);
         $this->seed(BusinessSectorSeeder::class);
         $this->seed(EmailNotificationTypesSeeder::class);
+        // LF-100242 — a checklist de documentos do imóvel é dados, e sem ela um
+        // processo nunca chega ao marketing.
+        $this->seed(PropertyRequiredDocumentsSeeder::class);
     }
 
     protected function userWithRole(string $role, ?User $supervisor = null, array $attrs = []): User

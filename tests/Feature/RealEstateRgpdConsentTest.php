@@ -141,8 +141,16 @@ class RealEstateRgpdConsentTest extends TestCase
             'user_id' => null,
             'description' => 'O proprietário assinou o consentimento RGPD na página pública.',
         ]);
+        // LF-100242: enviar o pedido já tinha levado o processo a «Angariação do
+        // Imóvel» sozinho, por isso o histórico tem duas linhas — e diz de quem
+        // é cada uma. A assinatura não avança mais: falta o contrato.
         $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('process.stage_history.0.user', 'Proprietário (página pública)'));
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('process.stage_history.0.user', 'Proprietário (página pública)')
+                ->where('process.stage_history.0.automatic', false)
+                ->where('process.stage_history.1.user', 'Automático')
+                ->where('process.stage_history.1.automatic', true)
+                ->where('process.stage_history.1.to', 'Angariação do Imóvel'));
 
         // Assinado: reenviar não cria outro pedido nem outro email.
         $this->sendRgpd();
@@ -162,10 +170,12 @@ class RealEstateRgpdConsentTest extends TestCase
         $this->assertSame('Recusado', $fresh->stage);
         $this->assertNotNull($fresh->closed_at);
         $this->assertNotNull($consent->fresh()->rejected_at);
+        // LF-100242: o pedido enviado já tinha levado o processo a «Angariação
+        // do Imóvel», por isso a recusa fecha-o a partir dali.
         $this->assertDatabaseHas('real_estate_process_stage_histories', [
             'real_estate_process_id' => $fresh->id,
             'user_id' => null,
-            'from_stage' => 'Novo',
+            'from_stage' => 'Angariação do Imóvel',
             'to_stage' => 'Recusado',
         ]);
         Notification::assertSentTo($this->consultant, RealEstateRgpdSignedNotification::class, fn ($n) => $n->logData()['rejected'] === true);

@@ -1,0 +1,227 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\FundingRequiredDocument;
+use App\Models\PropertyRequiredDocument;
+use App\Models\RealEstateProcess;
+use App\Models\User;
+use Database\Seeders\FundingRequiredDocumentsSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * Admin → Documentos Exigidos — LF-100242.
+ *
+ * O ecrã que faltava dos dois lados: até aqui mudar qualquer das duas
+ * checklists obrigava a uma migração e a um deploy.
+ */
+class AdminRequiredDocumentsTest extends TestCase
+{
+    use RefreshDatabase;
+    use MakesRealEstateProcesses;
+
+    private User $ceo;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+
+        $this->ceo = $this->userWithRole('CEO');
+    }
+
+    private function save(array $payload, ?User $as = null)
+    {
+        return $this->actingAs($as ?? $this->ceo)
+            ->post(route('admin.required-documents.update'), $payload);
+    }
+
+    private function genericItems(): array
+    {
+        return PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->get()
+            ->map(fn ($row) => [
+                'id' => $row->id,
+                'title' => $row->title,
+                'subtitle' => $row->subtitle,
+                'is_required' => (bool) $row->is_required,
+            ])->all();
+    }
+
+    public function test_the_screen_shows_both_checklists(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->actingAs($this->ceo)
+            ->get(route('admin.required-documents.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/RequiredDocuments')
+                ->where('property.groups.0.type', PropertyRequiredDocument::GENERIC_TYPE)
+                ->where('property.groups.0.items.0.title', 'Caderneta Predial')
+                ->has('funding.groups')
+                ->where('funding.fallbackType', 'Crédito Pessoal'));
+    }
+
+    public function test_only_the_ceo_and_superadmin_get_in(): void
+    {
+        $this->actingAs($this->userWithRole('Consultant'))
+            ->get(route('admin.required-documents.index'))
+            ->assertRedirect(route('homepage'));
+
+        $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->get(route('admin.required-documents.index'))
+            ->assertRedirect(route('homepage'));
+
+        $this->actingAs($this->userWithRole('SuperAdmin'))
+            ->get(route('admin.required-documents.index'))
+            ->assertOk();
+    }
+
+    public function test_the_property_list_can_be_changed_without_a_migration(): void
+    {
+        $items = $this->genericItems();
+        $items[] = ['id' => null, 'title' => 'Declaração de não dívida ao condomínio', 'subtitle' => 'Pedida à administração.', 'is_required' => false];
+        array_shift($items); // a L&F decide que a caderneta deixa de ser pedida
+
+        $this->save([
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => $items,
+        ])->assertSessionHasNoErrors();
+
+        $fresh = PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->get();
+        $this->assertSame(6, $fresh->count());
+        $this->assertFalse($fresh->contains('title', 'Caderneta Predial'));
+        $this->assertSame('Declaração de não dívida ao condomínio', $fresh->last()->title);
+        // A ordem é a ordem do ecrã.
+        $this->assertSame([1, 2, 3, 4, 5, 6], $fresh->pluck('order')->all());
+    }
+
+    public function test_a_line_with_uploaded_files_cannot_be_removed(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+        $item = PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first();
+
+        Document::create([
+            'name' => 'caderneta.pdf',
+            'path' => 'real-estate-processes/' . $process->id . '/documentos-imovel/1.pdf',
+            'size' => 10,
+            'url' => '',
+            'is_public' => false,
+            'document_type' => RealEstateProcess::PROPERTY_DOCUMENT_TYPE,
+            'real_estate_process_id' => $process->id,
+            'property_required_document_id' => $item->id,
+            'created_by' => $consultant->id,
+        ]);
+
+        $items = array_values(array_filter($this->genericItems(), fn ($i) => $i['id'] !== $item->id));
+
+        $this->save([
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => $items,
+        ])->assertSessionHasErrors('items');
+
+        $this->assertDatabaseHas('property_required_documents', ['id' => $item->id]);
+    }
+
+    public function test_the_generic_property_list_cannot_be_emptied(): void
+    {
+        $this->save([
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => [],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertSame(6, PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->count());
+    }
+
+    public function test_repeated_titles_are_refused(): void
+    {
+        $items = $this->genericItems();
+        $items[] = ['id' => null, 'title' => 'caderneta predial', 'subtitle' => null, 'is_required' => true];
+
+        $this->save([
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => $items,
+        ])->assertSessionHasErrors('items');
+    }
+
+    public function test_a_property_type_can_get_its_own_list(): void
+    {
+        $this->save([
+            'list' => 'property',
+            'type' => 'Terreno',
+            'items' => [['id' => null, 'title' => 'Certidão de Teor Matricial', 'subtitle' => null, 'is_required' => true]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, PropertyRequiredDocument::forType('Terreno')->count());
+        // A genérica fica intacta.
+        $this->assertSame(6, PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->count());
+    }
+
+    public function test_the_funding_list_is_editable_too_including_per_holder(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $items = FundingRequiredDocument::forType('Crédito Pessoal')->get()
+            ->map(fn ($row) => [
+                'id' => $row->id,
+                'title' => $row->title,
+                'subtitle' => $row->subtitle,
+                'is_required' => (bool) $row->is_required,
+                'is_per_holder' => (bool) $row->is_per_holder,
+            ])->all();
+        $items[] = ['id' => null, 'title' => 'Comprovativo de IBAN', 'subtitle' => null, 'is_required' => true, 'is_per_holder' => false];
+
+        $this->save(['list' => 'funding', 'type' => 'Crédito Pessoal', 'items' => $items])
+            ->assertSessionHasNoErrors();
+
+        $added = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('title', 'Comprovativo de IBAN')->sole();
+        $this->assertFalse((bool) $added->is_per_holder);
+    }
+
+    public function test_making_the_list_shorter_lets_a_stuck_process_move_on(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+
+        // Só um documento entregue, de seis.
+        $first = PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first();
+        Document::create([
+            'name' => 'caderneta.pdf',
+            'path' => 'real-estate-processes/' . $process->id . '/documentos-imovel/1.pdf',
+            'size' => 10,
+            'url' => '',
+            'is_public' => false,
+            'document_type' => RealEstateProcess::PROPERTY_DOCUMENT_TYPE,
+            'real_estate_process_id' => $process->id,
+            'property_required_document_id' => $first->id,
+            'created_by' => $consultant->id,
+        ]);
+        $this->assertSame('Requisição de Documentos do Imóvel', $process->fresh()->stage);
+
+        // A L&F decide que, afinal, só a caderneta é obrigatória.
+        $items = array_map(
+            fn (array $i) => $i['id'] === $first->id ? $i : $i + [],
+            $this->genericItems()
+        );
+        $items = array_map(fn (array $i) => ['is_required' => $i['id'] === $first->id] + $i, $items);
+
+        $this->save([
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => $items,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
+    }
+}

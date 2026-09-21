@@ -117,7 +117,7 @@ class RealEstateStageAutoAdvance
         }
 
         return match ($current) {
-            'Novo' => $process->rgpdRequested()
+            'Novo' => self::rgpdIsLive($process)
                 ? ['Angariação do Imóvel', 'Pedido de consentimento RGPD enviado ao proprietário.']
                 : null,
 
@@ -131,6 +131,20 @@ class RealEstateStageAutoAdvance
 
             default => null,
         };
+    }
+
+    /**
+     * Há um pedido de RGPD **vivo** — pendente de assinatura ou já assinado.
+     *
+     * Deliberadamente mais apertado que `rgpdRequested()`, que os lembretes
+     * usam: aquele conta qualquer consentimento alguma vez enviado, incluindo
+     * um recusado ou substituído. Reabrir um processo recusado e vê-lo saltar
+     * logo para «Angariação» por causa de um pedido que já não vale seria
+     * exactamente o contrário do que o avanço automático deve fazer.
+     */
+    private static function rgpdIsLive(RealEstateProcess $process): bool
+    {
+        return $process->rgpdSigned() || $process->hasPendingRgpdRequest();
     }
 
     /**
@@ -167,7 +181,7 @@ class RealEstateStageAutoAdvance
         }
 
         return match ($process->stage) {
-            'Novo' => $process->rgpdRequested()
+            'Novo' => self::rgpdIsLive($process)
                 ? null
                 : 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Angariação do Imóvel».',
 
