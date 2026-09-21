@@ -1,0 +1,347 @@
+// LF — fila de voz da Mida (PR #316 continuada).
+//
+// O bug que estes testes fecham: `playingRef` era limpo num único sítio
+// (player.onAudioEnd) e o caminho de síntese tinha quatro saídas que nunca lá
+// chegavam. Bastava uma delas para a fila ficar presa PARA SEMPRE — tudo o que
+// viesse a seguir era enfileirado e nunca tocado, e o fim-de-resposta (que
+// reabre o microfone em mãos livres) nunca mais disparava.
+//
+// Duas metades, porque não há harness de DOM neste repositório:
+//   1. a máquina de estados pura de resources/js/Components/Mida/speechQueue.js,
+//      exercitada saída a saída, incluindo a repro concreta do relatório: uma
+//      resposta com uma tabela markdown, em que o separador `|---|---|` chega
+//      como fragmento próprio e fica vazio depois de limpo;
+//   2. a ligação no hook e no widget, lida do código-fonte como faz
+//      simulatorResultsSlotWiring.test.mjs — que a fila é libertada em cada
+//      saída de speakOne e que uma pergunta nova cancela a locução anterior.
+//
+//   node --test tests/js/midaSpeechQueue.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createSpeechQueue, DEFAULT_QUEUE_LIMIT } from "../../resources/js/Components/Mida/speechQueue.js";
+import { stripMarkdownForSpeech } from "../../resources/js/Components/Mida/speechText.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (p) => readFileSync(join(root, p), "utf8");
+
+/** Uma fila que regista o que arrancou e quantas vezes ficou vazia. */
+const harness = (opts = {}) => {
+    const started = [];
+    let idle = 0;
+    const queue = createSpeechQueue({
+        start: (text, id) => started.push({ text, id }),
+        onIdle: () => {
+            idle += 1;
+        },
+        ...opts,
+    });
+    return {
+        queue,
+        started,
+        idle: () => idle,
+        last: () => started[started.length - 1],
+    };
+};
+
+test("a primeira locução arranca logo e as seguintes ficam em fila", () => {
+    const h = harness();
+    h.queue.push("Olá.");
+    h.queue.push("Como posso ajudar?");
+    assert.equal(h.started.length, 1, "só uma locução pode estar a tocar");
+    assert.equal(h.queue.size, 1);
+    assert.equal(h.queue.playing, true);
+
+    h.queue.release(h.last().id);
+    assert.deepEqual(h.started.map((s) => s.text), ["Olá.", "Como posso ajudar?"]);
+});
+
+test("a fila só se dá por terminada depois de a última locução ser libertada", () => {
+    const h = harness();
+    h.queue.push("Uma frase.");
+    assert.equal(h.idle(), 0, "ainda está a falar");
+    h.queue.release(h.last().id);
+    assert.equal(h.idle(), 1, "fim de resposta: é isto que reabre o micro em mãos livres");
+    assert.equal(h.queue.playing, false);
+});
+
+test("release é idempotente — não salta uma frase quando dois caminhos libertam a mesma locução", () => {
+    // Acontece de verdade: o callback de erro do SDK liberta, e a seguir o
+    // player.close() ainda dispara o onAudioEnd da mesma locução.
+    const h = harness();
+    h.queue.push("A.");
+    h.queue.push("B.");
+    h.queue.push("C.");
+    const first = h.last().id;
+    assert.equal(h.queue.release(first), true);
+    assert.equal(h.queue.release(first), false, "a segunda chamada não avança nada");
+    assert.deepEqual(h.started.map((s) => s.text), ["A.", "B."]);
+});
+
+test("um callback atrasado de uma locução já ultrapassada não mexe na fila", () => {
+    const h = harness();
+    h.queue.push("A.");
+    const stale = h.last().id;
+    h.queue.release(stale);            // A termina, B arranca
+    h.queue.push("B.");
+    h.queue.push("C.");
+    const playing = h.last().id;
+    assert.equal(h.queue.release(stale), false, "id velho é ignorado");
+    assert.equal(h.queue.currentId, playing, "B continua a tocar");
+    assert.equal(h.queue.size, 1);
+});
+
+test("uma saída que liberta ainda dentro do start não recorre nem perde frases", () => {
+    // É o caso do texto que fica vazio depois de limpar a markdown, ou da
+    // geração obsoleta: speakOne devolve e liberta de imediato, sem áudio.
+    const started = [];
+    const queue = createSpeechQueue({
+        start: (text, id) => {
+            started.push(text);
+            if (text.startsWith("vazio")) queue.release(id);   // falha imediata
+        },
+    });
+    queue.push("vazio 1");
+    queue.push("vazio 2");
+    queue.push("boa frase.");
+    assert.deepEqual(started, ["vazio 1", "vazio 2", "boa frase."]);
+    assert.equal(queue.playing, true, "a boa frase está mesmo a tocar");
+    assert.equal(queue.size, 0);
+});
+
+test("REGRESSÃO: uma saída que não libertasse prenderia a fila para sempre", () => {
+    // O comportamento que a PR #316 introduziu, reproduzido de propósito: se
+    // quem arranca a locução não libertar, nada mais é tocado e o fim de
+    // resposta nunca chega. É exatamente isto que o `release()` em todos os
+    // caminhos de speakOne impede.
+    const started = [];
+    let idle = 0;
+    const queue = createSpeechQueue({
+        start: (text) => started.push(text),
+        onIdle: () => {
+            idle += 1;
+        },
+    });
+    queue.push("primeira.");           // arranca e nunca liberta
+    queue.push("segunda.");
+    queue.push("terceira.");
+    assert.deepEqual(started, ["primeira."]);
+    assert.equal(queue.size, 2, "tudo o resto ficou preso");
+    assert.equal(idle, 0, "o micro nunca reabriria");
+});
+
+test("cancelar esquece a fila e não conta como fim de resposta", () => {
+    const h = harness();
+    h.queue.push("A.");
+    h.queue.push("B.");
+    h.queue.reset();
+    assert.equal(h.queue.size, 0);
+    assert.equal(h.queue.playing, false);
+    assert.equal(h.idle(), 0, "cancelar não é acabar de falar");
+    // Depois de cancelar, a fila volta a funcionar do zero.
+    h.queue.push("C.");
+    assert.equal(h.last().text, "C.");
+});
+
+test("um fragmento vazio nunca ocupa lugar na fila", () => {
+    const h = harness();
+    assert.equal(h.queue.push(""), false);
+    assert.equal(h.queue.push("   \n  "), false);
+    assert.equal(h.queue.push(null), false);
+    assert.equal(h.queue.push(undefined), false);
+    assert.equal(h.started.length, 0);
+    assert.equal(h.queue.playing, false);
+});
+
+test("a fila tem um limite — uma resposta desbocada não guarda minutos de áudio", () => {
+    const h = harness({ limit: 3 });
+    h.queue.push("a tocar.");          // esta sai logo da fila
+    assert.equal(h.queue.push("1."), true);
+    assert.equal(h.queue.push("2."), true);
+    assert.equal(h.queue.push("3."), true);
+    assert.equal(h.queue.push("4."), false, "acima do limite é recusado em silêncio");
+    assert.equal(h.queue.size, 3);
+    assert.ok(DEFAULT_QUEUE_LIMIT >= 32, "o limite por omissão tem de caber numa resposta normal");
+});
+
+// --- A repro concreta do relatório: a tabela markdown -------------------------
+
+// Cópia do splitSpeakable de MidaWidget.jsx (corta no último fim de frase, e `\n` conta).
+const splitSpeakable = (buffer) => {
+    const m = buffer.match(/^[\s\S]*[.!?…:\n]/);
+    if (!m) return [null, buffer];
+    return [m[0], buffer.slice(m[0].length)];
+};
+
+test("o separador de uma tabela markdown chega sozinho e fica vazio depois de limpo", () => {
+    // É esta a peça que prendia a fila: o splitSpeakable corta em `\n`, por isso
+    // `|---|---|` chega como fragmento próprio, passa a guarda de comprimento do
+    // widget (trim().length > 1) e o replaceTables não o salva — precisa do
+    // cabeçalho e do separador na MESMA string, e o streaming separa-os.
+    const chunk = "|---|---|\n";
+    const [speakable] = splitSpeakable(chunk);
+    assert.equal(speakable, chunk, "o widget considera-o falável");
+    assert.ok(speakable.trim().length > 1, "passa a guarda de comprimento do widget");
+    assert.equal(stripMarkdownForSpeech(speakable), "", "mas não sobra nada para falar");
+});
+
+test("uma resposta com tabela, fragmento a fragmento, não prende a fila", () => {
+    // Simula o caminho real: deltas → splitSpeakable → filtro do speakNext → fila.
+    const h = harness();
+    const speakNext = (text) => {
+        if (!stripMarkdownForSpeech(text)) return;    // o filtro que acrescentámos
+        h.queue.push(text);
+    };
+
+    const deltas = [
+        "Aqui estão as comissões.\n",
+        "| Mês | Valor |\n",
+        "|---|---|\n",
+        "| Junho | 1.998,40 € |\n",
+        "Precisas de mais alguma coisa?",
+    ];
+    let pending = "";
+    for (const delta of deltas) {
+        pending += delta;
+        const [speakable, rest] = splitSpeakable(pending);
+        if (speakable && speakable.trim().length > 1) {
+            pending = rest;
+            speakNext(speakable);
+        }
+    }
+    if (pending.trim()) speakNext(pending);
+
+    // Tudo o que entrou na fila tem mesmo texto para falar…
+    for (const { text } of h.started) {
+        assert.notEqual(stripMarkdownForSpeech(text), "", `fragmento mudo na fila: ${JSON.stringify(text)}`);
+    }
+    // …e a fila escoa até ao fim, frase a frase.
+    let guard = 0;
+    while (h.queue.playing) {
+        h.queue.release(h.last().id);
+        assert.ok((guard += 1) < 50, "a fila não escoou");
+    }
+    assert.equal(h.queue.size, 0);
+    assert.equal(h.idle(), 1, "a resposta chegou ao fim e o micro pode reabrir");
+    assert.ok(
+        h.started.some((s) => /comissões/i.test(s.text)),
+        "a primeira frase foi falada"
+    );
+    assert.ok(
+        h.started.some((s) => /mais alguma coisa/i.test(s.text)),
+        "a última frase, depois da tabela, também foi falada"
+    );
+});
+
+// --- Ligação no código real ---------------------------------------------------
+
+test("speakOne liberta a fila em todos os caminhos de saída", () => {
+    const src = read("resources/js/Components/Mida/useMidaAzureVoice.js");
+    const body = src.slice(src.indexOf("const speakOne = useCallback"), src.indexOf("speakOneRef.current = speakOne"));
+    assert.ok(body.length > 0, "speakOne não foi encontrado");
+
+    assert.ok(
+        /queueRef\.current\.release\(utteranceId\)/.test(body),
+        "a libertação tem de passar pela fila"
+    );
+    // Uma guarda por cada saída descrita no relatório.
+    assert.ok(/if \(!clean\) \{\s*release\(\);/.test(body), "texto vazio depois de limpo liberta");
+    assert.ok(
+        /gen !== speakGenRef\.current\) \{\s*\/\/[^\n]*\n\s*release\(\);/.test(body) ||
+            /gen !== speakGenRef\.current\) \{\s*release\(\);/.test(body),
+        "geração obsoleta liberta"
+    );
+    assert.ok(/catch \(e\) \{[\s\S]*?release\(\);/.test(body), "a exceção liberta");
+    // As duas saídas com áudio (fim normal e falha de síntese) passam pelo mesmo
+    // encerramento, e esse liberta sempre — mesmo quando a locução já foi ultrapassada.
+    assert.ok(/const endUtterance = \(\) => \{[\s\S]*?release\(\);\s*\};/.test(body), "o encerramento liberta");
+    assert.ok(/const failed = \(\) => \{[\s\S]*?endUtterance\(\);/.test(body), "a falha de síntese encerra");
+    assert.ok(/player\.onAudioEnd = \(\) => \{[\s\S]*?endUtterance\(\);/.test(body), "o fim do áudio encerra");
+    // …e o release não pode ficar preso atrás da guarda de geração, senão uma locução
+    // cancelada a meio do handshake voltava a prender a fila.
+    assert.ok(
+        /release\(\);\s*\/\/ A libertação, essa, é sempre incondicional\.|\/\/ A libertação, essa, é sempre incondicional\.\s*release\(\);/.test(body),
+        "o release do encerramento fica fora da guarda de geração"
+    );
+    // E nunca mais existe um bloqueio manual fora da fila.
+    assert.ok(!/playingRef/.test(src), "o bloqueio manual playingRef tem de desaparecer");
+});
+
+test("speakNext e speak recusam o que fica vazio depois de limpar a markdown", () => {
+    const src = read("resources/js/Components/Mida/useMidaAzureVoice.js");
+    const speakNext = src.slice(src.indexOf("const speakNext = useCallback"));
+    assert.ok(
+        /if \(!stripMarkdownForSpeech\(text\)\) return;/.test(speakNext),
+        "speakNext filtra antes de enfileirar"
+    );
+    const speak = src.slice(src.indexOf("const speak = useCallback"), src.indexOf("const speakNext = useCallback"));
+    assert.ok(/if \(!stripMarkdownForSpeech\(text\)\) return;/.test(speak), "speak filtra antes de enfileirar");
+});
+
+test("uma pergunta nova cancela a locução anterior em todos os níveis de voz", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
+    assert.ok(send.length > 0, "send não foi encontrado");
+    // Antes do primeiro await: tem de calar a resposta anterior logo no início do turno.
+    const beforeAwait = send.slice(0, send.indexOf("await"));
+    assert.ok(
+        /voiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(beforeAwait),
+        "send() tem de cancelar a voz no início do turno, não só no caminho sem streaming"
+    );
+});
+
+test("o temporizador que reabre o microfone é guardado e cancelado", () => {
+    const src = read("resources/js/Components/Mida/useMidaAzureVoice.js");
+    assert.ok(
+        /restartTimerRef\.current = setTimeout\(/.test(src),
+        "a reabertura da sessão tem de ficar guardada"
+    );
+    assert.ok(/clearRestartTimer/.test(src), "e tem de haver forma de a cancelar");
+    // O stopListening cancela-a, e o unmount chama o stopListening + o clear.
+    const stop = src.slice(src.indexOf("const stopListening = useCallback"), src.indexOf("const continuousRef"));
+    assert.ok(/clearRestartTimer\(\)/.test(stop), "parar de ouvir cancela a reabertura agendada");
+    const unmount = src.slice(src.indexOf("// Unmount: release mic and speaker."));
+    assert.ok(/clearRestartTimer\(\)/.test(unmount), "desmontar cancela a reabertura agendada");
+});
+
+test("o ecrã inteiro bloqueia o scroll por classe, nunca pelo style inline do body", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    assert.ok(
+        /document\.body\.classList\.add\("mida-stage-open"\)/.test(src) &&
+            /document\.body\.classList\.remove\("mida-stage-open"\)/.test(src),
+        "o palco tem de usar a classe"
+    );
+    // O style inline do body é o que o react-remove-scroll do Radix fotografa e repõe:
+    // escrever lá deixava a página sem scroll quando as ordens se invertiam (risco da PR #326).
+    assert.ok(
+        !/document\.body\.style\.overflow/.test(src),
+        "MidaWidget não pode escrever no style inline do body"
+    );
+    assert.ok(
+        /body\.mida-stage-open\s*\{[^}]*overflow:\s*hidden/.test(read("resources/css/app.css")),
+        "a regra tem de existir no CSS"
+    );
+});
+
+test("em ecrã inteiro o Esc volta ao painel em vez de fechar a Mida", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const sheet = src.slice(src.indexOf("<SheetContent"));
+    const escape = sheet.slice(sheet.indexOf("onEscapeKeyDown"), sheet.indexOf("className="));
+    assert.ok(escape.length > 0, "onEscapeKeyDown não foi encontrado");
+    assert.ok(/if \(!stage\) return;/.test(escape), "fora do palco o Esc continua a fechar");
+    assert.ok(/event\.preventDefault\(\)/.test(escape), "no palco o Radix não pode fechar a Sheet");
+    assert.ok(/setStage\(false\)/.test(escape), "e volta-se ao painel");
+});
+
+test("a Sheet escondida por trás do palco sai da ordem de tabulação", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const sheet = src.slice(src.indexOf("<SheetContent"), src.indexOf("<SheetHeader"));
+    assert.ok(/modal=\{!stage\}/.test(src), "a Sheet fica não-modal com o palco aberto");
+    assert.ok(
+        /\{\.\.\.\(stage \? \{ inert: "" \} : \{\}\)\}/.test(sheet),
+        "sem aprisionamento de foco, o Tab chegava aos botões da Sheet escondida"
+    );
+});
