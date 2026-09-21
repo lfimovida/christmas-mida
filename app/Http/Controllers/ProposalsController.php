@@ -189,28 +189,30 @@ class ProposalsController extends Controller
      * health issues of every client in the network were travelling in the
      * Inertia payload, one `console.log` away. Stripping here means the page
      * cannot leak what it was never sent.
+     *
+     * THIS IS A DENYLIST. It removes the keys it knows about, so a client
+     * field arriving under a key nobody listed goes straight through — which
+     * is exactly how `client_name` leaked the first time round. What keeps the
+     * two lists safe today is that their relations are loaded narrowly
+     * (`policyHolder:id,insurance_proposal_id,name` — the eager loads at
+     * reviewProposals(), around lines 365 and 521, each carrying the same
+     * warning), so there is very little client data in the payload to begin
+     * with.
+     *
+     * Widening one of those eager loads, or adding a column to `policyholders`
+     * / `insured_people` that the detail pages serialise whole, reopens the
+     * hole unless the key is added to CLIENT_IDENTITY_KEYS.
+     *
+     * The net under the list is the test, not the list:
+     * NationalCoordinatorDashboardNumbersTest walks the whole props tree
+     * looking for planted VALUES rather than for known field names, so it
+     * catches a client field arriving under a key this denylist never heard of
+     * — but only for the fields the fixture plants.
      */
     private static function withoutClientIdentity(array $row): array
     {
         return self::scrubClientIdentity($row, false);
     }
-
-    /**
-     * NOTE, for whoever touches the eager loads above: this is a DENYLIST.
-     *
-     * It removes the keys it knows about, so a client field that arrives under
-     * a key nobody listed goes straight through — which is exactly how
-     * `client_name` leaked the first time. What keeps the lists safe today is
-     * that the relations are loaded narrowly (`policyHolder:id,…,name`), so
-     * very little client data is in the payload to begin with.
-     *
-     * Widening one of those eager loads, or adding a column to policyholders /
-     * insured_people, reopens the hole unless the key is added to
-     * CLIENT_IDENTITY_KEYS. The test that guards this
-     * (NationalCoordinatorDashboardNumbersTest) walks the whole props tree
-     * looking for planted values rather than for known field names, so it will
-     * catch it — but only for the fields the fixture plants.
-     */
 
     /**
      * @param bool $insideClientRecord whether this node hangs under one of
@@ -362,6 +364,12 @@ class ProposalsController extends Controller
                     'creator',
                     'businessSector',
                     'insuranceProposal:id,proposal_id',
+                    // LF-1374 — deliberately narrow: `name` is the only client
+                    // column here, and it is the only one withoutClientIdentity()
+                    // has to remove for a coordinator. That method is a
+                    // DENYLIST — read its docblock before adding a column to
+                    // this line, or the new field reaches a coordinator's
+                    // browser unstripped.
                     'insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
@@ -518,6 +526,8 @@ class ProposalsController extends Controller
                     'proposal',
                     'insuranceType',
                     'proposal.insuranceProposal:id,proposal_id',
+                    // Same warning as the proposals query above: narrow on
+                    // purpose, and withoutClientIdentity() is a denylist.
                     'proposal.insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->whereHas('insuranceType', function($q) use ($businessSector) {
