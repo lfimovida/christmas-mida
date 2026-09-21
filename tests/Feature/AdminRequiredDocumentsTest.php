@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
+use App\Models\PropertyChecklistConfirmation;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateProcess;
 use App\Models\User;
@@ -253,5 +254,78 @@ class AdminRequiredDocumentsTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
+    }
+
+    // ------------------------------------------------------------------- M2
+    // O aviso «lista inicial, a confirmar» tem de poder calar-se por
+    // confirmação, e não só por alguém estragar a lista.
+
+    public function test_the_lf_can_silence_the_banner_by_confirming_without_touching_the_list(): void
+    {
+        $this->assertTrue(PropertyChecklistConfirmation::shouldWarnInitialList());
+
+        $this->actingAs($this->ceo)
+            ->post(route('admin.required-documents.confirm'))
+            ->assertSessionHasNoErrors();
+
+        // A lista continua exactamente igual à semeada...
+        $this->assertTrue(PropertyRequiredDocument::listIsUntouched());
+        // ...e mesmo assim o aviso cala-se, porque já não é sugestão nossa.
+        $this->assertFalse(PropertyChecklistConfirmation::shouldWarnInitialList());
+    }
+
+    public function test_a_confirmation_records_who_and_when_and_what(): void
+    {
+        $this->actingAs($this->ceo)->post(route('admin.required-documents.confirm'));
+
+        $confirmation = PropertyChecklistConfirmation::current();
+
+        $this->assertSame($this->ceo->id, $confirmation->confirmed_by);
+        $this->assertNotNull($confirmation->confirmed_at);
+        $this->assertStringContainsString('Caderneta Predial', $confirmation->confirmed_titles);
+    }
+
+    public function test_editing_the_list_after_confirming_never_brings_the_banner_back(): void
+    {
+        $this->actingAs($this->ceo)->post(route('admin.required-documents.confirm'));
+
+        PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first()
+            ->update(['title' => 'Outro documento qualquer']);
+        $this->assertFalse(PropertyChecklistConfirmation::shouldWarnInitialList());
+
+        // E nem sequer desfazer a edição o traz de volta: confirmada é confirmada.
+        PropertyRequiredDocument::query()->delete();
+        $this->seed(\Database\Seeders\PropertyRequiredDocumentsSeeder::class);
+        $this->assertTrue(PropertyRequiredDocument::listIsUntouched());
+        $this->assertFalse(PropertyChecklistConfirmation::shouldWarnInitialList());
+    }
+
+    public function test_the_screen_and_the_process_agree_on_the_banner(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $process = $this->makeProcess($consultant);
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page->where('property.isInitialList', true)->where('property.confirmation', null));
+        $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.property_documents_initial_list', true));
+
+        $this->actingAs($this->ceo)->post(route('admin.required-documents.confirm'));
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page
+                ->where('property.isInitialList', false)
+                ->where('property.confirmation.confirmed_by', $this->ceo->name));
+        $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.property_documents_initial_list', false));
+    }
+
+    public function test_only_the_ceo_and_superadmin_can_confirm(): void
+    {
+        $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->post(route('admin.required-documents.confirm'))
+            ->assertRedirect(route('homepage'));
+
+        $this->assertFalse(PropertyChecklistConfirmation::isConfirmed());
     }
 }

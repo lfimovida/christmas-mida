@@ -160,7 +160,7 @@ function OwnerCard({ process, permissions, constants }) {
         setSaving(true);
         router.patch(route("real-estate.process.update-owner", { id: process.id }), form, {
             preserveScroll: true,
-            onSuccess: () => { setEditing(false); handleToast({ message: "Dados do proprietário guardados.", type: "success" }); },
+            onSuccess: (page) => { setEditing(false); toastFlash(page, "Dados do proprietário guardados."); },
             onError: (e) => toastErrors(e, "Não foi possível guardar o proprietário."),
             onFinish: () => setSaving(false),
         });
@@ -307,7 +307,7 @@ function HouseCard({ process, permissions }) {
         setSaving(true);
         router.patch(route("real-estate.process.update-house", { id: process.id }), form, {
             preserveScroll: true,
-            onSuccess: () => { setEditing(false); handleToast({ message: "Dados do imóvel guardados.", type: "success" }); },
+            onSuccess: (page) => { setEditing(false); toastFlash(page, "Dados do imóvel guardados."); },
             onError: (e) => toastErrors(e, "Não foi possível guardar o imóvel."),
             onFinish: () => setSaving(false),
         });
@@ -365,7 +365,7 @@ function NotesCard({ process, canAdd }) {
         setSaving(true);
         router.post(route("real-estate.process.add-note", { id: process.id }), { note }, {
             preserveScroll: true,
-            onSuccess: () => { setNote(""); handleToast({ message: "Nota adicionada.", type: "success" }); },
+            onSuccess: (page) => { setNote(""); toastFlash(page, "Nota adicionada."); },
             onError: (e) => toastErrors(e, "Não foi possível adicionar a nota."),
             onFinish: () => setSaving(false),
         });
@@ -420,7 +420,7 @@ function RemindersCard({ process, canManage }) {
         setSaving(true);
         router.patch(route("real-estate.process.update-reminders", { id: process.id }), { reminders_enabled: enabled, reminder_time: time }, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: "Horário do lembrete atualizado.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, "Horário do lembrete atualizado."),
             onError: (e) => toastErrors(e, "Não foi possível alterar o horário."),
             onFinish: () => setSaving(false),
         });
@@ -430,7 +430,7 @@ function RemindersCard({ process, canManage }) {
         setSending(true);
         router.post(route("real-estate.process.send-reminder", { id: process.id }), {}, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: "Lembrete enviado ao proprietário.", type: "success" }),
+            onSuccess: (page) => toastFlash(page, "Lembrete enviado ao proprietário."),
             onError: (e) => toastErrors(e, "Não foi possível enviar o lembrete."),
             onFinish: () => setSending(false),
         });
@@ -595,13 +595,13 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
 
     const setPendingSide = (value, msg) => router.patch(route("real-estate.process.update-pending-side", { id: process.id }), { pending_side: value }, {
         preserveScroll: true,
-        onSuccess: () => handleToast({ message: msg, type: "success" }),
+        onSuccess: (page) => toastFlash(page, msg),
         onError: (e) => toastErrors(e, "Não foi possível atualizar a pendência."),
     });
 
     const setPriority = (priority) => router.patch(route("real-estate.process.update-priority", { id: process.id }), { priority }, {
         preserveScroll: true,
-        onSuccess: () => handleToast({ message: `Prioridade alterada para «${PRIORITY_META[priority].label}».`, type: "success" }),
+        onSuccess: (page) => toastFlash(page, `Prioridade alterada para «${PRIORITY_META[priority].label}».`),
         onError: (e) => toastErrors(e, "Não foi possível alterar a prioridade."),
     });
 

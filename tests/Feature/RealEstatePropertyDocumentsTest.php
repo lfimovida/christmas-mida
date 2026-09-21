@@ -45,6 +45,22 @@ class RealEstatePropertyDocumentsTest extends TestCase
         return PropertyRequiredDocument::forProperty($this->process->house);
     }
 
+    /** Carrega um ficheiro para a linha genérica com este título. */
+    private function uploadTitled(string $title)
+    {
+        $item = PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)
+            ->get()
+            ->first(fn (PropertyRequiredDocument $r) => $r->title === $title)
+            ?? PropertyRequiredDocument::create([
+                'property_type' => PropertyRequiredDocument::GENERIC_TYPE,
+                'order' => 99,
+                'title' => $title,
+                'is_required' => false,
+            ]);
+
+        return $this->upload($item);
+    }
+
     private function upload(PropertyRequiredDocument $item, ?User $as = null)
     {
         return $this->actingAs($as ?? $this->consultant)->post(
@@ -384,5 +400,136 @@ class RealEstatePropertyDocumentsTest extends TestCase
         ]);
 
         $this->assertFalse(PropertyRequiredDocument::listIsUntouched());
+    }
+
+    // ------------------------------------------------------------------- H2
+    // Um ficheiro preenche NO MÁXIMO uma linha. É invariante, não coincidência.
+
+    public function test_one_file_can_never_satisfy_two_rows(): void
+    {
+        // Duas linhas com a MESMA chave de título na lista que se aplica. É um
+        // erro de configuração — o ecrã já o recusa —, mas o que não pode
+        // acontecer é esse erro virar uma checklist completa em falso e um
+        // processo no marketing com documentos por entregar.
+        PropertyRequiredDocument::query()->delete();
+        $a = PropertyRequiredDocument::create([
+            'property_type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'order' => 1, 'title' => 'Caderneta Predial', 'is_required' => true,
+        ]);
+        PropertyRequiredDocument::create([
+            'property_type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'order' => 2, 'title' => 'Caderneta  Predial', 'is_required' => true,
+        ]);
+
+        $this->upload($a);
+
+        $fresh = $this->process->fresh();
+        $checklist = $fresh->propertyDocumentChecklist();
+
+        // Um ficheiro, uma linha preenchida — nunca duas.
+        $this->assertSame(1, $checklist->filter(fn (array $r) => $r['document'] !== null)->count());
+        $this->assertFalse($fresh->propertyDocumentsComplete());
+        $this->assertSame(1, $fresh->propertyDocumentsMissingCount());
+    }
+
+    public function test_one_orphan_file_fills_one_row_even_with_repeated_titles(): void
+    {
+        // O mesmo, mas pelo caminho do cruzamento por título: o ficheiro foi
+        // entregue numa lista antiga e a nova tem duas linhas equivalentes.
+        $item = $this->checklist()->first();
+        $this->upload($item);
+
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 1, 'title' => 'Caderneta Predial', 'is_required' => true,
+        ]);
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 2, 'title' => 'CADERNETA  PREDIAL', 'is_required' => true,
+        ]);
+
+        $fresh = $this->process->fresh();
+        $checklist = $fresh->propertyDocumentChecklist();
+
+        $filled = $checklist->where('applies_now', true)->filter(fn (array $r) => $r['document'] !== null);
+        $this->assertSame(1, $filled->count(), 'um ficheiro não pode preencher duas linhas');
+        $this->assertFalse($fresh->propertyDocumentsComplete());
+    }
+
+    public function test_two_files_fill_two_rows(): void
+    {
+        // O contrapeso: consumir não pode roubar ficheiros a quem tem direito.
+        PropertyRequiredDocument::query()->delete();
+        $a = PropertyRequiredDocument::create([
+            'property_type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'order' => 1, 'title' => 'Caderneta Predial', 'is_required' => true,
+        ]);
+        $b = PropertyRequiredDocument::create([
+            'property_type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'order' => 2, 'title' => 'Certidão Permanente', 'is_required' => true,
+        ]);
+
+        $this->upload($a);
+        $this->upload($b);
+
+        $fresh = $this->process->fresh();
+        $this->assertSame(2, $fresh->propertyDocumentChecklist()->filter(fn (array $r) => $r['document'] !== null)->count());
+        $this->assertTrue($fresh->propertyDocumentsComplete());
+    }
+
+    public function test_the_backoffice_refuses_titles_that_differ_only_by_spacing(): void
+    {
+        // A mesma pergunta — «são o mesmo título?» — tem de ter a mesma
+        // resposta no guarda e no cruzamento. Foi terem sido duas que abriu o H2.
+        $ceo = $this->userWithRole('CEO');
+
+        $this->actingAs($ceo)->post(route('admin.required-documents.update'), [
+            'list' => 'property',
+            'type' => PropertyRequiredDocument::GENERIC_TYPE,
+            'items' => [
+                ['id' => null, 'title' => 'Caderneta Predial', 'subtitle' => null, 'is_required' => true],
+                ['id' => null, 'title' => 'Caderneta  Predial', 'subtitle' => null, 'is_required' => true],
+            ],
+        ])->assertSessionHasErrors('items');
+    }
+
+    public function test_the_title_key_is_the_same_question_everywhere(): void
+    {
+        $this->assertSame(
+            PropertyRequiredDocument::titleKey('Caderneta  Predial'),
+            PropertyRequiredDocument::titleKey('  caderneta predial ')
+        );
+
+        // Acentos NÃO dobram: o erro por defeito é o seguro.
+        $this->assertNotSame(
+            PropertyRequiredDocument::titleKey('Certidão'),
+            PropertyRequiredDocument::titleKey('Certidao')
+        );
+    }
+
+    public function test_a_near_identical_title_is_flagged_not_matched(): void
+    {
+        // Entrega-se com a lista genérica a valer...
+        $this->upload($this->checklist()->first());          // Caderneta Predial
+        $this->uploadTitled('Certidão Permanente');
+
+        // ...e só depois nasce a lista própria deste tipo de imóvel, que pede o
+        // mesmo documento SEM acento. Não se cruza — mas quem olha tem de ver a
+        // parecença, senão o proprietário entrega duas vezes.
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 1, 'title' => 'Caderneta Predial ', 'is_required' => true,
+        ]);
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 2, 'title' => 'Certidao Permanente', 'is_required' => true,
+        ]);
+
+        $checklist = $this->process->fresh()->propertyDocumentChecklist();
+        $extra = $checklist->firstWhere('title', 'Certidão Permanente');
+
+        $this->assertNotNull($extra);
+        $this->assertFalse($extra['applies_now'], 'títulos com acentos diferentes não se cruzam');
+        $this->assertSame('Certidao Permanente', $extra['near_match_title'], 'mas a parecença é assinalada');
     }
 }

@@ -817,7 +817,7 @@ class RealEstateProcessController extends Controller
                 'property_documents_missing' => $process->propertyDocumentsMissingCount(),
                 // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
                 // L&F editar a lista.
-                'property_documents_initial_list' => PropertyRequiredDocument::listIsUntouched(),
+                'property_documents_initial_list' => \App\Models\PropertyChecklistConfirmation::shouldWarnInitialList(),
                 'marketing' => $this->marketingPayload($process),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
@@ -1568,7 +1568,6 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing')) {
             abort(403, 'Não tens permissão para editar o marketing deste processo.');
         }
-        $this->assertMarketingUnlocked($process);
 
         $validated = $request->validate([
             'listing_text' => 'nullable|string|max:8000',
@@ -1578,6 +1577,14 @@ class RealEstateProcessController extends Controller
         ]);
 
         $text = trim((string) ($validated['listing_text'] ?? ''));
+
+        // O portão trava escrever, nunca **apagar** — a mesma isenção que os
+        // botões de remover têm. Guardar texto vazio é como se tira o texto do
+        // ar, e tirar do ar tem de funcionar sempre. A validação corre antes,
+        // para se saber o que se está a guardar antes de decidir travá-lo.
+        if ($text !== '') {
+            $this->assertMarketingUnlocked($process);
+        }
 
         $process->marketing_listing_text = $text !== '' ? $text : null;
         $process->marketing_listing_text_source = $text !== '' ? $validated['listing_text_source'] : null;

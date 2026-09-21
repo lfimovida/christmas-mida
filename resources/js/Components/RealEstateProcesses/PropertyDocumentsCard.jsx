@@ -181,6 +181,21 @@ export default function PropertyDocumentsCard({ process, canManage }) {
                                             <p className="text-[11px] text-gray-500 break-all">
                                                 {item.document?.name} · carregado por {item.document?.uploaded_by || "—"} em {item.document?.uploaded_at_formatted}
                                             </p>
+                                            {/* Títulos que só diferem em acentos não são cruzados de
+                                                propósito — juntá-los arriscava dar por entregue um
+                                                documento que não é o mesmo. Mas quem olha tem de ver a
+                                                parecença, senão é o proprietário que paga a entregar
+                                                outra vez o que já entregou. */}
+                                            {item.near_match_title && (
+                                                <p className="text-[11px] text-amber-700 mt-1 flex items-start gap-1.5">
+                                                    <FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                                                    <span>
+                                                        Parecido com «{item.near_match_title}», que continua por entregar.
+                                                        Se for o mesmo documento, muda o nome na checklist ou volta a
+                                                        carregá-lo na linha certa.
+                                                    </span>
+                                                </p>
+                                            )}
                                         </div>
                                         {item.document?.url && (
                                             <a href={item.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline flex-shrink-0">Ver</a>

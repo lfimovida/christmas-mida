@@ -997,6 +997,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/documentos-exigidos', 'middleware' => [\App\Http\Middleware\RequiredDocumentsSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'index'])->name('admin.required-documents.index');
         Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'update'])->name('admin.required-documents.update');
+        Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

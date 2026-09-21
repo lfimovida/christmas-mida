@@ -116,9 +116,19 @@ PROMPT;
 
         // Só os TÍTULOS dos documentos entregues. O conteúdo dos PDF fica no
         // disco privado, onde pertence.
+        //
+        // CONTRATO, desde a LF-100242 (M1): «entregues» quer dizer **tudo o que
+        // o proprietário entregou**, incluindo o que a checklist atual já não
+        // pede (`applies_now = false`). É deliberado e a frase continua
+        // verdadeira — um certificado energético entregue está entregue, quer a
+        // L&F continue a pedi-lo ou não, e é isso que interessa a quem escreve
+        // o anúncio. Não se filtra por `applies_now` de propósito: filtrar
+        // faria a Mida deixar de poder dizer que o imóvel tem documentação que
+        // tem mesmo.
         $delivered = $process->propertyDocumentChecklist()
             ->filter(fn (array $row) => $row['document'] !== null)
             ->pluck('title')
+            ->unique()
             ->values()
             ->all();
 

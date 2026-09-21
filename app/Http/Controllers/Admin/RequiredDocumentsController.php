@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
+use App\Models\PropertyChecklistConfirmation;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateProcess;
 use App\Services\RealEstateStageAutoAdvance;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -45,9 +47,14 @@ class RequiredDocumentsController extends Controller
                 'genericTypeLabel' => PropertyRequiredDocument::GENERIC_TYPE_LABEL,
                 'groups' => $this->propertyGroups(),
                 // M2 — o aviso «lista inicial, a confirmar» só faz sentido
-                // enquanto a lista for de facto a nossa sugestão. Depois de a
-                // L&F lhe mexer, repeti-lo é mentira.
-                'isInitialList' => PropertyRequiredDocument::listIsUntouched(),
+                // enquanto a lista for de facto a nossa sugestão E ninguém a
+                // tiver confirmado. Depois de a L&F lhe mexer, ou de a
+                // confirmar, repeti-lo é mentira.
+                'isInitialList' => PropertyChecklistConfirmation::shouldWarnInitialList(),
+                'confirmation' => ($c = PropertyChecklistConfirmation::current()) ? [
+                    'confirmed_by' => $c->confirmer?->name,
+                    'confirmed_at_formatted' => $c->confirmed_at?->format('d-m-Y H:i'),
+                ] : null,
                 // Tipos de imóvel já usados nos imóveis registados, para o
                 // ecrã sugerir uma lista em vez de pedir texto livre.
                 'suggestedTypes' => DB::table('houses')
@@ -63,6 +70,26 @@ class RequiredDocumentsController extends Controller
                 'fallbackType' => 'Crédito Pessoal',
             ],
         ]);
+    }
+
+    /**
+     * «A L&F confirmou esta lista» — cala o aviso sem obrigar a estragar nada.
+     *
+     * Guarda os títulos tal como estavam nesse dia: a lista pode mudar depois,
+     * e o rasto continua a dizer ao que a confirmação se referia.
+     */
+    public function confirm()
+    {
+        PropertyChecklistConfirmation::create([
+            'confirmed_by' => Auth::id(),
+            'confirmed_at' => now(),
+            'confirmed_titles' => PropertyRequiredDocument::orderBy('property_type')->orderBy('order')
+                ->get()
+                ->map(fn (PropertyRequiredDocument $row) => $row->property_type . ' · ' . $row->title)
+                ->implode("\n"),
+        ]);
+
+        return redirect()->back()->with('success', 'Checklist de documentos do imóvel confirmada.');
     }
 
     /** As linhas do imóvel, agrupadas por tipo, com a contagem de ficheiros. */
@@ -159,7 +186,15 @@ class RequiredDocumentsController extends Controller
 
         // Nomes repetidos dentro da mesma lista tornariam a checklist ambígua
         // para quem a preenche (duas linhas «Caderneta Predial»).
-        $titles = array_map(fn (array $i) => mb_strtolower(trim($i['title'])), $validated['items']);
+        //
+        // A chave é a MESMA que o cruzamento por título usa
+        // (PropertyRequiredDocument::titleKey). Terem sido duas normalizações
+        // diferentes abriu o H2: este guarda não colapsava espaços, o
+        // cruzamento colapsava, e «Caderneta  Predial» passava aqui como título
+        // distinto para depois colidir lá — um ficheiro a satisfazer duas
+        // linhas obrigatórias e a etapa a avançar sozinha em falso. Quem
+        // pergunta «são o mesmo título?» pergunta num sítio só.
+        $titles = array_map(fn (array $i) => PropertyRequiredDocument::titleKey($i['title']), $validated['items']);
         if (count($titles) !== count(array_unique($titles))) {
             throw ValidationException::withMessages(['items' => 'Há documentos repetidos nesta lista.']);
         }

@@ -276,6 +276,65 @@ class RealEstateMarketingTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('process.marketing.locked_reason', null));
     }
 
+    public function test_taking_the_listing_text_down_is_never_blocked_by_the_gate(): void
+    {
+        // Mesmo raciocínio dos botões de remover: o portão trava escrever,
+        // nunca apagar. Guardar texto vazio é como se tira o texto do ar.
+        $process = $this->lockedProcess();
+        $process->forceFill([
+            'marketing_listing_text' => 'Texto que entrou antes de o portão fechar.',
+            'marketing_listing_text_source' => 'consultor',
+            'marketing_listing_text_updated_by' => $this->consultant->id,
+            'marketing_listing_text_updated_at' => now(),
+        ])->save();
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.save-marketing-text', ['id' => $process->id]),
+            ['listing_text' => '   ', 'listing_text_source' => 'consultor']
+        )->assertSessionHasNoErrors();
+
+        $this->assertNull($process->fresh()->marketing_listing_text);
+
+        // Mas voltar a escrever continua travado.
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.save-marketing-text', ['id' => $process->id]),
+            ['listing_text' => 'Texto novo', 'listing_text_source' => 'consultor']
+        )->assertSessionHasErrors('marketing');
+    }
+
+    public function test_the_prompt_lists_every_delivered_document_even_the_unlisted_ones(): void
+    {
+        // CONTRATO (M1/LOW): «entregues» quer dizer tudo o que o proprietário
+        // entregou, incluindo o que a checklist atual já não pede. A frase
+        // continua verdadeira e é o que interessa a quem escreve o anúncio.
+        $item = PropertyRequiredDocument::forProperty($this->process->house)->first();
+        Document::create([
+            'name' => 'certificado.pdf',
+            'path' => 'real-estate-processes/' . $this->process->id . '/documentos-imovel/9.pdf',
+            'size' => 10,
+            'url' => '',
+            'is_public' => false,
+            'document_type' => RealEstateProcess::PROPERTY_DOCUMENT_TYPE,
+            'real_estate_process_id' => $this->process->id,
+            'property_required_document_id' => $item->id,
+            'created_by' => $this->consultant->id,
+        ]);
+
+        // A lista deste tipo de imóvel deixa de pedir esse documento.
+        PropertyRequiredDocument::create([
+            'property_type' => $this->process->house->property_type,
+            'order' => 1,
+            'title' => 'Certidão de Infraestruturas',
+            'is_required' => true,
+        ]);
+
+        $writer = new RealEstateListingTextWriter(new FakeListingProvider('x'));
+        $prompt = $writer->userPrompt($this->process->fresh());
+
+        $this->assertStringContainsString($item->title, $prompt);
+        $this->assertStringNotContainsString('certificado.pdf', $prompt);
+    }
+
     public function test_a_stranger_cannot_touch_the_marketing(): void
     {
         $this->actingAs($this->userWithRole('Consultant'))->post(

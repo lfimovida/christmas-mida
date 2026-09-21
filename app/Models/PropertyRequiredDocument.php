@@ -66,6 +66,47 @@ class PropertyRequiredDocument extends Model
         ['title' => 'Planta do Imóvel',             'subtitle' => 'Planta de arquitetura ou planta cadastral.'],
     ];
 
+    /**
+     * A chave que decide se dois títulos são «o mesmo documento».
+     *
+     * **Uma definição só, usada por quem pergunta** — e pergunta-se em dois
+     * sítios que têm de concordar: o guarda de títulos repetidos no ecrã de
+     * backoffice, e o cruzamento por título que impede que uma mudança de lista
+     * faça desaparecer o que o proprietário já entregou
+     * (RealEstateProcess::propertyDocumentChecklist).
+     *
+     * Terem sido duas normalizações diferentes abriu um buraco sério (H2): o
+     * guarda só fazia `mb_strtolower(trim())`, o cruzamento também colapsava
+     * espaços, e por isso «Caderneta Predial» e «Caderneta  Predial» passavam o
+     * guarda como títulos distintos e colidiam no cruzamento — **um ficheiro
+     * satisfazia duas linhas obrigatórias** e o processo avançava sozinho para
+     * o marketing com documentos por entregar.
+     *
+     * NÃO dobra acentos, de propósito: «Certidão» e «Certidao» ficam títulos
+     * diferentes. Dobrá-los arriscava juntar dois documentos genuinamente
+     * distintos, e o erro neste sentido é o seguro — o documento aparece como
+     * entregue fora da checklist e a linha fica por preencher, em vez de dar
+     * uma checklist por completa que não está. O ecrã assinala a parecença para
+     * que ninguém tenha de adivinhar.
+     */
+    public static function titleKey(?string $title): string
+    {
+        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $title)));
+    }
+
+    /**
+     * A mesma chave, mas com os acentos dobrados — **só para assinalar
+     * parecenças no ecrã**, nunca para decidir que dois documentos são o mesmo.
+     */
+    public static function looseTitleKey(?string $title): string
+    {
+        $key = self::titleKey($title);
+
+        $folded = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $key);
+
+        return $folded === false ? $key : mb_strtolower(preg_replace('/[^a-z0-9 ]/i', '', $folded));
+    }
+
     public function uploadedDocuments()
     {
         return $this->hasMany(Document::class, 'property_required_document_id');

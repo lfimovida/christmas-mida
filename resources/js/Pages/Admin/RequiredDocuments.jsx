@@ -23,6 +23,18 @@ export default function RequiredDocuments({ auth, property, funding }) {
     // leu o fechar — e cada gravação nova volta a armá-lo, senão um «Entendido»
     // calava todos os avisos seguintes desta sessão.
     const [warningDismissed, setWarningDismissed] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+
+    const confirmList = () => {
+        setConfirming(true);
+        router.post(route("admin.required-documents.confirm"), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Checklist confirmada."),
+            onError: (e) => toastErrors(e, "Não foi possível confirmar a checklist."),
+            onFinish: () => setConfirming(false),
+        });
+    };
+
     useEffect(() => router.on('success', () => setWarningDismissed(false)), []);
     const warning = !warningDismissed ? flash?.warning : null;
 
@@ -81,7 +93,25 @@ export default function RequiredDocuments({ auth, property, funding }) {
                                         Os documentos abaixo são uma sugestão nossa para o produto arrancar — não uma decisão da L&amp;F.
                                         Ajusta-os à vontade: é aqui que a resposta fica registada.
                                     </p>
+                                    {/* Se a lista estiver certa como está, confirmar tem de ser
+                                        possível sem lhe mexer — senão a única forma de calar o
+                                        aviso era estragá-la. */}
+                                    <button
+                                        type="button"
+                                        onClick={confirmList}
+                                        disabled={confirming}
+                                        className="mt-3 text-xs font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50"
+                                    >
+                                        {confirming ? "A confirmar…" : "A L&F confirmou esta lista"}
+                                    </button>
                                 </div>
+                            )}
+                            {property.confirmation && (
+                                <p className="text-xs text-gray-500">
+                                    Checklist confirmada pela L&amp;F
+                                    {property.confirmation.confirmed_by ? ` por ${property.confirmation.confirmed_by}` : ""}
+                                    {property.confirmation.confirmed_at_formatted ? ` em ${property.confirmation.confirmed_at_formatted}` : ""}.
+                                </p>
                             )}
                             <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
                                 Os documentos marcados <strong>Obrigatórios</strong> são o que faz um processo de

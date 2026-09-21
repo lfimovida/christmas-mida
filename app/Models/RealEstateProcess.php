@@ -568,12 +568,6 @@ class RealEstateProcess extends Model
         return $this->house_id ? House::find($this->house_id) : null;
     }
 
-    /** Chave de comparação de um título de documento (M1). */
-    private static function documentTitleKey(?string $title): string
-    {
-        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $title)));
-    }
-
     /**
      * A checklist deste processo, já com o estado de cada linha: a lista que se
      * aplica ao tipo de imóvel (PropertyRequiredDocument::forProperty) cruzada
@@ -611,25 +605,50 @@ class RealEstateProcess extends Model
             ->orderByDesc('id')
             ->get();
 
-        $byRequiredId = $uploads->groupBy('property_required_document_id');
         $currentIds = $required->pluck('id')->all();
 
-        // Ficheiros cuja linha já não faz parte da lista deste imóvel.
-        $orphans = $uploads
-            ->reject(fn (Document $d) => in_array((int) $d->property_required_document_id, $currentIds, true))
-            ->groupBy(fn (Document $d) => self::documentTitleKey($d->propertyRequiredDocument?->title));
+        // INVARIANTE: um ficheiro preenche NO MÁXIMO uma linha.
+        //
+        // Não é uma coincidência da normalização — é a regra, e está imposta
+        // pela estrutura: cada ficheiro entra numa fila, e ser atribuído a uma
+        // linha **consome-o** dessa fila. Antes, atribuir só anotava o id num
+        // array que mais ninguém lia durante o `map`, por isso duas linhas com
+        // a mesma chave recebiam o MESMO documento, a checklist dava-se por
+        // completa e o processo avançava sozinho para o marketing com
+        // documentos por entregar (H2). Duas linhas iguais são um erro de
+        // configuração; o que não pode acontecer é esse erro virar uma etapa
+        // concluída em falso.
+        $byRequiredId = [];
+        $byTitle = [];
 
-        $claimed = [];
+        foreach ($uploads as $doc) {
+            $requiredId = (int) $doc->property_required_document_id;
 
-        $rows = $required->map(function (PropertyRequiredDocument $item) use ($byRequiredId, $orphans, &$claimed) {
-            $doc = $byRequiredId->get($item->id)?->first();
+            if (in_array($requiredId, $currentIds, true)) {
+                $byRequiredId[$requiredId][] = $doc;
+                continue;
+            }
+
+            // Órfão: a linha por que foi entregue já não faz parte desta lista.
+            $byTitle[PropertyRequiredDocument::titleKey($doc->propertyRequiredDocument?->title)][] = $doc;
+        }
+
+        /** Tira o primeiro ficheiro de uma fila — e tira-o mesmo. */
+        $take = function (array &$queues, string|int $key): ?Document {
+            if (empty($queues[$key])) {
+                return null;
+            }
+
+            return array_shift($queues[$key]);
+        };
+
+        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $take) {
+            $doc = $take($byRequiredId, (int) $item->id);
             $deliveredUnder = null;
 
             if (! $doc) {
-                $key = self::documentTitleKey($item->title);
-                $doc = $orphans->get($key)?->first();
+                $doc = $take($byTitle, PropertyRequiredDocument::titleKey($item->title));
                 if ($doc) {
-                    $claimed[] = $doc->id;
                     $deliveredUnder = $doc->propertyRequiredDocument?->property_type;
                 }
             }
@@ -637,19 +656,38 @@ class RealEstateProcess extends Model
             return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder);
         })->values();
 
-        // O que foi entregue e já não é pedido: visível, mas fora da contagem.
-        $extras = $orphans->flatten()
-            ->reject(fn (Document $d) => in_array($d->id, $claimed, true))
-            ->unique('property_required_document_id')
-            ->map(fn (Document $d) => self::checklistRow(
-                $d->property_required_document_id,
-                $d->propertyRequiredDocument?->title ?? 'Documento entregue',
-                'Entregue pelo proprietário. Já não faz parte da checklist deste imóvel.',
-                false,
-                false,
-                $d,
-                $d->propertyRequiredDocument?->property_type
-            ))
+        // O que sobrou nas filas dos órfãos: entregue, já não pedido. Visível e
+        // descarregável, fora da contagem.
+        //
+        // Se o título for quase igual ao de uma linha que ficou por preencher
+        // — «Certidão» entregue contra «Certidao» pedida —, o ecrã assinala-o.
+        // De propósito NÃO se cruzam: dobrar acentos arriscava juntar dois
+        // documentos diferentes, e o erro por defeito é o seguro. Mas quem está
+        // a olhar tem de ver a parecença, senão é o proprietário que paga a
+        // entregar outra vez o que já entregou.
+        $undeliveredLoose = $rows
+            ->filter(fn (array $row) => $row['applies_now'] && $row['document'] === null)
+            ->mapWithKeys(fn (array $row) => [PropertyRequiredDocument::looseTitleKey($row['title']) => $row['title']]);
+
+        $extras = collect($byTitle)
+            ->flatten()
+            ->map(function (Document $d) use ($undeliveredLoose) {
+                $title = $d->propertyRequiredDocument?->title ?? 'Documento entregue';
+                $nearMatch = $undeliveredLoose->get(PropertyRequiredDocument::looseTitleKey($title));
+
+                return self::checklistRow(
+                    $d->property_required_document_id,
+                    $title,
+                    'Entregue pelo proprietário. Já não faz parte da checklist deste imóvel.',
+                    false,
+                    false,
+                    $d,
+                    $d->propertyRequiredDocument?->property_type,
+                    // Só quando os títulos não são MESMO o mesmo (esses já
+                    // teriam sido cruzados acima).
+                    $nearMatch !== $title ? $nearMatch : null
+                );
+            })
             ->values();
 
         return $rows->concat($extras)->values();
@@ -663,7 +701,8 @@ class RealEstateProcess extends Model
         bool $isRequired,
         bool $appliesNow,
         ?Document $doc,
-        ?string $deliveredUnder
+        ?string $deliveredUnder,
+        ?string $nearMatchTitle = null
     ): array {
         return [
             'id' => $id,
@@ -674,6 +713,9 @@ class RealEstateProcess extends Model
             // checklist estar completa e o ecrã mostra-o à parte.
             'applies_now' => $appliesNow,
             'delivered_under' => $deliveredUnder,
+            // Título de uma linha por entregar que é quase igual a este (só
+            // difere em acentos). Pista para quem olha, nunca um cruzamento.
+            'near_match_title' => $nearMatchTitle,
             'document' => $doc ? [
                 'id' => $doc->id,
                 'name' => $doc->name,
