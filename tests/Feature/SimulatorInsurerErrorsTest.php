@@ -6,6 +6,7 @@ use App\Models\Simulation;
 use App\Models\User;
 use App\Services\Insurance\ProductLimits;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Tests\Feature\Support\FakesRealVida;
 use Tests\TestCase;
@@ -191,10 +192,57 @@ class SimulatorInsurerErrorsTest extends TestCase
 
         $response->assertStatus(422);
         $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    /**
+     * M3 (revisão #337, decisão do André): os limites de idade só valem no
+     * simulador público. O staff cota o que introduzir — o pedido chega à
+     * seguradora e a resposta dela é a resposta.
+     */
+    public function test_the_internal_personal_accidents_simulator_has_no_age_gate(): void
+    {
+        $this->fakeRealVida();
 
         $this->actingAs($this->staffUser())
             ->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => '1900-01-01']))
-            ->assertStatus(422);
+            ->assertOk();
+
+        $this->assertStringStartsWith('1900-01-01', $this->sentTo('sims/apg/quote')['birthday']);
+        $this->assertSame(1, Simulation::count());
+    }
+
+    /**
+     * M2 (revisão #337): um erro NOSSO no caminho da cotação (TypeError…) dá
+     * o mesmo 503 fixo ao visitante, mas tem de chegar ao handler de exceções
+     * (Sentry/GlitchTip) — antes ficava só numa linha de Log::error.
+     */
+    public function test_a_bug_of_ours_is_a_503_for_the_visitor_and_is_reported(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::PA_QUOTE => fn () => throw new \TypeError('argument #1 must be of type array, null given')]);
+
+        $response = $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload());
+
+        $response->assertStatus(503)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.');
+        $this->assertStringNotContainsString('TypeError', $response->getContent());
+        $this->assertStringNotContainsString('argument #1', $response->getContent());
+
+        // O que chega ao handler é o TypeError em si (o `catch (\Exception)`
+        // interno não o apanha), com o stack trace intacto.
+        Exceptions::assertReported(\TypeError::class);
+        Exceptions::assertReportedCount(1);
+    }
+
+    public function test_an_insurer_refusal_is_not_reported_as_an_exception(): void
+    {
+        Exceptions::fake();
+        $this->fakeRealVida([self::PA_QUOTE => Http::response(self::RAW_PA_REJECTION, 400)]);
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())->assertStatus(422);
+
+        Exceptions::assertNothingReported();
     }
 
     public function test_the_raw_insurer_message_is_still_logged_for_support(): void
@@ -281,6 +329,18 @@ class SimulatorInsurerErrorsTest extends TestCase
 
         $response->assertStatus(422);
         $this->assertNoRawInsurerText($response->getContent());
+    }
+
+    /** M3: no age gate on the staff Vida Pleno simulator either — the insurer answers. */
+    public function test_the_internal_vida_pleno_simulator_has_no_age_gate(): void
+    {
+        $this->fakeRealVida();
+
+        $this->actingAs($this->staffUser())
+            ->postJson(route('simulate-vp'), $this->vpPayload(['birthDay1Insurance' => '1900-01-01T00:00:00.000Z']))
+            ->assertOk();
+
+        $this->assertStringStartsWith('1900-01-01', $this->sentTo('sims/fulllife')['birthDay1Insurance']);
     }
 
     // --------------------------------------------------- Vida Habitação

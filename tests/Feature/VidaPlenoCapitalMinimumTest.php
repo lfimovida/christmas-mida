@@ -16,7 +16,10 @@ use Tests\TestCase;
  * controlador subia o capital para 120 000 em silêncio antes de chamar a API,
  * e a página mostrava o valor ajustado como se fosse o pedido.
  *
- *  (b) o mínimo é validado do nosso lado, antes da chamada — 422 com o valor;
+ *  (b) M1 (revisão #337): o «bump» silencioso desapareceu, mas NÃO o
+ *      substituímos por uma recusa nossa — 120 000 € nunca foi confirmado
+ *      como mínimo da Real Vida (sondagem de 20/09 impossível: API em
+ *      500/502). O capital pedido vai tal e qual; recusa dela = 422 pt-PT;
  *  (a) quando, ainda assim, o capital devolvido difere do pedido, a resposta
  *      traz `capital_adjustment` e a página diz ao visitante;
  *  (c) o VH tem a mesma verificação sobre o capital do 1.º ano da projeção.
@@ -30,49 +33,59 @@ class VidaPlenoCapitalMinimumTest extends TestCase
 
     // ------------------------------------------------------------- (b)
 
-    public function test_a_capital_below_the_minimum_is_rejected_before_the_insurer_is_called(): void
+    /**
+     * M1 (revisão #337): NÃO recusamos um capital por baixo de um número que
+     * nunca foi confirmado. 120 000 € era o valor que o controlador já usava
+     * no «bump» silencioso, mas a sondagem à API de 20/09 não chegou a correr
+     * (fulllife e saúde em 500/502 ao fim de ~25 s). O pedido segue para a
+     * seguradora: ou ela cota, ou recusa — e a recusa é um 422 em português.
+     */
+    public function test_a_low_capital_is_not_refused_by_us_and_reaches_the_insurer(): void
     {
-        $this->fakeRealVida();
+        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => 100000]), 200)]);
 
-        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 100000]));
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 100000]))
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('capital_adjustment', null);
+
+        $this->assertSame(100000, $this->sentTo('sims/fulllife')['capital']);
+        $this->assertSame(1, Simulation::count());
+    }
+
+    /** Se a seguradora é que recusa o capital, isso continua a ser um 422 pt-PT. */
+    public function test_an_insurer_refusal_of_the_capital_is_a_422_in_portuguese(): void
+    {
+        $this->fakeRealVida([self::VP_QUOTE => Http::response(['capital' => [913]], 400)]);
+
+        $response = $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 20000]));
 
         $response->assertStatus(422)
             ->assertJsonPath('success', false)
-            ->assertJsonPath('error', 'O capital seguro mínimo do Vida Pleno é 120 000 €.')
             ->assertJsonPath('error_type', 'capital_invalid');
-        $this->assertArrayHasKey('capital', $response->json('errors'));
-        $this->assertRealVidaNotCalled();
+        $this->assertStringContainsString('Capital', $response->json('error'));
+        $this->assertStringNotContainsString('API call failed', $response->getContent());
         $this->assertSame(0, Simulation::count());
     }
 
-    public function test_a_capital_of_zero_or_missing_is_rejected_with_the_same_message(): void
+    /** Um capital em falta ou sem sentido continua a ser nosso (não se gasta um token). */
+    public function test_a_missing_or_non_numeric_capital_is_still_ours_to_reject(): void
     {
         $this->fakeRealVida();
 
-        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 0]))
-            ->assertStatus(422)->assertJsonPath('error', 'O capital seguro mínimo do Vida Pleno é 120 000 €.');
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => '']))
             ->assertStatus(422)->assertJsonPath('error', 'Introduza o capital seguro');
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 'muito']))
             ->assertStatus(422)->assertJsonPath('error', 'Introduza o capital seguro');
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 0]))
+            ->assertStatus(422)->assertJsonPath('error', 'Introduza o capital seguro');
 
         $this->assertRealVidaNotCalled();
     }
 
-    public function test_the_minimum_itself_is_accepted_and_sent_unchanged(): void
-    {
-        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::MIN]), 200)]);
-
-        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => self::MIN]))
-            ->assertOk()->assertJsonPath('capital_adjustment', null);
-
-        $this->assertSame(self::MIN, $this->sentTo('sims/fulllife')['capital']);
-    }
-
     public function test_the_requested_capital_is_what_reaches_the_insurer(): void
     {
-        // Antes: 100 000 chegava à API como 120 000. Agora o que passa na
-        // validação segue tal e qual.
+        // Antes: qualquer capital < 120 000 chegava à API como 120 000.
         $this->fakeRealVida();
 
         $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => 150000]))->assertOk();
@@ -80,14 +93,22 @@ class VidaPlenoCapitalMinimumTest extends TestCase
         $this->assertSame(150000, $this->sentTo('sims/fulllife')['capital']);
     }
 
-    public function test_the_internal_simulator_validates_the_minimum_too(): void
+    /**
+     * M3 (revisão #337, decisão do André): o simulador interno também cota o
+     * que o staff introduzir; se a seguradora ajustar, o aviso aparece.
+     */
+    public function test_the_internal_simulator_quotes_whatever_capital_the_staff_enters(): void
     {
-        $this->fakeRealVida();
+        $this->fakeRealVida([self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::MIN]), 200)]);
         $staff = User::factory()->create(['can_access_insurance' => true]);
 
         $this->actingAs($staff)->postJson(route('simulate-vp'), $this->vpPayload(['capital' => 50000]))
-            ->assertStatus(422)->assertJsonPath('error_type', 'capital_invalid');
-        $this->assertRealVidaNotCalled();
+            ->assertOk()
+            ->assertJsonPath('capital_adjustment.requested', 50000)
+            ->assertJsonPath('capital_adjustment.applied', self::MIN)
+            ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital para o mínimo do produto: 120 000 €.');
+
+        $this->assertSame(50000, $this->sentTo('sims/fulllife')['capital']);
     }
 
     // ------------------------------------------------------------- (a)
@@ -178,12 +199,13 @@ class VidaPlenoCapitalMinimumTest extends TestCase
 
     // ------------------------------------------------------------- página
 
-    public function test_the_public_page_tells_the_form_the_minimum_capital_and_the_age_limits(): void
+    public function test_the_public_page_tells_the_form_the_age_limits_and_no_capital_minimum(): void
     {
         $this->get(route('simulate.vp.public'))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->where('minCapital', self::MIN)
+                // M1: nenhuma dica de capital mínimo — o valor não está confirmado.
+                ->missing('minCapital')
                 ->where('ageLimits.min', ProductLimits::VIDA_PLENO_MIN_AGE)
                 ->where('ageLimits.max', ProductLimits::VIDA_PLENO_MAX_AGE));
 
@@ -192,5 +214,19 @@ class VidaPlenoCapitalMinimumTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->where('ageLimits.min', ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE)
                 ->where('ageLimits.max', ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE));
+    }
+
+    /** M3: the staff forms show no product limits — the props are not even sent. */
+    public function test_the_staff_pages_send_no_product_limits(): void
+    {
+        $staff = User::factory()->create(['can_access_insurance' => true]);
+
+        $this->actingAs($staff)->get(route('simulate.vp'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->missing('minCapital')->missing('ageLimits'));
+
+        $this->actingAs($staff)->get(route('simulate.personal-accidents'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->missing('ageLimits'));
     }
 }

@@ -23,15 +23,17 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels } from "@/lib/vpFormRules";
 
-// `minCapital` and `ageLimits` ({ min, max }) come from SimulateController
-// (ProductLimits): the same bounds the server enforces before calling Real
-// Vida (LF-1154 / LF-1153), shown as hints so the 422 is not a surprise.
+// `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits):
+// the same bounds the PUBLIC endpoint enforces before calling Real Vida
+// (LF-1153), shown as a hint so the 422 is not a surprise. There is
+// deliberately NO minimum-capital hint: 120 000 € was never confirmed as a
+// Real Vida minimum (M1, LF-100173 §8) — if the insurer raises the capital,
+// the CapitalAdjustmentNotice says so on the result.
 export default function SimulatorVP({
     paymentSplittings,
     coverages,
     paymentOptions,
     isPublic = false,
-    minCapital = null,
     ageLimits = null,
 }) {
     const [isResult, setIsResult] = useState(false);
@@ -648,11 +650,6 @@ export default function SimulatorVP({
                                             errorMessage={fieldErrors.capital}
                                             errorPositionBottom
                                         ></NumberInput>
-                                        {minCapital && (
-                                            <small className="text-gray-500 text-xs mt-1 block">
-                                                Mínimo: {new Intl.NumberFormat("pt-PT").format(minCapital)} €
-                                            </small>
-                                        )}
                                     </div>
                                 </div>
                                 <div className="w-full mt-4 pb-2 text-primary flex justify-between ">

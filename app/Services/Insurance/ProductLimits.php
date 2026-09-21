@@ -33,7 +33,17 @@ final class ProductLimits
     public const VIDA_PLENO_MIN_AGE = 18;
     public const VIDA_PLENO_MAX_AGE = 70;
 
-    /** Vida Pleno — capital seguro mínimo, em euros. A confirmar com a Real Vida (LF-100173 §8). */
+    /**
+     * Vida Pleno — capital seguro que a seguradora parecia impor como mínimo.
+     *
+     * NÃO é uma regra nossa: NADA é recusado com base neste número (M1 da
+     * revisão do #337). Serve só para reconhecer o ajuste da seguradora e
+     * dizer «ajustou o capital para o mínimo do produto: 120 000 €» em vez de
+     * «de X para Y» — se o valor vier a ser outro, a frase muda sozinha.
+     * O mínimo real continua POR CONFIRMAR: a sondagem à API de 20/09 não
+     * chegou a correr (fulllife e saúde a responder 500/502 ao fim de ~25 s).
+     * TODO(LF-100173 §8): sondar quando a Real Vida estiver de pé.
+     */
     public const VIDA_PLENO_MIN_CAPITAL = 120000;
 
     /**
