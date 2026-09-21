@@ -80,7 +80,7 @@ Não há utilizadores `NationalCoordinator` em dev (0; há 1 CEO, 1 DDJ, 4 DE,
 | Produção · Seguros (gráfico) | `policies` · rede · ativas · sem `cancel_date` · `YEAR(start_date) = ano` · `SUM(API)` por mês. | sim — 2026: jan 2 293,93 · fev 1 288,32 · mar 2 570,98 · abr 5 039,07 · mai 4 134,24 · jun 3 954,68 · jul 3 743,97 (total 23 025,19 = SQL) | Líquida de cancelamentos. |
 | Produção · Financiamentos (gráfico) | `fundings` · rede · `YEAR(deed_date) = ano` · `SUM(deed_amount)` por mês. | sim — 2026: mar 283 500 · abr 133 278,81 · mai 350 000 · jul 74 860,56 (total 841 639,37 = SQL) | |
 | Produção por consultor (lista) | `SUM(API)` / `SUM(deed_amount)` por `user_id` na rede, no período do bloco «Apólices» / «Escrituras», ordenada; os sem produção contam-se («Outros N …»). | sim (definição lida; soma por pessoa das mesmas linhas dos contadores) | Com 377 pessoas a lista só mostra quem produziu. |
-| Individual / Com equipa | Só aparece se alguém do carrossel tiver subordinados (`scope_available`). Em «Com equipa» cada consultor soma a sua estrutura. | — | Em dev há consultores com pessoas por baixo, por isso o interruptor aparece. |
+| Individual / Com equipa | **Não existe nos separadores de rede.** | — | O carrossel já tem TODOS os detentores do papel, por isso «Com equipa» só podia acrescentar pessoas de **outros** papéis: em dev o único DDJ está debaixo de um consultor, e um clique levava «todos os consultores da L&F» de 907 para 969 apólices ativas — os separadores C's e DDJ's deixavam de ser disjuntos. O interruptor fica escondido e um `team_scope=team` escrito à mão é ignorado. Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) continua igual. |
 
 ### Separador DE's (todos os Diretores de Equipa — 4 em dev)
 
@@ -123,9 +123,34 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 
 | Contador | Destino | Estado para o Coordenador Nacional |
 |---|---|---|
-| Apólices Ativas / Canceladas, Propostas Recusadas / Pendentes | `proposal.review` (`/proposta/revisao`) com `user_ids` = ids da rede | **Corrigido neste PR**: a página fazia `abort(404)` ao papel (só CEO / Coordinator / FinancialDirector). Passa a tratar o Coordenador Nacional como o Coordinator: lista de toda a empresa, restringida aos `user_ids` recebidos; detalhe com tomador anonimizado e **sem** documentos (CC / «Documento Importante» já escondidos por `$isCoordinator`). Idem `proposal.review-policy`. |
+| Apólices Ativas / Canceladas, Propostas Recusadas / Pendentes | `proposal.review` (`/proposta/revisao`) com **`scope=network&network_role=Consultant`** (ou `user_id=<id>` com alguém escolhido) | **Corrigido neste PR**: a página fazia `abort(404)` ao papel (só CEO / Coordinator / FinancialDirector). Passa a tratar o Coordenador Nacional como o Coordinator: lista de toda a empresa, restringida às pessoas do marcador; detalhe com tomador anonimizado e **sem** documentos. Idem `proposal.review-policy`. O marcador substituiu a enumeração de todos os ids (`user_ids` + `team_roots`): numa staging pequena o URL já tinha **4 478 caracteres** (55 % do limite de 8 KB do nginx) e partia acima de ~700 consultores. O marcador **não é uma permissão**: só é honrado para os papéis que leem a rede (`DashboardController::readsWholeNetwork`) e para os três papéis dos separadores; para qualquer outro resolve a «sem restrição», que é o mesmo que não o enviar. |
 | Agendadas / Escriturados / Descontinuados / Cancelados / RGPD / Pendentes | `process.stage` / `process.completed` / `processes` com `consultant_ids` | **Depende do LF-100236** (branch `task15`, pr-approved, ainda não em main): em main o Coordenador Nacional só vê os processos da sua subárvore, por isso um contador de rede abre uma lista mais curta até esse branch entrar. Não se duplicou aqui (o `task15` traz também os guards dos documentos, que não podem ficar de fora). |
 | Por registar | `financial.escriturados` | Só CEO / Financeira; sem link para o coordenador (como no consultor). |
+
+## Privacidade do coordenador (o que ele NÃO recebe)
+
+A regra «vê o ponto de situação de tudo, exceto a documentação do cliente»
+(LF-100236) estava aplicada ao que o ecrã **desenha**, não ao que o servidor
+**envia**. Ao abrir estas páginas a toda a rede, isso passou a ser um problema
+real: `policies[]` transporta modelos `Policy` inteiros (`$guarded = []`, sem
+`$hidden`), por isso `holder_name` e `taxpayer_number` de **todos os clientes
+da rede** viajavam nas props — invisíveis no ecrã (o JSX lê um `policy.nif`
+que não existe), mas a um `console.log` de distância.
+
+Neste PR a anonimização passa a ser feita no **payload**, num só sítio
+(`ProposalsController::anonymisesClientData` + `withoutClientIdentity`), e
+aplica-se à lista consolidada (propostas e apólices) e ao detalhe da apólice,
+além do detalhe da proposta que já a tinha. O teste procura o nome e o NIF no
+JSON das props, não no ecrã. Um consultor continua a ver os seus clientes.
+
+**Reatribuição:** o coordenador deixa de poder reatribuir propostas
+(`ProcessAssignmentService::REASSIGN_ROLES`, o middleware da rota e o cartão
+no ecrã). Era a única escrita que lhe restava nesta página e trazia com ela,
+nas props, a lista de **toda a empresa** com id, nome e **email** de cada
+possível responsável. Isto inverte `test_coordinator_can_reassign` /
+`_national_` (atualizados no mesmo commit): a permissão é anterior à decisão
+de 20/09 de que o dashboard do coordenador é uma leitura da rede. Se a L&F
+quiser coordenadores a reatribuir, volta em card próprio.
 
 ## Correções neste PR
 
@@ -134,11 +159,16 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 2. **Tooltips** em todos os cartões e gráficos dos separadores de rede (os
    gráficos não tinham; a lista «Produção por …» passou a ser cartão
    marcado), com o «de quem» correto: «de todos os consultores da L&F», «de
-   <nome>» quando alguém está escolhido, «e das respetivas equipas» em «Com
-   equipa». Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) o texto
-   continua «da equipa».
+   <nome>» quando alguém está escolhido. Nos dashboards de ramo (DE, DDJ,
+   Coordinator, CEO) o texto continua «da equipa».
 3. **`/proposta/revisao`** e o detalhe de proposta / apólice deixam de dar 404
-   ao Coordenador Nacional (privacidade do Coordinator).
+   ao Coordenador Nacional, **com** a anonimização acima.
+4. **Anonimização no payload** (nome e NIF do tomador) e **fim da
+   reatribuição** para os papéis de coordenador — ver a secção anterior.
+5. **«Com equipa» desligado nos separadores de rede** — mantinha as contas
+   disjuntas (ver a tabela do C's).
+6. **«Mais >>» com marcador `scope=network`** em vez de enumerar todos os ids
+   no URL.
 
 ## Perguntas de produto (não alteradas)
 
@@ -156,7 +186,12 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 5. **Top 3 no Pessoal** — o coordenador nunca aparece; manter como leitura
    da rede, ou substituir por outra coisa?
 6. **«Mais >>» de crédito** — só bate certo depois do LF-100236; confirmar
-   a ordem de merge (#338 → este → `task15`, ou `task15` primeiro).
+   a ordem de merge (#338 → este → `task15`, ou `task15` primeiro). O
+   marcador `scope=network` já vai nesses links, mas as páginas de crédito
+   ainda não o resolvem (é código do `task15`), por isso hoje caem no âmbito
+   próprio do papel — o mesmo que faziam antes.
+7. **Reatribuição pelo coordenador** — retirada (ver acima). Se era
+   intencional, é um card próprio para a repor.
 7. As perguntas do LF-1390 (ano civil vs 12 meses, carteira sem janela,
    propostas «Cancelada», funil de propostas, produção líquida) aplicam-se
    igualmente.

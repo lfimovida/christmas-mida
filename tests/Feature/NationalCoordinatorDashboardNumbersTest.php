@@ -29,6 +29,10 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** Planted in every policy so the payload can be searched for it. */
+    private const CLIENT_NAME = 'Tomador Confidencial';
+    private const CLIENT_NIF = '249876543';
+
     private User $nc1;
     private User $nc2;
     private User $c1;   // consultant under nc1
@@ -44,7 +48,7 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['NationalCoordinator', 'Coordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'] as $role) {
+        foreach (['NationalCoordinator', 'Coordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CEO'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -111,7 +115,9 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             'is_reactivated' => false,
             'base_api' => $api,
             'complementary_api' => 0,
-            'taxpayer_number' => '123456789',
+            // The client's identity: what a coordinator must never receive.
+            'holder_name' => self::CLIENT_NAME,
+            'taxpayer_number' => self::CLIENT_NIF,
             'insurance_type_id' => $this->type->id,
             'policy_status_id' => $this->active->id,
             'user_id' => $owner->id,
@@ -271,6 +277,8 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
                 ->where('reference', 'cs')
                 ->where('resultados.team.network', true)
                 ->where('resultados.team.members_noun', 'consultores')
+                // What the "Mais >>" link sends instead of every id.
+                ->where('resultados.team.network_role', 'Consultant')
                 ->has('resultados.team.members', 3)
                 // Ordered by name on the rail; the ids are what matter here.
                 ->where('resultados.team.scope_ids', $this->sameIds($expected['members']))
@@ -423,5 +431,198 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->first();
         $this->tab($this->nc1, 'proposal.review-policy', ['id' => $policy->id])->assertOk();
+    }
+
+    /**
+     * The link says "every consultant", not 377 ids.
+     *
+     * The enumerated form was 4 478 characters on a staging with a handful of
+     * people — 55% of nginx's default 8 KB request line — and breaks outright
+     * above ~700 consultants. The marker must resolve to exactly the same set,
+     * and must be inert for anyone whose dashboard does not read the network.
+     */
+    public function test_the_network_marker_resolves_to_the_same_people_as_the_ids(): void
+    {
+        $this->seedNetwork();
+        $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
+
+        $byIds = $this->props($this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]));
+        $byMarker = $this->props($this->tab($this->nc1, 'proposal.review', [
+            'view' => 'policies', 'scope' => 'network', 'network_role' => 'Consultant',
+        ]));
+
+        $this->assertSame($byIds['policies'], $byMarker['policies']);
+        $this->assertSame('3 consultores', $byMarker['teamFilter']['label']);
+
+        // Another role's marker resolves to that role's people, not to this one's.
+        $this->assertSame(
+            '1 diretor de equipa',
+            $this->props($this->tab($this->nc1, 'proposal.review', [
+                'view' => 'policies', 'scope' => 'network', 'network_role' => 'TeamDirector',
+            ]))['teamFilter']['label']
+        );
+
+        // A marker is not a permission: for a consultant it narrows nothing and
+        // the page's own scope (their own rows) still applies.
+        $consultantProps = $this->props($this->tab($this->c2, 'proposal.review', [
+            'view' => 'policies', 'scope' => 'network', 'network_role' => 'Consultant',
+        ]));
+        $this->assertNull($consultantProps['teamFilter']);
+        $this->assertSame(
+            [$this->c2->id],
+            collect($consultantProps['policies'])->pluck('user_id')->unique()->values()->all()
+        );
+
+        // Nonsense in the parameter changes nothing either.
+        $this->assertNull($this->props($this->tab($this->nc1, 'proposal.review', [
+            'view' => 'policies', 'scope' => 'network', 'network_role' => 'CEO',
+        ]))['teamFilter']);
+    }
+
+    // -------------------------------------------------------------------
+    // Privacy: the network is readable, the clients are not
+    // -------------------------------------------------------------------
+
+    /**
+     * Asserted on the PAYLOAD, not on the rendered screen.
+     *
+     * The policy page never printed the holder's name (it reads a `policy.nif`
+     * that does not exist), but `policies[]` ships whole Policy models — and
+     * Policy is `$guarded = []` with no `$hidden`, so holder_name and
+     * taxpayer_number travelled in the props of every policy in the network.
+     * Searching the serialised props is the only assertion that catches that.
+     */
+    public function test_the_coordinator_payloads_carry_no_client_name_or_nif(): void
+    {
+        $this->seedNetwork();
+        $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
+        $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
+
+        $responses = [
+            'lista de apólices' => $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]),
+            'lista de propostas' => $this->tab($this->nc1, 'proposal.review', ['user_ids' => $ids]),
+            'detalhe da apólice' => $this->tab($this->nc1, 'proposal.review-policy', ['id' => $policy->id]),
+        ];
+
+        foreach ($responses as $where => $response) {
+            $response->assertOk();
+            $json = json_encode($this->props($response), JSON_UNESCAPED_UNICODE);
+
+            $this->assertStringNotContainsString(self::CLIENT_NAME, $json, "{$where}: nome do cliente no payload");
+            $this->assertStringNotContainsString(self::CLIENT_NIF, $json, "{$where}: NIF do cliente no payload");
+        }
+
+        // The page is told, so it can say the names are withheld instead of
+        // rendering blanks.
+        $responses['lista de apólices']->assertInertia(fn (Assert $page) => $page->where('isCoordinator', true));
+        $responses['detalhe da apólice']->assertInertia(fn (Assert $page) => $page
+            ->where('isCoordinator', true)
+            ->where('policy.holder_name', null)
+            ->where('policy.taxpayer_number', null)
+            // Still the policy: what it IS, just not who it belongs to.
+            ->where('policy.id', $policy->id)
+        );
+    }
+
+    public function test_a_consultant_still_gets_their_own_clients_names(): void
+    {
+        $this->seedNetwork();
+
+        $response = $this->tab($this->c2, 'proposal.review', ['view' => 'policies']);
+        $response->assertOk();
+
+        $this->assertStringContainsString(
+            self::CLIENT_NAME,
+            json_encode($this->props($response), JSON_UNESCAPED_UNICODE),
+            'a anonimização do coordenador não pode apagar o cliente para quem o vendeu'
+        );
+    }
+
+    /**
+     * LF-1374 — "só a leitura é alargada": the coordinator reads the network
+     * and writes nothing. Reassignment was the one write the proposal page
+     * still offered, and it came with a company-wide list of every eligible
+     * user's id, name and email in the props.
+     */
+    public function test_a_coordinator_cannot_reassign_a_proposal(): void
+    {
+        $this->seedNetwork();
+
+        $proposal = Proposal::factory()->insurance()->create(['creator_id' => $this->c1->id]);
+
+        $this->assertFalse(\App\Services\ProcessAssignmentService::canReassign($this->nc1));
+
+        // The route's own role middleware turns it away before the controller,
+        // so the refusal is a redirect, not a 403. What makes it a refusal and
+        // not a success is the proposal below — and the Diretor de Equipa in
+        // the same request shape, who still gets it done.
+        $this->actingAs($this->nc1)
+            ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), ['assigned_id' => $this->c2->id]);
+
+        $this->assertNull($proposal->fresh()->assigned_id, 'o coordenador reatribuiu a proposta');
+
+        // Live-vs-guarded discriminator: the same call by a role that may.
+        $this->c2->forceFill(['supervisor_id' => $this->de->id])->save();
+
+        $this->actingAs($this->de)
+            ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), ['assigned_id' => $this->c2->id]);
+
+        $this->assertSame($this->c2->id, $proposal->fresh()->assigned_id, 'o DE devia poder reatribuir');
+    }
+
+    // -------------------------------------------------------------------
+    // The tabs stay disjoint
+    // -------------------------------------------------------------------
+
+    /**
+     * "Com equipa" sweeps descendants of ANY role, so on a network tab it can
+     * only ever pull in people of OTHER roles: every holder of the tab's own
+     * role is already on the rail. On dev that is real — the single DDJ reports
+     * to a consultant, so one click moved "todos os consultores da L&F" from
+     * 907 active policies to 969 and the C's and DDJ's tabs overlapped.
+     */
+    public function test_com_equipa_cannot_widen_a_network_tab(): void
+    {
+        $this->seedNetwork();
+
+        // The shape that caused it: a DDJ hanging below a consultant.
+        $this->ddj->forceFill(['supervisor_id' => $this->c1->id])->save();
+
+        $plain = $this->props($this->tab($this->nc1, 'dashboard.cs'))['resultados'];
+        $swept = $this->props($this->tab($this->nc1, 'dashboard.cs', ['team_scope' => 'team']))['resultados'];
+
+        $this->assertSame($plain['policies']['aprovadas'], $swept['policies']['aprovadas']);
+        $this->assertSame($plain['team']['scope_ids'], $swept['team']['scope_ids']);
+        // The toggle is not offered either, so nothing on screen promises it.
+        $this->assertFalse($swept['team']['scope_available']);
+        $this->assertSame('personal', $swept['team']['scope']);
+
+        // A branch tab keeps the toggle: that is where it means something.
+        $regional = $this->user('Coordenador Regional', 'Coordinator');
+        $this->c1->forceFill(['supervisor_id' => $regional->id])->save();
+
+        $branch = $this->props($this->tab($regional, 'dashboard.cs', ['team_scope' => 'team']))['resultados'];
+        $this->assertTrue($branch['team']['scope_available']);
+        $this->assertSame('team', $branch['team']['scope']);
+    }
+
+    /**
+     * NETWORK_WIDE_ROLES is one role, and mutating it away stayed green because
+     * TEAM_TAB_ROLES blocks everyone else from these tabs. The CEO does reach
+     * them, so the CEO is the discriminator: they must still get their subtree
+     * until LF-1378 decides otherwise.
+     */
+    public function test_only_the_national_coordinator_reads_the_whole_network(): void
+    {
+        $this->seedNetwork();
+
+        $ceo = $this->user('CEO Teste', 'CEO');
+        $this->c1->forceFill(['supervisor_id' => $ceo->id])->save();
+
+        $this->tab($ceo, 'dashboard.cs')->assertInertia(fn (Assert $page) => $page
+            ->where('role', 'CEO')
+            ->where('resultados.team.network', false)
+            ->where('resultados.team.scope_ids', [$this->c1->id])
+        );
     }
 }
