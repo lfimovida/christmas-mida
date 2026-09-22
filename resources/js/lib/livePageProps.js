@@ -1,0 +1,96 @@
+/**
+ * LF-100276 — os props partilhados da página ACTUAL, para quem vive FORA do `<App>`.
+ *
+ * O `setup({ props })` do Inertia entrega `props.initialPage`: a FOTOGRAFIA do
+ * primeiro carregamento. Quem a lê fica preso a ela para sempre. Dentro do
+ * `<App>` isso nunca se nota, porque o Inertia volta a renderizar a página com
+ * os props novos a cada visita; fora dele — e a Mida está fora dele de propósito,
+ * para a voz não ser cortada a meio de uma navegação — a fotografia velha é tudo
+ * o que existe. Entrar na sessão é uma navegação Inertia, por isso a fotografia
+ * é a da PÁGINA DE ENTRADA, onde ninguém tem Mida.
+ *
+ * Este módulo é a forma partilhada de dizer «o que é verdade AGORA» sem voltar a
+ * montar nada:
+ *
+ *  - o valor actual é mantido num store de módulo, actualizado pelos eventos do
+ *    Inertia, e lido com `useSyncExternalStore` — uma mudança de valor é um
+ *    RE-RENDER do componente, nunca uma remontagem. Quem depende de não ser
+ *    remontado (a conversa da Mida, o modelo 3D, a locução em curso) não paga
+ *    nada por passar a ver o estado certo;
+ *  - `navigate` cobre as navegações que mudam de URL (entrar na sessão, sair,
+ *    entrar com outra conta) e o back/forward; `success` cobre as visitas que
+ *    NÃO disparam `navigate` — o Inertia não o dispara quando o URL final é o
+ *    mesmo (`setPage` com `replace`), que é precisamente o caso de um `update`
+ *    que devolve `redirect()->back()`. Sem os dois, metade dos casos fica de fora.
+ *
+ * Deliberadamente NÃO se usa `usePage()`: esse hook lê um contexto React que só
+ * existe dentro do `<App>`, e o objectivo é servir exactamente quem está fora.
+ */
+import { router } from '@inertiajs/react';
+import { useSyncExternalStore } from 'react';
+
+/** Os props partilhados da página actual. */
+let currentProps = {};
+
+/** Assinaturas (React) e cancelamento dos ouvintes do Inertia. */
+const listeners = new Set();
+let unsubscribeRouter = null;
+
+function publish(props) {
+    currentProps = props ?? {};
+    listeners.forEach((listener) => listener());
+}
+
+/**
+ * Liga o store à página inicial e aos eventos do Inertia. Idempotente: chamar
+ * duas vezes não duplica ouvintes (importa em recarregamentos do Vite em dev).
+ *
+ * @param {{props?: Record<string, unknown>}} [initialPage] o `props.initialPage` do `setup()`
+ */
+export function initLivePageProps(initialPage) {
+    currentProps = initialPage?.props ?? {};
+
+    if (unsubscribeRouter) return;
+
+    const offNavigate = router.on('navigate', (event) => publish(event.detail?.page?.props));
+    const offSuccess = router.on('success', (event) => publish(event.detail?.page?.props));
+
+    unsubscribeRouter = () => {
+        offNavigate?.();
+        offSuccess?.();
+        unsubscribeRouter = null;
+    };
+}
+
+/** Só para testes: desliga os ouvintes e esvazia o store. */
+export function resetLivePageProps() {
+    unsubscribeRouter?.();
+    listeners.clear();
+    currentProps = {};
+}
+
+/** Os props partilhados da página actual (não uma fotografia). */
+export function getLivePageProps() {
+    return currentProps;
+}
+
+/** Avisa `listener` sempre que a página muda. Devolve o cancelamento. */
+export function subscribeLivePageProps(listener) {
+    listeners.add(listener);
+
+    return () => listeners.delete(listener);
+}
+
+/**
+ * Um prop partilhado da página actual, como booleano, a acompanhar as
+ * navegações. Devolve um primitivo de propósito: `useSyncExternalStore` exige
+ * que duas leituras seguidas do mesmo estado sejam `Object.is`-iguais, e um
+ * objecto novo a cada leitura punha o React em ciclo infinito.
+ */
+export function useLivePageFlag(name) {
+    return useSyncExternalStore(
+        subscribeLivePageProps,
+        () => !!getLivePageProps()[name],
+        () => false,
+    );
+}

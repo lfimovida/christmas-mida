@@ -345,3 +345,34 @@ test("a Sheet escondida por trás do palco sai da ordem de tabulação", () => {
         "sem aprisionamento de foco, o Tab chegava aos botões da Sheet escondida"
     );
 });
+
+// LF-100276 — SÉTIMA saída. As capacidades deixaram de ser fixas (passaram a
+// acompanhar a página actual), e o `if (!enabled) return null` ESCONDE a Mida
+// sem desmontar os hooks de voz, que vivem acima dele. Sem esta saída, sair da
+// sessão com ela a meio de uma frase deixava-a a falar na página de entrada.
+test("perder as capacidades cala a Mida e larga o microfone nos dois níveis", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const effect = src.slice(src.indexOf("const capabilitiesRef = useRef(null);"));
+    assert.ok(effect.length > 0, "o efeito das capacidades não foi encontrado");
+
+    const body = effect.slice(0, effect.indexOf("}, [enabled, voice, speech]);"));
+    assert.ok(body.length > 0, "o efeito tem de depender de enabled, voice e speech — e só deles");
+
+    // Os dois níveis, porque qual deles estava a falar é o que já se perdeu.
+    assert.ok(/browserVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(body), "o nível do browser tem de ser calado");
+    assert.ok(/browserVoiceRef\.current\?\.stopListening\?\.\(\)/.test(body), "e largar o microfone");
+    assert.ok(/azureVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(body), "o nível Azure tem de ser calado");
+    assert.ok(/azureVoiceRef\.current\?\.stopListening\?\.\(\)/.test(body), "e largar o microfone");
+    assert.ok(/setConversation\(false\)/.test(body), "as mãos livres não podem ficar ligadas");
+
+    // A primeira montagem não larga nada: uma chamada a cancelSpeech() à entrada
+    // não faz mal nenhum hoje, mas é a diferença entre "reagir a uma mudança" e
+    // "correr a cada render" — e esta guarda é o que impede o segundo.
+    assert.ok(
+        /if \(capabilitiesRef\.current === null\) \{[\s\S]*?return;/.test(body),
+        "a primeira montagem não tem capacidade nenhuma para largar"
+    );
+    // E NUNCA na navegação: é isso que deixa a voz continuar a falar através
+    // dela (validado com áudio real no #346/#347).
+    assert.doesNotMatch(body, /router\.on\(/, "a guarda é a mudança de capacidades, não a navegação");
+});
