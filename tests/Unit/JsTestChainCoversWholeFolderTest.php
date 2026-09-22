@@ -160,18 +160,20 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         // Uma pasta vazia (ou um sufixo mudado em massa) também deixa a cadeia
         // verde a correr nada. O piso mínimo obriga a que a falha apareça.
         //
-        // O piso É 30 e já não 20 (revisão do #352, A2). Com 32 ficheiros na
-        // pasta, um piso de 20 absorvia a perda de doze — um terço da suite —
-        // sem acender nada; foi exatamente o que aconteceu na reprodução da
-        // subpasta, onde 10 ficheiros desapareceram e este teste continuou
+        // O piso É 32 e já não 20 (revisão do #352, A2). Um piso de 20 estava
+        // catorze abaixo da contagem real e absorvia a perda de um terço da
+        // suite sem acender nada — foi exatamente o que aconteceu na reprodução
+        // da subpasta, onde 10 ficheiros desapareceram e este teste continuou
         // verde. Um piso que engole um terço da suite não é um piso.
         //
-        // 30 fica dois abaixo da contagem real: tolera a remoção deliberada de
-        // um ou dois ficheiros (acontece, e não tem de partir a suite) e acende
-        // em qualquer perda maior. Quando a pasta crescer bastante, sobe-se
-        // este número — subi-lo é uma linha, e descobrir a perda depois não é.
+        // A REGRA, que é o que interessa quando este número envelhecer: o piso
+        // fica DOIS abaixo da contagem real (hoje 34). Dois tolera a remoção
+        // deliberada de um ficheiro ou dois — acontece, e não tem de partir a
+        // suite — e acende em qualquer perda maior. Quem acrescentar ficheiros
+        // sobe este número com eles; subi-lo é uma linha, e descobrir a perda
+        // meses depois não é.
         $this->assertGreaterThanOrEqual(
-            30,
+            32,
             count($this->jsFolder()['tests']),
             'tests/js/ tem muito menos testes do que o esperado — o sufixo mudou, a pasta '
             . 'esvaziou-se, ou os ficheiros foram para onde o corredor não os vê.'
