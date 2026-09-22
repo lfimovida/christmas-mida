@@ -7,7 +7,6 @@ import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import MarketingConsentsCard from "../../ResponsibilityCards/MarketingConsents";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import CreditSimulatorSettingsCard from "../../ResponsibilityCards/CreditSimulatorSettings";
-import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
@@ -50,7 +49,9 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <CreditSimulatorSettingsCard />}
-            {isCEO && <RequiredDocumentsCard />}
+            {/* «Documentos Exigidos» moved to Gestão Imobiliário (Ricardo,
+                22/09/2026): it is opened from the property checklist far more
+                often than from here, and that is where people look for it. */}
             {isCEO && <PostTrainingFollowupCard />}
         </ResponsibilityContainer>
     );

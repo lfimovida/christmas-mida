@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\House;
 use App\Models\HouseImage;
 use App\Models\PropertyRequiredDocument;
+use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessNote;
 use App\Models\RealEstateProcessStageHistory;
@@ -726,6 +727,34 @@ class RealEstateProcessController extends Controller
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
             ] : null,
             'complete' => $process->hasListingContract(),
+            // O pedido por link, quando existe. `awaiting` é o que o detalhe
+            // destaca: chegou ficheiro do proprietário e ninguém o validou.
+            'request' => $this->contractRequestPayload($process),
+        ];
+    }
+
+    /** O pedido do contrato feito ao proprietário por link, ou null. */
+    private function contractRequestPayload(RealEstateProcess $process): ?array
+    {
+        $contractRequest = RealEstateListingContractRequest::activeFor($process);
+
+        if (! $contractRequest) {
+            return null;
+        }
+
+        $doc = $contractRequest->document;
+
+        return [
+            'sent_at_formatted' => $contractRequest->sent_at?->format('d-m-Y H:i:s'),
+            // sent_at a null com pedido criado significa que o email NÃO saiu.
+            'email_failed' => $contractRequest->sent_at === null,
+            'awaiting' => $contractRequest->awaitsValidation(),
+            'uploaded_at_formatted' => $contractRequest->uploaded_at?->format('d-m-Y H:i:s'),
+            'document' => $doc ? [
+                'id' => $doc->id,
+                'name' => $doc->name,
+                'url' => route('documents.view', ['id' => $doc->id]),
+            ] : null,
         ];
     }
 
@@ -1277,6 +1306,117 @@ class RealEstateProcessController extends Controller
         return redirect()->back()->with('success', $moved
             ? 'Contrato de angariação registado. O processo avançou para «' . end($moved) . '».'
             : 'Contrato de angariação registado.');
+    }
+
+    /**
+     * Pede o contrato assinado ao proprietário por link, como o RGPD já fazia
+     * (Ricardo, 22/09/2026 — as duas coisas que o proprietário tem de nos
+     * devolver passam a chegar-lhe da mesma maneira).
+     *
+     * As condições vêm neste mesmo pedido e ficam gravadas ANTES do email: a
+     * página que ele vai abrir mostra-lhas, e mandá-lo assinar um contrato cujo
+     * tipo e comissão ainda não existem na base seria mostrar-lhe uma página
+     * vazia. O upload pelo consultor não desaparece — é a via do papel.
+     */
+    public function sendListingContractLink(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'contract')) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => 'nullable|date',
+            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+        ], [
+            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto) antes de o pedir ao proprietário.',
+            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
+            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
+            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+        ]);
+
+        // Sem email não há link que chegue a lado nenhum: dizê-lo aqui poupa ao
+        // consultor descobrir pelo silêncio que o pedido nunca saiu.
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            throw ValidationException::withMessages([
+                'owner_email' => 'O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de pedir o contrato.',
+            ]);
+        }
+
+        $process->listing_contract_type = $validated['listing_contract_type'];
+        $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
+        $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
+        $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
+        $process->save();
+
+        $contractRequest = RealEstateListingContractRequest::dispatchForProcess($process, Auth::id());
+
+        return redirect()->back()->with(
+            $contractRequest->sent_at ? 'success' : 'error',
+            $contractRequest->sent_at
+                ? 'Pedido do contrato de angariação enviado ao proprietário.'
+                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+        );
+    }
+
+    /**
+     * O consultor valida o ficheiro que o proprietário enviou. É AQUI, e só
+     * aqui, que o ficheiro passa a ser o contrato do processo — e portanto é
+     * aqui que o portão da etapa pode abrir.
+     *
+     * A razão de não ser automático (decisão do Ricardo, 22/09/2026): o
+     * proprietário pode enganar-se no ficheiro, e um PDF errado não pode
+     * empurrar o processo para «Requisição de Documentos» sozinho.
+     */
+    public function validateListingContract(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'contract')) {
+            abort(403);
+        }
+
+        $contractRequest = RealEstateListingContractRequest::activeFor($process);
+        if (! $contractRequest || ! $contractRequest->awaitsValidation()) {
+            throw ValidationException::withMessages([
+                'contract_request' => 'Não há contrato enviado pelo proprietário à espera de validação.',
+            ]);
+        }
+
+        $old = DB::transaction(function () use ($process, $contractRequest) {
+            $old = $process->listingContractDocument;
+
+            $process->listing_contract_document_id = $contractRequest->document_id;
+            $process->listing_contract_registered_by = Auth::id();
+            $process->listing_contract_registered_at = now();
+            $process->save();
+
+            $contractRequest->update([
+                'validated_at' => now(),
+                'validated_by' => Auth::id(),
+            ]);
+
+            return $old;
+        });
+
+        // O contrato anterior sai depois de o novo estar no lugar: só há um
+        // contrato válido, como no upload pelo consultor.
+        if ($old && $old->id !== $contractRequest->document_id
+            && ! DocumentStorageService::deleteDocument($old)) {
+            Log::warning('Contrato de angariação anterior não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $old->id,
+            ]);
+        }
+
+        $moved = RealEstateStageAutoAdvance::evaluate($process);
+
+        return redirect()->back()->with('success', $moved
+            ? 'Contrato de angariação validado. O processo avançou para «' . end($moved) . '».'
+            : 'Contrato de angariação validado.');
     }
 
     // -------------------------------------------------------------- lembretes

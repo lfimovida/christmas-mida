@@ -190,6 +190,32 @@ function OwnerCard({ process, permissions, constants }) {
         });
     };
 
+    // Pede o contrato ao proprietário por link. Manda as MESMAS condições que o
+    // «Guardar contrato», e sem ficheiro: são elas que a página pública lhe
+    // mostra, por isso têm de estar gravadas antes de o email sair.
+    const requestContract = () => {
+        setContractSaving(true);
+        setContractErrors({});
+        router.post(route("real-estate.process.request-contract", { id: process.id }), { ...contractForm }, {
+            preserveScroll: true,
+            onSuccess: (page) => { setContractOpen(false); toastFlash(page, "Pedido do contrato enviado ao proprietário."); },
+            onError: (errors) => { setContractErrors(errors || {}); toastErrors(errors, "Não foi possível pedir o contrato."); },
+            onFinish: () => setContractSaving(false),
+        });
+    };
+
+    // Valida o ficheiro que o proprietário enviou pelo link. É esta acção, e
+    // não o envio dele, que torna o ficheiro o contrato do processo.
+    const validateContract = () => {
+        setContractSaving(true);
+        router.post(route("real-estate.process.validate-contract", { id: process.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Contrato de angariação validado."),
+            onError: (errors) => toastErrors(errors, "Não foi possível validar o contrato."),
+            onFinish: () => setContractSaving(false),
+        });
+    };
+
     const rgpdText = {
         missing: "Consentimento de tratamento de dados ainda não pedido ao proprietário",
         pending: `Consentimento de tratamento de dados pendente de assinatura — pedido enviado em ${rgpd.sent_at_formatted}`,
@@ -250,6 +276,28 @@ function OwnerCard({ process, permissions, constants }) {
                         />
                         {contract.document && <p className="mt-1 ml-10 text-[11px] text-gray-500">{contract.document.name} · carregado por {contract.document.uploaded_by || "—"} em {contract.document.uploaded_at_formatted}</p>}
 
+                        {/* O pedido por link. Duas faixas distintas de propósito:
+                            um ficheiro RECEBIDO ainda não é o contrato, e uma
+                            faixa verde aqui seria a quarta «frase verdadeira
+                            sobre um estado que não existe» desta fatia. */}
+                        {contract.request?.awaiting && (
+                            <div className="mt-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
+                                <p className="text-sm font-bold text-amber-900">Contrato recebido do proprietário — por validar</p>
+                                <p className="mt-1 text-xs text-amber-800">Enviado por ele em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
+                                <div className="mt-2 flex flex-wrap items-center gap-3">
+                                    {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
+                                    {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
+                                </div>
+                            </div>
+                        )}
+                        {contract.request && !contract.request.awaiting && !contract.complete && (
+                            <p className="mt-2 ml-10 text-[11px] text-gray-500">
+                                {contract.request.email_failed
+                                    ? "O pedido do contrato não chegou a sair — confirma o email do proprietário e pede outra vez."
+                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera que ele envie o contrato assinado.`}
+                            </p>
+                        )}
+
                         {contractOpen && permissions.canManageContract && (
                             <form onSubmit={saveContract} className="mt-4 bg-gray-50 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
@@ -272,12 +320,15 @@ function OwnerCard({ process, permissions, constants }) {
                                     {contractErrors.listing_contract_ends_at && <p className="text-xs text-red-600 mt-1">{contractErrors.listing_contract_ends_at}</p>}
                                 </div>
                                 <div className="md:col-span-2">
-                                    <label className="block text-sm font-bold text-black mb-1">PDF do contrato assinado {contract.document ? "(opcional — substitui o atual)" : "*"}</label>
+                                    <label className="block text-sm font-bold text-black mb-1">PDF do contrato assinado {contract.document ? "(opcional — substitui o atual)" : "— se já o tens em papel"}</label>
                                     <input ref={fileRef} type="file" accept="application/pdf" onChange={(e) => setContractFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
                                     {contractErrors.file && <p className="text-xs text-red-600 mt-1">{contractErrors.file}</p>}
+                                    {contractErrors.owner_email && <p className="text-xs text-red-600 mt-1">{contractErrors.owner_email}</p>}
+                                    <p className="mt-2 text-[11px] text-gray-500">Ou pede-o ao proprietário por link, como o RGPD: ele recebe um email, vê estas condições e envia-nos o contrato assinado. Tu validas antes de contar.</p>
                                 </div>
-                                <div className="md:col-span-2 flex justify-end gap-3">
+                                <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => setContractOpen(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button>
+                                    <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>
                                     <button type="submit" disabled={contractSaving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />Guardar contrato</>}</button>
                                 </div>
                             </form>
