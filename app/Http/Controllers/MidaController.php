@@ -166,6 +166,7 @@ class MidaController extends Controller
                 'role' => 'assistant',
                 'content' => $assistant->content,
                 'created_at' => $assistant->created_at,
+                'navigation' => $assistant->navigation,
             ],
             'conversation' => $conversation->fresh()->only(['id', 'title']),
         ]);
@@ -218,6 +219,7 @@ class MidaController extends Controller
                     'message_id' => $assistant->id,
                     'content' => (string) $assistant->content,
                     'tokens' => (int) ($assistant->tokens_used ?? 0),
+                    'navigation' => $assistant->navigation,
                 ]);
             } catch (RuntimeException $e) {
                 // Expected, user-facing failures (timeout, provider down). Already

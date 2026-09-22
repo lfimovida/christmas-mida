@@ -77,6 +77,36 @@ class MidaPromptInvariantsTest extends TestCase
         }
     }
 
+    /**
+     * A regra que trava as afirmações de navegação que o servidor não consegue
+     * fechar sozinho.
+     *
+     * O MidaChatService já executa (ou recusa) qualquer afirmação que NOMEIE um
+     * destino do catálogo — ver MidaChatLoopTest. Uma afirmação vaga («já o tem
+     * no ecrã», sem dizer qual) não tem nada de executável: contra essa, o prompt
+     * é a única defesa que existe. Uma defesa que é só prompt tem de ser, no
+     * mínimo, verificável — é o que esta asserção faz.
+     */
+    public function test_prompt_forbids_saying_she_navigated_without_running_the_tool(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('EXECUÇÃO DE NAVEGAÇÃO', $prompt);
+        foreach ([
+            'não abre páginas',                                 // dizer não é fazer
+            'tem de chamar navigate_platform neste turno',      // o turno é o desta pergunta
+            'nunca copie apenas a confirmação',                 // nem reciclar a de antes
+            'O servidor gera a confirmação depois de validar',  // a frase é nossa, não dela
+            'Não diga que abriu ou está a abrir uma página sem executar a ferramenta',
+        ] as $rule) {
+            $this->assertStringContainsString(
+                $rule,
+                $prompt,
+                "O prompt perdeu a regra de execução de navegação \"{$rule}\" — é a única barreira contra afirmações que não nomeiam um destino."
+            );
+        }
+    }
+
     public function test_prompt_keeps_the_scope_boundary(): void
     {
         $prompt = $this->promptFor('Consultant');
