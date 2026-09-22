@@ -58,10 +58,27 @@ const eur = (v) =>
 
 // Os valores FISCAIS (escalões + Selo). São estes — e só estes — que a
 // confirmação da L&F atesta, por isso é a mudança destes que a faz cair (H-A).
-const fiscalSnapshot = (brackets, selo) =>
+//
+// LF-100281 — TUDO passa por aqui como NÚMERO. A fotografia é comparada com
+// outra tirada do outro lado da submissão, e os dois lados falam línguas
+// diferentes: o formulário guarda o que se escreveu nos campos (`"0.8"`,
+// `"6"`), o servidor devolve floats (`0.8`, `6`). Sem esta normalização, o
+// `JSON.stringify` de valores iguais dava strings diferentes, `fiscalChanged`
+// ficava eternamente verdadeiro, e o aviso âmbar «a confirmação da L&F será
+// removida» continuava a falar da tabela que acabara de ser gravada — com a
+// pré-visualização a comparar a tabela consigo própria, pedido atrás de pedido.
+// Uma fotografia só serve para comparar se as duas forem tiradas na mesma
+// unidade.
+const fiscalNumber = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+
+export const fiscalSnapshot = (brackets, selo) =>
     JSON.stringify([
-        (brackets || []).map((b) => [numberOrNull(b.limit), b.rate, numberOrNull(b.abate)]),
-        [selo?.aquisicao_pct, selo?.credito_pct_ate_5_anos, selo?.credito_pct_5_ou_mais_anos],
+        (brackets || []).map((b) => [fiscalNumber(b.limit), fiscalNumber(b.rate), fiscalNumber(b.abate)]),
+        [
+            fiscalNumber(selo?.aquisicao_pct),
+            fiscalNumber(selo?.credito_pct_ate_5_anos),
+            fiscalNumber(selo?.credito_pct_5_ou_mais_anos),
+        ],
     ]);
 
 // LF-100232 — DPA composition rows: {bank, parts[]} on the server, {bank, parts: "a + b"} in the form.
@@ -91,9 +108,18 @@ const dpaRowsToForm = (rows) =>
  */
 export const serverStateFromResponse = (page) => {
     const settings = page?.props?.settings ?? {};
+    const version = page?.props?.version;
 
     return {
-        version: page?.props?.version ?? "",
+        // `null` e não `""` quando a resposta não traz versão nenhuma. O
+        // servidor não bloqueia uma submissão com a versão vazia (trata-a como
+        // «formulário antigo em cache», e não finge que houve verificação): pôr
+        // `""` no formulário DESLIGAVA o bloqueio otimista em silêncio, e quem
+        // gravasse a seguir escrevia por cima do trabalho de outra pessoa com a
+        // guarda a parecer que estava lá. Uma guarda que falha ABERTA é pior do
+        // que não ter guarda nenhuma, porque toda a gente a jusante acredita
+        // nela. Quem consome isto tem de manter a versão que já tinha.
+        version: version ?? null,
         fiscal: fiscalSnapshot(settings.imt_hpp_continente, settings.selo),
         confirmed: !!settings.imt_confirmed,
     };
@@ -280,7 +306,10 @@ export default function CreditSimulatorSettings({
             // anteriores a quem estivesse a confirmar pela resposta.
             onSuccess: (page) => {
                 const server = serverStateFromResponse(page);
-                setData((current) => ({ ...current, version: server.version }));
+                // `?? current.version`: uma resposta sem versão não pode
+                // desligar o bloqueio otimista — mantém-se a que já cá estava,
+                // e a submissão seguinte é recusada em vez de passar por cima.
+                setData((current) => ({ ...current, version: server.version ?? current.version }));
                 loadedFiscal.current = server.fiscal;
                 wasConfirmed.current = server.confirmed;
             },

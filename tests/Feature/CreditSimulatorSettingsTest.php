@@ -1529,6 +1529,48 @@ class CreditSimulatorSettingsTest extends TestCase
     }
 
     /**
+     * A página lê a BASE DE DADOS, não a config já hidratada.
+     *
+     * Os dois testes acima afirmam sobre a resposta à gravação e, sozinhos, não
+     * conseguem ver isto: o `put()` termina em `apply()`, que despeja os valores
+     * gravados dentro da `config()`, e no processo de teste a config é a mesma
+     * para todos os pedidos. Uma página que servisse `defaults()` — os valores
+     * de FÁBRICA — passava, porque encontrava a config já com os valores certos
+     * lá dentro. Em produção cada pedido é um processo novo e a mesma página
+     * serviria a tabela de fábrica a toda a gente.
+     *
+     * O `freshProcess()` entre a escrita e a leitura é o que modela isso. É por
+     * isso — e só por isso — que este afirma sobre um `GET`: a pergunta não é «o
+     * que traz a resposta», é «de onde é que a página lê».
+     */
+    public function test_the_settings_page_reads_the_database_not_the_hydrated_config(): void
+    {
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->post(
+            route('admin.credit-simulator-settings.update'),
+            $this->settingsPayload([
+                'taeg_enabled' => true,
+                'simulador_publico_ativo' => true,
+                'version' => CreditSimulatorSettings::version(),
+            ])
+        )->assertRedirect();
+
+        // Cada pedido serve a config lida de novo do ficheiro, como em produção.
+        $this->freshProcess();
+
+        $page = $this->inertiaPage(
+            $this->actingAs($admin)->get(route('admin.credit-simulator-settings.index'))
+        );
+
+        $this->assertTrue($page['props']['settings']['taeg_enabled'], 'a página serviu os valores de fábrica em vez dos gravados');
+        $this->assertTrue($page['props']['settings']['simulador_publico_ativo']);
+        // E os `defaults` continuam a ser os de fábrica — é deles que a página
+        // distingue os valores em vigor, e confundir os dois apagava a diferença.
+        $this->assertFalse($page['props']['defaults']['taeg_enabled']);
+    }
+
+    /**
      * E o bloqueio otimista continua a morder: reenviar a versão de ANTES da
      * primeira gravação é recusado, sem gravar nada.
      *

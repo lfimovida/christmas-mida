@@ -24,18 +24,39 @@ import { loadPageModule } from './renderPage.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const src = readFileSync(join(root, 'resources/js/Pages/Admin/CreditSimulatorSettings.jsx'), 'utf8');
 
-const { serverStateFromResponse } = await loadPageModule('Admin/CreditSimulatorSettings.jsx');
+const { serverStateFromResponse, fiscalSnapshot } = await loadPageModule('Admin/CreditSimulatorSettings.jsx');
+
+// Os MESMOS valores nas duas línguas em que a página os tem.
+//
+// O servidor devolve floats. O formulário guarda o que está escrito nos campos:
+// strings, e `""` onde o campo ficou vazio (`limit` do último escalão, `abate`
+// dos de taxa única). Comparar fotografias tiradas nestas duas unidades era o
+// defeito — e alimentar os dois lados com números, como este ficheiro fazia,
+// era a razão por que o teste não o via.
+const DO_SERVIDOR = {
+    brackets: [
+        { limit: 106346, rate: 0, abate: null },
+        { limit: null, rate: 6, abate: 6382 },
+    ],
+    selo: { aquisicao_pct: 0.8, credito_pct_ate_5_anos: 0.5, credito_pct_5_ou_mais_anos: 0.6 },
+};
+
+// O que o `useForm` monta a partir do que está acima: `b.limit ?? ""`, etc.
+const DO_FORMULARIO = {
+    brackets: [
+        { limit: "106346", rate: "0", abate: "" },
+        { limit: "", rate: "6", abate: "6382" },
+    ],
+    selo: { aquisicao_pct: "0.8", credito_pct_ate_5_anos: "0.5", credito_pct_5_ou_mais_anos: "0.6" },
+};
 
 /** Uma resposta Inertia a uma gravação, como o `onSuccess` a recebe. */
 const response = (overrides = {}) => ({
     props: {
         version: 'v-depois-de-gravar',
         settings: {
-            imt_hpp_continente: [
-                { limit: 106346, rate: 0, abate: null },
-                { limit: null, rate: 6, abate: 6382 },
-            ],
-            selo: { aquisicao_pct: 0.8, credito_pct_ate_5_anos: 0.5, credito_pct_5_ou_mais_anos: 0.6 },
+            imt_hpp_continente: DO_SERVIDOR.brackets,
+            selo: DO_SERVIDOR.selo,
             imt_confirmed: false,
             ...(overrides.settings ?? {}),
         },
@@ -68,11 +89,73 @@ test('uma tabela diferente dá uma fotografia fiscal diferente', () => {
     assert.notEqual(antes, depois, 'sem isto, o aviso do H-A não distinguia tabelas');
 });
 
-test('uma resposta sem props não rebenta a página', () => {
-    const state = serverStateFromResponse(undefined);
+// ------------------------------------------------- a mesma unidade dos dois lados
+// Sem isto, o re-armar do `loadedFiscal` não servia para nada: a fotografia do
+// servidor nunca podia ser igual à do formulário, `fiscalChanged` ficava
+// eternamente verdadeiro, e o aviso âmbar «a confirmação da L&F será removida»
+// continuava a falar da tabela que tinha ACABADO de ser gravada — com a
+// pré-visualização a comparar a tabela consigo própria, pedido atrás de pedido.
 
-    assert.equal(state.version, '');
-    assert.equal(state.confirmed, false);
+test('a mesma tabela dá a MESMA fotografia, venha ela do servidor ou dos campos', () => {
+    const doServidor = fiscalSnapshot(DO_SERVIDOR.brackets, DO_SERVIDOR.selo);
+    const doFormulario = fiscalSnapshot(DO_FORMULARIO.brackets, DO_FORMULARIO.selo);
+
+    assert.equal(
+        doFormulario,
+        doServidor,
+        'floats do servidor e strings dos campos têm de colapsar na mesma fotografia'
+    );
+});
+
+test('depois de gravar, o estado re-armado bate certo com o que está nos campos', () => {
+    // A sequência real: grava-se o que está no formulário, o servidor devolve
+    // os valores persistidos, e a página re-arma-se com eles. A seguir a isso,
+    // `fiscalChanged` TEM de ser falso — senão o aviso fica preso.
+    const rearmado = serverStateFromResponse(response()).fiscal;
+    const nosCampos = fiscalSnapshot(DO_FORMULARIO.brackets, DO_FORMULARIO.selo);
+
+    assert.equal(rearmado, nosCampos, 'fiscalChanged tem de ficar falso a seguir a uma gravação');
+});
+
+test('e uma alteração REAL continua a ser vista, com os campos em strings', () => {
+    const rearmado = serverStateFromResponse(response()).fiscal;
+    const editado = fiscalSnapshot(
+        DO_FORMULARIO.brackets,
+        { ...DO_FORMULARIO.selo, aquisicao_pct: "1.2" }
+    );
+
+    assert.notEqual(rearmado, editado, 'normalizar não pode cegar o aviso a uma alteração verdadeira');
+});
+
+test('um campo esvaziado não é o mesmo que um zero', () => {
+    // `""` é "sem limite" / "taxa única" e vale `null`; `"0"` é um zero. Se a
+    // normalização os colapsasse, apagar um limite passaria despercebido.
+    const vazio = fiscalSnapshot([{ limit: "", rate: "6", abate: "" }], DO_FORMULARIO.selo);
+    const zero = fiscalSnapshot([{ limit: "0", rate: "6", abate: "0" }], DO_FORMULARIO.selo);
+
+    assert.notEqual(vazio, zero);
+});
+
+// ------------------------------------------------------- o bloqueio falha FECHADO
+
+test('uma resposta sem versão não traz uma versão vazia', () => {
+    // `""` não é "sem versão": o servidor trata a versão vazia como «formulário
+    // antigo em cache» e NÃO bloqueia. Pôr `""` no formulário desligava o
+    // bloqueio otimista em silêncio — uma guarda que falha aberta, em que toda
+    // a gente a jusante acredita.
+    assert.equal(serverStateFromResponse(undefined).version, null);
+    assert.equal(serverStateFromResponse({ props: { settings: {} } }).version, null);
+    assert.equal(serverStateFromResponse(undefined).confirmed, false);
+});
+
+test('sem versão na resposta, o formulário fica com a que já tinha', () => {
+    const src2 = readFileSync(join(root, 'resources/js/Pages/Admin/CreditSimulatorSettings.jsx'), 'utf8');
+
+    assert.match(
+        src2,
+        /version: server\.version \?\? current\.version/,
+        'sem o `?? current.version`, uma resposta sem versão deixava a gravação seguinte passar por cima de outra pessoa'
+    );
 });
 
 // ------------------------------------------------------------------ ligação
@@ -88,7 +171,7 @@ test('gravar com sucesso re-arma os três testemunhos a partir da resposta', () 
     // A versão do bloqueio otimista, na forma funcional: entre a submissão e a
     // resposta o utilizador pode ter escrito, e a forma não-funcional do
     // `setData` deitaria isso fora.
-    assert.match(submit, /setData\(\(current\) => \(\{ \.\.\.current, version: server\.version \}\)\);/);
+    assert.match(submit, /setData\(\(current\) => \(\{ \.\.\.current, version: server\.version \?\? current\.version \}\)\);/);
     assert.match(submit, /loadedFiscal\.current = server\.fiscal;/);
     assert.match(submit, /wasConfirmed\.current = server\.confirmed;/);
 });
