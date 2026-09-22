@@ -130,6 +130,52 @@ quando foi escrito (1df4c20cc, 05/08), falsa cinco dias depois, quando o
 desse modelo já prometia que contador, filtro da lista e aviso de «pendentes de
 meses anteriores» leem todos a mesma regra.
 
+**E o mesmo em miniatura no bloco Intermediação ([[LF-1374]], corrigido).** O
+«Mais >>» do cartão «Pendentes» do crédito ia para `route("processes")` **nu**,
+enquanto os cinco irmãos do mesmo bloco passam pelo `creditLink(...)`. Na
+Equipa de um DE: cartão a **4**, quadro a **6** — os dois a mais são os
+processos do próprio diretor, que este separador exclui de propósito. No
+Pessoal da mesma pessoa: **2** contra **4**.
+
+Os comentários do componente justificavam duas coisas — mandar «Pendentes» ao
+quadro (atravessa todas as fases abertas, e nenhuma página mostra isso) e
+deixar cair o **período** (decisão de 5 de agosto). Nenhuma delas justificava
+deixar cair as **pessoas**; a exceção era sobre o destino, não sobre a
+audiência.
+
+E o defeito era mais fundo do que o link: o `ProcessManagementController::index()`
+**não recebia sequer a `Request`**, por isso o quadro não podia honrar o
+narrowing nem que o link o levasse — os `consultant_ids` só eram lidos no
+`getProposalsWithSearch()`, por onde o quadro não passa. Medido: com os
+parâmetros já no URL, o quadro continuava a responder 6. Corrigiram-se os dois
+lados, e a lista passa a mostrar o chip do filtro como as páginas de etapa e de
+concluídos já faziam.
+
+E o chip trouxe consigo a sua própria armadilha, apanhada em revisão: um filtro
+que se **afirma** tem de ser verdadeiro, reversível e sobreviver ao clique
+seguinte. As três falharam.
+
+**Reversível.** O ✕ limpava só `consultant_ids` + `team_roots`, portanto era
+inerte no caminho do marcador de rede. A causa não era faltarem chaves: eram
+**duas listas** — a que estreita e a que se limpa — crescidas em alturas
+diferentes. Passam a ser uma (`CREDIT_SCOPE_KEYS`), de onde o chip deriva as
+suas, e um teste PHP prende-lhe a terceira, que é o que o servidor lê.
+
+**Verdadeiro.** A frase do chip dizia «esta lista é mais curta do que o contador
+do dashboard» — falsa precisamente no caso que existe para cobrir. A comparação
+tem **duas** variáveis por baixo, as pessoas *e o período*, e com uma subárvore
+povoada de processos com mais de um mês a segunda inverte a primeira: medido,
+contador 2 contra quadro 3. Passa a dizer o **mecanismo** («só os consultores da
+tua estrutura, não os da rede toda»), que é verdade em qualquer combinação.
+
+**Sobrevive ao clique.** O quadro estreitado largava o estreitamento na primeira
+navegação, porque cada `route(...)` interno reconstrói o URL pelo nome da rota:
+coluna a 4, clique, lista de 6, com o chip no ecrã a garantir um filtro. O
+percurso inteiro — quadro → coluna → lista → **Voltar** → detalhe → **Voltar** —
+passa pelo `creditRoute`, e a varredura que o prende olha para o **destino**, não
+para a forma da chamada: uma navegação escrita com variável intermédia (forma que
+já existe no repo) passava pela primeira versão dela.
+
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
 tem o seu seletor de datas que prevalece. **Atribuição de crédito** =

@@ -342,12 +342,25 @@ export default function TeamDashboard({ resultados }) {
     // Every destination is a state the process area already has, and each end
     // state has its own counter. "Pendentes" is the exception: it spans every
     // open stage and no single page shows that, so it opens the process index.
+    //
+    // The exception is about the DESTINATION, never about the audience. It sent
+    // route("processes") bare while its five siblings went through here, so a
+    // Diretor de Equipa read a card of 4 over a board of 6 — the two extra were
+    // the director's own processes, which this tab deliberately excludes. The
+    // note above drops the PERIOD and says why; nothing here ever justified
+    // dropping the PEOPLE. It goes through creditLink() like the rest now
+    // (LF-1374).
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
-        // Same marker as the insurance links — see networkParam. The credit
-        // pages do not resolve it yet (the Coordenador Nacional's process
-        // visibility is LF-100236 / branch task15), so there the link falls
-        // back to the page's own scope, which is what it did before too.
+        // Same marker as the insurance links — see networkParam. It IS resolved
+        // now: ProcessManagementController::networkScopeIds() reads it exactly
+        // as ProposalsController does, so the parameter is no longer dropped in
+        // silence (LF-1374). What it still cannot do is widen — for a
+        // Coordenador Nacional the credit role scope is the supervisor subtree,
+        // not the company, so the list stays shorter than a network counter
+        // until LF-100236 / branch task15 lands. That is a visibility decision
+        // travelling with its own document guards; half of it must not ship
+        // from here.
         ...(network && networkRole
             ? (selectedMember ? { consultant_id: selectedMember } : networkParam)
             : {
@@ -606,7 +619,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Pendentes"
                             hint={HINTS.pendingProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("processes", {})}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>

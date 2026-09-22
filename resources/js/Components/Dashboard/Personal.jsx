@@ -208,6 +208,13 @@ export default function PersonalDashboard({ resultados }) {
     // Every destination is a state the process area already has, and each end
     // state has its own counter. "Pendentes" is the exception: it spans every
     // open stage and no single page shows that, so it opens the process index.
+    //
+    // The exception is about the DESTINATION, never about the audience. It sent
+    // route("processes") bare, so this tab's counter — the viewer's OWN
+    // processes — opened a board scoped by role: invisible to a consultant,
+    // whose board is already only theirs, and wrong for anyone with a team. A
+    // Diretora de Equipa read 2 and opened 4. It goes through creditLink() like
+    // the rest now (LF-1374).
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
         consultant_id: resultados?.viewer_id,
@@ -631,7 +638,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Pendentes"
                             hint={HINTS.pendingProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("processes", {})}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
