@@ -247,24 +247,42 @@ test("speakOne liberta a fila em todos os caminhos de saída", () => {
         /queueRef\.current\.release\(utteranceId\)/.test(body),
         "a libertação tem de passar pela fila"
     );
+    // Desde o LF-100278 uma locução pode ser TENTADA mais do que uma vez (um
+    // handshake recusado pelo Azure não produz callback nenhum), por isso as
+    // saídas passam por `releaseAttempt`, que é o `release` com uma única guarda:
+    // uma tentativa já substituída por outra não pode soltar a fila por baixo
+    // dela. Fora desse caso, liberta exactamente como antes.
+    assert.ok(
+        /const releaseAttempt = \(\) => \{\s*if \(!superseded\(\)\) release\(\);\s*\};/.test(body),
+        "releaseAttempt é o release com a guarda da tentativa substituída"
+    );
+
     // Uma guarda por cada saída descrita no relatório.
     assert.ok(/if \(!clean\) \{\s*release\(\);/.test(body), "texto vazio depois de limpo liberta");
     assert.ok(
-        /gen !== speakGenRef\.current\) \{\s*\/\/[^\n]*\n\s*release\(\);/.test(body) ||
-            /gen !== speakGenRef\.current\) \{\s*release\(\);/.test(body),
-        "geração obsoleta liberta"
+        /if \(cancelled\(\)\) \{\s*(?:\/\/[^\n]*\n\s*)?(?:stopWatchdog\(\);\s*)?releaseAttempt\(\);/.test(body),
+        "geração obsoleta (cancelada durante o pedido do token) liberta"
     );
-    assert.ok(/catch \(e\) \{[\s\S]*?release\(\);/.test(body), "a exceção liberta");
+    assert.ok(/catch \(e\) \{[\s\S]*?releaseAttempt\(\);/.test(body), "a exceção liberta");
     // As duas saídas com áudio (fim normal e falha de síntese) passam pelo mesmo
     // encerramento, e esse liberta sempre — mesmo quando a locução já foi ultrapassada.
-    assert.ok(/const endUtterance = \(\) => \{[\s\S]*?release\(\);\s*\};/.test(body), "o encerramento liberta");
+    assert.ok(
+        /const endUtterance = \(\) => \{[\s\S]*?releaseAttempt\(\);\s*\};/.test(body),
+        "o encerramento liberta"
+    );
     assert.ok(/const failed = \(\) => \{[\s\S]*?endUtterance\(\);/.test(body), "a falha de síntese encerra");
     assert.ok(/player\.onAudioEnd = \(\) => \{[\s\S]*?endUtterance\(\);/.test(body), "o fim do áudio encerra");
     // …e o release não pode ficar preso atrás da guarda de geração, senão uma locução
     // cancelada a meio do handshake voltava a prender a fila.
     assert.ok(
-        /release\(\);\s*\/\/ A libertação, essa, é sempre incondicional\.|\/\/ A libertação, essa, é sempre incondicional\.\s*release\(\);/.test(body),
+        /A libertação, essa, é sempre incondicional[\s\S]{0,160}?releaseAttempt\(\);/.test(body),
         "o release do encerramento fica fora da guarda de geração"
+    );
+    // A sétima saída, nova: a que não produz callback nenhum. Sem ela a locução
+    // ficava eternamente «em curso» — dois minutos de Mida muda, LF-100278.
+    assert.ok(
+        /watchdog = setTimeout\([\s\S]{0,600}?giveUp\(/.test(body),
+        "a saída sem resposta nenhuma do serviço também encerra"
     );
     // E nunca mais existe um bloqueio manual fora da fila.
     assert.ok(!/playingRef/.test(src), "o bloqueio manual playingRef tem de desaparecer");

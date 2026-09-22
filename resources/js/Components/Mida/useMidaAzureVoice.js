@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as Sentry from "@sentry/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
 import { createSpeechQueue } from "./speechQueue";
+import { resolveTokenExpiry } from "./speechToken";
+import {
+    decideSpeechFailure,
+    MAX_SPEECH_ATTEMPTS,
+    RETRY_DELAY_MS,
+    RETRY_JITTER_MS,
+    SYNTHESIS_TIMEOUT_MS,
+    TOKEN_REQUEST_TIMEOUT_MS,
+} from "./speechFailure";
 
 // Tier-2 voice for Mida: Azure Speech (neural pt-PT voice + cloud recognition),
 // used when the backend reports `midaSpeech: true`. The browser talks to Azure
@@ -49,6 +59,57 @@ const loadSdk = () => {
 };
 
 /**
+ * Uma falha de voz tem de deixar rasto — LF-100278.
+ *
+ * Até aqui não deixava nenhum onde pudesse ser visto. O erro era escrito, sim,
+ * mas ia parar a uma linha de 11px dentro do cabeçalho da Sheet — e com o palco
+ * aberto a Sheet está `inert`, por trás. Nada na consola, nada no GlitchTip.
+ * O sinal existia e não tinha onde aparecer.
+ *
+ * ── O que sai do browser, e é isto que é preciso ler com atenção ─────────────
+ * `Sentry.captureMessage` nu **não envia só o que lhe damos**. O @sentry/react
+ * anexa automaticamente a cada evento os *breadcrumbs* da sessão: os argumentos
+ * de TODOS os `console.*` da aplicação, o texto do elemento que foi clicado, e
+ * os URLs de fetch/XHR. Esta é a ÚNICA captura explícita do lado do cliente em
+ * toda a aplicação, e passa a disparar rotineiramente DURANTE conversas com
+ * dados de clientes — NIF, IBAN, questionários de saúde.
+ *
+ * Dizer «nunca vai aqui o texto da locução» seria verdade do envelope de dentro
+ * e mentira do que sai pelo fio. O `clearBreadcrumbs()` é o que faz as duas
+ * coisas coincidirem: vai a FORMA da avaria (fase, razão, estado do elemento) e
+ * mais nada. É a mesma regra do MidaErrorReporter no servidor.
+ *
+ * @param {"breadcrumb"|"event"} kind  uma locução perdida dá UM evento; a falha
+ *   que ainda vai ser repetida fica em migalha, para não encher o GlitchTip com
+ *   duas entradas por cada frase de uma resposta em streaming.
+ */
+export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
+    const extras = detail && typeof detail === "object" ? detail : { detail: String(detail ?? "") };
+    // eslint-disable-next-line no-console
+    console.warn("[Mida] falha de síntese de voz:", stage, extras);
+    try {
+        if (kind === "breadcrumb") {
+            Sentry.addBreadcrumb({
+                category: "mida.speech",
+                level: "warning",
+                message: `Mida speech failed: ${stage}`,
+                data: extras,
+            });
+            return;
+        }
+        Sentry.withScope((scope) => {
+            scope.clearBreadcrumbs();
+            scope.setLevel("warning");
+            scope.setTags({ "mida.kind": "speech", "mida.speech_stage": stage });
+            scope.setExtras(extras);
+            Sentry.captureMessage(`Mida speech failed: ${stage}`);
+        });
+    } catch {
+        /* um GlitchTip em baixo nunca pode ser mais uma razão para a Mida falhar */
+    }
+};
+
+/**
  * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void }} opts
  */
 export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false } = {}) {
@@ -63,7 +124,9 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     const onSpeechEndRef = useRef(onSpeechEnd);
     onSpeechEndRef.current = onSpeechEnd;
 
-    // { token, region, voice, expiresAt } — Azure tokens live 10 min; refresh at 9.
+    // { token, region, voice, expiresAt }. O prazo vem do `expires_at` que o
+    // servidor devolve (o `exp` do próprio JWT do Azure), nunca de uma conta
+    // nossa a partir de quando o recebemos — ver speechToken.js e LF-100278.
     const tokenRef = useRef(null);
     const recognizerRef = useRef(null);
     const microphoneStreamRef = useRef(null);
@@ -102,17 +165,24 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     const restartTimerRef = useRef(null);
     const speakOneRef = useRef(null);
 
-    const getToken = useCallback(async () => {
+    /** @param {boolean} force ignora o que está em cache (repetição depois de uma falha) */
+    const getToken = useCallback(async (force = false) => {
         const t = tokenRef.current;
-        if (t && t.expiresAt > Date.now()) return t;
-        const res = await window.axios.post(apiUrl("/web-api/mida/speech/token"));
-        const fresh = { ...res.data, expiresAt: Date.now() + 9 * 60 * 1000 };
+        if (!force && t && t.expiresAt > Date.now()) return t;
+        // `window.axios` não define timeout nenhum (resources/js/bootstrap.js só põe
+        // cabeçalhos), por isso um POST que nunca resolvesse pendurava a locução para
+        // sempre. O vigia já cobre isto, mas falhar depressa é melhor do que falhar ao
+        // fim de oito segundos.
+        const res = await window.axios.post(apiUrl("/web-api/mida/speech/token"), null, {
+            timeout: TOKEN_REQUEST_TIMEOUT_MS,
+        });
+        const fresh = { ...res.data, expiresAt: resolveTokenExpiry(res.data) };
         tokenRef.current = fresh;
         return fresh;
     }, []);
 
-    const makeConfig = useCallback(async () => {
-        const [sdk, t] = await Promise.all([loadSdk(), getToken()]);
+    const makeConfig = useCallback(async (freshToken = false) => {
+        const [sdk, t] = await Promise.all([loadSdk(), getToken(freshToken)]);
         const cfg = sdk.SpeechConfig.fromAuthorizationToken(t.token, t.region);
         cfg.speechRecognitionLanguage = AZURE_LANG;
         cfg.speechSynthesisLanguage = AZURE_LANG;
@@ -329,152 +399,284 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 return;
             }
             setError(null);
-            const gen = ++speakGenRef.current;
-            try {
-                const { sdk, cfg, voice, style, rate, pitch } = await makeConfig();
-                if (gen !== speakGenRef.current) {   // cancelled while the token was fetched
-                    release();
-                    return;
-                }
-                const player = new sdk.SpeakerAudioDestination();
-                playerRef.current = player;
-                // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
-                // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
-                // de o substituir, senão fica um socket a mais por cada resposta lida.
-                closeSynthLater(synthRef.current);
-                const synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
-                synthRef.current = synth;
 
-                const startedAt = { t: null };
-                let lastId = -1;
+            // LF-100278: uma tentativa pode morrer com o Azure a recusar o handshake do
+            // websocket — fecho 1006 sem razão, zero SSML no socket, zero áudio. Perder o
+            // turno por causa disso é desnecessário: na esmagadora maioria dos casos era um
+            // token que o Azure já não aceitava, e uma tentativa nova com token novo passa.
+            // `attemptNo` diz qual é a tentativa que vale, para que um callback atrasado da
+            // anterior não liberte a fila por baixo da que a substituiu.
+            let attemptNo = 0;
 
-                // Sample the viseme list against real playback time, every frame.
-                const tick = () => {
-                    // Self-terminating: without this a tick belonging to a finished utterance keeps
-                    // rescheduling forever, holding visemeRafRef non-null, and the NEXT utterance
-                    // then refuses to start its own clock.
-                    if (gen !== speakGenRef.current) {
-                        visemeRafRef.current = null;
-                        return;
-                    }
-                    const el = player.internalAudio;           // HTMLAudioElement owned by the SDK
-                    // Before playback begins the SDK has not created its <audio> yet. Treat that as
-                    // "not playing" (mouth closed) rather than "playing", now that the clock can
-                    // start ahead of the audio.
-                    const playing = el ? !el.paused && !el.ended : startedAt.t !== null;
-                    const ms = el
-                        ? el.currentTime * 1000
-                        : startedAt.t === null
-                            ? 0
-                            : performance.now() - startedAt.t;
-
-                    // Paused or stalled → close the mouth instead of carrying on.
-                    let id = 0;
-                    if (playing) {
-                        const list = visemeListRef.current;
-                        for (let i = list.length - 1; i >= 0; i -= 1) {
-                            if (list[i].offsetMs <= ms) {
-                                id = list[i].id;
-                                break;
-                            }
-                        }
-                    }
-                    if (id !== lastId) {
-                        lastId = id;
-                        onVisemeRef.current?.(id, ms);
-                    }
-                    visemeRafRef.current = requestAnimationFrame(tick);
+            const attempt = async ({ number, freshToken }) => {
+                attemptNo = number;
+                const gen = ++speakGenRef.current;
+                const superseded = () => number !== attemptNo;
+                const cancelled = () => gen !== speakGenRef.current;
+                const releaseAttempt = () => {
+                    if (!superseded()) release();
                 };
 
-                // The clock is started HERE, not only from onAudioStart. The SDK does not reliably
-                // fire onAudioStart for every utterance once its audio context has been reused — the
-                // second reply onwards played fine but with a dead mouth, because the clock that
-                // drives the visemes was never started again. tick() already handles "audio has not
-                // begun yet" (it reads el.paused), so starting early is safe.
-                const startVisemeClock = () => {
-                    if (visemeRafRef.current === null) visemeRafRef.current = requestAnimationFrame(tick);
+                // O leitor e o sintetizador desta tentativa. Declarados AQUI, e não lá
+                // dentro, porque o vigia tem de poder correr antes de eles existirem.
+                let player = null;
+                let synth = null;
+
+                const dropPlayer = () => {
+                    if (player !== null && playerRef.current === player) playerRef.current = null;
                 };
-                player.onAudioStart = () => {
-                    startedAt.t = performance.now();
-                    setSpeaking(true);
-                    startVisemeClock();
-                };
+
                 // O relógio de visemas, o `speaking` e a boca do avatar são GLOBAIS: só quem
                 // ainda é a locução atual lhes pode mexer. Um callback atrasado de uma locução
                 // já ultrapassada (cancelamento, barge-in) que os limpasse apagava a boca da
-                // locução seguinte — que é o mesmo tipo de estrago que esta PR corrige.
-                const endUtterance = () => {
-                    if (playerRef.current === player) playerRef.current = null;
-                    if (gen === speakGenRef.current) {
-                        stopVisemeClock();
-                        setSpeaking(false);
-                        onVisemeRef.current?.(0, 0);
+                // locução seguinte.
+                const clearVisuals = () => {
+                    if (cancelled()) return;
+                    stopVisemeClock();
+                    setSpeaking(false);
+                    onVisemeRef.current?.(0, 0);
+                };
+
+                /**
+                 * Uma avaria a sério. A política — o que se regista, o que se repete e o que
+                 * se diz a quem está à espera — vive em speechFailure.js, fora do React, para
+                 * poder ser testada sem browser: o GATILHO é remoto e não se provoca num teste,
+                 * mas o COMPORTAMENTO perante ele é nosso.
+                 */
+                const giveUp = (stage, detail) => {
+                    const plan = decideSpeechFailure({
+                        stage,
+                        attempt: number,
+                        maxAttempts: MAX_SPEECH_ATTEMPTS,
+                        superseded: superseded(),
+                        cancelled: cancelled(),
+                    });
+                    if (plan.ignore) return;
+                    stopWatchdog();
+                    if (plan.report) reportSpeechFailure(stage, detail, plan.report);
+                    // Um handshake recusado é, as mais das vezes, um token que o Azure já
+                    // não aceita. Deitar fora o que está em cache é o que um reload da
+                    // página fazia — e o reload, esse, curava isto de imediato.
+                    if (plan.invalidateToken) tokenRef.current = null;
+                    if (plan.clearPlayer && player !== null) {
+                        // Largar os handlers ANTES de fechar. O `close()` do SDK reentra:
+                        // `handleSourceBufferUpdateEnd()` → o MediaSource ainda está `open`
+                        // (o `endOfStream()` do próprio SDK só vem ~100 ms depois) →
+                        // `notifyPlayback()` → `onAudioStart`. Sem isto púnhamos
+                        // `setSpeaking(true)` numa locução morta e a avatar ficava com ar de
+                        // quem fala durante o intervalo da repetição.
+                        player.onAudioStart = null;
+                        player.onAudioEnd = null;
+                        try {
+                            player.pause();
+                            player.close?.();
+                        } catch {
+                            /* já fechado, ou nunca chegou a tocar */
+                        }
+                        dropPlayer();
                     }
-                    // A libertação, essa, é sempre incondicional.
-                    release();
-                };
-
-                player.onAudioEnd = () => {
-                    // Caminho normal: a fila avança para a frase seguinte, ou dá-se por
-                    // terminada a resposta (é o onIdle que reabre o micro em mãos livres).
-                    endUtterance();
-                };
-
-                // audioOffset is in 100-nanosecond ticks. Keep the list sorted by offset.
-                // O Azure entrega-os por ordem, por isso na prática basta acrescentar ao fim;
-                // só se ordena quando algum chega fora de ordem (era uma ordenação completa por
-                // cada viseme, centenas por frase, dentro de um callback do SDK).
-                synth.visemeReceived = (_s, e) => {
-                    const list = visemeListRef.current;
-                    const item = { id: e.visemeId, offsetMs: e.audioOffset / 10000 };
-                    const last = list[list.length - 1];
-                    list.push(item);
-                    if (last && last.offsetMs > item.offsetMs) list.sort((a, b) => a.offsetMs - b.offsetMs);
-                };
-
-                const ssml = buildSsml(clean, voice, style, rate, pitch);
-                startVisemeClock();
-                // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
-                // tem de ser libertada aqui — era este o caminho que a deixava presa.
-                const failed = () => {
-                    try {
-                        player.pause();
-                    } catch {
-                        /* nunca chegou a tocar */
+                    if (synth !== null) closeSynthLater(synth);
+                    if (plan.retry) {
+                        // Repetir no mesmo instante não ajuda (o Azure acabou de recusar) e
+                        // encostaria 2N sockets numa resposta de N frases. A dispersão separa
+                        // as frases umas das outras.
+                        const espera = RETRY_DELAY_MS + Math.random() * RETRY_JITTER_MS;
+                        setTimeout(() => {
+                            if (number !== attemptNo || cancelled()) {
+                                releaseAttempt();
+                                return;
+                            }
+                            void attempt({ number: number + 1, freshToken: true });
+                        }, espera);
+                        return;
                     }
-                    endUtterance();
+                    if (plan.surfaceError) setError("Não consegui ler esta resposta em voz alta.");
+                    clearVisuals();
+                    if (plan.release) releaseAttempt();
                 };
 
-                synth.speakSsmlAsync(
-                    ssml,
-                    (result) => {
-                        // O fecho vem ANTES da guarda de geração: uma locução ultrapassada
-                        // continua a ser um websocket aberto e tem de ser fechada na mesma.
-                        closeSynthLater(synth);
-                        if (gen !== speakGenRef.current) {
-                            release();   // no-op se já foi cancelada; nunca deixa a fila presa
+                // Só a reprodução a COMEÇAR desarma isto, e é armado ANTES do pedido do
+                // token — porque o caminho que pendura para sempre está justamente aí: o
+                // `window.axios` não tem timeout, e um POST a /speech/token que nunca
+                // resolvesse deixava o speakOne sem regressar, a fila presa e o `onIdle`
+                // (que reabre o micro em mãos livres) a nunca disparar, sem vigia nenhum
+                // armado. É também a rede para o caminho em que o SDK não chama callback
+                // nenhum, porque o `receiveMessage` do SynthesisAdapterBase acaba num
+                // `catch (e) { // TODO: What goes here? }`.
+                let watchdog = null;
+                const stopWatchdog = () => {
+                    if (watchdog !== null) clearTimeout(watchdog);
+                    watchdog = null;
+                };
+                watchdog = setTimeout(() => {
+                    const el = player?.internalAudio;
+                    giveUp(player === null ? "token nunca chegou" : "reprodução nunca começou", {
+                        timeoutMs: SYNTHESIS_TIMEOUT_MS,
+                        attempt: number,
+                        // A forma da avaria, nunca o texto da locução.
+                        readyState: el?.readyState ?? null,
+                        networkState: el?.networkState ?? null,
+                        mediaErrorCode: el?.error?.code ?? null,
+                    });
+                }, SYNTHESIS_TIMEOUT_MS);
+
+                try {
+                    const { sdk, cfg, voice, style, rate, pitch } = await makeConfig(freshToken);
+                    if (cancelled()) {   // cancelled while the token was fetched
+                        stopWatchdog();
+                        releaseAttempt();
+                        return;
+                    }
+                    if (watchdog === null) return;   // o vigia já desistiu desta tentativa
+                    player = new sdk.SpeakerAudioDestination();
+                    playerRef.current = player;
+                    // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
+                    // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
+                    // de o substituir, senão fica um socket a mais por cada resposta lida.
+                    closeSynthLater(synthRef.current);
+                    synth = new sdk.SpeechSynthesizer(cfg, sdk.AudioConfig.fromSpeakerOutput(player));
+                    synthRef.current = synth;
+
+                    const startedAt = { t: null };
+                    let lastId = -1;
+
+                    // Sample the viseme list against real playback time, every frame.
+                    const tick = () => {
+                        // Self-terminating: without this a tick belonging to a finished utterance keeps
+                        // rescheduling forever, holding visemeRafRef non-null, and the NEXT utterance
+                        // then refuses to start its own clock.
+                        if (cancelled()) {
+                            visemeRafRef.current = null;
                             return;
                         }
-                        if (result.reason !== sdk.ResultReason.SynthesizingAudioCompleted) {
-                            setError(result.errorDetails || "Falha na síntese de voz.");
-                            failed();
+                        const el = player.internalAudio;           // HTMLAudioElement owned by the SDK
+                        // Before playback begins the SDK has not created its <audio> yet. Treat that as
+                        // "not playing" (mouth closed) rather than "playing", now that the clock can
+                        // start ahead of the audio.
+                        const playing = el ? !el.paused && !el.ended : startedAt.t !== null;
+                        const ms = el
+                            ? el.currentTime * 1000
+                            : startedAt.t === null
+                                ? 0
+                                : performance.now() - startedAt.t;
+
+                        // Paused or stalled → close the mouth instead of carrying on.
+                        let id = 0;
+                        if (playing) {
+                            const list = visemeListRef.current;
+                            for (let i = list.length - 1; i >= 0; i -= 1) {
+                                if (list[i].offsetMs <= ms) {
+                                    id = list[i].id;
+                                    break;
+                                }
+                            }
                         }
-                        // Caso normal: o áudio está a tocar, quem liberta é o onAudioEnd.
-                    },
-                    (err) => {
-                        // Benign when we cancelled mid-handshake (barge-in, new turn): the socket
-                        // was never ready, and surfacing it would put a red line under her face.
-                        const benign = /websocket not ready|is closed|aborted/i.test(String(err));
-                        if (gen === speakGenRef.current && !benign) setError(String(err));
-                        closeSynthLater(synth);
-                        failed();
-                    }
-                );
-            } catch (e) {
-                setError(e?.response?.data?.message || e?.message || "Voz indisponível.");
-                if (gen === speakGenRef.current) setSpeaking(false);
-                release();
-            }
+                        if (id !== lastId) {
+                            lastId = id;
+                            onVisemeRef.current?.(id, ms);
+                        }
+                        visemeRafRef.current = requestAnimationFrame(tick);
+                    };
+
+                    // The clock is started HERE, not only from onAudioStart. The SDK does not reliably
+                    // fire onAudioStart for every utterance once its audio context has been reused — the
+                    // second reply onwards played fine but with a dead mouth, because the clock that
+                    // drives the visemes was never started again. tick() already handles "audio has not
+                    // begun yet" (it reads el.paused), so starting early is safe.
+                    const startVisemeClock = () => {
+                        if (visemeRafRef.current === null) visemeRafRef.current = requestAnimationFrame(tick);
+                    };
+
+                    const endUtterance = () => {
+                        stopWatchdog();
+                        dropPlayer();
+                        clearVisuals();
+                        // A libertação, essa, é sempre incondicional — salvo para uma tentativa já
+                        // substituída por outra, que soltaria a fila por baixo da que a substituiu.
+                        releaseAttempt();
+                    };
+
+                    player.onAudioStart = () => {
+                        // Há reprodução: o websocket abriu e o áudio chegou. A partir daqui a
+                        // locução tem os seus próprios caminhos de saída e o vigia sai da frente.
+                        stopWatchdog();
+                        startedAt.t = performance.now();
+                        setSpeaking(true);
+                        startVisemeClock();
+                    };
+
+                    player.onAudioEnd = () => {
+                        // Caminho normal: a fila avança para a frase seguinte, ou dá-se por
+                        // terminada a resposta (é o onIdle que reabre o micro em mãos livres).
+                        endUtterance();
+                    };
+
+                    // audioOffset is in 100-nanosecond ticks. Keep the list sorted by offset.
+                    // O Azure entrega-os por ordem, por isso na prática basta acrescentar ao fim;
+                    // só se ordena quando algum chega fora de ordem (era uma ordenação completa por
+                    // cada viseme, centenas por frase, dentro de um callback do SDK).
+                    synth.visemeReceived = (_s, e) => {
+                        const list = visemeListRef.current;
+                        const item = { id: e.visemeId, offsetMs: e.audioOffset / 10000 };
+                        const last = list[list.length - 1];
+                        list.push(item);
+                        if (last && last.offsetMs > item.offsetMs) list.sort((a, b) => a.offsetMs - b.offsetMs);
+                    };
+
+                    const ssml = buildSsml(clean, voice, style, rate, pitch);
+                    startVisemeClock();
+                    // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
+                    // tem de ser libertada aqui — era este o caminho que a deixava presa.
+                    const failed = () => {
+                        try {
+                            player.pause();
+                        } catch {
+                            /* nunca chegou a tocar */
+                        }
+                        endUtterance();
+                    };
+
+                    synth.speakSsmlAsync(
+                        ssml,
+                        (result) => {
+                            // O fecho vem ANTES da guarda de geração: uma locução ultrapassada
+                            // continua a ser um websocket aberto e tem de ser fechada na mesma.
+                            closeSynthLater(synth);
+                            if (cancelled() || superseded()) {
+                                stopWatchdog();
+                                releaseAttempt();   // no-op se já foi libertada; nunca deixa a fila presa
+                                return;
+                            }
+                            if (result.reason !== sdk.ResultReason.SynthesizingAudioCompleted) {
+                                giveUp("síntese recusada", {
+                                    reason: result.reason ?? null,
+                                    details: result.errorDetails || null,
+                                });
+                            }
+                            // Caso normal: o áudio está a tocar, quem liberta é o onAudioEnd.
+                        },
+                        (err) => {
+                            // Benign when we cancelled mid-handshake (barge-in, new turn): the socket
+                            // was never ready, and surfacing it would put a red line under her face.
+                            const benign = /websocket not ready|is closed|aborted/i.test(String(err));
+                            closeSynthLater(synth);
+                            if (benign || cancelled() || superseded()) {
+                                failed();
+                                return;
+                            }
+                            giveUp("erro de síntese", { error: String(err) });
+                        }
+                    );
+                } catch (e) {
+                    stopWatchdog();
+                    reportSpeechFailure("configuração da voz", { error: e?.message || String(e) });
+                    setError(e?.response?.data?.message || e?.message || "Voz indisponível.");
+                    if (!cancelled()) setSpeaking(false);
+                    releaseAttempt();
+                }
+            };
+
+            await attempt({ number: 1, freshToken: false });
         },
         [makeConfig, closeSynthLater]
     );
