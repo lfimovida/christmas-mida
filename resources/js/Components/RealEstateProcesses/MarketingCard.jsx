@@ -172,7 +172,7 @@ export default function MarketingCard({ process, canManage }) {
                             </div>
                             {canWrite && (
                                 <>
-                                    <input ref={photosRef} id="marketing-fotos" type="file" accept="image/*" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
+                                    <input ref={photosRef} id="marketing-fotos" type="file" accept=".jpg,.jpeg,.png,.webp" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
                                     <label htmlFor="marketing-fotos" className="cursor-pointer text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
                                         {uploadingPhotos ? <FaSpinner className="animate-spin w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
                                         Adicionar fotografias

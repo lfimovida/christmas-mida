@@ -623,7 +623,7 @@ export default function HousesCreate({ auth, agents }) {
                                     <input
                                         type="file"
                                         name="agent_photo"
-                                        accept="image/*"
+                                        accept=".jpg,.jpeg,.png,.webp"
                                         onChange={async (e) => {
                                             const file = e.target.files[0] || null;
                                             if (file) {
@@ -715,7 +715,7 @@ export default function HousesCreate({ auth, agents }) {
                                     </label>
                                     <input
                                         type="file"
-                                        accept="image/*"
+                                        accept=".jpg,.jpeg,.png,.webp"
                                         multiple
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
