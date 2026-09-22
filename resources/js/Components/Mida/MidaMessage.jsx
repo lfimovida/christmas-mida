@@ -8,7 +8,12 @@ import remarkGfm from "remark-gfm";
  */
 const markdownComponents = {
     a: ({ node, ...props }) => (
-        <a {...props} className="text-accent underline underline-offset-2" />
+        <a
+            {...props}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-2"
+        />
     ),
     table: ({ node, ...props }) => (
         <div className="overflow-x-auto my-2">
