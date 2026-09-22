@@ -1419,22 +1419,34 @@ class CreditSimulatorSettingsTest extends TestCase
      */
     private function inertiaPage($response): array
     {
-        $json = json_decode($response->getContent(), true);
+        $body = $response->getContent();
+
+        $json = json_decode($body, true);
         if (is_array($json) && isset($json['props'])) {
             return $json;
         }
 
-        return json_decode(json_encode($response->viewData('page')), true) ?? [];
+        if (preg_match('/data-page="([^"]*)"/', $body, $matches)) {
+            return json_decode(html_entity_decode($matches[1], ENT_QUOTES), true) ?? [];
+        }
+
+        $this->fail('A resposta não transporta uma página Inertia.');
     }
 
-    /** A resposta a uma gravação como o browser a recebe: o redireccionamento já seguido. */
+    /**
+     * A resposta a uma gravação como o browser a recebe: o redireccionamento já
+     * seguido.
+     *
+     * Sem o cabeçalho `X-Inertia` de propósito. Com ele o Inertia compara a
+     * versão dos assets e, quando há `public/build/manifest.json` no disco (há,
+     * depois de um `npm run build`), devolve 409 a pedir um recarregamento
+     * completo. A página vem na mesma — embrulhada no HTML da raiz, em
+     * `data-page` — e é dela que estas asserções falam.
+     */
     private function saveAndFollow(User $admin, array $payload): array
     {
         $response = $this->actingAs($admin)
-            ->withHeaders([
-                'X-Inertia' => 'true',
-                'Referer' => route('admin.credit-simulator-settings.index'),
-            ])
+            ->withHeaders(['Referer' => route('admin.credit-simulator-settings.index')])
             ->followingRedirects()
             ->post(route('admin.credit-simulator-settings.update'), $payload);
 
@@ -1446,9 +1458,7 @@ class CreditSimulatorSettingsTest extends TestCase
     /** A `version` que a página carregou, como o `useForm` a fixa. */
     private function versionFromIndex(User $admin): string
     {
-        $response = $this->actingAs($admin)
-            ->withHeaders(['X-Inertia' => 'true'])
-            ->get(route('admin.credit-simulator-settings.index'));
+        $response = $this->actingAs($admin)->get(route('admin.credit-simulator-settings.index'));
 
         return $this->inertiaPage($response)['props']['version'];
     }
