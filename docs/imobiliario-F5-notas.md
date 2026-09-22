@@ -57,8 +57,13 @@ destas entradas escreve uma linha em `real_estate_process_stage_histories`.
 
 A escolha do proprietário é a única coisa que gente de fora escreve e que **vale
 por si** — é o acto dele, autenticado pelo token, com prova. Mas vale como
-*escolha*, não como *aceitação*: quem aceita é o consultor, e é a aceitação que
-desbloqueia o CPCV e a análise de crédito.
+*escolha*, não como *aceitação*: quem aceita é o consultor.
+
+**O que dá ao CPCV e à análise de crédito um negócio sobre que assentar é o
+`dealOffer()`** — a proposta aceite e, na falta dela, a escolhida pelo
+proprietário (desde que continue em vigor). Ou seja: a escolha do proprietário
+*chega* para abrir a análise de crédito, e há um teste que o fixa. A aceitação
+não é um portão; é o registo de que o negócio ficou fechado deste lado.
 
 ## 3. A página do proprietário (a que não tem desenho)
 
@@ -198,6 +203,54 @@ um teste que tenta um SVG pelas duas portas (consultor e link público).
 9. **A prioridade traduz-se**: o imobiliário tem quatro níveis e o crédito três;
    «Muito Alta» cai em «alta», que é o topo do outro lado.
 
+## 8-bis. O que a revisão adversarial mudou (22/09)
+
+Três HIGHs, três MEDIUMs e quatro LOWs, todos reproduzidos pelo revisor. O que
+mudou, e a lição que cada um deixa:
+
+1. **H1 — uma guarda numa porta e não na vizinha é pior do que guarda nenhuma.**
+   O `updateCreditMode` recusava voltar a «externa» com um processo de crédito
+   aberto; o `uploadCreditApproval`, o botão do lado no mesmo cartão, escrevia
+   `credit_mode = externa` sem perguntar. A guarda passou a viver num sítio só
+   (`assertNoOpenCreditProcess`) e as três portas chamam-na.
+2. **H2 — a pergunta tem de ser a mesma que a porta faz.** O
+   `userSeesProposal()` perguntava `hasAnyRole()`; o `checkAccess()` pergunta
+   `getRoleNames()->first()`. Com um utilizador de dois papéis
+   (MarketingDirector + CEO) o link desenhava-se e dava 404 — o «Ver» sem
+   destino da F3, dentro da funcionalidade construída para o impedir.
+3. **H3 — uma autoridade para «esta proposta ainda conta».** O `dealOffer()`
+   re-derivava o estado em vez de perguntar ao `live()`: o proprietário
+   escolhia, o consultor recusava, e o CPCV continuava a mostrá-la como o
+   negócio. A entrega ao crédito só escapava porque faz um `isLive()`
+   independente — sorte, não desenho.
+4. **M1** — aceitar outra proposta depois da entrega ao crédito deixava duas
+   verdades no mesmo ecrã, e o `open()` é idempotente, por isso não havia como
+   corrigir pela aplicação. Passou a recusar (a mesma guarda do H1); aceitar de
+   novo a **mesma** proposta continua a passar.
+5. **M2** — o link do proprietário não caducava: depois de escriturado, o token
+   ainda servia um CSV com o nome e o valor de todos os compradores. Passou a
+   fechar com o processo, perguntado à porta (como o link do comprador pergunta
+   `advertises()`). **É uma decisão do agente**, não uma resposta da L&F.
+6. **M3** — a porta pública do CPCV não tinha tecto nem portão de etapa,
+   enquanto a da proposta tinha ambos com a justificação escrita ao lado. Ganhou
+   `throttle:public-real-estate-cpcv` (mais apertado: este link vai para UMA
+   pessoa e não circula com o anúncio) e fecha quando o processo fecha.
+7. **L1** — duas frases das notas e de um docblock diziam o que o código não
+   faz («é a aceitação que desbloqueia», «`acknowledged_at` marca como aceite»).
+   Corrigidas. Numa fatia cuja disciplina é não afirmar o que não se verificou,
+   a prosa conta.
+8. **L2** — o nome do comprador entra por um formulário anónimo e ia para o
+   prompt do CPCV sem cerca. Passa por `oneLine()` (uma linha, entre aspas, sem
+   caracteres de controlo) e o prompt de sistema diz que aqueles campos são
+   dados e não ordens.
+9. **L3** — a `ACCESS_ROLES` ficou editável a partir de outro módulo sem um
+   teste atrás. Existe agora o `ProcessManagementAccessMatrixTest`, e o seu
+   cabeçalho diz **o que cada um dos dois testes apanha e o que não apanha** —
+   a matriz não apanha a mutação da constante, e não pode, porque a porta lê a
+   mesma constante. Quem a apanha é o teste da lista exacta (verificado).
+10. **L4** — `validateCpcvSignature` passou para trás do portão F2, como todas
+    as outras escritas do CPCV.
+
 ## 9. Em aberto (não é desta fatia fechar)
 
 - **Q8 — comissões/honorários da mediação** entram no módulo? Continua sem
@@ -214,7 +267,20 @@ um teste que tenta um SVG pelas duas portas (consultor e link público).
   do comprador? Hoje não entra, e não se alargou. Decisão da L&F + segurança.
 - **A Margarida não desenhou o ecrã do proprietário.** Quando o entregar, o que
   aqui está pode ter de mudar de roupa — a mecânica (snapshot, comparação,
-  prova) deve sobreviver.
+  prova) deve sobreviver. **Separado disso**: a caducidade do link (M2) não é
+  falta de desenho, é uma decisão que ninguém tinha tomado — está tomada pelo
+  agente (fecha com o processo) e precisa de confirmação.
+- **A Mida contra um modelo real.** Os testes com fornecedor falso cobrem tudo o
+  que se pode testar sem modelo: a recusa sem instrução, o corte por limite de
+  tokens, o conteúdo do prompt e a cerca do L2. **Nenhum deles mostra que um
+  modelo real obedece** ao «não acrescentes prazos, montantes, penalizações» — e
+  essa é a única afirmação de segurança do serviço. Ver o passo de aceitação
+  nomeado no PR: dez instruções reais, dez saídas lidas por uma pessoa, antes de
+  isto tocar num CPCV verdadeiro.
+- **O CSV e os números negativos** — cartão de seguimento. A correcção não é uma
+  excepção ao `CsvValue` (é a regra «todas as colunas» que o torna seguro), é
+  **não emitir um `-` à cabeça**: sinal numa coluna «Acima/Abaixo do pedido», ou
+  a convenção contabilística dos parêntesis.
 
 ## Fora de âmbito
 

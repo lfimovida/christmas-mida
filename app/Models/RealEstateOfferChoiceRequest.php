@@ -32,8 +32,13 @@ use Illuminate\Support\Str;
  * ## A escolha não move o processo
  *
  * `chosen_at` é o acto do proprietário, autenticado pelo token: guarda-se com
- * prova e vale como escolha. Mas é `acknowledged_at` — o consultor a registá-la
- * — que marca a proposta como aceite. Nada que venha de fora empurra a etapa.
+ * prova e vale como escolha. Nada que venha de fora empurra a etapa.
+ *
+ * `acknowledged_at` regista que o consultor **viu** a escolha, e mais nada —
+ * não toca em `accepted_at`. Quem aceita a proposta é o `acceptOffer`, que
+ * também marca este campo de caminho. São dois actos porque são duas coisas:
+ * pode haver uma conversa a ter antes de fechar o negócio, e obrigar a aceitar
+ * para calar o aviso faria aceitar por engano.
  */
 class RealEstateOfferChoiceRequest extends Model
 {
