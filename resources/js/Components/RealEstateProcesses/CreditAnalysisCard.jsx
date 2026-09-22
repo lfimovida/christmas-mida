@@ -1,0 +1,240 @@
+import { useState } from "react";
+import { router } from "@inertiajs/react";
+import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaFilePdf, FaUserTie } from "react-icons/fa";
+import { handleToast, toastFlash } from "@/Components/toast";
+
+/**
+ * «Processo em Análise de Crédito» — LF-100244 (ecrãs 55 e 56 do XD).
+ *
+ * Resposta da Margarida (09/09, Q7): ao entrar nesta etapa mostra-se o que um
+ * consultor vê numa análise de crédito, e **o trabalho passa para a Gestora de
+ * Crédito**, como se abrisse um processo de crédito novo.
+ *
+ * Duas vias, os dois ecrãs:
+ *  - **dentro da empresa**: abre-se um processo no módulo de Financiamentos e
+ *    este cartão passa a mostrar o estado **ao vivo** dele. Não há cópia do
+ *    funil do crédito aqui — há a ligação.
+ *  - **fora da empresa**: o comprador traz o crédito aprovado do banco dele, e
+ *    o que entra é o documento.
+ *
+ * O «Aceder aqui» só aparece a quem o módulo de Financiamentos deixa entrar
+ * (`can_open_module`). A um Agente Imobiliário, que hoje não entra lá, mostra-se
+ * o resumo e diz-se com quem falar — um botão que dava 404 seria o «Ver» sem
+ * destino da F3 outra vez.
+ */
+const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+const eur = (v) => (v === null || v === undefined ? "—" : new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(v));
+
+export default function CreditAnalysisCard({ process, canManage }) {
+    const credit = process.credit || {};
+    const [collapsed, setCollapsed] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [capital, setCapital] = useState("");
+
+    const setMode = (mode) => {
+        setBusy(true);
+        router.patch(route("real-estate.process.update-credit-mode", { id: process.id }), { credit_mode: mode || null }, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Via da análise de crédito atualizada."),
+            onError: (e) => toastErrors(e, "Não foi possível mudar a via."),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const openAnalysis = () => {
+        if (!window.confirm("Abrir o processo de crédito e entregá-lo à Gestora de Crédito?\n\nÉ criado um processo novo no módulo de Financiamentos, em nome do comprador.")) return;
+        setBusy(true);
+        router.post(route("real-estate.process.open-credit-analysis", { id: process.id }), capital ? { requested_capital: capital } : {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Processo de crédito aberto."),
+            onError: (e) => toastErrors(e, "Não foi possível abrir o processo de crédito."),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const uploadApproval = (file) => {
+        if (!file) return;
+        setBusy(true);
+        router.post(route("real-estate.process.upload-credit-approval", { id: process.id }), { file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Documento registado."),
+            onError: (e) => toastErrors(e, "Não foi possível carregar o documento."),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const proposal = credit.proposal;
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Análise de Crédito</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+
+            {!collapsed && (
+                <div className="space-y-5">
+                    {!credit.is_at_stage && (
+                        <p className="text-sm text-gray-600">
+                            Este cartão é a etapa «{credit.stage}». O processo ainda não lá está — podes preparar a via na mesma.
+                        </p>
+                    )}
+
+                    {/* ---------------------------------------- o comprador */}
+                    {credit.deal ? (
+                        <div className="rounded-2xl bg-gray-50 px-4 py-3">
+                            <p className="text-sm text-gray-800">
+                                Comprador: <span className="font-bold">{credit.deal.buyer_name}</span> · proposta de <span className="font-bold">{credit.deal.amount_formatted}</span>
+                                {credit.deal.accepted ? " (aceite)" : " (escolhida, ainda não aceite)"}.
+                            </p>
+                            <p className="text-xs text-gray-500 mt-1">
+                                Na proposta ele {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined ? "não indicou" : credit.deal.wants_our_credit ? "disse que queria" : "disse que NÃO queria"} tratar do crédito connosco.
+                            </p>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
+                            Ainda não há proposta aceite nem escolhida pelo proprietário. A análise de crédito é sobre o comprador de uma proposta.
+                        </p>
+                    )}
+
+                    {/* ------------------------------------------- a via */}
+                    <div>
+                        <p className="font-extrabold text-primary text-sm sm:text-base mb-2">O crédito é tratado onde?</p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                            {(credit.modes || []).map((mode) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => canManage && setMode(credit.mode === mode ? null : mode)}
+                                    disabled={!canManage || busy}
+                                    className={`w-full sm:w-auto px-5 py-2.5 rounded-full text-sm font-bold transition ${
+                                        credit.mode === mode ? "bg-accent text-white" : "bg-gray-100 text-primary hover:bg-gray-200"
+                                    } ${!canManage ? "cursor-default opacity-80" : ""}`}
+                                >
+                                    {credit.mode_labels?.[mode] || mode}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* ------------------------- dentro da empresa (ecrã 56) */}
+                    {credit.mode === "interna" && (
+                        <div className="rounded-2xl bg-gray-50 p-4">
+                            {proposal ? (
+                                <>
+                                    <p className="font-extrabold text-primary text-sm sm:text-base">Processo de crédito {proposal.number}</p>
+                                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                                        <Row label="Etapa" value={proposal.stage} />
+                                        <Row label="Pendência" value={proposal.pending_side} />
+                                        <Row label="Capital pedido" value={eur(proposal.requested_capital)} />
+                                        <Row label="Aberto em" value={proposal.created_at_formatted} />
+                                        <Row label="Última alteração" value={proposal.last_change_formatted} />
+                                    </div>
+
+                                    <div className="mt-4 rounded-xl bg-white px-4 py-3">
+                                        <p className="text-sm font-bold text-primary flex items-center gap-2"><FaUserTie className="w-3 h-3" />Gestora de Crédito</p>
+                                        {proposal.credit_manager ? (
+                                            <>
+                                                <p className="text-sm text-gray-800 mt-1">{proposal.credit_manager}</p>
+                                                <p className="text-xs text-gray-500 break-all">{[proposal.credit_manager_phone, proposal.credit_manager_email].filter(Boolean).join(" · ") || "—"}</p>
+                                            </>
+                                        ) : (
+                                            <p className="text-sm text-amber-800 mt-1">Ainda por atribuir — o processo está na fila de triagem das Gestoras.</p>
+                                        )}
+                                    </div>
+
+                                    <p className="text-xs text-gray-500 mt-3">
+                                        Estes dados são lidos do processo de crédito no momento em que abres este ecrã — não são uma cópia guardada aqui.
+                                    </p>
+
+                                    {/* O link só aparece a quem consegue mesmo entrar. */}
+                                    {credit.can_open_module ? (
+                                        <a href={proposal.detail_url} className="mt-4 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover">
+                                            <FaExternalLinkAlt className="w-3 h-3" />Aceder aqui
+                                        </a>
+                                    ) : (
+                                        <p className="mt-4 text-sm text-gray-700 bg-white rounded-xl px-4 py-3">
+                                            Não tens acesso ao módulo de Financiamentos, por isso não há link a abrir daqui. Para falar da análise, contacta
+                                            {proposal.credit_manager ? <> a Gestora de Crédito, <strong>{proposal.credit_manager}</strong></> : " a equipa de crédito"}.
+                                        </p>
+                                    )}
+
+                                    {credit.handoff_at_formatted && (
+                                        <p className="text-xs text-gray-500 mt-3">Entregue à Gestora de Crédito em {credit.handoff_at_formatted}{credit.handoff_by ? ` por ${credit.handoff_by}` : ""}.</p>
+                                    )}
+                                </>
+                            ) : (
+                                <>
+                                    <p className="font-extrabold text-primary text-sm sm:text-base">Entregar à Gestora de Crédito</p>
+                                    <p className="text-sm text-gray-700 mt-1">
+                                        Abre um processo de crédito em nome do comprador, no módulo de Financiamentos, e entrega-o à Gestora de Crédito pelas regras habituais. A análise é feita lá; aqui ficas a ver o estado.
+                                    </p>
+                                    <div className="mt-3 max-w-xs">
+                                        <label className="mb-1 block text-xs font-bold text-gray-700">Capital a financiar (€) — opcional</label>
+                                        <input
+                                            type="number" min="1" step="0.01" inputMode="decimal"
+                                            value={capital} onChange={(e) => setCapital(e.target.value)}
+                                            placeholder={credit.deal ? String(credit.deal.amount) : ""}
+                                            className="w-full rounded-xl border-0 bg-white px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent"
+                                        />
+                                        <p className="text-xs text-gray-500 mt-1">Em branco, entra o valor da proposta. A Gestora acerta depois.</p>
+                                    </div>
+                                    <button type="button" onClick={openAnalysis} disabled={busy || !credit.deal || !canManage} className="mt-4 w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                        {busy ? "A abrir…" : "Abrir processo de crédito"}
+                                    </button>
+                                </>
+                            )}
+                        </div>
+                    )}
+
+                    {/* --------------------------- fora da empresa (ecrã 55) */}
+                    {credit.mode === "externa" && (
+                        <div className="rounded-2xl bg-gray-50 p-4">
+                            <p className="font-extrabold text-primary text-sm sm:text-base">Carregamento de Crédito Aprovado</p>
+                            <p className="text-sm text-gray-700 mt-1">O comprador trata do crédito no banco dele. O que precisamos é da aprovação.</p>
+
+                            {credit.approval_document ? (
+                                <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                                    <FaFilePdf className="w-6 h-6 text-accent flex-shrink-0" />
+                                    <div className="min-w-0 flex-1">
+                                        <a href={credit.approval_document.url} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-primary hover:underline break-all">{credit.approval_document.name}</a>
+                                        <p className="text-xs text-gray-500">Registado em {credit.approval_document.registered_at_formatted}.</p>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="text-sm text-gray-600 mt-2">Ainda não há documento de crédito aprovado.</p>
+                            )}
+
+                            {canManage && (
+                                <div className="mt-4">
+                                    <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o documento</label>
+                                    <input
+                                        type="file"
+                                        accept={(credit.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
+                                        onChange={(e) => uploadApproval(e.target.files?.[0])}
+                                        disabled={busy}
+                                        className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-5 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover"
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function Row({ label, value }) {
+    return (
+        <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-xs font-bold text-gray-500 uppercase tracking-wide">{label}</span>
+            <span className="text-sm text-gray-900 break-words">{value || "—"}</span>
+        </div>
+    );
+}

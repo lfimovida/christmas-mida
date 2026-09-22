@@ -1,0 +1,343 @@
+import { useEffect, useState } from "react";
+import { router } from "@inertiajs/react";
+import { FaChevronDown, FaCopy, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
+import { handleToast, toastFlash } from "@/Components/toast";
+
+/**
+ * «Personaliza o CPCV» — LF-100244 (ecrã 54 do XD).
+ *
+ * **Não há template e não pode haver.** A Margarida (09/09, Q6): cada CPCV é
+ * diferente, a Mida *ajuda a redigir*, as cláusulas são escritas pelo
+ * consultor. Por isso este cartão começa vazio: uma lista de cláusulas que
+ * alguém escreve, e um botão que passa **a instrução do consultor** a
+ * linguagem de cláusula. Sem instrução não há rascunho.
+ *
+ * O CPCV assinado é um **documento**: vai para o disco privado, atrás de uma
+ * rota autenticada, como os documentos do imóvel — nunca com as fotografias.
+ *
+ * E o snapshot: as cláusulas foram escritas sobre um negócio concreto. Se o
+ * valor da proposta ou o preço pedido mudarem depois disso, o cartão compara e
+ * **diz o que mudou**, em vez de mostrar um rascunho que descreve outro
+ * negócio.
+ */
+const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+
+const fmt = (v) => {
+    if (v === null || v === undefined || v === "") return "—";
+    const n = Number(v);
+    return Number.isFinite(n) ? new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(n) : String(v);
+};
+
+export default function CpcvCard({ process, canManage }) {
+    const cpcv = process.cpcv || {};
+    const [collapsed, setCollapsed] = useState(false);
+    const [clauses, setClauses] = useState(cpcv.clauses || []);
+    const [saving, setSaving] = useState(false);
+    const [brief, setBrief] = useState("");
+    const [drafting, setDrafting] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [showRequest, setShowRequest] = useState(false);
+
+    useEffect(() => setClauses(cpcv.clauses || []), [cpcv.clauses]);
+
+    const dirty = JSON.stringify(clauses) !== JSON.stringify(cpcv.clauses || []);
+
+    const setClause = (i, key, value) => setClauses((c) => c.map((cl, idx) => (idx === i ? { ...cl, [key]: value } : cl)));
+    const addClause = (body = "") => setClauses((c) => [...c, { title: "", body }]);
+    const removeClause = (i) => setClauses((c) => c.filter((_, idx) => idx !== i));
+    const move = (i, dir) => setClauses((c) => {
+        const j = i + dir;
+        if (j < 0 || j >= c.length) return c;
+        const copy = [...c];
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+        return copy;
+    });
+
+    const save = () => {
+        setSaving(true);
+        router.post(route("real-estate.process.save-cpcv-clauses", { id: process.id }), { clauses }, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Cláusulas guardadas."),
+            onError: (e) => toastErrors(e, "Não foi possível guardar as cláusulas."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    /** A Mida devolve, não guarda: o rascunho cai numa cláusula nova para o consultor rever. */
+    const draft = async () => {
+        setDrafting(true);
+        try {
+            const res = await window.axios.post(route("real-estate.process.draft-cpcv-clause", { id: process.id }), { brief });
+            addClause(res.data?.draft || "");
+            setBrief("");
+            handleToast({ message: "Rascunho da Mida acrescentado. Revê-o e guarda.", type: "success" });
+        } catch (e) {
+            const errors = e?.response?.data?.errors;
+            toastErrors(errors, e?.response?.data?.message || "A Mida não conseguiu redigir a cláusula.");
+        } finally {
+            setDrafting(false);
+        }
+    };
+
+    const upload = (file) => {
+        if (!file) return;
+        setUploading(true);
+        router.post(route("real-estate.process.upload-signed-cpcv", { id: process.id }), { file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "CPCV assinado registado."),
+            onError: (e) => toastErrors(e, "Não foi possível carregar o CPCV."),
+            onFinish: () => setUploading(false),
+        });
+    };
+
+    const validate = () => {
+        if (!window.confirm("Validar o CPCV que chegou pelo link? Passa a ser o CPCV assinado deste processo.")) return;
+        router.post(route("real-estate.process.validate-cpcv", { id: process.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "CPCV validado."),
+            onError: (e) => toastErrors(e, "Não foi possível validar o CPCV."),
+        });
+    };
+
+    const copy = (text) => navigator.clipboard?.writeText(text).then(
+        () => handleToast({ message: "Link copiado.", type: "success" }),
+        () => handleToast({ message: "Não foi possível copiar.", type: "error" }),
+    );
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-primary font-extrabold text-lg sm:text-xl">CPCV</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+
+            {!collapsed && (
+                <div className="space-y-5">
+                    {/* --------------------------------- o negócio de base */}
+                    {cpcv.deal ? (
+                        <div className="rounded-2xl bg-gray-50 px-4 py-3">
+                            <p className="text-sm text-gray-800">
+                                CPCV sobre a proposta de <span className="font-bold">{cpcv.deal.buyer_name}</span> por <span className="font-bold">{cpcv.deal.amount_formatted}</span>
+                                {cpcv.deal.accepted ? " (aceite)." : " (escolhida pelo proprietário, ainda não aceite)."}
+                            </p>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
+                            Ainda não há proposta aceite nem escolhida pelo proprietário. Podes escrever cláusulas na mesma, mas o CPCV não fica ligado a nenhum negócio — e a Mida escreve sem saber o valor.
+                        </p>
+                    )}
+
+                    {/* ------------- snapshot vs presente: derivar ou comparar */}
+                    {cpcv.changes_since_snapshot?.length > 0 && (
+                        <div className="rounded-2xl border-l-8 border-accent bg-amber-50 px-4 py-4">
+                            <p className="font-extrabold text-black flex items-start gap-2">
+                                <FaExclamationTriangle className="w-4 h-4 mt-1 flex-shrink-0 text-accent" />
+                                O negócio mudou desde que estas cláusulas foram escritas
+                            </p>
+                            <ul className="mt-2 ml-6 space-y-1 text-sm text-gray-800">
+                                {cpcv.changes_since_snapshot.map((c) => (
+                                    <li key={c.field}>
+                                        <span className="font-bold">{c.label}:</span>{" "}
+                                        {c.field === "offer_amount" || c.field === "asking_price" ? <>{fmt(c.before)} → {fmt(c.after)}</> : <>{c.before || "—"} → {c.after || "—"}</>}
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="mt-2 ml-6 text-sm text-gray-700">Relê as cláusulas antes de as usar: podem estar a descrever números que já não são estes.</p>
+                        </div>
+                    )}
+
+                    {/* ---------------------------------------- as cláusulas */}
+                    <div>
+                        <p className="font-extrabold text-primary text-sm sm:text-base">Personaliza o CPCV</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                            As cláusulas são tuas. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico.
+                        </p>
+
+                        {clauses.length === 0 && <p className="text-sm text-gray-500 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}
+
+                        <div className="mt-4 space-y-4">
+                            {clauses.map((clause, i) => (
+                                <div key={i} className="rounded-2xl border border-gray-200 p-4">
+                                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2">
+                                        <span className="text-xs font-black text-accent uppercase tracking-wide">Cláusula {i + 1}</span>
+                                        {canManage && (
+                                            <div className="flex gap-2 sm:ml-auto">
+                                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="text-xs font-bold text-primary px-3 py-1 rounded-full bg-gray-100 disabled:opacity-30">↑</button>
+                                                <button type="button" onClick={() => move(i, 1)} disabled={i === clauses.length - 1} className="text-xs font-bold text-primary px-3 py-1 rounded-full bg-gray-100 disabled:opacity-30">↓</button>
+                                                <button type="button" onClick={() => removeClause(i)} className="text-xs font-bold text-white px-3 py-1 rounded-full bg-black inline-flex items-center gap-1"><FaTimes className="w-2.5 h-2.5" />Remover</button>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={clause.title || ""}
+                                        onChange={(e) => setClause(i, "title", e.target.value)}
+                                        disabled={!canManage}
+                                        placeholder="Título da cláusula (ex.: Preço e forma de pagamento)"
+                                        className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm font-bold text-black focus:ring-2 focus:ring-accent disabled:opacity-60"
+                                    />
+                                    <textarea
+                                        rows={5}
+                                        value={clause.body || ""}
+                                        onChange={(e) => setClause(i, "body", e.target.value)}
+                                        disabled={!canManage}
+                                        placeholder="Texto da cláusula."
+                                        className="mt-2 w-full resize-y rounded-xl border-0 bg-gray-100 px-4 py-3 text-sm text-gray-800 focus:ring-2 focus:ring-accent disabled:opacity-60"
+                                    />
+                                </div>
+                            ))}
+                        </div>
+
+                        {canManage && (
+                            <div className="mt-4 flex flex-col sm:flex-row sm:flex-wrap gap-2">
+                                <button type="button" onClick={() => addClause()} disabled={clauses.length >= (cpcv.max_clauses || 40)} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gray-100 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-200 disabled:opacity-40">
+                                    <FaPlus className="w-3 h-3" />Adicionar cláusula
+                                </button>
+                                <button type="button" onClick={save} disabled={saving || !dirty} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                    {saving ? "A guardar…" : "Guardar cláusulas"}
+                                </button>
+                                {dirty && <span className="self-center text-xs text-amber-700">Há alterações por guardar.</span>}
+                            </div>
+                        )}
+
+                        {cpcv.clauses_updated_at_formatted && (
+                            <p className="text-xs text-gray-500 mt-3">
+                                Última gravação: {cpcv.clauses_updated_at_formatted}{cpcv.clauses_updated_by ? ` por ${cpcv.clauses_updated_by}` : ""}.
+                            </p>
+                        )}
+                    </div>
+
+                    {/* ------------------------------------ a ajuda da Mida */}
+                    {canManage && (
+                        <div className="rounded-2xl bg-gray-50 p-4">
+                            <p className="font-extrabold text-primary text-sm sm:text-base">A Mida ajuda-te a redigir</p>
+                            <p className="text-xs text-gray-500 mt-1">
+                                Escreve <strong>por palavras tuas</strong> o que a cláusula tem de dizer. Ela devolve um rascunho — que tu lês, corriges e guardas. O que ela não souber fica marcado entre [parêntesis retos] para preencheres.
+                            </p>
+                            <textarea
+                                rows={3}
+                                value={brief}
+                                onChange={(e) => setBrief(e.target.value)}
+                                maxLength={cpcv.brief_max || 1500}
+                                placeholder="Ex.: o sinal é de 10% pago na assinatura e o restante na escritura, que tem de ser marcada até 90 dias."
+                                className="mt-3 w-full resize-none rounded-xl border-0 bg-white px-4 py-3 text-sm text-gray-800 focus:ring-2 focus:ring-accent"
+                            />
+                            <button type="button" onClick={draft} disabled={drafting || brief.trim().length < (cpcv.brief_min || 10)} className="mt-3 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:opacity-90 disabled:opacity-40">
+                                {drafting ? <FaSpinner className="w-3 h-3 animate-spin" /> : <FaMagic className="w-3 h-3" />}
+                                {drafting ? "A redigir…" : "Pedir rascunho à Mida"}
+                            </button>
+                        </div>
+                    )}
+
+                    {/* --------------------------------------- CPCV assinado */}
+                    <div className="rounded-2xl bg-gray-50 p-4">
+                        <p className="font-extrabold text-primary text-sm sm:text-base">CPCV assinado</p>
+
+                        {cpcv.awaiting_validation && (
+                            <div className="mt-3 rounded-2xl border-l-8 border-accent bg-amber-50 px-4 py-3">
+                                <p className="font-bold text-black text-sm">Chegou um CPCV pelo link — por validar</p>
+                                <p className="text-sm text-gray-800 mt-1">
+                                    {cpcv.awaiting_validation.document_name}{cpcv.awaiting_validation.uploaded_at_formatted ? ` · ${cpcv.awaiting_validation.uploaded_at_formatted}` : ""}.
+                                    Enquanto não o validares, <strong>não é o CPCV assinado deste processo</strong>.
+                                </p>
+                                <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                                    {cpcv.awaiting_validation.document_url && (
+                                        <a href={cpcv.awaiting_validation.document_url} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-gray-200 text-primary px-5 py-2 rounded-full text-xs font-bold hover:bg-gray-300">Ver documento</a>
+                                    )}
+                                    {canManage && <button type="button" onClick={validate} className="w-full sm:w-auto bg-accent text-white px-5 py-2 rounded-full text-xs font-bold hover:bg-accent-hover">Validar</button>}
+                                </div>
+                            </div>
+                        )}
+
+                        {cpcv.signed ? (
+                            <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                                <FaFilePdf className="w-6 h-6 text-accent flex-shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                    <a href={cpcv.signed.url} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-primary hover:underline break-all">{cpcv.signed.name}</a>
+                                    <p className="text-xs text-gray-500">Registado em {cpcv.signed.registered_at_formatted}{cpcv.signed.registered_by ? ` por ${cpcv.signed.registered_by}` : ""}.</p>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="text-sm text-gray-600 mt-2">Ainda não há CPCV assinado registado.</p>
+                        )}
+
+                        {canManage && (
+                            <div className="mt-4 space-y-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o CPCV assinado</label>
+                                    <input
+                                        type="file"
+                                        accept={(cpcv.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
+                                        onChange={(e) => upload(e.target.files?.[0])}
+                                        disabled={uploading}
+                                        className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-5 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover"
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado, como os documentos do imóvel.</p>
+                                </div>
+
+                                <button type="button" onClick={() => setShowRequest((v) => !v)} className="w-full sm:w-auto bg-gray-200 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-300">
+                                    {showRequest ? "Cancelar" : "Pedir por link a quem assina"}
+                                </button>
+
+                                {showRequest && <CpcvRequestForm processId={process.id} deal={cpcv.deal} onDone={() => setShowRequest(false)} />}
+                            </div>
+                        )}
+
+                        {cpcv.signature_request && (
+                            <div className="mt-4 rounded-xl bg-white px-4 py-3">
+                                <p className="text-sm text-gray-800">
+                                    Pedido enviado a <span className="font-bold">{cpcv.signature_request.recipient_name}</span> ({cpcv.signature_request.recipient_email})
+                                    {cpcv.signature_request.sent_at_formatted ? ` em ${cpcv.signature_request.sent_at_formatted}` : ""}.
+                                </p>
+                                {!cpcv.signature_request.email_sent && <p className="text-sm text-red-700 mt-1">O pedido existe mas <strong>o email não saiu</strong>. Confirma o email e envia de novo.</p>}
+                                <div className="mt-2 flex flex-col sm:flex-row gap-2 sm:items-center">
+                                    <code className="flex-1 min-w-0 break-all bg-gray-100 rounded-lg px-3 py-2 text-xs text-gray-600">{cpcv.signature_request.url}</code>
+                                    <button type="button" onClick={() => copy(cpcv.signature_request.url)} className="inline-flex items-center justify-center gap-2 bg-gray-200 text-primary px-4 py-2 rounded-full text-xs font-bold hover:bg-gray-300"><FaCopy className="w-3 h-3" />Copiar</button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function CpcvRequestForm({ processId, deal, onDone }) {
+    const [name, setName] = useState(deal?.buyer_name || "");
+    const [email, setEmail] = useState(deal?.buyer_email || "");
+    const [sending, setSending] = useState(false);
+
+    const send = () => {
+        setSending(true);
+        router.post(route("real-estate.process.request-cpcv", { id: processId }), { recipient_name: name, recipient_email: email }, {
+            preserveScroll: true,
+            onSuccess: (page) => { toastFlash(page, "Pedido enviado."); onDone(); },
+            onError: (e) => toastErrors(e, "Não foi possível enviar o pedido."),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    return (
+        <div className="rounded-xl bg-white p-4 space-y-3">
+            <p className="text-xs text-gray-500">Pode ser o comprador ou o proprietário — quem ficar com o exemplar assinado. O que chegar por este link fica <strong>recebido</strong> até o validares.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label className="mb-1 block text-xs font-bold text-gray-700">Nome</label>
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
+                </div>
+                <div>
+                    <label className="mb-1 block text-xs font-bold text-gray-700">Email</label>
+                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-xl border-0 bg-gray-100 px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent" />
+                </div>
+            </div>
+            <button type="button" onClick={send} disabled={sending || !name.trim() || !email.trim()} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                {sending ? "A enviar…" : "Enviar pedido"}
+            </button>
+        </div>
+    );
+}
