@@ -980,18 +980,59 @@ class RealEstateProcess extends Model
     }
 
     /**
-     * A proposta em que assenta o CPCV e a análise de crédito: a aceite, e na
-     * falta dela a escolhida pelo proprietário. Null quando ainda não há.
+     * A proposta em que assenta o CPCV e a análise de crédito.
      *
-     * **Os dois ramos saem do mesmo `live()`** — a definição de «esta proposta
-     * ainda conta» é uma só, e é a que o resto da fatia usa. Antes, o ramo da
-     * aceite filtrava `withdrawn_at` mas não `rejected_at`, e o da escolha não
-     * filtrava nada: o `RealEstateCreditHandoff::open()` só escapava porque faz
-     * um `isLive()` independente — sorte, não desenho.
+     * ## Com o crédito aberto, o negócio deixa de ser derivado
+     *
+     * A partir do momento em que existe um processo de crédito, **o negócio é a
+     * proposta sobre a qual ele foi aberto** (`credit_offer_id`) e mais nada. A
+     * `proposals` do sector 2 tem um titular, tem uma Gestora e tem um RGPD
+     * disparado em nome daquela pessoa: o que o imobiliário chama «o negócio»
+     * não pode passar a ser outra pessoa sem isso se resolver do lado do
+     * crédito, e o `open()` é idempotente, por isso não se resolve por aqui.
+     *
+     * Isto é a correcção do H1 da segunda ronda, e a forma importa. A guarda
+     * `assertNoOpenCreditProcess()` fecha o `acceptOffer`, mas **o negócio
+     * mudava por uma porta que a enumeração não apanhou**: recusar a proposta
+     * do crédito (o `rejectOffer` não tem guarda), enviar ao proprietário uma
+     * lista nova (o `sendOfferChoice` também não), e o proprietário escolher
+     * outra pelo link público — e este `dealOffer()` caía no ramo da escolha e
+     * devolvia a nova. O último passo é de alguém de fora.
+     *
+     * A resposta **não** é uma guarda em cada uma dessas portas — são três
+     * guardas onde cabe uma autoridade, e é a forma que já falhou uma vez.
+     *
+     * **Sem `live()` neste ramo, e de propósito.** Se a proposta do crédito for
+     * recusada ou retirada, o negócio continua a ser ela — é o que o processo
+     * de crédito diz. O que o ecrã tem de fazer é dizer que ela já não está em
+     * vigor (os payloads levam o estado), e não fingir que não há negócio
+     * nenhum: um `deal: null` ao lado de um crédito aberto é tão falso como o
+     * comprador errado.
+     *
+     * Sem crédito aberto, o negócio é derivado como antes: a aceite, e na falta
+     * dela a escolhida pelo proprietário — **as duas pelo mesmo `live()`**, que
+     * é a definição única de «esta proposta ainda conta» (H3 da primeira ronda).
      */
     public function dealOffer(): ?RealEstateOffer
     {
+        if ($this->credit_proposal_id && $this->credit_offer_id) {
+            // Consulta explícita e não a relação: este caminho corre com o
+            // lazy loading proibido e `creditOffer` não vem no eager load.
+            return $this->offers()->whereKey($this->credit_offer_id)->first();
+        }
+
         return $this->offers()->live()->whereNotNull('accepted_at')->latest('accepted_at')->first()
             ?? $this->ownerChosenOffer();
+    }
+
+    /**
+     * O negócio está preso ao crédito? (e portanto já não muda por aqui)
+     *
+     * É o que o ecrã lê para explicar porque é que a proposta que mostra pode
+     * não ser a que o proprietário escolheu por último.
+     */
+    public function dealIsPinnedByCredit(): bool
+    {
+        return (bool) ($this->credit_proposal_id && $this->credit_offer_id);
     }
 }

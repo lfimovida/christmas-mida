@@ -2775,8 +2775,14 @@ class RealEstateProcessController extends Controller
                 'buyer_email' => $deal->buyer_email,
                 'amount' => (float) $deal->amount,
                 'amount_formatted' => number_format((float) $deal->amount, 2, ',', ' ') . ' €',
+                'status' => $deal->status(),
                 'status_label' => $deal->statusLabel(),
                 'accepted' => $deal->accepted_at !== null,
+                // Com o crédito aberto o negócio fica preso à proposta sobre a
+                // qual ele foi aberto — mesmo que ela seja recusada depois. O
+                // ecrã tem de o dizer, não de esconder.
+                'is_live' => $deal->isLive(),
+                'pinned_by_credit' => $process->dealIsPinnedByCredit(),
             ] : null,
             'signed' => $cpcv?->signedDocument ? [
                 'id' => $cpcv->signedDocument->id,
@@ -3106,6 +3112,10 @@ class RealEstateProcessController extends Controller
                 'amount_formatted' => number_format((float) $deal->amount, 2, ',', ' ') . ' €',
                 'wants_our_credit' => $deal->wants_our_credit,
                 'accepted' => $deal->accepted_at !== null,
+                'status' => $deal->status(),
+                'status_label' => $deal->statusLabel(),
+                'is_live' => $deal->isLive(),
+                'pinned_by_credit' => $process->dealIsPinnedByCredit(),
             ] : null,
             'approval_document' => $document ? [
                 'id' => $document->id,

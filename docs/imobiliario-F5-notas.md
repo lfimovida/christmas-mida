@@ -251,6 +251,42 @@ mudou, e a lição que cada um deixa:
 10. **L4** — `validateCpcvSignature` passou para trás do portão F2, como todas
     as outras escritas do CPCV.
 
+## 8-ter. Segunda ronda de revisão (22/09) — três pontos
+
+1. **H1 reaberto: a enumeração das portas estava incompleta.** A guarda
+   `assertNoOpenCreditProcess()` cobre as três escritas às colunas do crédito —
+   isso foi verificado — mas ela existe para impedir que **o negócio mude
+   debaixo de um crédito aberto**, e havia caminho: aceitar A → abrir o crédito
+   → **recusar A** (`rejectOffer`, sem guarda) → **enviar ao proprietário uma
+   lista nova com B** (`sendOfferChoice`, sem guarda) → **o proprietário
+   escolhe B pelo link público**. O último passo é de alguém de fora.
+
+   **A correcção é a autoridade, não uma quarta guarda.** Com
+   `credit_proposal_id` preenchido, `dealOffer()` devolve o `credit_offer_id` e
+   acabou — três guardas onde cabe uma é a forma que já falhou uma vez.
+
+   E, de propósito, **sem `live()` nesse ramo**: se a proposta do crédito for
+   recusada, o negócio continua a ser ela (é o que o processo de crédito diz) e
+   o ecrã mostra o estado real dela. Um `deal: null` ao lado de um crédito
+   aberto é tão falso como o comprador errado.
+
+2. **H2: o código estava certo, o teste não exercitava nada.** O utilizador de
+   dois papéis não era o responsável do processo, por isso o
+   `getFilteredProposalsQuery()` recusava sozinho e **o predicado do papel nunca
+   chegava a ser carregado** — com o defeito reposto, a classe inteira corria
+   verde. A forma certa: o utilizador de dois papéis **é** o responsável, por
+   isso só o papel o pode travar. Verificado a repor o defeito: fica vermelho.
+
+3. **L3: metade do meu próprio docblock não se sustentava.** Dizia que a matriz
+   apanhava «um `hasAnyRole` onde devia estar `getRoleNames()->first()`». Não
+   apanha, e não pode: a matriz atribui **um papel por utilizador**, e com um
+   papel os dois predicados são indistinguíveis. Corrigido, e acrescentado o
+   terceiro teste (dois papéis no mesmo utilizador) que fica mesmo vermelho com
+   essa mutação — verificado.
+
+   Um docblock que promete uma rede que não tem é o mesmo defeito que esta
+   fatia anda a perseguir, vestido de forma tranquilizadora.
+
 ## 9. Em aberto (não é desta fatia fechar)
 
 - **Q8 — comissões/honorários da mediação** entram no módulo? Continua sem
@@ -274,9 +310,11 @@ mudou, e a lição que cada um deixa:
   que se pode testar sem modelo: a recusa sem instrução, o corte por limite de
   tokens, o conteúdo do prompt e a cerca do L2. **Nenhum deles mostra que um
   modelo real obedece** ao «não acrescentes prazos, montantes, penalizações» — e
-  essa é a única afirmação de segurança do serviço. Ver o passo de aceitação
-  nomeado no PR: dez instruções reais, dez saídas lidas por uma pessoa, antes de
-  isto tocar num CPCV verdadeiro.
+  essa é a única afirmação de segurança do serviço. O passo de aceitação está no
+  PR **com dono e data**, e tem seis casos: os cinco que se vêem a ler, mais uma
+  **instrução deliberadamente incompleta**, que é a falha silenciosa — confirmar
+  que o que falta volta entre `[parêntesis rectos]` em vez de o modelo preencher
+  um número plausível.
 - **O CSV e os números negativos** — cartão de seguimento. A correcção não é uma
   excepção ao `CsvValue` (é a regra «todas as colunas» que o torna seguro), é
   **não emitir um `-` à cabeça**: sinal numa coluna «Acima/Abaixo do pedido», ou

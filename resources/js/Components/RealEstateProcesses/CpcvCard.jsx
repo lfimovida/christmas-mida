@@ -124,6 +124,20 @@ export default function CpcvCard({ process, canManage }) {
                                 CPCV sobre a proposta de <span className="font-bold">{cpcv.deal.buyer_name}</span> por <span className="font-bold">{cpcv.deal.amount_formatted}</span>
                                 {cpcv.deal.accepted ? " (aceite)." : " (escolhida pelo proprietário, ainda não aceite)."}
                             </p>
+                            {/* O negócio preso ao crédito não muda por aqui — e
+                                se a proposta deixou de estar em vigor, é isso
+                                que se diz, em vez de mostrar «sem negócio». */}
+                            {cpcv.deal.pinned_by_credit && !cpcv.deal.is_live && (
+                                <p className="mt-2 text-sm text-red-700 flex items-start gap-2">
+                                    <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
+                                    Esta proposta está <strong>{(cpcv.deal.status_label || "").toLowerCase()}</strong>, mas continua a ser o negócio deste processo porque foi sobre ela que a análise de crédito foi aberta. Fala com a Gestora de Crédito antes de mudar o CPCV.
+                                </p>
+                            )}
+                            {cpcv.deal.pinned_by_credit && cpcv.deal.is_live && (
+                                <p className="mt-2 text-xs text-gray-500">
+                                    O negócio está preso a esta proposta desde que a análise de crédito foi aberta.
+                                </p>
+                            )}
                         </div>
                     ) : (
                         <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">

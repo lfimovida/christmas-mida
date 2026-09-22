@@ -32,9 +32,21 @@ use Tests\TestCase;
  *    constante e a porta**, percorrendo todos os papéis semeados nos dois
  *    sentidos. Este **não** apanha a mutação, e não pode: o `checkAccess()` lê a
  *    mesma constante, por isso tirar uma entrada muda os dois lados de uma vez.
- *    O que ele apanha é a constante e a porta **divergirem** — uma segunda
- *    lista à mão, um papel tratado à parte, um `hasAnyRole` onde devia estar
- *    `getRoleNames()->first()` (que foi o H2 desta revisão).
+ *    O que ele apanha é a constante e a porta divergirem **na lista** — uma
+ *    segunda lista escrita à mão, ou um papel tratado à parte.
+ *  - `test_the_door_reads_the_first_role_not_any_role` fixa o **predicado** que
+ *    a porta usa, e é preciso um teste próprio para isso.
+ *
+ * **O que a matriz NÃO apanha, dito porque já foi afirmado ao contrário.** Uma
+ * versão anterior deste cabeçalho dizia que a matriz apanhava «um `hasAnyRole`
+ * onde devia estar `getRoleNames()->first()`». **Não apanha, e não pode:** a
+ * matriz atribui **um papel por utilizador**, e com um papel só os dois
+ * predicados são indistinguíveis. Medido — mutar o `checkAccess()` para
+ * `hasAnyRole` deixava a matriz verde. Daí o terceiro teste, que dá dois papéis
+ * ao mesmo utilizador e fica vermelho com essa mutação.
+ *
+ * Um docblock que promete uma rede que não tem é o mesmo defeito que esta fatia
+ * anda a perseguir, só que vestido de forma tranquilizadora.
  */
 class ProcessManagementAccessMatrixTest extends TestCase
 {
@@ -116,6 +128,35 @@ class ProcessManagementAccessMatrixTest extends TestCase
             'OperationsDirector',
             'FinancialDirector',
         ], ProcessManagementController::ACCESS_ROLES);
+    }
+
+    /**
+     * A porta lê o PRIMEIRO papel, não «algum» papel.
+     *
+     * Este código base tem utilizadores com mais do que um papel por desenho (o
+     * comentário do `canEditProposal` di-lo), e o `checkAccess()` decide por
+     * `getRoleNames()->first()`. Um utilizador cujo primeiro papel está fora da
+     * lista **não entra**, mesmo que um segundo papel esteja dentro.
+     *
+     * É este teste, e só este, que fica vermelho se alguém trocar o predicado
+     * por `hasAnyRole()` — a matriz papel a papel não distingue os dois.
+     */
+    public function test_the_door_reads_the_first_role_not_any_role(): void
+    {
+        $user = User::factory()->create();
+        // A ordem vem do id do papel (o RolesSeeder cria o SuperAdmin primeiro
+        // e o CEO em 11.º), não da ordem em que se atribuem.
+        $user->assignRole('SuperAdmin');
+        $user->assignRole('CEO');
+        $user = $user->fresh();
+
+        // As duas premissas, afirmadas: primeiro papel fora da lista, segundo
+        // dentro. Se a ordenação mudar, isto fica vermelho em vez de vazio.
+        $this->assertSame('SuperAdmin', $user->getRoleNames()->first());
+        $this->assertNotContains('SuperAdmin', ProcessManagementController::ACCESS_ROLES);
+        $this->assertTrue($user->hasAnyRole(ProcessManagementController::ACCESS_ROLES));
+
+        $this->actingAs($user)->get('/processos')->assertNotFound();
     }
 
     /**

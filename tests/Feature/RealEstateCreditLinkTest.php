@@ -232,23 +232,51 @@ class RealEstateCreditLinkTest extends TestCase
      */
     public function test_a_user_with_two_roles_is_asked_the_same_question_as_the_door(): void
     {
+        // Primeiro papel FORA da lista do crédito (mas DENTRO do imobiliário,
+        // senão nem abria este processo), segundo DENTRO da lista do crédito.
+        //
+        // SuperAdmin e não RealEstateAgent porque o `getRoleNames()` ordena
+        // pelo id do papel, e o RolesSeeder cria o SuperAdmin em primeiro e o
+        // RealEstateAgent em último: com o Agente, o primeiro papel saía «CEO»
+        // e o teste testava o contrário do que diz. Medido, não assumido.
+        $twoRoles = $this->userWithRole('SuperAdmin');
+        $twoRoles->assignRole('CEO');
+        $twoRoles = $twoRoles->fresh();
+
+        // A premissa do teste, afirmada e não assumida: se a ordem dos papéis
+        // mudar, isto fica vermelho em vez de o teste ficar vazio.
+        $this->assertSame('SuperAdmin', $twoRoles->getRoleNames()->first());
+        $this->assertNotContains('SuperAdmin', ProcessManagementController::ACCESS_ROLES);
+        $this->assertTrue($twoRoles->hasAnyRole(ProcessManagementController::ACCESS_ROLES));
+
+        // **É ELE o responsável do processo**, e é ele que abre o crédito: o
+        // `getFilteredProposalsQuery()` diria que sim (a proposta é dele), por
+        // isso o único que o pode travar é o predicado do papel.
+        //
+        // Sem isto o teste era vazio: com o processo do consultor, a consulta
+        // recusava sozinha e o predicado nunca chegava a ser carregado — medido
+        // pelo revisor, que repôs o defeito e viu a classe inteira ficar verde.
+        $this->process->forceFill([
+            'assigned_user_id' => $twoRoles->id,
+            'creator_id' => $twoRoles->id,
+        ])->save();
         $this->acceptedOffer();
-        $this->actingAs($this->consultant)
+
+        $this->actingAs($twoRoles)
             ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
             ->assertSessionHasNoErrors();
 
-        // Primeiro papel FORA da lista, segundo DENTRO.
-        $twoRoles = $this->userWithRole('MarketingDirector');
-        $twoRoles->assignRole('CEO');
-        $twoRoles = $twoRoles->fresh();
-        $this->assertSame('MarketingDirector', $twoRoles->getRoleNames()->first());
+        $proposal = Proposal::where('business_sector_id', 2)->firstOrFail();
+        $this->assertSame($twoRoles->id, (int) $proposal->creator_id);
 
-        $payload = $this->payloadFor($twoRoles);
-
-        // A porta recusa-o…
+        // A porta recusa-o — pelo papel, e só pelo papel.
         $this->actingAs($twoRoles)->get('/processos')->assertNotFound();
-        // …por isso o ecrã não lhe pode oferecer o link.
-        $this->assertFalse($payload['can_open_module']);
+        $this->actingAs($twoRoles)
+            ->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertNotFound();
+
+        // Por isso o ecrã não lhe pode oferecer o link.
+        $this->assertFalse($this->payloadFor($twoRoles)['can_open_module']);
     }
 
     /**
@@ -333,6 +361,125 @@ class RealEstateCreditLinkTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->assertNotNull($offer->fresh()->accepted_at);
+    }
+
+    // ------------------ H1 (2.ª ronda): o negócio não muda debaixo do crédito
+
+    /**
+     * A sequência que a enumeração das portas não apanhou, e que acaba com uma
+     * acção de alguém de fora.
+     *
+     * aceitar A → abrir o crédito → **recusar A** (sem guarda) → **enviar ao
+     * proprietário uma lista nova com B** (sem guarda) → **o proprietário
+     * escolhe B pelo link público**.
+     *
+     * Antes: o `dealOffer()` caía no ramo da escolha e devolvia B — o ecrã
+     * mostrava o comprador B ao lado de um processo de crédito cujo titular é
+     * A. Era o estado do M1, pela porta do lado, com o último passo dado de
+     * fora.
+     *
+     * A correcção não é uma quarta guarda: com o crédito aberto, o negócio **é**
+     * o `credit_offer_id`. Uma autoridade, em vez de uma guarda por endpoint
+     * que a porta seguinte volta a esquecer.
+     */
+    public function test_the_deal_cannot_change_under_an_open_credit_process(): void
+    {
+        $a = $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        $b = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Bruno Outro', 'amount' => 236000]);
+
+        // 1) recusar a proposta do crédito — não há guarda, e não se acrescenta.
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.reject-offer', ['id' => $this->process->id, 'offerId' => $a->id]), [
+                'reason' => 'O comprador mudou de ideias.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        // 2) enviar ao proprietário uma lista nova, só com a B.
+        $request = \App\Models\RealEstateOfferChoiceRequest::dispatchForProcess(
+            $this->process->fresh(), collect([$b]), $this->consultant->id
+        );
+
+        // 3) o proprietário escolhe a B pelo link público.
+        $this->post(route('public.real-estate-offer-choice.choose', ['token' => $request->token]), ['offer_id' => $b->id])
+            ->assertRedirect();
+        $this->assertSame($b->id, (int) $request->fresh()->chosen_offer_id);
+
+        // O negócio continua a ser o A — o que o processo de crédito diz.
+        $process = $this->process->fresh();
+        $this->assertSame($a->id, $process->dealOffer()?->id);
+        $this->assertTrue($process->dealIsPinnedByCredit());
+
+        // E os dois ecrãs concordam com o titular do processo de crédito.
+        $props = $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->viewData('page')['props']['process'];
+
+        $this->assertSame($a->buyer_name, $props['credit']['deal']['buyer_name']);
+        $this->assertSame($a->buyer_name, $props['cpcv']['deal']['buyer_name']);
+        // E o que o ecrã diz é o que o outro módulo tem: o titular da proposta
+        // de crédito. É a comparação que faltava — sem ela, os dois lados
+        // podiam concordar entre si e discordar do crédito.
+        $this->assertSame($a->buyer_name, $this->creditHolderName());
+        $this->assertNotSame($b->buyer_name, $this->creditHolderName());
+    }
+
+    /**
+     * A variante curta: recusar a proposta do crédito deixava o ecrã com um
+     * crédito aberto e `deal: null` — menos grave, mas o mesmo buraco.
+     *
+     * Agora o negócio continua a ser ela, e o ecrã **diz que já não está em
+     * vigor** em vez de fingir que não há negócio.
+     */
+    public function test_a_rejected_credit_offer_stays_the_deal_and_the_screen_says_it_is_not_live(): void
+    {
+        $a = $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.reject-offer', ['id' => $this->process->id, 'offerId' => $a->id]), [
+                'reason' => 'Desistiu.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $props = $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->viewData('page')['props']['process'];
+
+        foreach (['credit', 'cpcv'] as $card) {
+            $deal = $props[$card]['deal'];
+            $this->assertNotNull($deal, $card);
+            $this->assertSame($a->buyer_name, $deal['buyer_name'], $card);
+            // O que torna isto honesto: o estado vai junto.
+            $this->assertFalse($deal['is_live'], $card);
+            $this->assertTrue($deal['pinned_by_credit'], $card);
+            $this->assertSame('recusada', $deal['status'], $card);
+        }
+    }
+
+    /** Sem crédito aberto, o negócio continua a ser derivado como antes. */
+    public function test_without_a_credit_process_the_deal_is_still_derived(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $this->accept($offer);
+
+        $this->assertSame($offer->id, $this->process->fresh()->dealOffer()?->id);
+        $this->assertFalse($this->process->fresh()->dealIsPinnedByCredit());
+
+        $offer->update(['rejected_at' => now()]);
+        $this->assertNull($this->process->fresh()->dealOffer());
+    }
+
+    private function creditHolderName(): string
+    {
+        $proposal = Proposal::where('business_sector_id', 2)->firstOrFail();
+
+        return $proposal->proposalDetails->accountHolders->first()->name;
     }
 
     // --------------------------------------------- fora da empresa (ecrã 55)

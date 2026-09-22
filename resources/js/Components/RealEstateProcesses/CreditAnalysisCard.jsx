@@ -93,6 +93,12 @@ export default function CreditAnalysisCard({ process, canManage }) {
                             <p className="text-xs text-gray-500 mt-1">
                                 Na proposta ele {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined ? "não indicou" : credit.deal.wants_our_credit ? "disse que queria" : "disse que NÃO queria"} tratar do crédito connosco.
                             </p>
+                            {credit.deal.pinned_by_credit && !credit.deal.is_live && (
+                                <p className="mt-2 text-sm text-red-700 flex items-start gap-2">
+                                    <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
+                                    Esta proposta está <strong>{(credit.deal.status_label || "").toLowerCase()}</strong> — mas o processo de crédito foi aberto em nome deste comprador e continua aberto. Fala com a Gestora de Crédito.
+                                </p>
+                            )}
                         </div>
                     ) : (
                         <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
