@@ -1,5 +1,5 @@
 import MidaWidget from "./MidaWidget";
-import { useLivePageFlag } from "@/lib/livePageProps";
+import { useLivePageFlag, useLivePageUserId } from "@/lib/livePageProps";
 
 /**
  * LF-100276 — o ponto de montagem da Mida, e a única razão de este ficheiro
@@ -30,12 +30,22 @@ import { useLivePageFlag } from "@/lib/livePageProps";
  * `null` antes do `<MidaWidget>` e não o envolva num ramo condicional — cada
  * uma dessas coisas volta a remontá-la. `tests/js/midaLivePageProps.test.mjs`
  * prende as duas metades ao mesmo tempo.
+ *
+ * ── O reverso disto (Francisco, em testes, 22/09) ───────────────────────────
+ * Não ser remontada é o que preserva a fala através de uma navegação, e é
+ * também a razão por que a CONVERSA sobrevivia a uma mudança de utilizador:
+ * mudar de CEO para MarketingDirector no mesmo separador deixava o histórico
+ * visível da pessoa anterior à vista até um recarregamento. Por isso o widget
+ * recebe também o `userId` — para poder distinguir «mudou a PESSOA» de «mudou
+ * a página», que é a distinção que a remontagem fazia por acidente e que aqui
+ * tem de ser feita de propósito.
  */
 export default function MidaMount() {
     const enabled = useLivePageFlag("midaEnabled");
     const avatar = useLivePageFlag("midaAvatar");
     const voice = useLivePageFlag("midaVoice");
     const speech = useLivePageFlag("midaSpeech");
+    const userId = useLivePageUserId();
 
-    return <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} />;
+    return <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} />;
 }

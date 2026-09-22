@@ -17,7 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { act, find, render } from './reactHarness.mjs';
@@ -45,11 +45,18 @@ export function listenerCount(type) { return (handlers[type] || []).length; }
 // COM QUE PROPS ele é chamado e QUANTAS VEZES é montado.
 const WIDGET_STUB = `
 import React from 'react';
-export const probe = { mounts: 0, renders: 0, props: null };
+export const probe = { mounts: 0, renders: 0, props: null, capabilityRuns: 0, identityRuns: 0 };
 export default function MidaWidget(props) {
     probe.renders += 1;
     probe.props = props;
     React.useEffect(() => { probe.mounts += 1; }, []);
+    // As MESMAS listas de dependências dos dois efeitos do widget verdadeiro
+    // (ver MidaWidget.jsx). Não replicam o que os efeitos FAZEM — isso está
+    // preso ao código-fonte em midaSpeechQueue.test.mjs — replicam QUANDO o
+    // React decide corrê-los, que é a propriedade em causa: uma navegação não
+    // pode correr nenhum deles.
+    React.useEffect(() => { probe.capabilityRuns += 1; }, [props.enabled, props.voice, props.speech]);
+    React.useEffect(() => { probe.identityRuns += 1; }, [props.userId]);
     return React.createElement('mida', props);
 }
 `;
@@ -57,7 +64,17 @@ export default function MidaWidget(props) {
 async function loadMidaMount() {
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
     mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, 'mida-'));
+    // `realpathSync` NÃO é cosmética. Neste repositório o `node_modules` de cada
+    // worktree é uma ligação, e o esbuild resolve os dois caminhos até ao mesmo
+    // ficheiro por rotas diferentes: o `import` da entrada passa pelo realpath,
+    // o `onResolve` do stub devolve o caminho tal e qual. Com os dois a
+    // divergirem, o esbuild empacota DUAS cópias do stub (`var probe` e
+    // `var probe2`) e o teste lê a que a renderização nunca toca: quatro testes
+    // ficam vermelhos por `mounts 0 !== 1` — e, pior, o que compara
+    // `probe.renders` compara 0 com 0 e PASSA sem nada ter sido renderizado.
+    // Um teste que diz que sim sobre um componente que nunca montou é pior do
+    // que um teste vermelho.
+    const dir = realpathSync(mkdtempSync(join(cache, 'mida-')));
 
     const inertiaStub = join(dir, 'inertia-stub.js');
     const widgetStub = join(dir, 'widget-stub.js');
@@ -106,18 +123,36 @@ const mod = await loadMidaMount();
 /** A página que o Inertia entrega: só os props partilhados interessam aqui. */
 const page = (props) => ({ component: 'Qualquer', url: '/', props });
 
-const LOGIN = page({ midaEnabled: false, midaAvatar: false, midaVoice: false, midaSpeech: false });
-const CEO = page({ midaEnabled: true, midaAvatar: true, midaVoice: true, midaSpeech: true });
-const CONSULTOR = page({ midaEnabled: true, midaAvatar: false, midaVoice: false, midaSpeech: false });
+const LOGIN = page({ authUserId: null, midaEnabled: false, midaAvatar: false, midaVoice: false, midaSpeech: false });
+const CEO = page({ authUserId: 7, midaEnabled: true, midaAvatar: true, midaVoice: true, midaSpeech: true });
+const CONSULTOR = page({ authUserId: 7, midaEnabled: true, midaAvatar: false, midaVoice: false, midaSpeech: false });
+
+// LF-100276 (adenda — Francisco, em testes, 22/09). O caso dele: CEO →
+// MarketingDirector. As CAPACIDADES são as mesmas (ambos os cargos têm avatar e
+// voz de origem) — só a pessoa muda. É por isso que o efeito das capacidades
+// não podia apanhar isto.
+const MARKETING = page({ authUserId: 12, midaEnabled: true, midaAvatar: true, midaVoice: true, midaSpeech: true });
+// A MESMA pessoa noutra página. Uma navegação não pode mexer em nada.
+const CEO_OUTRA_PAGINA = { ...CEO, url: '/processos', component: 'Outra' };
 
 function mount(initialPage) {
     mod.resetLivePageProps();
     mod.probe.mounts = 0;
     mod.probe.renders = 0;
     mod.probe.props = null;
+    mod.probe.capabilityRuns = 0;
+    mod.probe.identityRuns = 0;
     mod.initLivePageProps(initialPage);
 
-    return render(React.createElement(mod.MidaMount));
+    const tree = render(React.createElement(mod.MidaMount));
+
+    // A guarda contra o modo de falha silencioso: se o `probe` que o teste lê
+    // não for o que a renderização tocou (duas cópias no bundle), os
+    // contadores ficam a zero e as comparações entre eles passam sem nada ter
+    // acontecido. Isto transforma esse caso num vermelho, aqui, com uma frase.
+    assert.equal(mod.probe.mounts, 1, 'o widget tem de ter montado — a zero, o teste está a ler outra cópia do stub');
+
+    return tree;
 }
 
 /** Os props com que o MidaWidget está a ser renderizado NESTE momento. */
@@ -132,6 +167,9 @@ const caps = (tree) => {
         speech: node.props.speech,
     };
 };
+
+/** Quem a Mida pensa que está autenticado NESTE momento. */
+const whoami = (tree) => find(tree, 'mida').props.userId;
 
 test('sem navegação nenhuma, valem os props da página carregada', () => {
     const tree = mount(LOGIN);
@@ -217,6 +255,105 @@ test('os ouvintes do Inertia são registados uma vez só', () => {
 
     assert.equal(mod.listenerCount('navigate'), 1);
     assert.equal(mod.listenerCount('success'), 1);
+});
+
+// ------------------------------------------------- a IDENTIDADE (adenda 22/09)
+// Encontrado por Francisco em testes: trocar de utilizador sem recarregar
+// deixava o histórico VISÍVEL da conversa da pessoa anterior à vista. A causa é
+// a mesma propriedade que se quis preservar acima — a Mida não é remontada —
+// por isso o estado React dela sobrevive também a uma troca de pessoa. O que a
+// remontagem limpava por acidente tem de ser limpo de propósito, e o
+// discriminador tem de ser a IDENTIDADE.
+//
+// Estes testes prendem o discriminador. O que o widget FAZ quando ele dispara
+// (limpar a transcrição, a conversa, calar-se) está preso em
+// `tests/js/midaSpeechQueue.test.mjs`, na forma dos outros caminhos de saída.
+
+test('a identidade chega ao widget e segue a página actual', () => {
+    const tree = mount(LOGIN);
+    assert.equal(whoami(tree), null, 'na página de entrada não há ninguém');
+
+    act(() => mod.emit('navigate', CEO));
+    assert.equal(whoami(tree), 7);
+});
+
+test('o caso do Francisco: mesmas capacidades, PESSOA diferente — a identidade muda', () => {
+    const tree = mount(CEO);
+    assert.deepEqual(caps(tree), { enabled: true, avatar: true, voice: true, speech: true });
+
+    act(() => mod.emit('navigate', MARKETING));
+
+    // As capacidades são EXACTAMENTE as mesmas: o efeito das capacidades não
+    // dispara, e era por isso que a conversa ficava para trás.
+    assert.deepEqual(
+        caps(tree),
+        { enabled: true, avatar: true, voice: true, speech: true },
+        'CEO e MarketingDirector têm as mesmas capacidades — não é por aí que se distingue a pessoa'
+    );
+    assert.equal(whoami(tree), 12, 'a identidade é o que distingue as duas pessoas');
+    assert.equal(mod.probe.mounts, 1, 'e continua a não haver remontagem');
+});
+
+test('navegar com a MESMA pessoa não corre NENHUM dos dois efeitos', () => {
+    const tree = mount(CEO);
+    const capabilityRunsAtMount = mod.probe.capabilityRuns;
+    const identityRunsAtMount = mod.probe.identityRuns;
+
+    for (let i = 0; i < 5; i += 1) {
+        act(() => mod.emit('navigate', i % 2 === 0 ? CEO_OUTRA_PAGINA : CEO));
+    }
+
+    // A sequência do card: entrar como A, falar, navegar — nada se reinicia.
+    assert.equal(whoami(tree), 7, 'cinco navegações, a mesma pessoa');
+    assert.equal(mod.probe.renders, 1, 'a Mida nem chega a ser re-renderizada, quanto mais limpa');
+    assert.equal(mod.probe.mounts, 1);
+    // A propriedade que o #346/#347 validou com áudio real, dita aqui pelo
+    // mecanismo que a decide: as listas de dependências. Nenhum dos dois
+    // efeitos volta a correr, logo nem a voz é cortada nem a conversa apagada.
+    assert.equal(mod.probe.capabilityRuns, capabilityRunsAtMount, 'a navegação não pode calar a Mida');
+    assert.equal(mod.probe.identityRuns, identityRunsAtMount, 'nem apagar a conversa');
+});
+
+test('cada mudança corre SÓ o efeito que lhe diz respeito', () => {
+    // O contrário disto é o que faria a conversa desaparecer numa mudança de
+    // capacidades, ou a voz ser cortada por uma troca de pessoa já tratada.
+    const tree = mount(CEO);
+    const capability = () => mod.probe.capabilityRuns;
+    const identity = () => mod.probe.identityRuns;
+    const [capability0, identity0] = [capability(), identity()];
+
+    // Mesma pessoa, capacidades diferentes (perdeu a voz a meio da sessão).
+    act(() => mod.emit('navigate', CONSULTOR));
+    assert.equal(capability(), capability0 + 1, 'as capacidades mudaram: a voz tem de ser largada');
+    assert.equal(identity(), identity0, 'mas a conversa é da mesma pessoa e fica');
+
+    // Pessoa diferente, capacidades iguais — o caso do Francisco.
+    act(() => mod.emit('navigate', CEO));
+    act(() => mod.emit('navigate', MARKETING));
+    assert.equal(identity(), identity0 + 1, 'mudou a pessoa: a conversa tem de ser limpa');
+    assert.equal(whoami(tree), 12);
+});
+
+test('sair e entrar com outra conta troca a identidade, não só as capacidades', () => {
+    const tree = mount(CEO);
+
+    act(() => mod.emit('navigate', LOGIN));
+    assert.equal(whoami(tree), null);
+
+    act(() => mod.emit('navigate', MARKETING));
+    assert.equal(whoami(tree), 12);
+});
+
+test('dois utilizadores com o mesmo cargo são pessoas diferentes', () => {
+    // O contrário disto — inferir a identidade das capacidades — dava a mesma
+    // «pessoa» para dois CEOs, e a conversa de um ficava à vista do outro.
+    const tree = mount(CEO);
+    const outroCeo = page({ ...CEO.props, authUserId: 99 });
+
+    act(() => mod.emit('navigate', outroCeo));
+
+    assert.deepEqual(caps(tree), { enabled: true, avatar: true, voice: true, speech: true });
+    assert.equal(whoami(tree), 99);
 });
 
 // ---------------------------------------------------------------- o app.jsx

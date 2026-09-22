@@ -94,3 +94,23 @@ export function useLivePageFlag(name) {
         () => false,
     );
 }
+
+/**
+ * LF-100276 (adenda) — QUEM está autenticado agora, ou `null`.
+ *
+ * O prop é o `authUserId` e não o `auth.user.id`: o `auth` é substituído por
+ * algumas páginas com uma forma própria, e a identidade desaparecia numa
+ * navegação para essas páginas — o que, para quem usa isto como «mudou de
+ * pessoa?», seria pior do que não ter identidade nenhuma. Ver o comentário no
+ * `HandleInertiaRequests::share()`.
+ *
+ * Escalar, como o `useLivePageFlag` e pela mesma razão: o `useSyncExternalStore`
+ * exige que duas leituras do mesmo estado sejam `Object.is`-iguais.
+ */
+export function useLivePageUserId() {
+    return useSyncExternalStore(
+        subscribeLivePageProps,
+        () => getLivePageProps().authUserId ?? null,
+        () => null,
+    );
+}

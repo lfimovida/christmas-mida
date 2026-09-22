@@ -350,19 +350,30 @@ test("a Sheet escondida por trás do palco sai da ordem de tabulação", () => {
 // acompanhar a página actual), e o `if (!enabled) return null` ESCONDE a Mida
 // sem desmontar os hooks de voz, que vivem acima dele. Sem esta saída, sair da
 // sessão com ela a meio de uma frase deixava-a a falar na página de entrada.
-test("perder as capacidades cala a Mida e larga o microfone nos dois níveis", () => {
+test("largar a voz larga SEMPRE os dois níveis", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const release = src.slice(
+        src.indexOf("const releaseVoice = useCallback"),
+        src.indexOf("// LF-100276 — SÉTIMO caminho de saída da fala,")
+    );
+    assert.ok(release.length > 0, "o releaseVoice não foi encontrado");
+
+    // Qual dos níveis estava a falar é o que já se perdeu quando se chega aqui.
+    assert.ok(/browserVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(release), "o nível do browser tem de ser calado");
+    assert.ok(/browserVoiceRef\.current\?\.stopListening\?\.\(\)/.test(release), "e largar o microfone");
+    assert.ok(/azureVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(release), "o nível Azure tem de ser calado");
+    assert.ok(/azureVoiceRef\.current\?\.stopListening\?\.\(\)/.test(release), "e largar o microfone");
+});
+
+test("perder as capacidades cala a Mida", () => {
     const src = read("resources/js/Components/Mida/MidaWidget.jsx");
     const effect = src.slice(src.indexOf("const capabilitiesRef = useRef(null);"));
     assert.ok(effect.length > 0, "o efeito das capacidades não foi encontrado");
 
-    const body = effect.slice(0, effect.indexOf("}, [enabled, voice, speech]);"));
+    const body = effect.slice(0, effect.indexOf("}, [enabled, voice, speech, releaseVoice]);"));
     assert.ok(body.length > 0, "o efeito tem de depender de enabled, voice e speech — e só deles");
 
-    // Os dois níveis, porque qual deles estava a falar é o que já se perdeu.
-    assert.ok(/browserVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(body), "o nível do browser tem de ser calado");
-    assert.ok(/browserVoiceRef\.current\?\.stopListening\?\.\(\)/.test(body), "e largar o microfone");
-    assert.ok(/azureVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(body), "o nível Azure tem de ser calado");
-    assert.ok(/azureVoiceRef\.current\?\.stopListening\?\.\(\)/.test(body), "e largar o microfone");
+    assert.ok(/releaseVoice\(\)/.test(body), "a voz tem de ser largada nos dois níveis");
     assert.ok(/setConversation\(false\)/.test(body), "as mãos livres não podem ficar ligadas");
 
     // A primeira montagem não larga nada: uma chamada a cancelSpeech() à entrada
@@ -375,4 +386,64 @@ test("perder as capacidades cala a Mida e larga o microfone nos dois níveis", (
     // E NUNCA na navegação: é isso que deixa a voz continuar a falar através
     // dela (validado com áudio real no #346/#347).
     assert.doesNotMatch(body, /router\.on\(/, "a guarda é a mudança de capacidades, não a navegação");
+});
+
+// LF-100276 (adenda — Francisco, em testes, 22/09). As capacidades não chegam:
+// CEO → MarketingDirector não lhes mexe (ambos os cargos têm avatar e voz de
+// origem), e o histórico visível da pessoa anterior ficava à vista.
+test("mudar de PESSOA limpa a conversa e cala a Mida", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const effect = src.slice(src.indexOf("const userRef = useRef(undefined);"));
+    assert.ok(effect.length > 0, "o efeito da identidade não foi encontrado");
+
+    const body = effect.slice(0, effect.indexOf("}, [userId, releaseVoice]);"));
+    assert.ok(body.length > 0, "o efeito tem de depender do userId — e só dele");
+
+    // O que é da PESSOA e não da página.
+    assert.ok(/setMessages\(\[\]\)/.test(body), "a transcrição tem de ser limpa");
+    assert.ok(/setConversationId\(null\)/.test(body), "a conversa do servidor deixa de estar acessível daqui");
+    assert.ok(/setInput\(""\)/.test(body), "o que estava por enviar era da pessoa anterior");
+    assert.ok(/releaseVoice\(\)/.test(body), "e a voz cala-se");
+    assert.ok(/turnGenRef\.current \+= 1;/.test(body), "um turno já a caminho tem de desistir");
+
+    // A MESMA pessoa a navegar não pode perder nada: é a metade que o card
+    // avisava que se parte sem dar por ela.
+    assert.ok(
+        /if \(userRef\.current === userId\) return;/.test(body),
+        "sem isto, cada render limpava a conversa"
+    );
+    assert.ok(
+        /if \(userRef\.current === undefined\) \{[\s\S]*?return;/.test(body),
+        "a primeira montagem não é uma troca de pessoa"
+    );
+    // O discriminador é a identidade, nunca o cargo (dois utilizadores podem
+    // partilhar cargo) e nunca a navegação.
+    assert.doesNotMatch(body, /enabled|voice|speech/, "a identidade não se infere das capacidades");
+    assert.doesNotMatch(body, /router\.on\(|window\.location/, "e não se infere da navegação");
+});
+
+test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+
+    // Limpar a transcrição não chega: o turno que estava em voo voltava a
+    // enchê-la — e, com a leitura em voz alta ligada, a dizê-la em voz alta.
+    const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
+    assert.ok(/const gen = turnGenRef\.current;/.test(send), "o turno tem de guardar a geração em que começou");
+    assert.ok(/sendStreaming\(id, text, gen\)/.test(send), "e passá-la ao caminho streaming");
+    assert.equal(
+        (send.match(/if \(gen !== turnGenRef\.current\) return;/g) || []).length,
+        2,
+        "o caminho alternativo e o catch têm ambos de desistir"
+    );
+
+    const stream = src.slice(src.indexOf("const sendStreaming = useCallback"), src.indexOf("const onTranscript = "));
+    assert.ok(/const handle = \(evt, dataText\) => \{\s*\n[^\n]*\n[^\n]*\n\s*if \(gen !== turnGenRef\.current\) return;/.test(stream),
+        "cada fatia do stream tem de confirmar a geração antes de escrever ou falar");
+    // `true` e não `false`: devolver false punha quem chamou a repetir a
+    // pergunta da pessoa anterior pelo caminho alternativo.
+    assert.equal(
+        (stream.match(/if \(gen !== turnGenRef\.current\) return true;/g) || []).length,
+        2,
+        "o stream desiste sem mandar o chamador repetir a pergunta"
+    );
 });

@@ -39,6 +39,11 @@ import MidaProactive from "./MidaProactive";
  *
  * `speech` (midaSpeech page prop): the backend has an Azure Speech key, so voice
  * uses the neural pt-PT tier with real lip-sync instead of the browser APIs.
+ *
+ * `userId` (authUserId page prop): QUEM está autenticado. Não abre nem fecha
+ * nada — serve só para distinguir «mudou a PESSOA» de «mudou a página», e é a
+ * pessoa que manda na conversa: ver o efeito da identidade. Nunca se infere a
+ * identidade das capacidades, porque dois utilizadores podem partilhar cargo.
  */
 // What the widget wires up when the role has no voice: every control hidden
 // (both *Supported false) and every action a no-op. Module-level so the
@@ -57,7 +62,7 @@ const NO_VOICE = Object.freeze({
     cancelSpeech: noop,
 });
 
-export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false }) {
+export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null }) {
     const avatarRef = useRef(null);
     // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
     // mounted behind the portal). Visemes are delivered through the imperative handle, so an avatar
@@ -176,6 +181,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         return [m[0], buffer.slice(m[0].length)];
     };
 
+    // LF-100276 (adenda) — a GERAÇÃO da conversa. Sobe sempre que a pessoa
+    // muda (ver o efeito da identidade). Um turno guarda a geração em que
+    // começou e desiste se ela já não for a actual: limpar a transcrição não
+    // chegaria se a resposta que estava a caminho da pessoa ANTERIOR aterrasse
+    // — em texto ou em voz — no painel da pessoa seguinte.
+    const turnGenRef = useRef(0);
+
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
@@ -188,19 +200,25 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // Em mãos livres o barge-in já fazia o mesmo; aqui cobrimos o teclado também.
         voiceRef.current?.cancelSpeech?.();
 
+        // A geração em que este turno começou. A bolha do utilizador entra no
+        // mesmo tique do clique, por isso não corre risco nenhum; tudo o que
+        // vier DEPOIS de um `await` tem de a confirmar.
+        const gen = turnGenRef.current;
+
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
         setLoading(true);
 
         try {
             const id = await ensureConversation();
-            const streamed = await sendStreaming(id, text);
+            const streamed = await sendStreaming(id, text, gen);
             if (!streamed) {
                 // No streaming endpoint on this deployment: fall back to the original request.
                 const res = await window.axios.post(
                     apiUrl(`/web-api/mida/conversations/${id}/messages`),
                     { message: text }
                 );
+                if (gen !== turnGenRef.current) return;   // mudou a pessoa: esta resposta não é para aqui
                 const assistant = res.data.message;
                 setMessages((m) => [...m, assistant]);
                 const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
@@ -210,6 +228,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 navigate(assistant?.navigation);
             }
         } catch (e) {
+            if (gen !== turnGenRef.current) return;
             const msg =
                 e.response?.data?.message ||
                 "Ocorreu um erro ao contactar a Mida. Tente novamente.";
@@ -228,7 +247,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
      * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
      * the contract the backend implements.
      */
-    const sendStreaming = useCallback(async (conversationId, text) => {
+    const sendStreaming = useCallback(async (conversationId, text, gen) => {
         if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
         let response;
         try {
@@ -251,6 +270,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
             return false;
         }
+        // Mudou a pessoa enquanto o pedido estava a caminho. `true` e não
+        // `false`: quem chamou não pode cair no caminho alternativo e repetir a
+        // pergunta da pessoa anterior.
+        if (gen !== turnGenRef.current) return true;
 
         const liveId = `s-${Date.now()}`;
         setMessages((m) => [...m, { id: liveId, role: "assistant", content: "" }]);
@@ -264,6 +287,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
 
         const handle = (evt, dataText) => {
+            // Uma fatia que chega depois de a pessoa ter mudado não escreve
+            // nem fala: o stream continua a ser drenado, mas em silêncio.
+            if (gen !== turnGenRef.current) return;
             let data = {};
             try { data = JSON.parse(dataText); } catch { /* keep going */ }
             if (evt === "tool") {
@@ -325,6 +351,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             }
         }
         lastInputVoiceRef.current = false;
+        // E uma navegação pedida pela Mida à pessoa ANTERIOR não leva a pessoa
+        // nova para lado nenhum.
+        if (gen !== turnGenRef.current) return true;
         navigate(navigation);
         return true;
     }, [speech, navigate]);
@@ -367,6 +396,18 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const azureVoiceRef = useRef(null);
     azureVoiceRef.current = azureVoice;
 
+    // Cala e larga o microfone nos DOIS níveis. Qual deles estava a falar é
+    // exactamente a informação que já se perdeu quando se chega aqui, por isso
+    // largam-se os dois. Partilhado pelos dois efeitos abaixo (capacidades e
+    // mudança de pessoa), que largam a voz pela mesma razão e não podem
+    // divergir.
+    const releaseVoice = useCallback(() => {
+        browserVoiceRef.current?.cancelSpeech?.();
+        browserVoiceRef.current?.stopListening?.();
+        azureVoiceRef.current?.cancelSpeech?.();
+        azureVoiceRef.current?.stopListening?.();
+    }, []);
+
     // LF-100276 — SÉTIMO caminho de saída da fala, e ele só existe porque estas
     // capacidades deixaram de ser fixas: passaram a acompanhar a página actual
     // (ver MidaMount), por isso `enabled`, `voice` e `speech` podem cair a meio
@@ -391,16 +432,59 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (capabilitiesRef.current === signature) return;
         capabilitiesRef.current = signature;
 
-        // Cala e larga o microfone nos dois níveis: qual deles estava a falar é
-        // exactamente a informação que já se perdeu quando chegamos aqui.
-        browserVoiceRef.current?.cancelSpeech?.();
-        browserVoiceRef.current?.stopListening?.();
-        azureVoiceRef.current?.cancelSpeech?.();
-        azureVoiceRef.current?.stopListening?.();
+        releaseVoice();
         setConversation(false);
         setStage(false);
         setOpen(false);
-    }, [enabled, voice, speech]);
+    }, [enabled, voice, speech, releaseVoice]);
+
+    // LF-100276 (adenda — Francisco, em testes, 22/09) — a CONVERSA é da
+    // PESSOA, não da página.
+    //
+    // O efeito acima trata das capacidades e não chega: trocar de CEO para
+    // MarketingDirector no mesmo separador não lhes mexe (com o
+    // MIDA_AVATAR_ROLES/MIDA_VOICE_ROLES de origem, os dois cargos têm avatar e
+    // voz), por isso a assinatura não mudava e o histórico VISÍVEL da pessoa
+    // anterior ficava à vista até um recarregamento completo. As permissões
+    // aguentavam — o MarketingDirector era recusado nos processos, como devia —
+    // mas a transcrição é estado do lado do cliente e não passa por lá.
+    //
+    // Não é cosmético: a transcrição pode ter nomes de clientes e valores que a
+    // pessoa anterior perguntou. Num computador partilhado, a pessoa seguinte lê
+    // a conversa da anterior. É pouco provável (toda a gente usa a sua conta) e
+    // não é coisa que deva DEPENDER disso ser verdade.
+    //
+    // O discriminador é a IDENTIDADE, nunca a navegação e nunca o cargo: dois
+    // utilizadores podem partilhar cargo. É a mesma forma do efeito acima, e
+    // pela mesma razão — a Mida não é remontada, logo o que a remontagem
+    // limpava por acidente tem agora de ser limpo de propósito.
+    const userRef = useRef(undefined);
+    useEffect(() => {
+        if (userRef.current === undefined) {
+            userRef.current = userId;   // primeira montagem: não houve troca nenhuma
+            return;
+        }
+        if (userRef.current === userId) return;   // navegação da MESMA pessoa: não se mexe
+        userRef.current = userId;
+
+        // Primeiro a geração: é o que faz um turno já a caminho desistir em vez
+        // de voltar a encher a transcrição que estamos prestes a limpar.
+        turnGenRef.current += 1;
+        releaseVoice();
+        // Tudo o que está preso à PESSOA. A conversa no servidor não é apagada
+        // (é dela, e fica no histórico dela) — o que se corta é o acesso a ela
+        // a partir deste separador.
+        setConversationId(null);
+        setMessages([]);
+        setInput("");
+        setToolStatus(null);
+        setLoading(false);
+        setSpeakReplies(false);
+        lastInputVoiceRef.current = false;
+        setConversation(false);
+        setStage(false);
+        setOpen(false);
+    }, [userId, releaseVoice]);
 
     // Drives the 3D avatar's pose/expression. Precedence: a reply being
     // generated beats dictation, which beats a reply being read aloud.
