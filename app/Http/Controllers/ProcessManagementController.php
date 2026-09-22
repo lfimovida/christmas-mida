@@ -111,9 +111,6 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Check if user has access to processos management
-     */
-    /**
      * The roles that may open /processos at all.
      *
      * Public and a constant since LF-100244: the Imobiliário module needs to
@@ -160,6 +157,9 @@ class ProcessManagementController extends Controller
         return (new self)->getFilteredProposalsQuery()->whereKey($proposalId)->exists();
     }
 
+    /**
+     * Check if user has access to processos management
+     */
     private function checkAccess(): void
     {
         $user_role = Auth::user()->getRoleNames()->first();
