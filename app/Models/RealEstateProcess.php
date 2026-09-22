@@ -958,10 +958,15 @@ class RealEstateProcess extends Model
     }
 
     /**
-     * A proposta que o proprietário escolheu, se escolheu — derivada do pedido
-     * activo, nunca guardada no processo. Se o pedido for substituído, a
-     * escolha deixa de valer com ele, e é assim que tem de ser: a escolha era
-     * sobre aquela lista.
+     * A proposta que o proprietário escolheu, se escolheu **e se ela ainda
+     * está em vigor** — derivada do pedido activo, nunca guardada no processo.
+     * Se o pedido for substituído, a escolha deixa de valer com ele, e é assim
+     * que tem de ser: a escolha era sobre aquela lista.
+     *
+     * O `live()` não é decoração. Sem ele, o proprietário escolhia pelo link,
+     * o consultor recusava essa proposta, e o processo continuava a dizer que
+     * o negócio era aquele — uma afirmação verdadeira sobre um estado que já
+     * não existe, dentro da fatia que nomeia esse defeito.
      */
     public function ownerChosenOffer(): ?RealEstateOffer
     {
@@ -971,16 +976,22 @@ class RealEstateProcess extends Model
             return null;
         }
 
-        return $this->offers()->whereKey($request->chosen_offer_id)->first();
+        return $this->offers()->live()->whereKey($request->chosen_offer_id)->first();
     }
 
     /**
      * A proposta em que assenta o CPCV e a análise de crédito: a aceite, e na
      * falta dela a escolhida pelo proprietário. Null quando ainda não há.
+     *
+     * **Os dois ramos saem do mesmo `live()`** — a definição de «esta proposta
+     * ainda conta» é uma só, e é a que o resto da fatia usa. Antes, o ramo da
+     * aceite filtrava `withdrawn_at` mas não `rejected_at`, e o da escolha não
+     * filtrava nada: o `RealEstateCreditHandoff::open()` só escapava porque faz
+     * um `isLive()` independente — sorte, não desenho.
      */
     public function dealOffer(): ?RealEstateOffer
     {
-        return $this->offers()->whereNotNull('accepted_at')->whereNull('withdrawn_at')->latest('accepted_at')->first()
+        return $this->offers()->live()->whereNotNull('accepted_at')->latest('accepted_at')->first()
             ?? $this->ownerChosenOffer();
     }
 }

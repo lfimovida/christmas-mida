@@ -2573,6 +2573,13 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // M1 — aceitar OUTRA proposta depois de o crédito estar aberto deixava
+        // duas verdades no mesmo ecrã: o cartão mostrava o comprador B e o
+        // processo de crédito tinha o A como titular. E o `open()` é
+        // idempotente, por isso não havia como corrigir pela aplicação. Aceitar
+        // de novo a MESMA proposta continua a passar.
+        $this->assertNoOpenCreditProcess($process, 'offers', (int) $offer->id);
+
         DB::transaction(function () use ($process, $offer) {
             // Uma aceitação nova desfaz a anterior: só há um negócio.
             $process->offers()
@@ -3021,6 +3028,8 @@ class RealEstateProcessController extends Controller
             abort(403, 'Não tens permissão para editar o CPCV deste processo.');
         }
 
+        $this->assertCpcvUnlocked($process);
+
         $signatureRequest = RealEstateCpcvSignatureRequest::activeFor($process);
 
         if (! $signatureRequest || ! $signatureRequest->awaitsValidation()) {
@@ -3108,6 +3117,38 @@ class RealEstateProcessController extends Controller
         ];
     }
 
+    /**
+     * Já há um processo de crédito aberto sobre este negócio?
+     *
+     * A guarda vive aqui, e não copiada em cada endpoint, porque foi
+     * exactamente assim que ela falhou: o `updateCreditMode` recusava mudar de
+     * via com um processo aberto, e o `uploadCreditApproval` — o botão do lado,
+     * no mesmo cartão — escrevia `credit_mode = externa` sem perguntar nada,
+     * deixando lá uma `proposals` do sector 2 com Gestora atribuída e RGPD
+     * disparado que o imobiliário deixava de olhar.
+     *
+     * Uma guarda que existe numa porta e não na vizinha é pior do que guarda
+     * nenhuma: o caminho testado ensina toda a gente que a regra é cumprida.
+     *
+     * @param  int|null  $allowedOfferId  a proposta sobre a qual o crédito já
+     *                                    foi aberto continua a poder ser aceite
+     *                                    (é o mesmo negócio, não uma troca).
+     */
+    private function assertNoOpenCreditProcess(RealEstateProcess $process, string $field, ?int $allowedOfferId = null): void
+    {
+        if (! $process->credit_proposal_id) {
+            return;
+        }
+
+        if ($allowedOfferId !== null && (int) $process->credit_offer_id === $allowedOfferId) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            $field => 'Já existe um processo de crédito aberto para este negócio. Fala com a Gestora de Crédito antes de o mudar — o processo de crédito não se fecha a partir daqui.',
+        ]);
+    }
+
     /** Dentro ou fora da empresa — os dois ecrãs (55 e 56). */
     public function updateCreditMode(Request $request, $id)
     {
@@ -3125,10 +3166,8 @@ class RealEstateProcessController extends Controller
 
         // Voltar a «fora da empresa» com um processo de crédito já aberto seria
         // deixar o processo do lado do crédito órfão e sem ninguém avisado.
-        if ($mode !== RealEstateProcess::CREDIT_MODE_INTERNAL && $process->credit_proposal_id) {
-            throw ValidationException::withMessages([
-                'credit_mode' => 'Já existe um processo de crédito aberto para este negócio. Fala com a Gestora de Crédito antes de mudar a via.',
-            ]);
+        if ($mode !== RealEstateProcess::CREDIT_MODE_INTERNAL) {
+            $this->assertNoOpenCreditProcess($process, 'credit_mode');
         }
 
         $process->credit_mode = $mode;
@@ -3200,6 +3239,9 @@ class RealEstateProcessController extends Controller
             abort(403, 'Não tens permissão para gerir a análise de crédito deste processo.');
         }
         $this->assertCpcvUnlocked($process);
+        // H1 — este upload escreve `credit_mode = externa`. Sem esta linha
+        // fazia-o com um processo de crédito nosso ainda aberto.
+        $this->assertNoOpenCreditProcess($process, 'file');
 
         $request->validate([
             'file' => 'required|file|mimes:' . RealEstateCpcvSignatureController::UPLOAD_MIMES . '|max:' . self::CONTRACT_MAX_KB,

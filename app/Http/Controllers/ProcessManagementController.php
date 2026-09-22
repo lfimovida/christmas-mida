@@ -145,12 +145,23 @@ class ProcessManagementController extends Controller
      * So the question is answered HERE, with the same query the detail page
      * uses, instead of being re-derived on the other side — one source, no
      * second list to drift.
+     *
+     * **The role test has to be the one checkAccess() makes**, and checkAccess()
+     * reads `getRoleNames()->first()` — not `hasAnyRole()`. Users in this code
+     * base hold more than one role by design (see canEditProposal), so a
+     * MarketingDirector + CEO passes `hasAnyRole` and is still turned away by
+     * checkAccess: the link rendered and then 404ed. Asking a different question
+     * from the door is how the «Ver» with no destination comes back.
      */
     public static function userSeesProposal(?int $proposalId): bool
     {
         $user = Auth::user();
 
-        if (! $proposalId || ! $user || ! $user->hasAnyRole(self::ACCESS_ROLES)) {
+        if (! $proposalId || ! $user) {
+            return false;
+        }
+
+        if (! in_array($user->getRoleNames()->first(), self::ACCESS_ROLES, true)) {
             return false;
         }
 

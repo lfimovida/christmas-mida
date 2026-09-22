@@ -222,13 +222,117 @@ class RealEstateCreditLinkTest extends TestCase
     }
 
     /**
-     * A lista de papéis é UMA. Se o módulo de crédito mudar quem entra, o
-     * imobiliário acompanha sozinho — não há segunda lista a divergir.
+     * H2 — o papel não é a pergunta certa quando o utilizador tem mais do que um.
+     *
+     * `checkAccess()` lê `getRoleNames()->first()`; o `userSeesProposal()` lia
+     * `hasAnyRole()`. Um MarketingDirector + CEO (o primeiro papel fora da
+     * lista, o segundo dentro) passava numa e era recusado na outra: o link
+     * desenhava-se e dava 404. É o «Ver» sem destino da F3, na funcionalidade
+     * construída para o impedir.
      */
-    public function test_the_access_role_list_has_a_single_source(): void
+    public function test_a_user_with_two_roles_is_asked_the_same_question_as_the_door(): void
+    {
+        $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        // Primeiro papel FORA da lista, segundo DENTRO.
+        $twoRoles = $this->userWithRole('MarketingDirector');
+        $twoRoles->assignRole('CEO');
+        $twoRoles = $twoRoles->fresh();
+        $this->assertSame('MarketingDirector', $twoRoles->getRoleNames()->first());
+
+        $payload = $this->payloadFor($twoRoles);
+
+        // A porta recusa-o…
+        $this->actingAs($twoRoles)->get('/processos')->assertNotFound();
+        // …por isso o ecrã não lhe pode oferecer o link.
+        $this->assertFalse($payload['can_open_module']);
+    }
+
+    /**
+     * A matriz completa do acesso a `/processos` vive no
+     * ProcessManagementAccessMatrixTest (L3). Aqui fica só o que esta fatia
+     * promete: o imobiliário não alargou a lista.
+     */
+    public function test_this_slice_did_not_widen_the_credit_access_list(): void
     {
         $this->assertContains('Consultant', ProcessManagementController::ACCESS_ROLES);
         $this->assertNotContains('RealEstateAgent', ProcessManagementController::ACCESS_ROLES);
+        $this->assertNotContains('RealEstateManager', ProcessManagementController::ACCESS_ROLES);
+    }
+
+    /**
+     * H1 — a guarda que o `updateCreditMode` anuncia tem de valer na porta do
+     * lado. Sem isto, o upload do «crédito aprovado» punha `credit_mode` em
+     * «externa» com uma `proposals` do sector 2 ainda aberta, com Gestora
+     * atribuída e RGPD disparado — um órfão a um clique de distância no mesmo
+     * ecrã.
+     */
+    public function test_the_approval_upload_cannot_orphan_an_open_credit_process(): void
+    {
+        $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        // A porta da frente já recusava.
+        $this->actingAs($this->consultant)
+            ->patch(route('real-estate.process.update-credit-mode', ['id' => $this->process->id]), [
+                'credit_mode' => RealEstateProcess::CREDIT_MODE_EXTERNAL,
+            ])
+            ->assertSessionHasErrors('credit_mode');
+
+        // A do lado também tem de recusar.
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.upload-credit-approval', ['id' => $this->process->id]), [
+                'file' => UploadedFile::fake()->create('aprovacao.pdf', 30, 'application/pdf'),
+            ])
+            ->assertSessionHasErrors('file');
+
+        $process = $this->process->fresh();
+        $this->assertSame(RealEstateProcess::CREDIT_MODE_INTERNAL, $process->credit_mode);
+        $this->assertNull($process->credit_approval_document_id);
+        $this->assertDatabaseMissing('documents', ['document_type' => 'credit_approval']);
+    }
+
+    /**
+     * M1 — aceitar OUTRA proposta depois da entrega deixava duas verdades: o
+     * ecrã mostrava o comprador B e o processo de crédito tinha o A como
+     * titular, sem forma de corrigir (o `open()` é idempotente).
+     */
+    public function test_accepting_a_different_offer_after_the_handoff_is_refused(): void
+    {
+        $first = $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        $second = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Bruno Outro', 'amount' => 235000]);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.accept-offer', ['id' => $this->process->id, 'offerId' => $second->id]))
+            ->assertSessionHasErrors('offers');
+
+        $this->assertNull($second->fresh()->accepted_at);
+        $this->assertNotNull($first->fresh()->accepted_at);
+        $this->assertSame($first->id, (int) $this->process->fresh()->credit_offer_id);
+    }
+
+    /** Aceitar de novo a MESMA proposta continua a passar — não é uma troca. */
+    public function test_re_accepting_the_same_offer_after_the_handoff_still_works(): void
+    {
+        $offer = $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.accept-offer', ['id' => $this->process->id, 'offerId' => $offer->id]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertNotNull($offer->fresh()->accepted_at);
     }
 
     // --------------------------------------------- fora da empresa (ecrã 55)
