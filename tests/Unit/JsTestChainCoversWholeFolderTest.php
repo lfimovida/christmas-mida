@@ -73,11 +73,14 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         $scripts = $this->packageScripts();
 
         $this->assertArrayHasKey('test:js', $scripts, 'o package.json deixou de ter um `test:js`');
-        $this->assertSame(
-            'node tests/js/run.mjs',
-            $scripts['test:js'],
-            'o `test:js` tem de delegar no corredor que percorre a pasta (tests/js/run.mjs). '
-            . 'Qualquer outra coisa volta a deixar ficheiros de fora sem ninguém dar por isso.'
+        // `str_starts_with` e não igualdade: acrescentar uma opção ao corredor é
+        // legítimo; o que não pode voltar é a cadeia começar por nomes de
+        // ficheiros (garantido pelo teste da enumeração, a seguir).
+        $this->assertTrue(
+            str_starts_with($scripts['test:js'], 'node tests/js/run.mjs'),
+            'o `test:js` tem de delegar no corredor que percorre a pasta (tests/js/run.mjs); '
+            . "está: {$scripts['test:js']}. Qualquer outra coisa volta a deixar ficheiros de "
+            . 'fora sem ninguém dar por isso.'
         );
     }
 
