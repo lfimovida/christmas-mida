@@ -829,6 +829,13 @@ class CreditSimulatorRealisticRulesTest extends TestCase
      * Sem valor de aquisição não há IMT nem Selo da compra a entrar, mesmo numa
      * AQUISIÇÃO — e a frase segue os números, não o rótulo do produto. É o caso
      * que mostra porque é que a pergunta não é «que tipo de financiamento é?».
+     *
+     * LF-100280 (revisão do #349) — mas o NÚMERO não é a história toda, e este
+     * teste sozinho chegou a fixar a metade errada. O campo é opcional; a compra
+     * existe e o imposto é devido. «Não entraram impostos da compra» é verdade
+     * sobre a conta; «não há compra de imóvel a tributar» é uma afirmação sobre
+     * a obrigação fiscal do cliente, e a esse cliente é falsa. Por isso o
+     * servidor publica também o MOTIVO.
      */
     public function test_an_acquisition_without_an_acquisition_value_has_no_purchase_taxes_either(): void
     {
@@ -841,6 +848,97 @@ class CreditSimulatorRealisticRulesTest extends TestCase
             $response->json('scenarios.0.impostos_aquisicao_incluidos'),
             'sem valor de aquisição não há IMT calculado — a frase não o pode anunciar'
         );
+
+        $this->assertSame(
+            CreditSimulatorService::NO_ACQUISITION_TAXES_NO_VALUE,
+            $response->json('scenarios.0.impostos_aquisicao_motivo'),
+            'e o motivo tem de o distinguir de uma transferência: aqui HÁ compra'
+        );
+    }
+
+    /**
+     * LF-100280 — o motivo, caso a caso. É o que impede a página de dizer a
+     * mesma frase a duas situações com consequências opostas para o cliente.
+     */
+    public function test_the_payload_says_why_the_purchase_taxes_did_not_enter(): void
+    {
+        $user = $this->internalUser();
+
+        // Entraram: não há motivo nenhum a declarar.
+        $this->assertNull(
+            $this->internalSimulate($user, ['financing_type' => 'aquisicao'])
+                ->assertOk()
+                ->json('scenarios.0.impostos_aquisicao_motivo')
+        );
+
+        // Não há compra a tributar — e aqui dizê-lo é correto.
+        foreach (['transferencia', 'medida_100'] as $type) {
+            $response = $this->internalSimulate($user, ['financing_type' => $type])->assertOk();
+
+            $this->assertSame(
+                CreditSimulatorService::NO_ACQUISITION_TAXES_NO_PURCHASE,
+                $response->json('scenarios.0.impostos_aquisicao_motivo'),
+                $type
+            );
+
+            // A resposta é a mesma nos quatro cenários.
+            foreach ($response->json('scenarios') as $i => $scenario) {
+                $this->assertSame(
+                    CreditSimulatorService::NO_ACQUISITION_TAXES_NO_PURCHASE,
+                    $scenario['impostos_aquisicao_motivo'],
+                    "cenário {$i} de «{$type}»"
+                );
+            }
+        }
+
+        // Há compra, falta o VALOR: outro motivo, outra frase.
+        $semValor = $this->internalSimulate($user, [
+            'financing_type' => 'aquisicao',
+            'acquisition_value' => null,
+        ])->assertOk();
+
+        $this->assertSame(
+            CreditSimulatorService::NO_ACQUISITION_TAXES_NO_VALUE,
+            $semValor->json('scenarios.0.impostos_aquisicao_motivo')
+        );
+
+        // Os dois motivos são mesmo diferentes — é essa diferença que a página
+        // usa, e um refactor que os colapse parte aqui.
+        $this->assertNotSame(
+            CreditSimulatorService::NO_ACQUISITION_TAXES_NO_PURCHASE,
+            CreditSimulatorService::NO_ACQUISITION_TAXES_NO_VALUE
+        );
+    }
+
+    /**
+     * LF-100280 — o primeiro escalão do IMT é 0% até 106 346 €, por isso uma
+     * compra abaixo disso tem `imt = 0,00` e só paga Selo da aquisição. A
+     * condição soma as duas parcelas justamente por causa deste caso: com um
+     * `imt > 0` a ressalva desaparecia em TODAS as compras baratas.
+     */
+    public function test_a_cheap_purchase_still_counts_as_having_purchase_taxes(): void
+    {
+        $response = $this->internalSimulate($this->internalUser(), [
+            'financing_type' => CreditSimulatorService::FINANCING_ACQUISITION,
+            'loan_amount' => 90000,
+            'acquisition_value' => 100000,
+        ])->assertOk();
+
+        $breakdown = CreditSimulatorService::deedTaxesBreakdown(
+            90000,
+            100000,
+            25,
+            CreditSimulatorService::FINANCING_ACQUISITION
+        );
+
+        $this->assertSame(0.0, $breakdown['imt'], 'o primeiro escalão é 0%');
+        $this->assertGreaterThan(0, $breakdown['selo_aquisicao'], 'mas o Selo da aquisição é devido');
+
+        $this->assertTrue(
+            $response->json('scenarios.0.impostos_aquisicao_incluidos'),
+            'uma compra de 100 000 € TEM impostos da compra — a ressalva não pode sumir'
+        );
+        $this->assertNull($response->json('scenarios.0.impostos_aquisicao_motivo'));
     }
 
     // ------------------------------------------------------------- utilitários

@@ -503,8 +503,14 @@ test("a regra da idade dá o mesmo que o servidor, caso a caso", () => {
 // versões (confirmada pela L&F e por confirmar) são exercidas, porque as duas
 // estavam erradas numa transferência.
 
-const withAcquisitionTaxes = (included) =>
-    FIXTURE.map((sc) => ({ ...sc, impostos_aquisicao_incluidos: included }));
+// LF-100280 — o motivo acompanha o booleano: sem ele, «não entraram impostos da
+// compra» é ambíguo entre a transferência e a aquisição sem valor de aquisição.
+const withAcquisitionTaxes = (included, motivo = included ? null : "sem_compra") =>
+    FIXTURE.map((sc) => ({
+        ...sc,
+        impostos_aquisicao_incluidos: included,
+        impostos_aquisicao_motivo: motivo,
+    }));
 
 const DISPLAY_UNCONFIRMED = { ...DISPLAY, imtConfirmed: false };
 const DISPLAY_CONFIRMED = { ...DISPLAY, imtConfirmed: true, imtConfirmedAt: "21/09/2026" };
@@ -596,4 +602,70 @@ test("SimulationResults: a vista por defeito (mensal) não mostra a linha dos im
 
     const t = text(html(Results, { scenarios: withAcquisitionTaxes(false), display: DISPLAY_UNCONFIRMED }));
     assert.doesNotMatch(t, /Impostos de escritura/);
+});
+
+// ---------------------------------------------------------------------------
+// 6. LF-100280 (revisão do #349) — o gémeo INVERTIDO
+// ---------------------------------------------------------------------------
+//
+// Uma AQUISIÇÃO sem valor de aquisição (o campo é opcional) também não tem
+// impostos da compra no número — mas a compra existe e o imposto é devido.
+// Dizer-lhe «não há compra de imóvel a tributar» é uma afirmação sobre a
+// obrigação fiscal do cliente, e é falsa: perde a ressalva do IMT e ainda ouve
+// uma negação, um ecrã depois de o formulário lhe dizer «Aquisição: inclui IMT
+// e Imposto do Selo da compra».
+
+test("SimulationResults: aquisição sem valor NÃO ouve que não há compra a tributar", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const t = text(html(Results, { scenarios: withAcquisitionTaxes(false, "sem_valor"), display: DISPLAY_UNCONFIRMED }));
+
+    assert.doesNotMatch(t, /não há compra de imóvel a tributar/, "isto é falso para quem está a comprar");
+
+    // Continua a avisar, e diz PORQUÊ não há estimativa.
+    assert.match(t, /NÃO estão estimados/);
+    assert.match(t, /Não indicou o valor de aquisição/);
+    // E não deixa o cliente pensar que não deve nada.
+    assert.match(t, /são devidos e acrescem a estes valores/);
+    assert.match(t, /Autoridade Tributária/, "o caminho para confirmar mantém-se");
+});
+
+test("SimulationResults: aquisição sem valor, ramo confirmado pela L&F", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const t = text(html(Results, { scenarios: withAcquisitionTaxes(false, "sem_valor"), display: DISPLAY_CONFIRMED }));
+
+    assert.doesNotMatch(t, /não há compra de imóvel a tributar/);
+    assert.match(t, /NÃO estão estimados/);
+    assert.match(t, /são devidos e acrescem a estes valores/);
+});
+
+test("SimulationResults: sem motivo declarado, fica a ressalva COMPLETA do IMT", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    // O lado seguro: avisar a mais sobre um imposto que existe é inofensivo;
+    // negar um que existe não é. Cobre uma sessão aberta antes do deploy e o
+    // caso teórico da compra com valor cujos impostos dão zero.
+    const semMotivo = FIXTURE.map((sc) => ({
+        ...sc,
+        impostos_aquisicao_incluidos: false,
+        impostos_aquisicao_motivo: null,
+    }));
+
+    const t = text(html(Results, { scenarios: semMotivo, display: DISPLAY_UNCONFIRMED }));
+    assert.match(t, /IMT e Imposto do Selo são ESTIMATIVAS/);
+    assert.doesNotMatch(t, /não há compra de imóvel a tributar/);
+});
+
+test("SimulationResults: os três motivos dão três frases diferentes", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const frases = ["sem_compra", "sem_valor", null].map((motivo) =>
+        text(html(Results, { scenarios: withAcquisitionTaxes(false, motivo), display: DISPLAY_UNCONFIRMED }))
+    );
+
+    assert.equal(new Set(frases).size, 3, "cada motivo tem de dizer uma coisa diferente");
+    assert.match(frases[0], /não há compra de imóvel a tributar/);
+    assert.match(frases[1], /Não indicou o valor de aquisição/);
+    assert.match(frases[2], /IMT e Imposto do Selo são ESTIMATIVAS/);
 });
