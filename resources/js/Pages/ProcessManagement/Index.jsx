@@ -2,6 +2,8 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
+// LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 
 // Priority Icon Components
@@ -44,7 +46,7 @@ function PriorityCard({ Icon, label, priority }) {
             "Baixa": "baixa"
         };
         const priorityValue = priorityMap[label] || "alta";
-        router.visit(route('process.priority', { priority: priorityValue }));
+        router.visit(creditRoute('process.priority', { priority: priorityValue }));
     };
 
     return (
@@ -65,7 +67,7 @@ function Stage({ count, label }) {
     const handleClick = () => {
         // URL encode the stage label to handle spaces and special characters
         const encodedStage = encodeURIComponent(label);
-        router.visit(route('process.stage', { stage: encodedStage }));
+        router.visit(creditRoute('process.stage', { stage: encodedStage }));
     };
 
     return (
@@ -86,7 +88,7 @@ function Stage({ count, label }) {
 // Issuer Card Component
 function IssuerCard({ id, name, isMe = false }) {
     const handleClick = () => {
-        router.visit(route('process.issuer', { issuerId: id }));
+        router.visit(creditRoute('process.issuer', { issuerId: id }));
     };
 
     return (
@@ -108,7 +110,7 @@ function IssuerCard({ id, name, isMe = false }) {
 // IssuerCard, so the grouping sections read as one family.
 function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
     const handleClick = () => {
-        router.visit(route('process.credit-manager', { gcId: id }));
+        router.visit(creditRoute('process.credit-manager', { gcId: id }));
     };
 
     return (
@@ -146,7 +148,7 @@ function UnassignedBanner({ count }) {
     if (!count) return null;
 
     const handleClick = () => {
-        router.visit(route('process.credit-manager.unassigned'));
+        router.visit(creditRoute('process.credit-manager.unassigned'));
     };
 
     return (
@@ -204,7 +206,7 @@ function CompletedCard({ Icon, label }) {
             "Recusados RGPD": "recusados-rgpd",
         };
         const status = statusMap[label] || label.toLowerCase();
-        router.visit(route('process.completed', { status: status }));
+        router.visit(creditRoute('process.completed', { status: status }));
     };
 
     return (

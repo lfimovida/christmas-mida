@@ -151,6 +151,16 @@ parâmetros já no URL, o quadro continuava a responder 6. Corrigiram-se os dois
 lados, e a lista passa a mostrar o chip do filtro como as páginas de etapa e de
 concluídos já faziam.
 
+E o chip trouxe consigo a sua própria armadilha, apanhada em revisão: um filtro
+que se **afirma** tem de ser verdadeiro e reversível. O ✕ limpava só
+`consultant_ids` + `team_roots`, portanto era inerte no caminho do marcador de
+rede — a lista de chaves que estreitam e a das que se limpam eram duas, e
+cresceram em alturas diferentes; passam a ser uma só (`CREDIT_SCOPE_KEYS`). E o
+quadro estreitado largava o estreitamento ao primeiro clique, porque cada
+navegação interna era um `route(...)` nu: coluna a 4, clique, lista de 6, com o
+chip no ecrã a garantir um filtro. Treze pontos de navegação passam pelo
+`creditRoute`, e uma varredura impede que o próximo destino volte a ser nu.
+
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
 tem o seu seletor de datas que prevalece. **Atribuição de crédito** =

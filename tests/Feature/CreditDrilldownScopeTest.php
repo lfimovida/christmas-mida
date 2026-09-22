@@ -141,6 +141,17 @@ class CreditDrilldownScopeTest extends TestCase
         return (int) $active + (int) $completed;
     }
 
+    /**
+     * Os ids que a lista de uma etapa devolve — o quadro só manda contagens,
+     * e há afirmações que só se fazem com ids.
+     */
+    private function stageProposalIds(User $viewer, array $query = [], string $stage = self::OPEN_STAGE): array
+    {
+        $props = $this->props($viewer, 'process.stage', $query + ['stage' => $stage]);
+
+        return collect($props['proposals'] ?? [])->pluck('id')->sort()->values()->all();
+    }
+
     // ------------------------------------------------------------------
     // F2 — «Pendentes» (crédito) não leva ninguém
     // ------------------------------------------------------------------
@@ -163,6 +174,16 @@ class CreditDrilldownScopeTest extends TestCase
         // …e dois do próprio diretor, que o separador Equipa não conta.
         $this->creditProcess($this->de);
         $this->creditProcess($this->de);
+
+        // E um da equipa FORA do período por omissão. O contador passa pelo
+        // applyDateRange (mês atual) e o creditLink larga o período de propósito
+        // (decisão de 5 de agosto), por isso o quadro mostra-o e o cartão não.
+        // Sem esta linha os dois lados usariam a mesma data e o teste não
+        // distinguia «as pessoas certas» de «o mesmo número» — e a única
+        // divergência que sobra, que é o período e SÓ o período, ficava por
+        // afirmar.
+        $stale = $this->creditProcess($this->consultantA);
+        $stale->forceFill(['created_at' => now()->subMonths(3)])->save();
 
         $resultados = $this->props($this->de, 'dashboard.team')['resultados'];
 
@@ -189,19 +210,36 @@ class CreditDrilldownScopeTest extends TestCase
             'team_roots' => implode(',', $resultados['team']['roots']),
         ]));
 
+        // 4 do mês + 1 de há três meses: as PESSOAS são exatamente as do
+        // contador, e a única diferença que sobra é o período.
         $this->assertSame(
-            4,
+            5,
             $scoped,
-            'com as pessoas do contador, o quadro tem de mostrar exatamente o que o cartão contou'
+            'com as pessoas do contador, o quadro tem de mostrar os processos dessas pessoas e de mais ninguém'
         );
 
         // E a mordida: sem as pessoas, o quadro é outro conjunto. Era este o
-        // quadro que o «Mais >>» abria — 6 sobre um cartão de 4.
+        // quadro que o «Mais >>» abria — os processos do próprio diretor a mais.
         $this->assertSame(
-            6,
+            7,
             $bare,
             'o quadro sem narrowing devia continuar a ser o universo do papel; '
-            . 'se passar a coincidir com o cartão, este teste deixa de medir nada'
+            . 'se passar a coincidir com o estreitado, este teste deixa de medir nada'
+        );
+
+        // Dito com os ids, porque é a afirmação que interessa: a diferença
+        // entre o que o cartão contou e o que o link abre é SÓ o período — as
+        // pessoas são exatamente as mesmas, e o processo de há três meses é a
+        // única coisa a mais.
+        $listed = $this->stageProposalIds($this->de, [
+            'consultant_ids' => implode(',', $scopeIds),
+        ]);
+
+        $this->assertContains($stale->id, $listed, 'o processo fora do mês está na lista, porque o link não leva período');
+        $this->assertSame(
+            5,
+            count($listed),
+            'e mais nada: nenhum processo do próprio diretor entrou'
         );
     }
 
@@ -310,6 +348,12 @@ class CreditDrilldownScopeTest extends TestCase
      * Este teste PRENDE a diferença para que, no dia em que o LF-100236 entrar,
      * falhe e obrigue a atualizar a expectativa — em vez de a lacuna ficar a
      * viver em silêncio outra vez.
+     *
+     * SOZINHO NÃO CHEGA, e é de propósito: afirma 0, e 0 também seria a
+     * resposta se o `networkScopeIds()` voltasse a devolver null, isto é, se o
+     * marcador voltasse a ser ignorado. Quem distingue «lido» de «ignorado» é o
+     * `test_the_credit_board_now_reads_the_network_marker`. Os dois andam a par
+     * — não apagar um a pensar que o outro cobre os dois casos.
      */
     public function test_the_network_counter_still_outruns_the_credit_list_until_lf_100236(): void
     {
@@ -346,6 +390,151 @@ class CreditDrilldownScopeTest extends TestCase
             0,
             $this->boardTotal($this->props($this->nc, 'processes', $network)),
             'se isto deixar de ser 0, o LF-100236 entrou: atualizar esta expectativa e o comentário do creditLink()'
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // O chip: o estreitamento tem de ser visível, verdadeiro e reversível
+    // ------------------------------------------------------------------
+
+    /**
+     * No caminho do marcador o chip NÃO enumera a rede.
+     *
+     * A primeira versão desta funcionalidade chamava aqui o `networkScopeIds()`
+     * e produzia uma etiqueta com a contagem de TODOS os consultores da empresa
+     * — em produção, 378 — por cima de um quadro a 0, porque o âmbito de
+     * crédito de um Coordenador Nacional continua a ser a subárvore. A lacuna
+     * do LF-100236 passava de invisível a afirmada em voz alta e errada, que é
+     * pior do que o silêncio que o chip veio corrigir. Também carregava 378
+     * utilizadores e mandava os 378 nomes nas props.
+     *
+     * Enquanto o marcador nomear mais gente do que o âmbito alcança, o chip diz
+     * o conjunto sem contagem e diz que a lista é mais curta do que o contador.
+     */
+    public function test_the_network_chip_does_not_claim_a_set_the_board_cannot_show(): void
+    {
+        $this->creditProcess($this->outsider);
+
+        $filters = $this->props($this->nc, 'processes', [
+            'scope' => 'network',
+            'network_role' => 'Consultant',
+        ])['activeFilters'];
+
+        $this->assertNotNull($filters['team'], 'o estreitamento tem de continuar visível');
+        $this->assertSame('consultores da rede L&F', $filters['team']['label']);
+        $this->assertSame([], $filters['team']['names'], 'não se mandam os nomes de toda a rede nas props');
+        $this->assertStringContainsString(
+            'mais curta do que o contador',
+            $filters['team']['note'],
+            'o chip tem de dizer que a lista é mais curta do que o contador (idioma do LF-100264)'
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/\d/',
+            $filters['team']['label'],
+            'uma contagem aqui seria a contagem da rede, não a do que o quadro mostra'
+        );
+    }
+
+    /**
+     * O ✕ do chip desfaz mesmo o estreitamento do marcador.
+     *
+     * O `clear()` apagava só `consultant_ids` e `team_roots`, e no caminho do
+     * marcador nenhum dos dois está no URL: o «undo» reconstruía a mesma página
+     * — mesmo chip, mesmo total, nada desfeito. É a armadilha que o próprio
+     * `activeListFilters()` documenta ao esconder o chip do consultor: um ✕ que
+     * não muda nada diz ao leitor que há mais por trás do que há.
+     *
+     * Este teste mede o lado do servidor da mesma propriedade: sem as chaves do
+     * chip, o quadro deixa de estar estreitado. O lado do cliente deixou de
+     * poder divergir — o `ActiveListFilters` importa a lista de chaves do
+     * `creditListScope` em vez de a reescrever.
+     */
+    public function test_clearing_the_chip_keys_undoes_the_network_narrowing(): void
+    {
+        $subordinateConsultant = $this->person('Consultor do Coordenador', 'Consultant', $this->nc);
+        $subordinateDirector = $this->person('Diretora do Coordenador', 'TeamDirector', $this->nc);
+
+        $this->creditProcess($subordinateConsultant);
+        $this->creditProcess($subordinateDirector);
+
+        $narrowed = $this->boardTotal($this->props($this->nc, 'processes', [
+            'scope' => 'network',
+            'network_role' => 'Consultant',
+        ]));
+
+        // Exatamente o que o ✕ faz: o mesmo URL sem as chaves do chip.
+        $cleared = $this->boardTotal($this->props($this->nc, 'processes'));
+
+        $this->assertSame(1, $narrowed);
+        $this->assertSame(
+            2,
+            $cleared,
+            'limpar as chaves do chip tem de devolver o quadro por inteiro; se der o mesmo, o ✕ é inerte'
+        );
+    }
+
+    /**
+     * Um `network_role` que não é uma string não pode ser um 500.
+     *
+     * `?network_role[]=Consultant` chega como array; um `(string)` em cima
+     * levanta «Array to string conversion» e transforma um URL escrito à mão
+     * num erro 500 para qualquer utilizador autenticado — bug nosso no
+     * GlitchTip, não dele. O lado dos seguros tem este teste desde o #340
+     * (NationalCoordinatorDashboardNumbersTest); a cópia do crédito não tinha, e
+     * o comentário que explica o cuidado já tinha divergido entre os dois.
+     */
+    public function test_a_malformed_network_marker_is_inert_and_not_a_500(): void
+    {
+        $this->creditProcess($this->person('Consultor do Coordenador', 'Consultant', $this->nc));
+
+        $plain = $this->boardTotal($this->props($this->nc, 'processes'));
+
+        foreach ([
+            ['scope' => 'network', 'network_role' => ['Consultant']],
+            ['scope' => 'network', 'network_role' => 'CEO'],
+            ['scope' => 'network'],
+            ['scope' => 'equipa', 'network_role' => 'Consultant'],
+        ] as $query) {
+            $this->assertSame(
+                $plain,
+                $this->boardTotal($this->props($this->nc, 'processes', $query)),
+                'um marcador malformado tem de ser inerte: ' . json_encode($query)
+            );
+        }
+    }
+
+    /**
+     * O quadro estreitado não larga o estreitamento ao primeiro clique.
+     *
+     * Medido antes: `/processos?consultant_ids=A,B` mostrava a coluna a 4 e
+     * abria uma lista de 6, com o chip no ecrã a afirmar um filtro ativo. As
+     * navegações internas eram `route(...)` nus, que reconstroem o URL pelo
+     * nome da rota e deitam fora a query string. É o mesmo defeito do cartão
+     * «Pendentes» uma interação mais tarde, e pior: aqui o ecrã AFIRMA o filtro
+     * que o clique descarta.
+     *
+     * A correção é do lado do cliente (o helper `creditRoute`), por isso o que
+     * se prende aqui é a outra metade — que o destino honra o estreitamento
+     * quando ele chega. Sem esta metade, levar os parâmetros não serviria de
+     * nada; foi exatamente esse o defeito do `index()`.
+     */
+    public function test_the_stage_list_honours_the_narrowing_the_board_was_showing(): void
+    {
+        $this->creditProcess($this->consultantA);
+        $this->creditProcess($this->consultantB);
+        $this->creditProcess($this->de);
+
+        $scopeIds = [$this->consultantA->id, $this->consultantB->id];
+        $carried = ['consultant_ids' => implode(',', $scopeIds)];
+
+        $column = collect($this->props($this->de, 'processes', $carried)['stages'])
+            ->firstWhere('label', self::OPEN_STAGE)['count'];
+
+        $this->assertSame(2, $column, 'a coluna do quadro conta já estreitada');
+        $this->assertSame(
+            2,
+            count($this->stageProposalIds($this->de, $carried)),
+            'e o clique na coluna tem de abrir esses mesmos dois'
         );
     }
 }

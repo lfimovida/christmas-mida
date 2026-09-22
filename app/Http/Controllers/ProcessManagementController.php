@@ -47,6 +47,23 @@ class ProcessManagementController extends Controller
     private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
     /**
+     * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
+     *
+     * Named because two places ask the same question: the scope itself, and
+     * whether a network-wide narrowing can possibly be honoured in full
+     * (networkNarrowingOutrunsScope). A Coordenador Nacional is deliberately
+     * NOT here — that is LF-100236 / branch task15, where the read travels
+     * with the document guard that makes it safe.
+     */
+    private const SEES_EVERY_PROCESS_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
+
+    /**
+     * The roles a `network_role` marker may name — the three the C's / DE's /
+     * DDJ's tabs are about. Same list as ProposalsController's.
+     */
+    private const NETWORK_MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
      * Stages whose value is owned exclusively by the system (set by the RGPD
      * accept flow and the docs upload flow respectively). Manual transitions
      * into these stages bypass the side-effects (email, token, document rows)
@@ -157,7 +174,7 @@ class ProcessManagementController extends Controller
         }
 
         // CreditManager, CEO, OperationsDirector and FinancialDirector see everything
-        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+        if (in_array($user_role, self::SEES_EVERY_PROCESS_ROLES, true)) {
             return $baseQuery;
         }
 
@@ -1663,8 +1680,12 @@ class ProcessManagementController extends Controller
                 ->values();
         }
 
+        // Estreitado como todo o resto do quadro: o cartão e a fila que ele abre
+        // (showUnassigned, que passa pelo getProposalsWithSearch) têm de contar
+        // as mesmas pessoas, senão é o 4-contra-6 outra vez neste canto
+        // (LF-1374).
         $unassignedCount = $this->canViewCreditManagerGrouping()
-            ? $this->unassignedQuery()->count()
+            ? $this->applyConsultantNarrowing($this->unassignedQuery(), $request)->count()
             : 0;
 
         // Completed status counts
@@ -2393,6 +2414,21 @@ class ProcessManagementController extends Controller
      */
     private function networkScopeIds(Request $request): ?array
     {
+        $role = $this->networkMarkerRole($request);
+
+        return $role === null ? null : User::role($role)->orderBy('name')->pluck('id')->all();
+    }
+
+    /**
+     * The role a usable network marker names, or null when there is none.
+     *
+     * Split from networkScopeIds() so that asking "is this list on the network
+     * path?" costs nothing. The chip needs the question, not the answer, and
+     * resolving the answer means loading every consultant in the company —
+     * twice per page load, in a page that may show no rows at all.
+     */
+    private function networkMarkerRole(Request $request): ?string
+    {
         if ($request->input('scope') !== 'network') {
             return null;
         }
@@ -2403,15 +2439,31 @@ class ProcessManagementController extends Controller
         // not a plain string is simply not one of the three roles.
         $role = $request->input('network_role');
 
-        if (!is_string($role) || !in_array($role, ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'], true)) {
+        if (!is_string($role) || !in_array($role, self::NETWORK_MARKER_ROLES, true)) {
             return null;
         }
 
-        if (!\App\Http\Controllers\DashboardController::readsWholeNetwork(Auth::user())) {
-            return null;
-        }
+        return \App\Http\Controllers\DashboardController::readsWholeNetwork(Auth::user())
+            ? $role
+            : null;
+    }
 
-        return User::role($role)->orderBy('name')->pluck('id')->all();
+    /**
+     * Whether the network marker names MORE people than this viewer's credit
+     * role scope can ever return — the LF-100264 question, asked here.
+     *
+     * For a Coordenador Nacional getFilteredProposalsQuery() is still the
+     * supervisor subtree (LF-100236 / branch task15), so a marker meaning "the
+     * company's 378 consultants" opens a board holding a handful, or none.
+     * Computed rather than written down: the day LF-100236 puts the role in
+     * the "sees everything" branch this returns false by itself and the page
+     * stops warning, exactly as $drilldownLimited does on the dashboard.
+     */
+    private function networkNarrowingOutrunsScope(): bool
+    {
+        $role = Auth::user()?->getRoleNames()->first();
+
+        return !in_array($role, self::SEES_EVERY_PROCESS_ROLES, true);
     }
 
     /** Apply {@see narrowingIds()} to a query, if the request carries one. */
@@ -2467,20 +2519,51 @@ class ProcessManagementController extends Controller
 
         $teamIds = $idList($request->input('consultant_ids'));
 
-        // LF-1374 — com o marcador de rede não há `consultant_ids` escritos no
-        // URL, mas houve narrowing na mesma. A etiqueta descreve o conjunto que
-        // a QUERY usou, nunca o que o URL escreveu: uma lista estreitada sem
-        // chip lê-se como a verdade toda, que é o defeito que este componente
-        // existe para evitar.
-        if (empty($teamIds) && !$request->filled('consultant_id')) {
-            $teamIds = $this->networkScopeIds($request) ?? [];
+        // LF-1374 — o caminho do marcador de rede.
+        //
+        // Com `scope=network` não há `consultant_ids` escritos no URL, mas houve
+        // estreitamento na mesma, e uma lista estreitada em silêncio lê-se como
+        // a verdade toda. O chip tem de aparecer.
+        //
+        // O que ele NÃO pode fazer é enumerar o marcador. Chamar aqui o
+        // networkScopeIds() dava uma etiqueta «378 consultores» por cima de um
+        // quadro a 0, porque o âmbito de crédito de um Coordenador Nacional
+        // continua a ser a sua subárvore (LF-100236): a lacuna passava de
+        // invisível a afirmada em voz alta e errada — exatamente o defeito que
+        // este componente existe para evitar, na funcionalidade que o vinha
+        // evitar. Também carregava os 378 utilizadores e mandava os 378 nomes
+        // no atributo `title`.
+        //
+        // Enquanto o marcador nomear mais gente do que o âmbito do papel
+        // alcança, o chip diz o conjunto SEM contagem e diz que a lista é mais
+        // curta do que o contador — o idioma do `drilldown_limited` / LF-100264,
+        // que é o mesmo caso visto do outro lado. Quando o LF-100236 entrar,
+        // networkNarrowingOutrunsScope() passa a false sozinho e o chip volta à
+        // etiqueta contada, sem nada para apagar aqui.
+        $networkRole = $this->networkMarkerRole($request);
+        $networkTeam = null;
+
+        if ($networkRole !== null && empty($teamIds) && !$request->filled('consultant_id')) {
+            if ($this->networkNarrowingOutrunsScope()) {
+                $noun = \App\Services\TeamFilterLabel::noun($networkRole) ?? 'pessoas';
+
+                $networkTeam = [
+                    'label' => "{$noun} da rede L&F",
+                    'names' => [],
+                    'note' => 'A tua visibilidade de processos é a tua estrutura, '
+                        . 'por isso esta lista é mais curta do que o contador do dashboard.',
+                ];
+            } else {
+                $teamIds = $this->networkScopeIds($request) ?? [];
+            }
         }
 
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
-            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
+            'team' => $networkTeam
+                ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
 

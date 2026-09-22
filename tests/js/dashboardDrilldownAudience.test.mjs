@@ -125,20 +125,38 @@ const drilldowns = (html) => {
     return found;
 };
 
-// Todas as formas que o «de quem» toma nos dois separadores. `scope=network` é
-// o marcador que o servidor resolve de volta para as pessoas (ver
-// ProposalsController::networkScopeIds e o seu par no
-// ProcessManagementController) — nomeia um conjunto sem o enumerar, por isso
-// conta como audiência.
-const AUDIENCE = ['user_id', 'user_ids', 'consultant_id', 'consultant_ids', 'scope'];
+// As formas que o «de quem» toma. As quatro primeiras enumeram as pessoas; o
+// marcador nomeia-as sem as enumerar (ver ProposalsController::networkScopeIds
+// e o seu par no ProcessManagementController).
+const ENUMERATED = ['user_id', 'user_ids', 'consultant_id', 'consultant_ids'];
 
+// Os únicos papéis que um marcador pode nomear — os três de que os separadores
+// C'S / DE'S / DDJ'S falam. Tem de acompanhar as listas dos dois controladores:
+// um papel que só exista aqui seria um link que esta rede aceita e que o
+// servidor não resolve.
+const MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+/**
+ * Um marcador só nomeia uma audiência se o servidor o souber resolver.
+ *
+ * Aceitar «`scope` presente e não vazio» media a PRESENÇA DO PARÂMETRO, não a
+ * propriedade: com esse predicado, um `route("processes", { scope: "equipa" })`
+ * passava nos três separadores — e `scope=equipa` não é resolvido por ninguém,
+ * por isso o link abria o quadro inteiro do papel, que é o defeito original.
+ * Uma chave que nomeia um conjunto por marcador tem de ser validada como
+ * marcador.
+ */
 const namesItsAudience = (href) => {
     const params = new URLSearchParams((href.split('?')[1] ?? ''));
 
-    return AUDIENCE.some((key) => {
+    const enumerated = ENUMERATED.some((key) => {
         const value = params.get(key);
         return value !== null && value !== '';
     });
+
+    if (enumerated) return true;
+
+    return params.get('scope') === 'network' && MARKER_ROLES.includes(params.get('network_role'));
 };
 
 // --- fixtures ---------------------------------------------------------------
@@ -147,7 +165,7 @@ const namesItsAudience = (href) => {
 // servidor, no payload, e já sabe de quem é. É a ÚNICA isenção, e é detetada
 // por comparação com o próprio payload — não por nome de cartão —, para que
 // passar a construí-lo no componente o traga automaticamente para a rede.
-const SERVER_BUILT_ROUTE = '/__route__/financial.escriturados?somente=eu';
+const SERVER_BUILT_ROUTE = '/__route__/financial.escriturados';
 
 const STATUSES = {
     policies: { aprovadas: 4, canceladas: 2, active_status_id: 1, cancelled_status_id: 2 },
