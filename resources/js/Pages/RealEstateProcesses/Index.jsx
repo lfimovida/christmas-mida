@@ -97,11 +97,18 @@ export default function Index({ auth, stages = [], priorities = {}, completed = 
 
                 <section className="mt-10 sm:mt-12">
                     <h2 className="text-accent text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Concluídas</h2>
+                    {/* Mesma forma da secção «Por Prioridade» acima e dos alvos do
+                        arrastar: o quadrado de cor É o cartão. Sem o `SquareCard`
+                        branco à volta, que punha uma caixa dentro de outra — e, no
+                        «Escriturados», uma caixa branca sobre um cartão branco. */}
                     <div className="mt-6 w-full max-w-4xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8 justify-items-center">
                         {COMPLETED_MENU.map((item) => (
-                            <SquareCard key={item.slug} onClick={() => router.visit(route("real-estate.process.completed", { status: item.slug }))} label={item.label} sub={completed?.[item.slug] ? `${completed[item.slug]}` : null}>
-                                <CompletedIcon slug={item.slug} className="w-16 h-16 md:w-20 md:h-20" />
-                            </SquareCard>
+                            <div key={item.slug} className="flex flex-col items-center w-full">
+                                <button type="button" onClick={() => router.visit(route("real-estate.process.completed", { status: item.slug }))} className="w-full max-w-[140px] sm:max-w-[160px] md:max-w-[176px] shadow-below rounded-3xl hover:scale-[1.03] transition-transform" aria-label={item.label}>
+                                    <CompletedIcon slug={item.slug} size="lg" />
+                                </button>
+                                <span className="mt-3 text-black text-center text-xs sm:text-sm">{item.label}{completed?.[item.slug] ? <span className="text-gray-500"> ({completed[item.slug]})</span> : null}</span>
+                            </div>
                         ))}
                     </div>
                 </section>
