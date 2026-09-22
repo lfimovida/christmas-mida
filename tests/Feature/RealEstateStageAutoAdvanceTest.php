@@ -69,11 +69,11 @@ class RealEstateStageAutoAdvanceTest extends TestCase
             ->post(route('real-estate.process.send-rgpd', ['id' => $process->id]))
             ->assertSessionHasNoErrors();
 
-        $this->assertSame('Angariação do Imóvel', $process->fresh()->stage);
+        $this->assertSame('Consentimento RGPD', $process->fresh()->stage);
         $this->assertDatabaseHas('real_estate_process_stage_histories', [
             'real_estate_process_id' => $process->id,
             'from_stage' => 'Novo',
-            'to_stage' => 'Angariação do Imóvel',
+            'to_stage' => 'Consentimento RGPD',
             'trigger_type' => 'auto',
             'user_id' => null,
         ]);
@@ -142,12 +142,15 @@ class RealEstateStageAutoAdvanceTest extends TestCase
 
         $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
 
+        // Quatro saltos, um por acontecimento: pedido enviado, assinado,
+        // contrato registado, checklist completa. Um salto directo de «Novo»
+        // para «Marketing» passaria esta asserção se ela contasse só o destino.
         $this->assertSame(
-            ['Angariação do Imóvel', 'Requisição de Documentos do Imóvel', 'Marketing do Imóvel'],
+            ['Consentimento RGPD', 'Angariação do Imóvel', 'Requisição de Documentos do Imóvel', 'Marketing do Imóvel'],
             $moved
         );
         // Um passo por linha de histórico — o caminho todo fica visível.
-        $this->assertSame(3, $process->stageHistories()->where('trigger_type', 'auto')->count());
+        $this->assertSame(4, $process->stageHistories()->where('trigger_type', 'auto')->count());
     }
 
     public function test_a_manual_advance_is_recorded_as_manual(): void
@@ -252,6 +255,37 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
     }
 
+    /**
+     * A etapa «Consentimento RGPD» existe para separar dois estados que ambos
+     * esperam pelo proprietário mas se chateiam de maneira diferente: à espera
+     * da assinatura, e assinado mas à espera do contrato. Antes eram a mesma
+     * linha do funil e o contador não dizia o que fazer a seguir.
+     */
+    public function test_waiting_for_the_signature_is_a_stage_of_its_own(): void
+    {
+        $process = $this->makeProcess($this->consultant);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.send-rgpd', ['id' => $process->id]))
+            ->assertSessionHasNoErrors();
+
+        $process->refresh();
+
+        // Enviar o pedido não pode, por si só, chegar a «Angariação».
+        $this->assertSame('Consentimento RGPD', $process->stage);
+        $this->assertSame('Proprietário', $process->effectivePendingSide());
+
+        // E assinar move-o, num salto só.
+        $this->signRgpd($process);
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
+        $this->assertSame(['Angariação do Imóvel'], $moved);
+        $this->assertSame('Angariação do Imóvel', $process->fresh()->stage);
+
+        // O portão continua a exigir os dois: sem contrato não passa daqui.
+        $this->assertNotNull($process->fresh()->gateBlockReason());
+    }
+
     public function test_the_detail_says_what_the_process_is_waiting_for(): void
     {
         $process = $this->makeProcess($this->consultant);
@@ -261,6 +295,6 @@ class RealEstateStageAutoAdvanceTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->where('process.auto_advance.enabled', true)
                 ->where('process.auto_advance.stop_stage', 'Marketing do Imóvel')
-                ->where('process.auto_advance.pending_reason', 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Angariação do Imóvel».'));
+                ->where('process.auto_advance.pending_reason', 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Consentimento RGPD».'));
     }
 }

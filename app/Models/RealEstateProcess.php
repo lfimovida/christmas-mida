@@ -57,6 +57,12 @@ class RealEstateProcess extends Model
     /** O funil, pela ordem da secção 1 da spec (LF-1148). */
     public const STAGES = [
         'Novo',
+        // Entre «Novo» e «Angariação»: o pedido saiu e a bola é do
+        // proprietário. Sem ela, «Angariação do Imóvel» cobria dois estados
+        // que se chateiam de maneira diferente — à espera da assinatura, e
+        // assinado mas à espera do contrato — e o contador do funil não
+        // distinguia um do outro (Ricardo, 22/09/2026).
+        'Consentimento RGPD',
         'Angariação do Imóvel',
         'Requisição de Documentos do Imóvel',
         'Marketing do Imóvel',
@@ -107,6 +113,7 @@ class RealEstateProcess extends Model
      */
     public const STAGE_TO_PENDING_SIDE = [
         'Novo' => 'C',
+        'Consentimento RGPD' => 'Proprietário',
         'Angariação do Imóvel' => 'Proprietário',
         'Requisição de Documentos do Imóvel' => 'Proprietário',
         'Marketing do Imóvel' => 'LF',
