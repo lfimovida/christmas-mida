@@ -23,16 +23,20 @@ import { apiUrl } from "@/Utils/apiUrl";
  * cookies bloqueados) — daí o try/catch em todos os acessos.
  */
 
-const STORAGE_KEY = "mida.digest.dismissed";
+// LF-100276 (adenda) — a chave é POR PESSOA. Era uma só, partilhada: quem
+// trocasse de conta no mesmo separador herdava as dispensas da pessoa anterior,
+// e os alertas dela ficavam calados sem nunca terem sido mostrados a ninguém.
+const STORAGE_PREFIX = "mida.digest.dismissed";
+const storageKey = (userId) => `${STORAGE_PREFIX}.${userId ?? "anon"}`;
 
 /** Chave do dia, para que a dispensa expire à meia-noite sem precisar de TTL. */
 function today() {
     return new Date().toISOString().slice(0, 10);
 }
 
-function readDismissed() {
+function readDismissed(userId) {
     try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
+        const raw = window.localStorage.getItem(storageKey(userId));
         if (!raw) return {};
         const parsed = JSON.parse(raw);
         // Guardado noutro dia → deitado fora inteiro.
@@ -44,20 +48,32 @@ function readDismissed() {
     }
 }
 
-function writeDismissed(keys) {
+function writeDismissed(userId, keys) {
     try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ date: today(), keys }));
+        window.localStorage.setItem(storageKey(userId), JSON.stringify({ date: today(), keys }));
     } catch {
         /* sem localStorage a dispensa vale só para esta página — aceitável */
     }
 }
 
-export default function MidaProactive({ enabled = false, onOpen = null, className = "" }) {
+export default function MidaProactive({ enabled = false, userId = null, onOpen = null, className = "" }) {
     const [items, setItems] = useState([]);
-    const [dismissed, setDismissed] = useState(() => readDismissed().keys ?? []);
+    const [dismissed, setDismissed] = useState(() => readDismissed(userId).keys ?? []);
     const [bubbleOpen, setBubbleOpen] = useState(true);
 
+    // LF-100276 (adenda) — o resumo é da PESSOA, e por isso o `userId` está nas
+    // dependências. Sem ele, trocar de CEO para MarketingDirector no mesmo
+    // separador não pedia resumo nenhum (o `enabled` não muda: os dois cargos
+    // veem a Mida) e a bolha continuava a mostrar o resumo da pessoa anterior —
+    // com nome de cliente e número de processo, desenhada por cima do botão
+    // FECHADO. Pior do que a transcrição: esta vê-se sem abrir nada.
     useEffect(() => {
+        // A troca limpa primeiro: a bolha da pessoa anterior não pode ficar no
+        // ecrã enquanto o resumo da nova não chega.
+        setItems([]);
+        setDismissed(readDismissed(userId).keys ?? []);
+        setBubbleOpen(true);
+
         if (!enabled) return undefined;
 
         let cancelled = false;
@@ -78,7 +94,7 @@ export default function MidaProactive({ enabled = false, onOpen = null, classNam
         return () => {
             cancelled = true;
         };
-    }, [enabled]);
+    }, [enabled, userId]);
 
     const visible = useMemo(
         () => items.filter((item) => item && item.key && !dismissed.includes(item.key)),
@@ -89,18 +105,18 @@ export default function MidaProactive({ enabled = false, onOpen = null, classNam
         setDismissed((prev) => {
             if (prev.includes(key)) return prev;
             const next = [...prev, key];
-            writeDismissed(next);
+            writeDismissed(userId, next);
             return next;
         });
-    }, []);
+    }, [userId]);
 
     const dismissAll = useCallback(() => {
         setDismissed((prev) => {
             const next = [...new Set([...prev, ...items.map((i) => i.key)])];
-            writeDismissed(next);
+            writeDismissed(userId, next);
             return next;
         });
-    }, [items]);
+    }, [items, userId]);
 
     if (!enabled || visible.length === 0) {
         return null;

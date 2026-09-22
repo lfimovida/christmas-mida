@@ -187,4 +187,4 @@ assert.strictEqual(withDates.params.team_scope, 'personal');
 const again = flip('?team_scope=personal', 'personal', 'personal');
 assert.strictEqual(again.params.team_scope, 'personal');
 
-console.log('teamDashboardScopeSwitch: ok (both positions written; member, period and block ranges preserved)');
+console.log('  ok - teamDashboardScopeSwitch (both positions written; member, period and block ranges preserved)');

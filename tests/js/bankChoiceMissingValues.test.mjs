@@ -29,8 +29,40 @@ function test(name, fn) {
 
 const BankChoice = await loadPage('Public/BankChoice.jsx');
 
-/** Um cenário do backend tal como SimulationMapService::clientScenarios o envia. */
-const scenario = (banks) => ({ index: 0, name: null, type: 'fixa', loan_amount: '150000,00€', banks, finesByBank: {} });
+/**
+ * Um cenário do backend tal como SimulationMapService::clientScenarios o envia.
+ *
+ * PORQUE É QUE O `finesByBank` É DERIVADO DOS BANCOS (e não `{}`, como estava):
+ * em 08/09 a nota de "total incompleto" ganhou duas redações (simulationMap.js,
+ * `hasFine`). A um banco que ainda NÃO entregou a FINE diz-se «BPI ainda não
+ * enviou a FINE»; a um banco que TEM FINE mas a quem falta uma parcela diz-se
+ * «BPI — falta Seguro de Vida, que a tua Gestora de Crédito completa». Antes, a
+ * primeira frase era dita aos dois casos — pedia-se à GC que preenchesse campos
+ * que ela não tinha.
+ *
+ * O `finesByBank: {}` deste helper punha TODAS as colunas no primeiro caso, e o
+ * ficheiro ficou a afirmar frases que o cenário que ele próprio montava já não
+ * podia produzir. O que estes testes verificam é a supressão do total por falta
+ * de parcelas — logo, o cenário tem de ser o de bancos COM FINE. Não se mexeu
+ * numa única asserção de comportamento: só o cenário passou a ser o que as
+ * asserções sempre descreveram.
+ *
+ * (Foi por isso, e não por um defeito de produção, que este ficheiro estava
+ * vermelho quando o #352 o trouxe de volta à cadeia — [[LF-1423]]. A revisão do
+ * #352 renderizou a página nos dois estados e confirmou: o total do BPI é
+ * suprimido nos dois, muda só a frase.)
+ *
+ * A outra redação — a do banco que ainda não enviou a FINE — tem ficheiro
+ * próprio: tests/js/bankChoiceMissingFine.test.mjs (LF-100234).
+ */
+const scenario = (banks) => ({
+    index: 0,
+    name: null,
+    type: 'fixa',
+    loan_amount: '150000,00€',
+    banks,
+    finesByBank: Object.fromEntries(banks.map((b) => [b.bank_name, { id: 1 }])),
+});
 
 /** Coluna completa: todas as parcelas de todos os totais preenchidas. */
 const completeBank = (name, over = {}) => ({
@@ -174,6 +206,10 @@ test('a coluna ATUAL não apresenta um total que se possa subtrair ao do banco',
     // CGD: 951,59 + 30,34 + 0 = 981,93€
     assert.ok(totais.includes('981,93€'), `o total do CGD é apresentado; obtido: ${totais}`);
     assert.ok(totais.includes('total incompleto'), `o da ATUAL não; obtido: ${totais}`);
+    // O `scenario()` dá FINE a todas as colunas, por isso a nota sai na forma
+    // "falta X". O que se afirma aqui é a SUPRESSÃO do total da ATUAL e o facto
+    // de a razão ser dita; qual das duas redações a ATUAL merece em produção é
+    // outra conversa, e não é o que este teste protege.
     assert.ok(
         html.includes('ATUAL — falta Seguro de Vida, Multirriscos'),
         'e diz-se porquê'

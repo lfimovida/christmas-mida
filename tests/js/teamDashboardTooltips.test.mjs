@@ -368,6 +368,6 @@ assert.ok(
 );
 
 console.log(
-    `teamDashboardTooltips: ok (DE + DDJ · ${perRole.TeamDirector.pessoal.length} Pessoal, ` +
+    `  ok - teamDashboardTooltips (DE + DDJ · ${perRole.TeamDirector.pessoal.length} Pessoal, ` +
     `${perRole.TeamDirector.equipa.length} Equipa, 16 Leads ×2, ${perRole.TeamDirector.cobrancas.length} Cobranças cards covered)`
 );

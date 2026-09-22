@@ -34,7 +34,8 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            {<RecruitmentCard invertColors />}
+            {/* LF-1398: lista de candidatos + adicionar (DDJ recruta DE ou consultores). */}
+            {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />

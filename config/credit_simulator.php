@@ -70,6 +70,22 @@ return [
     // telefone reaproveita o lead existente em vez de criar outra linha.
     'lead_dedupe_minutes' => (int) env('CREDIT_SIM_LEAD_DEDUPE_MINUTES', 30),
 
+    // ------------------------------------------------------------------ LF-14
+    // Regras que as Gestoras aplicam na prática, para o simulador dar prazos e
+    // esforços realistas (feedback 13/14).
+    //
+    // Idade a que o crédito TEM de estar pago: o prazo máximo de uma simulação
+    // é `max_age_at_payoff − idade do proponente mais velho` (ex.: com 50 anos,
+    // o máximo são 25). Continua limitado pelo teto do segurador
+    // (RealVidaHabitacaoSimulator::MAX_TERM_YEARS).
+    'max_age_at_payoff' => (int) env('CREDIT_SIM_MAX_AGE_PAYOFF', 75),
+
+    // Taxa de esforço máxima (prestação ÷ rendimento mensal dos tomadores). É a
+    // norma dos bancos (45%). DECISÃO LF: acima disto o simulador interno
+    // ASSINALA a vermelho mas NÃO bloqueia — é uma ferramenta de estimativa e a
+    // Gestora precisa de ver o quão acima ficou.
+    'max_effort_rate_pct' => (float) env('CREDIT_SIM_MAX_EFFORT_PCT', 45),
+
     // ------------------------------------------------------------------ LF-1131
     // GANCHO DE RETENÇÃO — deliberadamente DESLIGADO.
     //
