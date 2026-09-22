@@ -95,6 +95,38 @@ trait MakesRealEstateProcesses
         ]);
     }
 
+    /**
+     * Um processo com o portão F2 aberto e na etapa de anúncio — o ponto de
+     * partida de tudo o que a F5 faz (LF-100244).
+     */
+    protected function makeAdvertisedProcess(\App\Models\User $consultant, array $attrs = []): RealEstateProcess
+    {
+        $process = $this->makeProcess($consultant, $attrs);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $process->house->update(['is_active' => true]);
+        $process->forceFill(['stage' => 'Anúncio do Imóvel'])->save();
+
+        return $process->fresh();
+    }
+
+    /** Uma proposta REGISTADA (o que o consultor faz à mão). */
+    protected function makeRegisteredOffer(RealEstateProcess $process, array $attrs = []): \App\Models\RealEstateOffer
+    {
+        return $process->offers()->create($attrs + [
+            'source' => \App\Models\RealEstateOffer::SOURCE_CONSULTANT,
+            'buyer_name' => 'Comprador Teste',
+            'buyer_email' => 'comprador@example.test',
+            'buyer_phone' => '911111111',
+            'amount' => 230000,
+            'asking_price_snapshot' => $process->resolvedHouse()?->price,
+            'wants_our_credit' => true,
+            'received_at' => now(),
+            'registered_at' => now(),
+            'registered_by' => $process->assigned_user_id,
+        ])->fresh();
+    }
+
     /** Regista um contrato de angariação directamente (para os testes do portão). */
     protected function registerContract(RealEstateProcess $process, string $type = 'exclusivo'): void
     {
