@@ -29,10 +29,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class LeadController extends Controller
 {
     /**
-     * Roles that see every lead in the company, regardless of ownership.
-     * Mirrors DashboardController::leadsScopeIds so the two stay consistent.
+     * Quem pode **distribuir** leads do Centro de Leads por outros consultores.
+     *
+     * Era `COMPANY_WIDE_ROLES` e o docblock dizia «vê todas as leads da
+     * empresa». Desde a LF-100243 **não é isso que faz**: a visibilidade mudou-se
+     * para `Lead::COMPANY_WIDE_ROLES`, porque havia dois ecrãs a responder à
+     * mesma pergunta de maneira diferente, e o que aqui ficou só alimenta
+     * `canDistribute()`. Uma constante cujo docblock descreve um trabalho que já
+     * não tem é exactamente como a segunda resposta volta a nascer.
+     *
+     * **A lista coincide hoje com a da visibilidade, e mesmo assim não se
+     * funde**: «ver todas as leads» e «poder atribuí-las a outra pessoa» são
+     * duas decisões, e fundi-las faria uma alteração à visibilidade mudar em
+     * silêncio quem distribui.
      */
-    private const COMPANY_WIDE_ROLES = [
+    private const DISTRIBUTOR_ROLES = [
         'CEO',
         'AdministrativeCoordinator',
         'Coordinator',
@@ -261,7 +272,7 @@ class LeadController extends Controller
     /** Whether this user may distribute pool leads to other consultants. */
     private function canDistribute(string $role): bool
     {
-        return in_array($role, self::COMPANY_WIDE_ROLES, true);
+        return in_array($role, self::DISTRIBUTOR_ROLES, true);
     }
 
     /** LF-1137 — exportar a base de contactos / apagar leads (ver LEAD_ADMIN_ROLES). */

@@ -7,6 +7,7 @@ use App\Models\HouseImage;
 use App\Models\RealEstateProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -420,12 +421,48 @@ class RealEstateAdvertisingTest extends TestCase
             $this->photoMigration()->down();
             $this->fail('O down() devia ter-se recusado a correr.');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('carregada(s) depois desta migração', $e->getMessage());
+            // O que a mensagem tem de fazer: oferecer o caminho NÃO destrutivo,
+            // com o comando por extenso, e dizer explicitamente para não apagar
+            // fotografias. Quem lê isto está a meio de uma reversão de
+            // emergência e vai fazer o que a mensagem disser.
+            $this->assertStringContainsString('LF1421_ROLLBACK_KEEP_PRIVATE=1 php artisan migrate:rollback', $e->getMessage());
+            $this->assertStringContainsString('Não apagues fotografias', $e->getMessage());
+            $this->assertStringContainsString('Nada foi alterado.', $e->getMessage());
         }
 
         // E não mexeu em nada: o ficheiro continua privado.
         $this->assertTrue(Storage::disk('private')->exists($image->stored_path));
         $this->assertFalse(Storage::disk('public')->exists($image->stored_path));
+    }
+
+    /**
+     * E a saída que a mensagem oferece **existe mesmo**.
+     *
+     * Uma mensagem de erro que aconselha sem dar o comando é como não a ter:
+     * quem a lê sob pressão inventa o seu próprio remédio, e o remédio óbvio
+     * aqui seria apagar fotografias. Com o sinalizador, o esquema é revertido
+     * e **nenhum ficheiro é movido** — a apresentação parte, que é reversível;
+     * publicar não seria.
+     */
+    public function test_the_escape_the_message_offers_reverts_without_publishing_anything(): void
+    {
+        $house = $this->makeHouse();
+        $image = $this->photoFor($house);
+        $path = $image->stored_path;
+
+        $_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE'] = '1';
+
+        try {
+            $this->photoMigration()->down();
+        } finally {
+            unset($_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE']);
+        }
+
+        // Reverteu (as colunas foram-se)…
+        $this->assertFalse(Schema::hasColumn('house_images', 'stored_path'));
+        // …e não publicou nada: os bytes continuam no disco privado.
+        $this->assertTrue(Storage::disk('private')->exists($path));
+        $this->assertFalse(Storage::disk('public')->exists($path));
     }
 
     /**

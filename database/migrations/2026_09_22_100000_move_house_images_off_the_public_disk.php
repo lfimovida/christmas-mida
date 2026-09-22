@@ -146,46 +146,85 @@ return new class extends Migration
      * `curl` anónimo passava a devolver 200 sobre um imóvel com
      * `is_active = false`.
      *
-     * Agora:
-     *  - devolve ao disco público **apenas** as linhas que já tinham
-     *    `image_path` antes do `up()` — que são exactamente as que já lá
-     *    estavam;
-     *  - e **recusa-se a correr** se existir alguma fotografia nascida
-     *    privada (`image_path IS NULL`). Essas não têm representação no
-     *    esquema antigo: ou se perdiam, ou se publicavam. Nenhuma das duas é
-     *    uma reversão. Quem precise mesmo de reverter apaga-as primeiro, de
-     *    propósito e a saber o que está a fazer.
+     * Há dois caminhos, e o **não destrutivo é o primeiro**:
+     *
+     *  1. **Reverter só o esquema, deixando os ficheiros privados**
+     *     (`LF1421_ROLLBACK_KEEP_PRIVATE=1`). Nenhum ficheiro é movido e
+     *     nenhuma fotografia é publicada. As fotografias deixam de aparecer —
+     *     as colunas que dizem onde estão desaparecem com o esquema — até a
+     *     migração voltar a ser aplicada, e aplicá-la outra vez repõe tudo,
+     *     porque os bytes nunca saíram do disco privado. **Partir a
+     *     apresentação é reversível; publicar não é.**
+     *  2. **Reverter a sério**, com as fotografias a voltarem ao disco
+     *     público. Só é possível quando *todas* as linhas já lá estiveram —
+     *     por isso as que nasceram privadas travam este caminho.
+     *
+     * Sem o sinalizador, e havendo fotografias nascidas privadas, o `down()`
+     * **recusa-se a correr e não toca em ficheiro nenhum**. A mensagem aponta
+     * para o caminho 1. Apagar fotografias nunca é o remédio, e não é isso que
+     * ela pede.
      */
     public function down(): void
     {
+        $keepPrivate = self::keepPrivateRequested();
+
         $bornPrivate = DB::table('house_images')
             ->whereNull('image_path')
             ->whereNotNull('stored_path')
             ->count();
 
-        if ($bornPrivate > 0) {
+        if ($bornPrivate > 0 && ! $keepPrivate) {
             throw new RuntimeException(
-                'Não é possível reverter a LF-1421: há ' . $bornPrivate . ' fotografia(s) de imóveis '
-                . 'carregada(s) depois desta migração, que nunca estiveram no disco público. '
-                . 'Reverter publicá-las-ia. Apaga-as primeiro se a reversão for mesmo necessária.'
+                'Reverter a LF-1421 publicaria ' . $bornPrivate . ' fotografia(s) de imóveis que nunca '
+                . 'estiveram no disco público (foram carregadas depois desta migração). Nada foi alterado.'
+                . PHP_EOL . PHP_EOL
+                . 'Para reverter SEM publicar nada, reverte só o esquema e deixa os ficheiros no disco privado:'
+                . PHP_EOL
+                . '    LF1421_ROLLBACK_KEEP_PRIVATE=1 php artisan migrate:rollback'
+                . PHP_EOL . PHP_EOL
+                . 'As fotografias deixam de aparecer até a migração ser reaplicada — os bytes ficam onde '
+                . 'estão, por isso voltar a aplicá-la repõe tudo. Não apagues fotografias para contornar isto.'
             );
         }
 
-        DB::table('house_images')
-            ->whereNotNull('stored_path')
-            ->whereNotNull('image_path')
-            ->orderBy('id')
-            ->chunkById(200, function ($rows) {
-                foreach ($rows as $row) {
-                    if (Storage::disk('private')->exists($row->stored_path)) {
-                        Storage::disk('public')->put($row->stored_path, Storage::disk('private')->get($row->stored_path));
-                        Storage::disk('private')->delete($row->stored_path);
+        if (! $keepPrivate) {
+            DB::table('house_images')
+                ->whereNotNull('stored_path')
+                ->whereNotNull('image_path')
+                ->orderBy('id')
+                ->chunkById(200, function ($rows) {
+                    foreach ($rows as $row) {
+                        if (Storage::disk('private')->exists($row->stored_path)) {
+                            Storage::disk('public')->put($row->stored_path, Storage::disk('private')->get($row->stored_path));
+                            Storage::disk('private')->delete($row->stored_path);
+                        }
                     }
-                }
-            });
+                });
+        }
 
         Schema::table('house_images', function (Blueprint $table) {
             $table->dropColumn(['stored_path', 'disk']);
         });
+    }
+
+    /**
+     * O sinalizador do caminho não destrutivo, lido nas **três** formas.
+     *
+     * `env()` não serve aqui: com a configuração em cache (produção) o ficheiro
+     * `.env` nem chega a ser carregado e devolveria null — e este sinalizador é
+     * precisamente para ser passado à mão na linha de comandos, numa reversão
+     * de emergência, que é quando ninguém quer descobrir que não pegou.
+     */
+    private static function keepPrivateRequested(): bool
+    {
+        foreach ([$_SERVER, $_ENV] as $bag) {
+            if (array_key_exists('LF1421_ROLLBACK_KEEP_PRIVATE', $bag)) {
+                return filter_var($bag['LF1421_ROLLBACK_KEEP_PRIVATE'], FILTER_VALIDATE_BOOLEAN);
+            }
+        }
+
+        $raw = getenv('LF1421_ROLLBACK_KEEP_PRIVATE');
+
+        return $raw !== false && filter_var($raw, FILTER_VALIDATE_BOOLEAN);
     }
 };
