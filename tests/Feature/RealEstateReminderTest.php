@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
 use App\Models\User;
@@ -198,6 +199,13 @@ class RealEstateReminderTest extends TestCase
             ->assertSessionHasErrors('owner_email');
     }
 
+    /**
+     * While the RGPD waits for a signature, the reminder asks for the RGPD and
+     * nothing else. This test used to assert TWO items here — RGPD and
+     * contract — which pinned the very coupling it now guards against: the
+     * contract is asked for after the consent, so before it the owner was
+     * being reminded daily about a contract nobody had asked him for.
+     */
     public function test_the_reminder_carries_what_the_owner_still_owes(): void
     {
         $this->lisbon('2026-09-09 15:00');
@@ -207,10 +215,58 @@ class RealEstateReminderTest extends TestCase
             $data = $notification->logData();
 
             return $data['stage'] === 'Angariação do Imóvel'
-                && count($data['pending_items']) === 2
+                && count($data['pending_items']) === 1
                 && str_contains($data['pending_items'][0], 'RGPD')
-                && str_contains($data['pending_items'][1], 'contrato de angariação')
+                && $data['contract_url'] === null
                 && $data['consultant_name'] === $this->consultant->name;
         });
+    }
+
+    public function test_once_signed_the_reminder_asks_for_the_contract_and_links_to_it(): void
+    {
+        $this->lisbon('2026-09-09 15:00');
+        $this->process->rgpdConsents()->update(['signed_at' => now()]);
+
+        // Signed, but no request yet: the consultant still has to prepare the
+        // contract. Nothing is in the owner's hands, so nothing to remind.
+        $this->assertSame([], $this->process->fresh()->ownerPendingItems());
+
+        $request = RealEstateListingContractRequest::create([
+            'real_estate_process_id' => $this->process->id,
+            'sent_at' => now(),
+        ]);
+
+        $this->assertSame(
+            ['Assinar e devolver o contrato de angariação do imóvel.'],
+            $this->process->fresh()->ownerPendingItems()
+        );
+
+        Artisan::call('reminders:real-estate-owner');
+
+        // Without the link, «devolver o contrato» pointed nowhere.
+        Notification::assertSentOnDemand(RealEstateOwnerReminderNotification::class, function ($notification) use ($request) {
+            $data = $notification->logData();
+
+            return $data['signing_url'] === null
+                && $data['contract_url'] === $request->publicUrl();
+        });
+    }
+
+    public function test_no_contract_reminder_once_the_owner_has_sent_it(): void
+    {
+        $this->process->rgpdConsents()->update(['signed_at' => now()]);
+        RealEstateListingContractRequest::create([
+            'real_estate_process_id' => $this->process->id,
+            'sent_at' => now(),
+            'document_id' => \App\Models\Document::create([
+                'name' => 'contrato.pdf', 'path' => 'x/contrato.pdf', 'size' => 1, 'url' => '',
+                'is_public' => false, 'real_estate_process_id' => $this->process->id,
+            ])->id,
+            'uploaded_at' => now(),
+        ]);
+
+        // It waits for the consultant's validation now: asking the owner
+        // daily to «assinar e devolver» would be asking for what he already did.
+        $this->assertSame([], $this->process->fresh()->ownerPendingItems());
     }
 }

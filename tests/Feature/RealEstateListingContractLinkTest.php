@@ -45,17 +45,68 @@ class RealEstateListingContractLinkTest extends TestCase
         $this->signRgpd($this->process);
     }
 
-    private function sendLink(array $overrides = []): \Illuminate\Testing\TestResponse
+    private function terms(array $overrides = []): array
     {
+        return array_merge([
+            'listing_contract_type' => 'exclusivo',
+            'listing_commission_pct' => 5,
+            'listing_contract_starts_at' => '2026-09-22',
+            'listing_contract_ends_at' => '2027-03-22',
+        ], $overrides);
+    }
+
+    private function draft(): UploadedFile
+    {
+        return UploadedFile::fake()->create('contrato-preparado.pdf', 40, 'application/pdf');
+    }
+
+    /** Asks by link, carrying the prepared contract unless told otherwise. */
+    private function sendLink(array $overrides = [], bool $withDraft = true): \Illuminate\Testing\TestResponse
+    {
+        $payload = $this->terms($overrides);
+        if ($withDraft) {
+            $payload['draft'] = $this->draft();
+        }
+
         return $this->actingAs($this->consultant)->post(
             route('real-estate.process.request-contract', ['id' => $this->process->id]),
-            array_merge([
-                'listing_contract_type' => 'exclusivo',
-                'listing_commission_pct' => 5,
-                'listing_contract_starts_at' => '2026-09-22',
-                'listing_contract_ends_at' => '2027-03-22',
-            ], $overrides)
+            $payload
         );
+    }
+
+    private function saveContract(array $files = [], array $overrides = []): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($this->consultant)->post(
+            route('real-estate.process.save-contract', ['id' => $this->process->id]),
+            $this->terms($overrides) + $files
+        );
+    }
+
+    /** A process whose owner has been asked for the RGPD but has not signed. */
+    private function unsignedProcess(): RealEstateProcess
+    {
+        $process = $this->makeProcess($this->consultant, ['stage' => 'Consentimento RGPD']);
+        $process->rgpdConsents()->create([
+            'consultant_id' => $process->assigned_user_id,
+            'client_email' => $process->owner_email,
+            'client_name' => $process->owner_name,
+            'sent_at' => now(),
+        ]);
+
+        return $process->fresh();
+    }
+
+    private function signThroughThePublicPage(RealEstateProcess $process): void
+    {
+        $consent = $process->rgpdConsents()->latest('id')->first();
+
+        $this->post(route('public.real-estate-rgpd.accept', ['token' => $consent->token]), [
+            'name' => 'Maria Proprietária',
+            'email' => $process->owner_email,
+            'nif' => '123456789',
+            'phone' => '912345678',
+            'terms_accepted' => 'on',
+        ])->assertSessionHasNoErrors();
     }
 
     public function test_the_consultant_sends_the_link_and_the_terms_are_saved_with_it(): void
@@ -78,7 +129,7 @@ class RealEstateListingContractLinkTest extends TestCase
     {
         $this->process->update(['owner_email' => null]);
 
-        $this->sendLink()->assertSessionHasErrors('owner_email');
+        $this->sendLink()->assertSessionHasErrors('contract_request');
 
         $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
     }
@@ -236,5 +287,189 @@ class RealEstateListingContractLinkTest extends TestCase
         )->assertNotFound();
 
         $this->assertNull($this->process->fresh()->listing_contract_document_id);
+    }
+
+    // ---------------------------------------------------------------------
+    // The prepared contract, and what must be true for the link to go out.
+    // Every refusal has its positive twin: a rule that refused everything
+    // would pass the refusal assertions and break the feature.
+    // ---------------------------------------------------------------------
+
+    public function test_the_link_is_refused_before_the_owner_consents(): void
+    {
+        $this->process = $this->unsignedProcess();
+
+        $this->sendLink()->assertSessionHasErrors('contract_request');
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+        // Refused before anything is written: no prepared contract stored for
+        // an owner who has not consented yet.
+        $this->assertNull($this->process->fresh()->listing_contract_draft_document_id);
+    }
+
+    public function test_the_link_is_refused_without_a_prepared_contract(): void
+    {
+        $this->sendLink([], withDraft: false)->assertSessionHasErrors('contract_request');
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+    }
+
+    public function test_the_link_is_refused_without_the_contract_type(): void
+    {
+        $this->sendLink(['listing_contract_type' => ''])->assertSessionHasErrors('listing_contract_type');
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+    }
+
+    public function test_the_paper_route_needs_none_of_it(): void
+    {
+        // No RGPD signed digitally, no prepared contract: whoever has both on
+        // paper must still be able to register what already happened.
+        $this->process = $this->unsignedProcess();
+
+        $this->saveContract(['file' => UploadedFile::fake()->create('assinado.pdf', 40, 'application/pdf')])
+            ->assertSessionHasNoErrors();
+
+        $process = $this->process->fresh();
+        $this->assertTrue($process->hasListingContract());
+        $this->assertNotNull($process->listing_contract_registered_at);
+    }
+
+    public function test_saving_terms_and_a_draft_does_not_register_a_contract(): void
+    {
+        $this->process = $this->unsignedProcess();
+
+        $this->saveContract(['draft' => $this->draft()])->assertSessionHasNoErrors();
+
+        $process = $this->process->fresh();
+        $this->assertNotNull($process->listing_contract_draft_document_id);
+        $this->assertFalse($process->hasListingContract());
+        // The old code stamped «registado em X por Y» here, on a contract that
+        // did not exist.
+        $this->assertNull($process->listing_contract_registered_at);
+        $this->assertNull($process->listing_contract_registered_by);
+        $this->assertSame('Consentimento RGPD', $process->stage);
+    }
+
+    public function test_signing_the_rgpd_with_everything_ready_sends_the_contract_by_itself(): void
+    {
+        $this->process = $this->unsignedProcess();
+        $this->saveContract(['draft' => $this->draft()]);
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+
+        $this->signThroughThePublicPage($this->process);
+
+        $request = RealEstateListingContractRequest::activeFor($this->process->fresh());
+        $this->assertNotNull($request, 'the signature is the moment the contract can be asked for');
+        $this->assertNotNull($request->sent_at);
+        $this->assertSame('Angariação do Imóvel', $this->process->fresh()->stage);
+    }
+
+    public function test_signing_the_rgpd_with_something_missing_waits_and_says_what(): void
+    {
+        $this->process = $this->unsignedProcess();
+        $this->saveContract(); // terms, no prepared contract
+
+        $this->signThroughThePublicPage($this->process);
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where(
+                'process.contract.request_block_reason',
+                'Falta carregar o contrato preparado — é o documento que o proprietário vai descarregar e assinar.'
+            ));
+    }
+
+    public function test_completing_what_was_missing_sends_it_at_that_moment(): void
+    {
+        $this->saveContract(); // RGPD signed in setUp, terms but no draft
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+
+        $this->saveContract(['draft' => $this->draft()])->assertSessionHasNoErrors();
+
+        $this->assertNotNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+    }
+
+    public function test_the_draft_and_the_signed_contract_together_never_ask_by_link(): void
+    {
+        $this->saveContract([
+            'draft' => $this->draft(),
+            'file' => UploadedFile::fake()->create('assinado.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertTrue($this->process->fresh()->hasListingContract());
+        $this->assertSame(0, RealEstateListingContractRequest::count(), 'a registered contract must not be asked for again');
+    }
+
+    public function test_before_the_consent_the_detail_does_not_talk_about_the_contract(): void
+    {
+        $this->process = $this->unsignedProcess();
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.contract.request_block_reason', null));
+    }
+
+    public function test_the_owner_downloads_the_prepared_contract_through_the_link(): void
+    {
+        $this->sendLink();
+        $request = RealEstateListingContractRequest::activeFor($this->process->fresh());
+
+        $this->get(route('public.real-estate-listing-contract.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page->where('hasDocument', true));
+
+        $this->get(route('public.real-estate-listing-contract.document', ['token' => $request->token]))
+            ->assertOk()
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_a_closed_link_no_longer_serves_the_contract(): void
+    {
+        $this->sendLink();
+        $request = RealEstateListingContractRequest::activeFor($this->process->fresh());
+        $this->post(
+            route('public.real-estate-listing-contract.upload', ['token' => $request->token]),
+            ['file' => UploadedFile::fake()->create('contrato.pdf', 40, 'application/pdf')]
+        );
+        $this->actingAs($this->consultant)->post(route('real-estate.process.validate-contract', ['id' => $this->process->id]));
+
+        $this->get(route('public.real-estate-listing-contract.document', ['token' => $request->token]))
+            ->assertNotFound();
+    }
+
+    /**
+     * Inside «Angariação do Imóvel» the ball changes hands three times, and
+     * the page must follow it: the consultant prepares, the owner signs and
+     * returns, the consultant validates. It used to say «Proprietário» the
+     * whole time — while the reminders card beside it said the opposite.
+     */
+    public function test_the_pending_side_follows_the_contract_within_angariacao(): void
+    {
+        // setUp: RGPD signed, stage Angariação, nothing asked yet.
+        $this->assertSame('C', $this->process->fresh()->effectivePendingSide());
+
+        $this->sendLink();
+        $this->assertSame('Proprietário', $this->process->fresh()->effectivePendingSide());
+
+        $request = RealEstateListingContractRequest::activeFor($this->process->fresh());
+        $this->post(
+            route('public.real-estate-listing-contract.upload', ['token' => $request->token]),
+            ['file' => UploadedFile::fake()->create('contrato.pdf', 40, 'application/pdf')]
+        );
+        $this->assertSame('C', $this->process->fresh()->effectivePendingSide());
+
+        // And the detail page shows the same thing it computes.
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.pending_side', 'C'));
+    }
+
+    public function test_a_side_pinned_by_hand_still_wins_in_angariacao(): void
+    {
+        $this->process->update(['pending_side' => 'LF', 'pending_side_manual' => true]);
+
+        $this->assertSame('LF', $this->process->fresh()->effectivePendingSide());
     }
 }

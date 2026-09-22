@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
-    groupByMonth, monthLabel, formatPrice, formatArea, matchesProcessQuery, stageOptionState, processCountLabel,
+    groupByMonth, monthLabel, formatPrice, formatArea, matchesProcessQuery, stageOptionState, processCountLabel, hasReachedStage, formatPercent,
 } from '../../resources/js/lib/realEstateProcess.js';
 
 test('groupByMonth agrupa por mês, mais recente primeiro, e nunca perde processos sem data', () => {
@@ -64,4 +64,31 @@ test('stageOptionState bloqueia o que está atrás do portão e os terminais par
     assert.strictEqual(stageOptionState('Marketing do Imóvel', { ...base, gateBlockReason: null }).enabled, true);
     assert.strictEqual(stageOptionState('Recusado', { ...base, canClose: true }).enabled, true);
     assert.strictEqual(stageOptionState('Novo', { ...base, canEdit: false }).enabled, false);
+});
+
+// Drives the detail page's progressive disclosure: a block starts collapsed
+// until the process reaches its stage. The order comes from the server, so a
+// stage added there (as «Consentimento RGPD» was) moves everything with it.
+test('hasReachedStage follows the server order, and says no for anything it cannot place', () => {
+    const stages = ['Novo', 'Consentimento RGPD', 'Angariação do Imóvel', 'Requisição de Documentos do Imóvel', 'Marketing do Imóvel'];
+
+    assert.strictEqual(hasReachedStage('Novo', 'Angariação do Imóvel', stages), false);
+    assert.strictEqual(hasReachedStage('Consentimento RGPD', 'Angariação do Imóvel', stages), false);
+    assert.strictEqual(hasReachedStage('Angariação do Imóvel', 'Angariação do Imóvel', stages), true);
+    assert.strictEqual(hasReachedStage('Marketing do Imóvel', 'Requisição de Documentos do Imóvel', stages), true);
+
+    // A terminal stage is not in the funnel: the process is closed, nothing to
+    // open early. An unknown target, or no list at all, must never say yes.
+    assert.strictEqual(hasReachedStage('Recusado', 'Marketing do Imóvel', stages), false);
+    assert.strictEqual(hasReachedStage('Novo', 'Inexistente', stages), false);
+    assert.strictEqual(hasReachedStage('Novo', 'Novo'), false);
+});
+
+test('formatPercent writes the commission the way pt-PT reads it', () => {
+    // The decimal column arrives as a string: printed raw it gave «5.00%».
+    assert.strictEqual(formatPercent('5.00'), '5%');
+    assert.strictEqual(formatPercent(5.5), '5,5%');
+    assert.strictEqual(formatPercent('4.25'), '4,25%');
+    assert.strictEqual(formatPercent(0), '0%');
+    assert.strictEqual(formatPercent(null), '—');
 });

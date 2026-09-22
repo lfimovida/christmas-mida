@@ -1,7 +1,7 @@
 @extends('emails.layouts.gold-email')
 
 @section('title', 'Contrato de angariação')
-@section('preheader', 'Envia-nos o contrato de angariação assinado do teu imóvel.')
+@section('preheader', 'O contrato de angariação do teu imóvel está pronto para assinares.')
 
 @section('content')
     @php
@@ -12,11 +12,11 @@
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
             <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Imobiliário</span></p>
-            <p style="margin: 0 0 14px; color: #000000; font-size: 22px; font-weight: 900;">Falta-nos o teu</p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 22px; font-weight: 900;">Está pronto o teu</p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Contrato Assinado</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Contrato de Angariação</span>
                     </td>
                 </tr>
             </table>
@@ -33,7 +33,7 @@
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             Para avançarmos com a angariação do teu imóvel
                             @if(!empty($data['property_label']))(<strong>{{ $data['property_label'] }}</strong>)@endif,
-                            falta-nos o <strong>contrato de angariação assinado</strong>. No link abaixo podes confirmar as condições que temos registadas e enviar-nos o documento — basta uma fotografia legível ou o PDF.
+                            preparámos o <strong>contrato de angariação</strong>. No link abaixo podes rever as condições, <strong>descarregar o contrato</strong>, assiná-lo e enviá-lo de volta — em PDF ou numa fotografia legível de todas as páginas assinadas.
                         </p>
                         @if(!empty($data['consultant_name']))
                             <p style="margin: 12px 0 0; color: #555555; font-size: 13px;">O teu consultor: <strong>{{ $data['consultant_name'] }}</strong></p>
@@ -50,7 +50,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px;">
-                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Enviar Contrato Assinado</a>
+                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Ver o Contrato</a>
                     </td>
                 </tr>
             </table>
@@ -77,7 +77,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 24px 28px;">
-                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Sem o contrato assinado não podemos promover o teu imóvel — o processo fica <strong>parado à tua espera</strong>. Depois de o enviares, o teu consultor confirma-o e damos seguimento.</p>
+                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Sem o contrato assinado não podemos promover o teu imóvel — o processo fica <strong>parado à tua espera</strong>. Se alguma condição não corresponder ao que combinaste, fala com o teu consultor antes de assinar. Depois de o enviares, ele confirma-o e damos seguimento.</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
                     </td>
                 </tr>

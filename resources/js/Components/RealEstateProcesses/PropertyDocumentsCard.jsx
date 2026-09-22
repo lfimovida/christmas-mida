@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { router } from "@inertiajs/react";
 import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaLock, FaSpinner, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { hasReachedStage } from "@/lib/realEstateProcess";
 
 
 /**
@@ -14,9 +15,20 @@ import { handleToast, toastFlash } from "@/Components/toast";
  * A lista vem da base (property_required_documents), não daqui — editá-la é um
  * clique em Admin → Documentos Exigidos.
  */
-export default function PropertyDocumentsCard({ process, canManage }) {
+export default function PropertyDocumentsCard({ process, canManage, stages = [] }) {
     const items = process.property_documents || [];
-    const [collapsed, setCollapsed] = useState(false);
+    // Starts collapsed until the process reaches «Requisição de Documentos do Imóvel» — the stage this
+    // block belongs to — and opens by itself when it does. Collapsed, not
+    // hidden: the title stays, so the whole route is visible, and one click
+    // opens it early for anyone who wants to get ahead.
+    const reached = hasReachedStage(process.stage, "Requisição de Documentos do Imóvel", stages);
+    const [collapsed, setCollapsed] = useState(!reached);
+    // Actions on this page do not remount it, so the initial state above is
+    // not recomputed when the process moves on — measured: after validating
+    // the contract the checklist stayed collapsed until a reload. This opens
+    // the block at the moment the stage is reached. It only ever opens, never
+    // closes, so it does not undo what the consultant chose by hand.
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [busyId, setBusyId] = useState(null);
     const inputs = useRef({});
 

@@ -85,6 +85,17 @@ export function formatPrice(value) {
     return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
 }
 
+/**
+ * Commission as pt-PT reads it: "5.00" → "5%", 5.5 → "5,5%", "4.25" → "4,25%".
+ * The value arrives as the decimal column's string ("5.00"), so printing it
+ * raw showed the owner «5.00%» — a dot and two trailing zeros.
+ */
+export function formatPercent(value) {
+    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
+    const n = Math.round(Number(value) * 100) / 100;
+    return `${String(n).replace(".", ",")}%`;
+}
+
 /** 108 → "108 m²". */
 export function formatArea(value) {
     if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
@@ -133,4 +144,29 @@ export function stageOptionState(stage, { constants, canEdit, canClose, gateBloc
         return { enabled: false, reason: gateBlockReason };
     }
     return { enabled: true, reason: null };
+}
+
+/**
+ * O processo já chegou (ou passou) a esta etapa?
+ *
+ * Serve a divulgação progressiva do detalhe: os blocos de uma etapa nascem
+ * recolhidos enquanto o processo não lá chegar, e abrem-se sozinhos quando
+ * chega. Nada fica escondido — o título continua visível e um clique abre —
+ * porque ver o caminho todo é como quem é novo aprende o funil, e adiantar
+ * trabalho (documentos, por exemplo) continua a ser legítimo.
+ *
+ * `stages` vem do servidor (RealEstateProcess::STAGES): a ordem é a do modelo,
+ * não uma cópia aqui, senão acrescentar uma etapa partia isto em silêncio.
+ * Uma etapa terminal («Recusado», «Expirado») não está na lista — devolve
+ * false, e nesse caso o processo está fechado e não há nada a adiantar.
+ */
+export function hasReachedStage(currentStage, targetStage, stages = []) {
+    const current = stages.indexOf(currentStage);
+    const target = stages.indexOf(targetStage);
+
+    if (current === -1 || target === -1) {
+        return false;
+    }
+
+    return current >= target;
 }

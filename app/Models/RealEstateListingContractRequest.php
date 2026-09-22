@@ -114,6 +114,63 @@ class RealEstateListingContractRequest extends Model
     }
 
     /**
+     * Why the contract request cannot go out right now, or null when it can.
+     *
+     * One rule, read by three places: the manual «Pedir ao proprietário»
+     * (which throws it), the automatic dispatch on the RGPD signature (which
+     * stays silent), and the detail page (which shows it to the consultant).
+     * Three copies of these conditions would drift apart.
+     *
+     * Order matters — it is the order the consultant has to resolve them in,
+     * and only the first is shown.
+     */
+    public static function blockReason(RealEstateProcess $process): ?string
+    {
+        if ($process->hasListingContract()) {
+            return 'O contrato de angariação já está registado.';
+        }
+
+        // The consent comes first: it is what lets us process the owner's
+        // data, and the request carries his name, the property and the fee.
+        if (! $process->rgpdSigned()) {
+            return 'O proprietário ainda não assinou o consentimento RGPD — só depois disso lhe podemos pedir o contrato. Se já tens o contrato assinado em papel, carrega o PDF.';
+        }
+
+        if (! in_array($process->listing_contract_type, RealEstateProcess::CONTRACT_TYPES, true)) {
+            return 'Falta registar as condições do contrato (pelo menos o tipo: exclusivo ou aberto).';
+        }
+
+        // The agency drafts the contract; the owner only signs it. Without a
+        // prepared document the owner's page would ask him to return a
+        // contract nobody gave him.
+        if (! $process->listing_contract_draft_document_id) {
+            return 'Falta carregar o contrato preparado — é o documento que o proprietário vai descarregar e assinar.';
+        }
+
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            return 'O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de pedir o contrato.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Sends the request on its own when everything is in place — called when
+     * the owner signs the RGPD and when the consultant completes whatever was
+     * missing. Null when it did not send: something is missing (the detail
+     * page says what), or a request is already out (resending is a deliberate
+     * act, from the button, never a side effect).
+     */
+    public static function dispatchIfReady(RealEstateProcess $process, ?int $consultantId = null): ?self
+    {
+        if (self::blockReason($process) !== null || self::activeFor($process)) {
+            return null;
+        }
+
+        return self::dispatchForProcess($process, $consultantId);
+    }
+
+    /**
      * Põe o pedido na caixa do proprietário, reaproveitando o pedido activo se
      * já houver um — reenviar é o que o consultor faz quando o email se perdeu,
      * e emitir um token novo invalidaria o link que o proprietário talvez já

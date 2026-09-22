@@ -34,6 +34,7 @@ class RealEstateProcess extends Model
         'assigned_user_id' => 'integer',
         'supervisor_id' => 'integer',
         'listing_contract_document_id' => 'integer',
+        'listing_contract_draft_document_id' => 'integer',
         'listing_contract_registered_by' => 'integer',
         'pending_side_manual' => 'boolean',
         'reminders_enabled' => 'boolean',
@@ -283,6 +284,15 @@ class RealEstateProcess extends Model
         return $this->belongsTo(Document::class, 'listing_contract_document_id');
     }
 
+    /**
+     * The prepared contract the owner downloads, signs and returns — not the
+     * signed one. The agency drafts it; the owner only signs.
+     */
+    public function listingContractDraftDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'listing_contract_draft_document_id');
+    }
+
     public function listingContractRegistrar(): BelongsTo
     {
         return $this->belongsTo(User::class, 'listing_contract_registered_by');
@@ -403,6 +413,10 @@ class RealEstateProcess extends Model
     public function effectivePendingSide(): ?string
     {
         if (! $this->pending_side_manual) {
+            if ($this->stage === self::GATE_STAGE) {
+                return $this->listingContractPendingSide();
+            }
+
             $auto = self::pendingSideForStage($this->stage);
             if ($auto !== null) {
                 return $auto;
@@ -410,6 +424,42 @@ class RealEstateProcess extends Model
         }
 
         return $this->pending_side;
+    }
+
+    /**
+     * Who holds the ball inside «Angariação do Imóvel». A per-stage map cannot
+     * answer this: since the contract became something we send and get back,
+     * the ball changes hands three times within this one stage.
+     *
+     *   RGPD not signed (manual move)   → owner if asked, else C
+     *   RGPD signed, nothing sent yet   → C             (prepare the contract)
+     *   request out, not returned yet   → Proprietário  (sign and return it)
+     *   returned, not validated yet     → C             (validate it)
+     *
+     * Before, the map said «Proprietário» throughout — while the consultant
+     * still had to prepare the contract, the page named the owner, and the
+     * reminders card beside it said the ball was NOT with the owner.
+     *
+     * Only the automatic side: a side pinned by hand still wins.
+     */
+    private function listingContractPendingSide(): string
+    {
+        // The auto-advance never leaves a process here unsigned, but a manual
+        // move can (this stage is not behind the gate). Then the RGPD comes
+        // first: with a request out, the owner has to sign it; without one,
+        // the consultant has to send it. Measured — the reminder tests park a
+        // process here with a pending RGPD, and the owner must get reminded.
+        if (! $this->rgpdSigned()) {
+            return $this->hasPendingRgpdRequest() ? 'Proprietário' : 'C';
+        }
+
+        $request = RealEstateListingContractRequest::activeFor($this);
+
+        $inOwnersHands = $request
+            && $request->sent_at !== null
+            && $request->document_id === null;
+
+        return $inOwnersHands ? 'Proprietário' : 'C';
     }
 
     /** O consentimento que conta: o mais recente não substituído. */
@@ -439,19 +489,26 @@ class RealEstateProcess extends Model
      */
     public function gateBlockReason(): ?string
     {
-        $missing = [];
+        // UMA COISA DE CADA VEZ, e por esta ordem. O consentimento e o contrato
+        // não são um par de condições simultâneas: é o consentimento que nos
+        // autoriza a tratar os dados do proprietário, e pedir-lhe o contrato é
+        // tratá-los. Enquanto ele não assinar, o contrato não está «em falta» —
+        // ainda não é altura de o pedir, e dizer que falta era dar como
+        // pendente uma coisa sobre a qual não há nada a fazer.
+        //
+        // O portão continua a exigir OS DOIS para se passar de GATE_STAGE: o
+        // que muda é o que se diz a quem está a meio, não o que se permite.
         if (! $this->rgpdSigned()) {
-            $missing[] = 'o consentimento RGPD assinado pelo proprietário';
-        }
-        if (! $this->hasListingContract()) {
-            $missing[] = 'o contrato de angariação assinado (PDF carregado)';
-        }
-        if (! $missing) {
-            return null;
+            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
+                . '» sem o consentimento RGPD assinado pelo proprietário.';
         }
 
-        return 'O processo não pode avançar para além de «' . self::GATE_STAGE . '» sem '
-            . implode(' e ', $missing) . '.';
+        if (! $this->hasListingContract()) {
+            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
+                . '» sem o contrato de angariação assinado (PDF carregado).';
+        }
+
+        return null;
     }
 
     /**
@@ -522,7 +579,17 @@ class RealEstateProcess extends Model
         if (! $this->rgpdSigned() && $this->hasPendingRgpdRequest()) {
             $items[] = 'Assinar o consentimento para o tratamento dos dados (RGPD).';
         }
-        if (! $this->hasListingContract()) {
+        // The same rule as the RGPD line above: only remind him of what was
+        // actually asked. The contract is only in his hands once a request went
+        // out (which itself needs the signed RGPD and a prepared contract), and
+        // only until he sends it back — after that it waits for the consultant.
+        // Before the request, the reminder was asking him to sign and return a
+        // contract nobody had given him, with no link to do it.
+        $contractRequest = RealEstateListingContractRequest::activeFor($this);
+        $contractInHisHands = $contractRequest
+            && $contractRequest->sent_at !== null
+            && $contractRequest->document_id === null;
+        if ($this->rgpdSigned() && ! $this->hasListingContract() && $contractInHisHands) {
             $items[] = 'Assinar e devolver o contrato de angariação do imóvel.';
         }
         if ($this->stage === 'Requisição de Documentos do Imóvel') {

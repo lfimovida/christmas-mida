@@ -3,6 +3,7 @@ import { router } from "@inertiajs/react";
 import axios from "axios";
 import { FaChevronDown, FaDownload, FaExclamationTriangle, FaGlobe, FaLock, FaMagic, FaPlus, FaSpinner, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { hasReachedStage } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -21,13 +22,24 @@ const toastErrors = (errors, fallback) =>
  * E o painel «Pilotar o Drone», que entra apenas como **Brevemente** (decisão
  * de 06/09): visível, desativado, sem backend.
  */
-export default function MarketingCard({ process, canManage }) {
+export default function MarketingCard({ process, canManage, stages = [] }) {
     const marketing = process.marketing || {};
     // M3 — sem RGPD assinado e contrato registado não se faz marketing deste
     // imóvel. As fotografias são públicas: carregá-las é publicá-las.
     const locked = !!marketing.locked_reason;
     const canWrite = canManage && !locked;
-    const [collapsed, setCollapsed] = useState(false);
+    // Starts collapsed until the process reaches «Marketing do Imóvel» — the stage this
+    // block belongs to — and opens by itself when it does. Collapsed, not
+    // hidden: the title stays, so the whole route is visible, and one click
+    // opens it early for anyone who wants to get ahead.
+    const reached = hasReachedStage(process.stage, "Marketing do Imóvel", stages);
+    const [collapsed, setCollapsed] = useState(!reached);
+    // Actions on this page do not remount it, so the initial state above is
+    // not recomputed when the process moves on — measured: after validating
+    // the contract the checklist stayed collapsed until a reload. This opens
+    // the block at the moment the stage is reached. It only ever opens, never
+    // closes, so it does not undo what the consultant chose by hand.
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [text, setText] = useState(marketing.listing_text || "");
     const [source, setSource] = useState(marketing.listing_text_source || "consultor");
     const [savingText, setSavingText] = useState(false);
