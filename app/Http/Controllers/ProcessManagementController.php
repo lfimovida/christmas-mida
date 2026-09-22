@@ -508,8 +508,15 @@ class ProcessManagementController extends Controller
         if (!$holder) {
             return back()->withErrors(['rgpd_resend' => 'Titular não encontrado.']);
         }
-        if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
-            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido. Edita os dados e tenta novamente.']);
+        // A bad email only blocks the action when WhatsApp cannot carry it
+        // either. dispatchForHolder deliberately sends the WhatsApp BEFORE it
+        // looks at the address, so refusing up here threw away the one channel
+        // still open — and the titular whose email is wrong is exactly the one
+        // for whom WhatsApp is worth having.
+        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder);
+        $emailUsable = (bool) filter_var($holder->email, FILTER_VALIDATE_EMAIL);
+        if (! $emailUsable && ! $rgpdDelivery['whatsapp']) {
+            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido e o WhatsApp não está disponível para ele. Edita os dados e tenta novamente.']);
         }
 
         // Look at the active (non-superseded) consent for this holder.
@@ -531,13 +538,35 @@ class ProcessManagementController extends Controller
         // Refreshes the active consent (or creates a fresh one when the previous
         // was superseded by an email edit) and puts the request in the holder's
         // inbox. sent_at stays null when the send failed.
+        // $rgpdWhatsApp comes back as the ledger row when the WhatsApp half was
+        // actually attempted, so the confirmation can name the channels the
+        // client was really written to instead of the vague "reenviado ao
+        // cliente" that left the gestor guessing whether one message went out or
+        // two. Reported AFTER the fact on purpose: the line under the button is
+        // a prediction and a send can still be refused by Meta.
+        $rgpdWhatsApp = null;
         $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
             $proposal,
             $holder,
-            Auth::id() ?? $proposal->creator_id
+            Auth::id() ?? $proposal->creator_id,
+            $rgpdWhatsApp
         );
 
+        // Three outcomes, not two. The middle one — email failed, WhatsApp
+        // delivered — used to be reported as an outright failure, which had the
+        // gestor pressing the button again and sending the client a SECOND
+        // WhatsApp for a request he had already received.
         if ($consent->sent_at === null) {
+            if ($rgpdWhatsApp?->status === 'sent') {
+                if ($proposal->stage === 'Novo') {
+                    $proposal->stage = 'RGPD enviado';
+                    $proposal->save();
+                }
+
+                return back()->with('warning', 'O email para ' . $holder->name . ' não saiu, mas o pedido de RGPD chegou-lhe por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
             return back()->withErrors(['rgpd_resend' => 'Falha ao enviar o email. Verifica a configuração.']);
         }
 
@@ -548,7 +577,12 @@ class ProcessManagementController extends Controller
             $proposal->save();
         }
 
-        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name . '.');
+        // 'sent' and not merely "a row came back": sendToHolder returns the
+        // ledger row on any ATTEMPT, so a template Meta rejected comes back as a
+        // row with status 'failed'. Claiming WhatsApp on that would be the page
+        // telling the gestor a client was written to when he was not.
+        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name
+            . ($rgpdWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -576,13 +610,26 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        $docsWhatsApp = null;
+        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
 
+        // dispatch() returns the EMAIL result, and the WhatsApp half is sent
+        // outside that guard — so "email failed" never meant "the client got
+        // nothing". Reporting it as a flat failure was how a client ended up
+        // with two identical WhatsApp messages: the gestor saw an error and
+        // clicked again.
         if (!$ok) {
+            if ($docsWhatsApp?->status === 'sent') {
+                return back()->with('warning', 'O email do pedido de documentos não saiu, mas o cliente recebeu-o por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
             return back()->withErrors(['docs_resend' => 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
         }
 
-        return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
+        // See resendRgpdForHolder: only a row that actually reached Meta counts.
+        return back()->with('success', 'Pedido de documentos reenviado ao cliente'
+            . ($docsWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -3234,6 +3281,18 @@ class ProcessManagementController extends Controller
                         // Without this, a holder who authorised WhatsApp with an
                         // unusable number looks identical to one who is reachable.
                         'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164($holder->phone_number) !== null,
+                        // What the two "Reenviar" buttons would ACTUALLY send.
+                        // Both fire email + WhatsApp, and until now the page said
+                        // neither before the click nor after it, so the gestor
+                        // could not tell whether the client got one message or
+                        // two. Computed by WhatsAppService from the same gates
+                        // the send uses — see deliveryPreviewFor().
+                        'rgpd_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'rgpd_consent_request', $holder
+                        ),
+                        'docs_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'funding_documents_request', $holder
+                        ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -3716,7 +3775,6 @@ class ProcessManagementController extends Controller
                 return [
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
-                    'template_names'              => \App\Services\WhatsAppService::templateNames(),
                 ];
             })(),
             // Grouped by scenario ("multiopções") — shared with the public
@@ -4796,15 +4854,17 @@ class ProcessManagementController extends Controller
 
         $state = \App\Services\WhatsAppService::replyStateFor($proposal);
         if ($state['state'] !== 'ok') {
-            $templates = implode(', ', \App\Services\WhatsAppService::templateNames());
-
+            // No template identifiers here either. These are the same refusals
+            // the panel explains, and they used to end in a parenthesis holding
+            // eight Meta template names — the one thing on the screen the gestor
+            // can neither read nor act on.
             return back()->withErrors(['whatsapp_reply' => match ($state['state']) {
                 'disabled'        => 'A integração WhatsApp não está ativa neste ambiente.',
                 'not_configured'  => 'A integração WhatsApp está ativa mas faltam as credenciais Meta.',
-                'no_conversation' => 'Ainda não há mensagens recebidas deste cliente — sem uma mensagem do cliente nas últimas 24 horas, a Meta só permite modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
-                'window_closed'   => 'A janela de 24 horas fechou — a Meta só permite agora modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
+                'no_conversation' => 'O cliente ainda não escreveu neste processo, por isso não é possível enviar-lhe texto livre. A Meta só abre essa janela durante 24 horas depois de uma mensagem dele.',
+                'window_closed'   => 'A janela de 24 horas fechou e só reabre quando o cliente voltar a escrever.',
                 'no_opt_in'       => 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo.',
-                'phone_mismatch'  => 'O número que iniciou esta conversa já não corresponde ao telefone do titular no processo. Confirma o contacto no cartão do titular — fora disso, a Meta só permite modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
+                'phone_mismatch'  => 'O número que iniciou esta conversa já não corresponde ao telefone do titular no processo. Confirma o contacto no cartão do titular.',
                 default           => 'Não é possível enviar a mensagem neste momento.',
             }]);
         }
@@ -4950,7 +5010,7 @@ class ProcessManagementController extends Controller
         $result = \App\Services\SecondHolderService::remove($proposal, $holder, Auth::user());
 
         $message = 'Titular ' . $result['holder_name'] . ' removido do processo,'
-            . ' juntamente com os documentos e o consentimento RGPD dele.';
+            . ' juntamente com os documentos, o consentimento RGPD e as mensagens de WhatsApp dele.';
 
         if ($result['restored_to']) {
             $message .= ' O processo voltou a «' . $result['restored_to'] . '».';

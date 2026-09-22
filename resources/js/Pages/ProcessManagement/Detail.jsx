@@ -57,7 +57,7 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
 // for a 2nd holder of an old proposal — we never backfill those).
-function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
+function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, delivery = null }) {
     if (!consent || consent.status === 'missing') {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
@@ -148,14 +148,24 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
                 )}
             </div>
             {onResend && (
-                <button
-                    type="button"
-                    onClick={onResend}
-                    disabled={resending}
-                    className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
-                >
-                    {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
-                </button>
+                <div className="flex flex-col items-start sm:items-end gap-0.5">
+                    <button
+                        type="button"
+                        onClick={onResend}
+                        disabled={resending}
+                        className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                    >
+                        {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
+                    </button>
+                    {/* Uma linha, não um modal: reenviar é barato e reversível, e
+                        um diálogo numa ação de rotina é atrito que se aprende a
+                        despachar sem ler. */}
+                    {deliveryNote(delivery) && (
+                        <span className="text-[11px] font-normal opacity-80 whitespace-nowrap">
+                            {deliveryNote(delivery)}
+                        </span>
+                    )}
+                </div>
             )}
         </div>
     );
@@ -1495,7 +1505,71 @@ function whatsappConsentActor(source, byName) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+/**
+ * A autorização que se está prestes a retirar, em uma frase.
+ *
+ * Reaproveita o mesmo texto que o cartão já mostra por baixo da caixa: quem
+ * confirma tem de reconhecer a linha que estava a ler, não uma reescrita dela.
+ */
+function whatsappConsentOrigin(source, byName, at) {
+    if (!at) {
+        return 'Esta autorização foi registada antes de passarmos a guardar a data — não há registo de quando nem por quem foi dada.';
+    }
+    return `Esta autorização foi dada a ${at} ${whatsappConsentActor(source, byName)}`.trim().replace(/\s+$/, '') + '.';
+}
+
+/** O consentimento partiu do cliente (e não de quem o registou por ele). */
+function isClientGivenWhatsAppConsent(source) {
+    return source === 'public_form' || source === 'rgpd_page';
+}
+
+/**
+ * Por onde vai sair um reenvio, em palavras, por baixo do botão que o dispara.
+ *
+ * Os botões de "Reenviar" disparam email E WhatsApp, e se o WhatsApp sai depende
+ * de cinco portas (flag do ambiente, canal do tipo nas definições, consentimento
+ * do titular, número utilizável, credenciais Meta) — ou seja, o MESMO botão faz
+ * coisas diferentes em processos diferentes e nada no ecrã os distinguia.
+ *
+ * A resposta vem inteira do servidor (WhatsAppService::deliveryPreviewFor) e aqui
+ * só se escolhe a frase: recalcular as portas em JS era garantir que a etiqueta
+ * passa a mentir assim que uma delas mudar.
+ *
+ * O motivo só aparece quando há alguma coisa a fazer com ele. "O canal está
+ * desligado nas definições" ou "faltam credenciais Meta" são verdade e não são
+ * problema de quem carrega no botão — apareceriam em todos os processos e
+ * ensinariam a não ler a linha.
+ */
+/**
+ * O resultado de um reenvio, tal como o servidor o descreve.
+ *
+ * Um envio pode correr PARCIALMENTE bem — o email falha e o WhatsApp chega — e
+ * isso não é nem sucesso nem erro. Dizer-lhe "falhou" era o que levava a gestora
+ * a carregar outra vez e o cliente a receber um segundo WhatsApp.
+ *
+ * O aviso tem precedência sobre o sucesso: quando ambos vierem, é o aviso que
+ * traz a parte que ainda é preciso resolver.
+ */
+function resendToast(page, fallback) {
+    const warning = page?.props?.flash?.warning;
+    if (warning) return { message: warning, type: 'warning' };
+    return { message: page?.props?.flash?.success || fallback, type: 'success' };
+}
+
+function deliveryNote(delivery) {
+    if (!delivery) return null;
+    if (delivery.whatsapp) return 'Vai por email e WhatsApp';
+    switch (delivery.reason) {
+        case 'no_opt_in':
+            return 'Vai só por email — o cliente não autorizou WhatsApp';
+        case 'no_usable_phone':
+            return 'Vai só por email — o número não é utilizável pelo WhatsApp';
+        default:
+            return 'Vai só por email';
+    }
+}
+
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1505,6 +1579,11 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
     const [whatsappOptInValue, setWhatsappOptInValue] = useState(!!whatsappOptIn);
+    const [withdrawConsentOpen, setWithdrawConsentOpen] = useState(false);
+
+    // Só 'pending': em 'missing' não há pedido de RGPD nenhum, logo não há
+    // lembretes a perder, e prometer que os há seria o mesmo erro outra vez.
+    const rgpdAwaitingSignature = rgpdConsent?.status === 'pending';
     const [birthDateValue, setBirthDateValue] = useState(birthDate || '');
     const [isSaving, setIsSaving] = useState(false);
 
@@ -1526,7 +1605,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         setResendingDocs(true);
         router.post(route('process.docs-request.resend', { proposalId }), {}, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+            onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
             onError: () => handleToast({ message: 'Não foi possível reenviar o pedido', type: 'error' }),
             onFinish: () => setResendingDocs(false),
         });
@@ -1546,6 +1625,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         setPhoneValue(phone);
         setWhatsappOptInValue(!!whatsappOptIn);
         setBirthDateValue(birthDate || '');
+        // Um refresh de props por baixo de um diálogo aberto deixaria-o a
+        // descrever um consentimento que já não é o que está no ecrã.
+        setWithdrawConsentOpen(false);
     }, [holderName, email, phone, whatsappOptIn, birthDate]);
 
     const handleSave = async () => {
@@ -1749,7 +1831,21 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         <input
                             type="checkbox"
                             checked={whatsappOptInValue}
-                            onChange={(e) => setWhatsappOptInValue(e.target.checked)}
+                            onChange={(e) => {
+                                // Desmarcar apaga o consentimento E a prova dele, de
+                                // forma irreversível — por isso pede confirmação.
+                                //
+                                // A guarda é a PROP, não o valor local: uma caixa
+                                // marcada e desmarcada dentro da mesma edição nunca
+                                // chegou ao servidor, não há prova nenhuma a apagar, e
+                                // avisar aí seria ruído que ensina a carregar em
+                                // "Retirar" sem ler.
+                                if (!e.target.checked && whatsappOptIn) {
+                                    setWithdrawConsentOpen(true);
+                                    return;
+                                }
+                                setWhatsappOptInValue(e.target.checked);
+                            }}
                             disabled={!isEditing}
                             className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-60"
                         />
@@ -1783,6 +1879,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         onResend={onRgpdResend}
                         resending={rgpdResending}
                         onShowProof={onShowRgpdProof}
+                        delivery={rgpdResendDelivery}
                     />
                 </div>
             )}
@@ -1823,14 +1920,21 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 link plus what has to be corrected — so there the resend
                                 lives in the panel below instead. */}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && (
-                                <button
-                                    type="button"
-                                    onClick={handleResendDocsRequest}
-                                    disabled={resendingDocs}
-                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
-                                >
-                                    {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
-                                </button>
+                                <div className="flex flex-col items-start sm:items-end gap-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={handleResendDocsRequest}
+                                        disabled={resendingDocs}
+                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                        {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
+                                    </button>
+                                    {deliveryNote(docsResendDelivery) && (
+                                        <span className="text-[11px] text-gray-500 whitespace-nowrap">
+                                            {deliveryNote(docsResendDelivery)}
+                                        </span>
+                                    )}
+                                </div>
                             )}
                         </div>
                     ) : (
@@ -1844,6 +1948,108 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
 
             </>)}
+
+            {/* Retirar o consentimento de WhatsApp — LF-152.
+                Desmarcar a caixa não é um campo a mais: o servidor limpa com ele
+                a data, a origem, o IP e o texto aceite, e é essa a prova que o
+                Art. 7.º do RGPD nos obriga a poder demonstrar. Nada disto se
+                recupera, e a linha que a mostrava desaparece no mesmo instante —
+                sem aviso, dois cliques distraídos apagam-na sem deixar rasto.
+
+                Âmbar e não vermelho: retirar um consentimento é uma ação legítima
+                e frequente (o cliente pediu para deixarmos de escrever). O que se
+                pede é consciência, não medo — e é o mesmo âmbar do aviso do número
+                não utilizável, duas linhas acima. */}
+            {withdrawConsentOpen && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+                            Retirar a autorização de WhatsApp?
+                        </h3>
+
+                        <p className="text-sm text-gray-600 mb-3">
+                            {whatsappConsentOrigin(whatsappOptInSource, whatsappOptInBy, whatsappOptInAt)}
+                        </p>
+
+                        {/* Dois eixos independentes, e o pior caso é os dois ao
+                            mesmo tempo: QUEM deu a autorização (o que se perde
+                            agora) e o estado do RGPD (o que deixa de acontecer a
+                            seguir). Um painel só, com os pontos que se aplicam —
+                            duas caixas âmbar empilhadas leem-se como uma mancha e
+                            perde-se justamente o que as distingue. */}
+                        {(isClientGivenWhatsAppConsent(whatsappOptInSource) || rgpdAwaitingSignature) && (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                                <p className="text-sm font-bold text-amber-900 mb-1">Antes de retirar</p>
+                                <ul className="list-disc pl-4 space-y-1.5 text-sm text-amber-900">
+                                    {isClientGivenWhatsAppConsent(whatsappOptInSource) && (
+                                        <li>
+                                            Foi o <strong>próprio cliente</strong> que a deu. Se for retirada por
+                                            engano, a equipa pode voltar a marcar a caixa, mas isso fica registado
+                                            como uma autorização dada pela equipa — a prova de que partiu do
+                                            cliente não se recupera.
+                                        </li>
+                                    )}
+                                    {/* O caso de maior risco: o WhatsApp é um dos dois
+                                        canais por onde o pedido de assinatura vai
+                                        insistindo (SendCreditProcessReminders). Cortá-lo
+                                        agora deixa a assinatura dependente só do email —
+                                        e o titular para quem o WhatsApp mais vale é
+                                        precisamente aquele cujo email não chega. */}
+                                    {rgpdAwaitingSignature && (
+                                        <li>
+                                            O <strong>RGPD deste titular ainda está por assinar</strong>. O pedido
+                                            de assinatura e os lembretes seguem hoje por email <em>e</em> por
+                                            WhatsApp; sem esta autorização passam a sair só por email. Se o RGPD
+                                            é para avançar, convém deixar assinar primeiro e retirar a
+                                            autorização depois.
+                                        </li>
+                                    )}
+                                </ul>
+                            </div>
+                        )}
+
+                        {/* Âmbito: o TITULAR, não o processo. O gate do canal é
+                            lido por titular (WhatsAppService::sendToHolder) e a
+                            resposta é decidida pelo titular da última mensagem
+                            recebida (replyStateFor) — num processo com dois
+                            titulares, retirar a autorização de um não cala o
+                            outro, e prometer que cala é uma garantia que o
+                            código não dá. */}
+                        <p className="text-sm text-gray-600 mb-4">
+                            Ao guardar o titular, apaga-se também tudo o que comprova o consentimento — a
+                            data, a origem, o texto que foi aceite e o IP — que o RGPD nos obriga a poder
+                            demonstrar. É <strong>irreversível</strong>. A partir daí,
+                            {' '}<strong>{holderName || 'este titular'}</strong> deixa de receber mensagens
+                            por WhatsApp, e se a conversa do processo for com ele deixa de ser possível
+                            responder-lhe.
+                        </p>
+
+                        {/* "Manter" em vez de "Cancelar": aqui há duas ações a
+                            decorrer (a caixa e a edição do titular) e "Cancelar"
+                            não diria qual das duas se estava a anular. */}
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                autoFocus
+                                onClick={() => setWithdrawConsentOpen(false)}
+                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                            >
+                                Manter a autorização
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setWhatsappOptInValue(false);
+                                    setWithdrawConsentOpen(false);
+                                }}
+                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                            >
+                                Retirar autorização
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -4437,17 +4643,23 @@ const WHATSAPP_STATUS_STYLES = {
 // Hints for every reply_state except 'ok' (server-computed; the server is the
 // gate — this is only the explanation shown instead of the reply box).
 function whatsappReplyHint(meta) {
-    const templates = (meta?.template_names || []).join(', ');
-    const templateSuffix = templates ? ` Modelos aprovados disponíveis: ${templates}.` : '';
     switch (meta?.reply_state) {
         case 'disabled':
             return 'A integração WhatsApp não está ativa neste ambiente.';
         case 'not_configured':
             return 'A integração WhatsApp está ativa mas ainda faltam as credenciais Meta.';
+        // Nenhum destes textos nomeia modelos. A lista que aqui estava — oito
+        // identificadores Meta, iguais em todos os processos — respondia a "que
+        // modelos estão aprovados?", uma pergunta de integração, e não à que a
+        // gestora tem à frente: "não posso escrever ao cliente, e agora?".
+        //
+        // Não havia sequer como agir sobre ela: a única rota de envio manual é
+        // a resposta em texto livre, e um modelo nunca se dispara daqui. Traduzir
+        // os keys para português deixava a lista legível e na mesma inútil.
         case 'no_conversation':
-            return `Só é possível escrever texto livre nas 24 horas seguintes a uma mensagem do cliente (regra da Meta). Ainda não há mensagens recebidas neste processo — fora da janela, apenas modelos aprovados podem ser enviados.${templateSuffix}`;
+            return 'O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.';
         case 'window_closed':
-            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} — a Meta só permite agora o envio de modelos aprovados.${templateSuffix}`;
+            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
         case 'no_opt_in':
             return 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo. Ativa-o no cartão do titular para poderes responder.';
         // A conversa foi aberta por um número que não é o contacto atual do
@@ -4455,7 +4667,7 @@ function whatsappReplyHint(meta) {
         // ou a mensagem nunca foi do cliente. Responder por ali mandaria os
         // dados do processo para o telemóvel errado.
         case 'phone_mismatch':
-            return `O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.${templateSuffix}`;
+            return 'O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.';
         default:
             return null;
     }
@@ -6293,7 +6505,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 onFinish: () => {
                     setRgpdResending(prev => ({ ...prev, [holderId]: false }));
                 },
-                onSuccess: () => handleToast({ message: 'Pedido de RGPD reenviado ao cliente', type: 'success' }),
+                // A frase vem do servidor porque só ele sabe o que saiu mesmo: a
+                // linha por baixo do botão é uma previsão, e um envio ainda pode
+                // ser recusado pela Meta depois de a página a ter escrito.
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de RGPD reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.rgpd_resend || 'Falha ao reenviar pedido de RGPD', type: 'error' }),
             }
         );
@@ -6338,7 +6553,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 preserveScroll: true,
                 preserveState: false,
                 onFinish: () => setDocsResending(false),
-                onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao reenviar pedido de documentos', type: 'error' }),
             }
         );
@@ -7012,6 +7227,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             birthDate={holder1Data.birth_date}
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
+                                            rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
+                                            docsResendDelivery={holder1Data.docs_resend_delivery}
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
                                             whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
@@ -7043,7 +7260,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
-                                                whatsappOptIn={holder2Data.whatsapp_opt_in}
+                                                rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
+                                            docsResendDelivery={holder2Data.docs_resend_delivery}
+                                            whatsappOptIn={holder2Data.whatsapp_opt_in}
                                                 whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
                                                 whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
                                                 whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
@@ -7083,9 +7302,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
                                         title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
                                         description={
-                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos '
-                                            + 'e o consentimento RGPD dele são apagados — o RGPD e os documentos do 1.º titular '
-                                            + 'não são tocados, e o processo volta ao ponto onde estava. Esta ação não pode ser desfeita.'
+                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
+                                            + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
+                                            + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
+                                            + 'Esta ação não pode ser desfeita.'
                                         }
                                         confirmText="Remover titular"
                                         loading={!!holderRemoving[holderToRemove?.id]}
@@ -7333,21 +7553,25 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
                         )}
 
-                        {/* Sent Emails Registry */}
-                        {!proposal?.is_mock && (
-                            <section className="mb-6 sm:mb-8">
-                                <EmailLogCard logs={proposal?.emailLogs || []} />
-                            </section>
-                        )}
-
                         {/* WhatsApp conversation — two-way thread + reply box (LF-152) */}
                         {!proposal?.is_mock && (
-                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                            <section className="mb-6 sm:mb-8">
                                 <WhatsAppLogCard
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
                                     proposalId={proposal?.id}
                                 />
+                            </section>
+                        )}
+
+                        {/* Sent Emails Registry.
+                            Below the conversation, not above it: the bottom
+                            margin is the one that has to stay conditional,
+                            because whichever card sits last here is followed by
+                            the DEV simulator only outside production. */}
+                        {!proposal?.is_mock && (
+                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                                <EmailLogCard logs={proposal?.emailLogs || []} />
                             </section>
                         )}
 

@@ -75,6 +75,52 @@ class WhatsAppService
     }
 
     /**
+     * Would a notification of this type actually reach this holder on WhatsApp?
+     *
+     * The "Reenviar" buttons fire email AND WhatsApp, but whether the WhatsApp
+     * half goes out depends on all five gates below — so the SAME button does
+     * different things on different processes, and staff had no way to tell
+     * which. This is what lets the page say so before the click.
+     *
+     * It exists so the prediction is computed HERE, from the very gates the send
+     * itself uses, and never re-derived in the frontend: a second copy of this
+     * logic diverges the first time one of the gates moves, and a label that
+     * lies about what was sent to a client is worse than no label at all.
+     *
+     * The reason is only ever set for the two causes a gestor can act on. A
+     * disabled channel, missing Meta credentials or an unmapped template are
+     * real reasons for the answer to be "email only", but they are configuration
+     * and not this person's business — naming them in the UI would be noise on
+     * every single process.
+     *
+     * @return array{whatsapp: bool, reason: string|null}
+     */
+    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder): array
+    {
+        if (! $holder
+            || ! self::enabled()
+            || ! self::channelAllows($typeKey)
+            || ! self::configured()
+            || ! self::templateName($typeKey)
+        ) {
+            return ['whatsapp' => false, 'reason' => null];
+        }
+
+        if (! $holder->whatsapp_opt_in) {
+            return ['whatsapp' => false, 'reason' => 'no_opt_in'];
+        }
+
+        // Authorised, but the channel could not write to the number. Kept apart
+        // from no_opt_in because the fix is a different one: correct the
+        // contact, not ask the client for permission he has already given.
+        if (PhoneNumber::toE164($holder->phone_number) === null) {
+            return ['whatsapp' => false, 'reason' => 'no_usable_phone'];
+        }
+
+        return ['whatsapp' => true, 'reason' => null];
+    }
+
+    /**
      * Send a Meta-approved template message for a notification type to a client.
      * Applies all four gates above and logs a WhatsAppMessage row. Returns the
      * row on an attempt (sent/failed), or null when a gate stopped the send.
@@ -274,17 +320,6 @@ class WhatsAppService
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();
-    }
-
-    /**
-     * Configured Meta template names (the stub "template management": templates
-     * are approved in Meta's console, we only list what's mapped in config).
-     *
-     * @return array<int, string>
-     */
-    public static function templateNames(): array
-    {
-        return array_values(array_filter(config('services.whatsapp.templates', [])));
     }
 
     /**

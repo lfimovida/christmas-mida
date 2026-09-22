@@ -108,7 +108,17 @@ class EmailSettingsController extends Controller
 
         $validated = $request->validate([
             'is_enabled' => 'required|boolean',
-            'channel' => 'nullable|in:email,whatsapp,both',
+            // 'whatsapp' sozinho NÃO é aceite (LF-152). O EmailNotificationService
+            // não lê esta coluna — só o is_enabled — por isso o email sai sempre, e
+            // guardar 'whatsapp' comportar-se-ia exatamente como 'both' enquanto
+            // prometia a quem o escolhesse que os emails deixavam de sair.
+            //
+            // O seletor no admin já só oferece duas opções por esta razão, mas a
+            // guarda vivia apenas no JSX: repor a terceira <option>, ou escrever o
+            // valor por seeder ou por um POST à mão, trazia o problema de volta em
+            // silêncio. Recusar aqui põe a regra onde não depende de ninguém se
+            // lembrar de um comentário no frontend.
+            'channel' => 'nullable|in:email,both',
             'recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'recipient_roles' => 'nullable|array',
             'recipient_roles.*' => 'string',
@@ -370,7 +380,8 @@ class EmailSettingsController extends Controller
             'settings' => 'required|array',
             'settings.*.id' => 'required|exists:email_notification_types,id',
             'settings.*.is_enabled' => 'required|boolean',
-            'settings.*.channel' => 'nullable|in:email,whatsapp,both',
+            // Mesma regra do update() individual acima.
+            'settings.*.channel' => 'nullable|in:email,both',
             'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',

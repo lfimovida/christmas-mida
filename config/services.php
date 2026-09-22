@@ -131,10 +131,15 @@ return [
         'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
         // Maps our notification type keys → Meta-approved template names.
         //
-        // Single source of truth: templateName(), templateNames() and the
-        // Email/Email+WhatsApp selector on /admin/definicoes-email all read this
-        // same array, so a type only becomes routable through WhatsApp once it
-        // has a line here — and the admin toggle appears the moment it does.
+        // Single source of truth: templateName() and the Email/Email+WhatsApp
+        // selector on /admin/definicoes-email both read this same array, so a
+        // type only becomes routable through WhatsApp once it has a line here —
+        // and the admin toggle appears the moment it does.
+        //
+        // This list is deliberately NOT shown to the credit team. It used to be
+        // printed in the process conversation panel, where eight Meta template
+        // names answered an integration question nobody on that screen had
+        // asked. If it is ever surfaced again, the place is /admin.
         //
         // An entry whose template is NOT yet approved on the WABA is inert but
         // noisy: the send is refused and logged ("No WhatsApp template mapped"

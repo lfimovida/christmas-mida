@@ -22,7 +22,14 @@ class FundingDocumentRequestService
      * NOT block the stage transition — it just sets the `docs_request_send_failed`
      * flag so the consultant can resend from the proposal detail UI.
      */
-    public static function dispatch(Proposal $proposal): bool
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. Optional and by reference so the existing callers are
+     *         untouched — only the resend button needs to report which channels
+     *         the client was actually written to.
+     */
+    public static function dispatch(Proposal $proposal, &$whatsapp = null): bool
     {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
@@ -94,7 +101,7 @@ class FundingDocumentRequestService
         // "(Novo Banco)" that the rest of the app adds to Crédito ao Consumo.
         $financingLabel = FinancingType::labelOrGeneric($details->financing_type);
 
-        WhatsAppService::sendToHolder(
+        $whatsapp = WhatsAppService::sendToHolder(
             $firstHolder,
             $proposal,
             'funding_documents_request',

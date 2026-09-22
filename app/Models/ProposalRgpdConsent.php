@@ -186,10 +186,18 @@ class ProposalRgpdConsent extends Model
      * holder who has decided would both re-open a settled record and put a
      * confusing message in his inbox.
      */
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. By reference and optional so existing callers stay as
+     *         they are — only the "Reenviar" button needs to tell the gestor
+     *         which channels the client was actually written to.
+     */
     public static function dispatchForHolder(
         \App\Models\Proposal $proposal,
         AccountHolder $holder,
-        ?int $consultantId = null
+        ?int $consultantId = null,
+        &$whatsapp = null
     ): self {
         $active = self::where('proposal_id', $proposal->id)
             ->where('account_holder_id', $holder->id)
@@ -236,7 +244,7 @@ class ProposalRgpdConsent extends Model
         // Deliberately BEFORE the email-validity check below: the two channels
         // are independent, and a holder whose email is unusable is precisely the
         // one for whom WhatsApp is worth having.
-        self::sendRgpdWhatsApp($proposal, $holder, $consent);
+        $whatsapp = self::sendRgpdWhatsApp($proposal, $holder, $consent);
 
         if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
             $consent->update(['sent_at' => null]);
@@ -298,7 +306,7 @@ class ProposalRgpdConsent extends Model
         \App\Models\Proposal $proposal,
         AccountHolder $holder,
         self $consent
-    ): void {
+    ): ?\App\Models\WhatsAppMessage {
         $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
 
         // Template slot {{2}}. Two deliberate choices here:
@@ -320,7 +328,7 @@ class ProposalRgpdConsent extends Model
         // "Grupo L&F (Grupo L&F) precisa do seu consentimento".
         $consultant = $proposal->responsibleConsultant()?->name ?? 'a equipa de crédito';
 
-        \App\Services\WhatsAppService::sendToHolder(
+        return \App\Services\WhatsAppService::sendToHolder(
             $holder,
             $proposal,
             'rgpd_consent_request',
