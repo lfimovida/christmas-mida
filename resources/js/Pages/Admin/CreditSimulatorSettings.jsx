@@ -68,6 +68,37 @@ const fiscalSnapshot = (brackets, selo) =>
 const dpaRowsToForm = (rows) =>
     (rows || []).map((row) => ({ bank: row.bank ?? "", parts: simDpaPartsToText(row.parts) }));
 
+/**
+ * LF-100281 — TUDO o que esta página guarda sobre o ESTADO DO SERVIDOR, lido da
+ * resposta a uma gravação.
+ *
+ * São três testemunhos, e os três ficam velhos no instante em que a gravação
+ * desta mesma página passa:
+ *
+ *  - `version`: o bloqueio otimista (H-B). O `useForm` fixa-a no primeiro
+ *    render e nunca mais a relê — por isso a SEGUNDA gravação seguida vinha com
+ *    a versão de antes da primeira e era recusada. Nada ficava mal gravado:
+ *    simplesmente não era gravado, e a resposta trazia os valores anteriores,
+ *    de modo que quem confirmasse pela resposta concluía o contrário do que
+ *    acontecera;
+ *  - `fiscal`: a tabela de IMT/Selo que estava EM VIGOR quando a página abriu.
+ *    É contra ela que se calcula «esta alteração vai remover a confirmação»
+ *    (H-A) — sem a re-armar, o aviso continuava a falar de uma tabela que
+ *    entretanto já tinha sido gravada;
+ *  - `confirmed`: a confirmação da L&F nessa mesma altura, pela mesma razão.
+ *
+ * Exportado para os testes: é aqui que o defeito vivia.
+ */
+export const serverStateFromResponse = (page) => {
+    const settings = page?.props?.settings ?? {};
+
+    return {
+        version: page?.props?.version ?? "",
+        fiscal: fiscalSnapshot(settings.imt_hpp_continente, settings.selo),
+        confirmed: !!settings.imt_confirmed,
+    };
+};
+
 export default function CreditSimulatorSettings({
     auth,
     settings = {},
@@ -240,7 +271,28 @@ export default function CreditSimulatorSettings({
         }));
         post(route("admin.credit-simulator-settings.update"), {
             preserveScroll: true,
-            onError: () => handleToast({ message: "Verifique os valores assinalados.", type: "error" }),
+            // LF-100281 — a gravação passou: tudo o que esta página guardava
+            // sobre o estado do servidor acabou de ficar velho. Re-armar a
+            // partir da RESPOSTA (e não dos props do primeiro carregamento) é o
+            // que permite gravar duas vezes seguidas sem recarregar — antes, a
+            // segunda gravação ia com a versão de antes da primeira, era
+            // recusada pelo bloqueio otimista, e a resposta trazia os valores
+            // anteriores a quem estivesse a confirmar pela resposta.
+            onSuccess: (page) => {
+                const server = serverStateFromResponse(page);
+                setData((current) => ({ ...current, version: server.version }));
+                loadedFiscal.current = server.fiscal;
+                wasConfirmed.current = server.confirmed;
+            },
+            onError: (formErrors) =>
+                handleToast({
+                    // A recusa por desactualização não é "verifique os valores":
+                    // os valores estão bons, o que está velho é a página. Dizer
+                    // a frase errada aqui é o que manda a pessoa procurar um
+                    // campo marcado a vermelho que não existe.
+                    message: formErrors?.version || "Verifique os valores assinalados.",
+                    type: "error",
+                }),
         });
     };
 
