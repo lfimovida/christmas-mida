@@ -200,7 +200,17 @@ class DashboardController extends Controller
         $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($personalWalletThresholdRole, null, $user);
 
         // Get Funding values
-        $currentValueFunding = $user->fundings()->sum('deed_amount');
+        //
+        // Scoped to the calendar year because the target it is measured against
+        // is ANNUAL (commission_settings funding_target / annual_amount,
+        // resolved by getFundingAnnualTarget). Unbounded, the bar would have
+        // started adding last year's deeds to a one-year target from January
+        // 2027 — no deed in the database predates 2026, so today the figure is
+        // identical either way (LF-1390). Deeds only exist once the Direção
+        // Financeira registers them, so "por registar" processes do not count.
+        $currentValueFunding = $user->fundings()
+            ->whereYear('deed_date', now()->year)
+            ->sum('deed_amount');
         $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         // Get Policy Statuses
