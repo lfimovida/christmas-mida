@@ -10,6 +10,8 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionReceipt;
 use App\Models\ProposalStatus;
 use App\Models\PolicyStatus;
+use App\Models\PolicyStatusHistory;
+use App\Models\Role;
 use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
@@ -554,6 +556,16 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
+    /**
+     * Roles whose Análise tab has no «Emissões na Real Vida Seguros» block
+     * (LF-1375, decision 5 of 20/09: those numbers stay on the CEO only). The
+     * figures are not shipped to them at all, so the tab cannot show them by
+     * accident.
+     *
+     * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
+     */
+    private const ANALYSE_WITHOUT_EMISSIONS_ROLES = ['AdministrativeCoordinator'];
+
     public function analyse()
     {
         $user_role = Auth::user()->getRoleNames()->first();
@@ -570,13 +582,16 @@ class DashboardController extends Controller
             ->pluck('count', 'month')
             ->toArray();
 
-        // Get active policies by month for current year (as "recuperados" - recovered/active)
-        $recuperados = Policy::whereNull('cancel_date')
-            ->whereYear('start_date', $currentYear)
-            ->selectRaw('MONTH(start_date) as month, COUNT(*) as count')
-            ->groupBy(DB::raw('MONTH(start_date)'))
-            ->pluck('count', 'month')
-            ->toArray();
+        // «Recuperados» = policies that became active AGAIN: one row per
+        // reactivation in policy_status_histories, written by
+        // PolicyReactivationService for both the manual action and the RVS
+        // status sync, dated by effective_date.
+        //
+        // Until LF-1375 this chart counted every non-cancelled policy by its
+        // START month — new business under a heading that says "recovered".
+        // Nothing in the app calls a new policy recovered; the only recovery
+        // the system knows is a reactivation, so that is what the chart shows.
+        $recuperados = $this->reactivationsByMonth($currentYear);
 
         // Fill arrays with 0 for missing months
         $canceladosArray = [];
@@ -586,23 +601,9 @@ class DashboardController extends Controller
             $recuperadosArray[] = $recuperados[$i] ?? 0;
         }
 
-        // Get proposal statistics
-        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
-        $approvedStatus = ProposalStatus::where('slug', 'insurance-approved')->first();
-        $pendingStatuses = ProposalStatus::insurancePendingIds();
-        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-
-        $emissoesAceitas = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $approvedStatus->id ?? 0)
-            ->count();
-
-        $emissoesPendentes = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
-
-        $emissoesNaoAceites = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
+        $bignumbers = in_array($user_role, self::ANALYSE_WITHOUT_EMISSIONS_ROLES, true)
+            ? []
+            : $this->realVidaEmissions();
 
         // Get weekly data for current month
         $currentMonth = now()->month;
@@ -614,7 +615,10 @@ class DashboardController extends Controller
 
         for ($week = 1; $week <= 4; $week++) {
             $startDay = ($week - 1) * 7 + 1;
-            $endDay = min($week * 7, now()->daysInMonth);
+            // The 4th "week" runs to the end of the month. It used to stop at
+            // day 28 (min(28, daysInMonth)), so anything dated 29–31 was in
+            // no week at all and the four rings never added up to the month.
+            $endDay = $week === 4 ? now()->daysInMonth : $week * 7;
 
             $canceladosWeek = Policy::whereNotNull('cancel_date')
                 ->whereYear('cancel_date', $currentYear)
@@ -622,10 +626,10 @@ class DashboardController extends Controller
                 ->whereBetween(DB::raw('DAY(cancel_date)'), [$startDay, $endDay])
                 ->count();
 
-            $recuperadosWeek = Policy::whereNull('cancel_date')
-                ->whereYear('start_date', $currentYear)
-                ->whereMonth('start_date', $currentMonth)
-                ->whereBetween(DB::raw('DAY(start_date)'), [$startDay, $endDay])
+            $recuperadosWeek = PolicyStatusHistory::where('status', 'reactivated')
+                ->whereYear('effective_date', $currentYear)
+                ->whereMonth('effective_date', $currentMonth)
+                ->whereBetween(DB::raw('DAY(effective_date)'), [$startDay, $endDay])
                 ->count();
 
             $weeksData['cancelados'][] = $canceladosWeek;
@@ -643,11 +647,7 @@ class DashboardController extends Controller
                 'cancelados' => $weeksData['cancelados'],
                 'recuperados' => $weeksData['recuperados']
             ],
-            'bignumbers' => [
-                ['label' => 'Emissões Aceitas', 'value' => str_pad($emissoesAceitas, 3, '0', STR_PAD_LEFT)],
-                ['label' => 'Emissões Pendentes de Resposta', 'value' => str_pad($emissoesPendentes, 3, '0', STR_PAD_LEFT)],
-                ['label' => 'Emissões Não Aceites', 'value' => str_pad($emissoesNaoAceites, 3, '0', STR_PAD_LEFT)]
-            ]
+            'bignumbers' => $bignumbers,
         ];
 
         $props = [
@@ -657,6 +657,51 @@ class DashboardController extends Controller
         ];
 
         return Inertia::render('Dashboard/Index', $props);
+    }
+
+    /**
+     * Reactivations per month of a year: [month => count], months with none
+     * absent. One history row per reactivation (a policy cancelled and
+     * recovered twice counts twice — each is a recovery).
+     */
+    private function reactivationsByMonth(int $year): array
+    {
+        return PolicyStatusHistory::where('status', 'reactivated')
+            ->whereYear('effective_date', $year)
+            ->selectRaw('MONTH(effective_date) as month, COUNT(*) as count')
+            ->groupBy(DB::raw('MONTH(effective_date)'))
+            ->pluck('count', 'month')
+            ->toArray();
+    }
+
+    /**
+     * The «Emissões na Real Vida Seguros» trio: insurance proposals by current
+     * status, company-wide, all time. Left exactly as it was (LF-1392 owns it).
+     */
+    private function realVidaEmissions(): array
+    {
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $approvedStatus = ProposalStatus::where('slug', 'insurance-approved')->first();
+        $pendingStatuses = ProposalStatus::insurancePendingIds();
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+
+        $emissoesAceitas = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $approvedStatus->id ?? 0)
+            ->count();
+
+        $emissoesPendentes = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        $emissoesNaoAceites = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+
+        return [
+            ['label' => 'Emissões Aceitas', 'value' => str_pad($emissoesAceitas, 3, '0', STR_PAD_LEFT)],
+            ['label' => 'Emissões Pendentes de Resposta', 'value' => str_pad($emissoesPendentes, 3, '0', STR_PAD_LEFT)],
+            ['label' => 'Emissões Não Aceites', 'value' => str_pad($emissoesNaoAceites, 3, '0', STR_PAD_LEFT)],
+        ];
     }
     /**
      * Which users' leads the viewer may see on the dashboard Leads tab.
@@ -915,11 +960,35 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
+    /**
+     * Roles whose Contratos tab counts PEOPLE, not policies (LF-1375,
+     * decision 4 of 20/09): the Coordenadora Administrativa reads "contratos"
+     * as the company's staff contracts — who is on the books, by job title.
+     */
+    private const STAFF_CONTRACTS_ROLES = ['AdministrativeCoordinator'];
+
+    /**
+     * Accounts that are not staff: the technical super-user (Outsmartis) is
+     * never one of the company's people, and «Inativo(a)» is how a
+     * collaborator is archived (StaffController::archive → syncRoles(['Inactive'])),
+     * so it is the "no longer on the books" state rather than a job title.
+     */
+    private const NON_STAFF_ROLES = ['SuperAdmin'];
+    private const ARCHIVED_ROLE = 'Inactive';
+
     public function contracts()
     {
         $user_role = Auth::user()->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+
+        if (in_array($user_role, self::STAFF_CONTRACTS_ROLES, true)) {
+            return Inertia::render('Dashboard/Index', [
+                'role' => $user_role,
+                'reference' => 'contracts',
+                'resultados' => $this->staffContracts(),
+            ]);
+        }
 
         $currentYear = now()->year;
         $currentMonth = now()->month;
@@ -1034,6 +1103,77 @@ class DashboardController extends Controller
         ];
 
         return Inertia::render('Dashboard/Index', $props);
+    }
+
+    /**
+     * The Contratos tab as headcount: active people per job title.
+     *
+     * "Active" = every account that is not archived («Inativo(a)») and not the
+     * technical super-user. No date filter — it is the state of the books
+     * right now (a role change is not dated anywhere the dashboard could read
+     * it from, other than RoleHistory, which is not what "quantas pessoas
+     * temos" asks). Job titles with nobody are not listed; the total counts
+     * people, not role assignments, so an account holding two roles (none on
+     * dev today) shows under both titles but once in the total.
+     */
+    private function staffContracts(): array
+    {
+        $labels = Role::query()->pluck('display_name', 'name');
+        $excluded = array_merge(self::NON_STAFF_ROLES, [self::ARCHIVED_ROLE]);
+
+        // ONE rule for the three numbers: a person is staff when they hold at
+        // least one role and none of the excluded ones. Applied to the PERSON,
+        // never to the role row — the three used to disagree (the cards
+        // filtered role rows, the total filtered users, "Arquivados" counted a
+        // role), so someone holding «Consultor» AND «Inativo(a)» appeared in
+        // the Consultor card and in Arquivados while missing from the total,
+        // and the cards stopped adding up. Nobody holds two roles today, but
+        // LF-313 is precisely about giving people two.
+        $isStaff = fn ($query) => $query
+            ->whereHas('roles')
+            ->whereDoesntHave('roles', fn ($q) => $q->whereIn('name', $excluded));
+
+        $perRole = DB::table('users')
+            ->join('model_has_roles', function ($join) {
+                $join->on('model_has_roles.model_id', '=', 'users.id')
+                    ->where('model_has_roles.model_type', User::class);
+            })
+            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+            // The person is staff (no excluded role anywhere on the account)…
+            ->whereNotExists(function ($q) use ($excluded) {
+                $q->select(DB::raw(1))
+                    ->from('model_has_roles as excluded_link')
+                    ->join('roles as excluded_roles', 'excluded_roles.id', '=', 'excluded_link.role_id')
+                    ->whereColumn('excluded_link.model_id', 'users.id')
+                    ->where('excluded_link.model_type', User::class)
+                    ->whereIn('excluded_roles.name', $excluded);
+            })
+            ->selectRaw('roles.name as role, COUNT(DISTINCT users.id) as total')
+            ->groupBy('roles.name')
+            ->pluck('total', 'role');
+
+        $rank = StaffController::ROLE_RANKS;
+
+        $byRole = $perRole->map(fn ($total, $role) => [
+            'role' => $role,
+            'label' => $labels[$role] ?? $role,
+            'value' => (int) $total,
+        ])
+            ->sortBy(fn ($row) => [$rank[$row['role']] ?? 50, $row['label']])
+            ->values()
+            ->all();
+
+        return [
+            'staff' => [
+                'by_role' => $byRole,
+                'active' => $isStaff(User::query())->count(),
+                // The complement of the same rule for the archived half:
+                // anyone carrying «Inativo(a)». Not a partition of every
+                // account — a SuperAdmin-only account is in neither number,
+                // which is what NON_STAFF_ROLES is for.
+                'archived' => User::role(self::ARCHIVED_ROLE)->count(),
+            ],
+        ];
     }
 
     /**
@@ -1195,9 +1335,9 @@ class DashboardController extends Controller
      * narrowed to one role.
      *
      * The DE's / DDJ's / C's tabs belong to the roles above a team — CEO,
-     * Coordinator, NationalCoordinator. A subtree gives each of them the right
-     * answer without a special case: the CEO sits at the top so their subtree is
-     * the company, while a coordinator only ever sees their own branch.
+     * Coordinator, NationalCoordinator. For the Coordinator a subtree is the
+     * answer: they only ever see their own branch. The Coordenador Nacional
+     * does NOT go through here any more — see networkMembers().
      */
     private function subtreeMembers(User $user, string $role)
     {
@@ -1211,12 +1351,71 @@ class DashboardController extends Controller
     }
 
     /**
+     * Roles whose C's / DE's / DDJ's tabs report on the WHOLE production
+     * network, not on the branch under the viewer.
+     *
+     * LF-1374 — the Coordenador Nacional coordinates the whole of L&F's
+     * production, and there are two of them: both must read the same network
+     * figures, whatever the org chart says about who reports to whom. A
+     * subtree could never give that: it depends on supervisor_id, which most
+     * of the network does not carry (on the production data 349 of the 377
+     * consultants have no supervisor, and the CEO's own subtree is 14 people),
+     * and two coordinators with different branches would see different
+     * "national" numbers.
+     *
+     * The CEO is deliberately NOT here yet: their dashboard is validated under
+     * its own card (LF-1378), which decides whether to add 'CEO' to this list.
+     */
+    private const NETWORK_WIDE_ROLES = ['NationalCoordinator'];
+
+    /**
+     * Everyone in the company holding one role, whoever they report to.
+     */
+    private function networkMembers(string $role)
+    {
+        return User::whereHas('roles', fn ($q) => $q->where('name', $role))
+            ->with('roles')
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * The people one of the C's / DE's / DDJ's tabs reports on for this viewer:
+     * the whole network for NETWORK_WIDE_ROLES, the viewer's branch otherwise.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: bool} members, and
+     *         whether they are the whole network (the tab words itself with it).
+     */
+    private function tabMembers(User $user, string $role): array
+    {
+        if (self::readsWholeNetwork($user)) {
+            return [$this->networkMembers($role), true];
+        }
+
+        return [$this->subtreeMembers($user, $role), false];
+    }
+
+    /**
+     * Whether this viewer's C's / DE's / DDJ's tabs are the whole company.
+     *
+     * Public because the lists those tabs link to have to answer the same
+     * question: ProposalsController resolves `scope=network` through it instead
+     * of trusting a role name in the query string.
+     */
+    public static function readsWholeNetwork(?User $user): bool
+    {
+        $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
+
+        return in_array($role, self::NETWORK_WIDE_ROLES, true);
+    }
+
+    /**
      * The Equipa tab, shared by every dashboard that reports on other people:
      * a DE's consultants, a DDJ's directors, and the CEO's DE's / DDJ's / C's
      * tabs. They all render the same component, so they all build the same
      * payload — only the membership differs.
      */
-    private function buildTeamPayload($members): array
+    private function buildTeamPayload($members, bool $network = false, ?string $networkRole = null): array
     {
         $memberIds = $members->pluck('id')->all();
         $viewerRole = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
@@ -1242,6 +1441,17 @@ class DashboardController extends Controller
         // turned off, so the default never overrides a deliberate choice.
         $teamScope = (request()->get('team_scope') ?? $this->defaultTeamScope()) === 'team';
 
+        // LF-1374 — never on a network tab. There the rail already holds EVERY
+        // holder of the role, so "Com equipa" cannot add another consultant to
+        // a consultants tab: it can only pull in people of OTHER roles who
+        // happen to hang below one of them. On dev that is literally true —
+        // the single DDJ reports to a consultant, so one click moved "todos os
+        // consultores da L&F" from 907 active policies to 969 and the C's and
+        // DDJ's tabs stopped being disjoint. The toggle is hidden below
+        // ($scopeAvailable) and ignored here, so a hand-typed team_scope=team
+        // cannot bring it back.
+        $teamScope = $teamScope && !$network;
+
         $roots = $selectedMember ? [$selectedMember] : $memberIds;
 
         // [rootId => ids counted for that root]. In personal scope a root is just
@@ -1261,7 +1471,8 @@ class DashboardController extends Controller
         // the control looks broken. Asked of the data, not of the job title — the
         // org chart has consultants supervising twenty people and directors
         // supervising none.
-        $scopeAvailable = !empty($memberIds)
+        $scopeAvailable = !$network
+            && !empty($memberIds)
             && User::whereIn('supervisor_id', $memberIds)->exists();
 
         // Whether "Mais >>" can open a SHORTER list than the counter beside it.
@@ -1672,6 +1883,21 @@ class DashboardController extends Controller
                 // equipa"). Plurals in Portuguese are not a suffix rule —
                 // "diretor distrital júnior" pluralises in two words — so the
                 // table lives in one place and the tab reads it.
+                // LF-1374 — whether these people are the WHOLE network (every
+                // holder of the role in the company) rather than the viewer's
+                // branch. The tab words its heading and every ⓘ with it: "de
+                // todos os consultores da L&F" is a different claim from "da
+                // equipa", and the Coordenador Nacional has to be able to tell
+                // which one the number is making.
+                'network' => $network,
+                // Which role this tab is about, so a "Mais >>" can say "every
+                // consultant" in one word instead of listing 377 ids. The link
+                // carries scope=network + this; the server resolves it back to
+                // the same people (ProposalsController::networkScopeIds). The
+                // enumerated form was 4 478 characters on a staging with 20
+                // consultants' worth of ids — 55% of nginx's 8 KB default, and
+                // broken outright somewhere above ~700 consultants.
+                'network_role' => $network ? $networkRole : null,
                 'members_noun' => \App\Services\TeamFilterLabel::noun(
                     $members->pluck('roles')->flatten()->pluck('name')->unique()->count() === 1
                         ? $members->first()?->roles->first()?->name
@@ -1705,14 +1931,14 @@ class DashboardController extends Controller
     /**
      * Render the shared Equipa tab under one of its references.
      */
-    private function renderTeamDashboard($members, string $reference)
+    private function renderTeamDashboard($members, string $reference, bool $network = false, ?string $networkRole = null)
     {
         $user_role = str_replace(' ', '', Auth::user()->getRoleNames()->first());
 
         return Inertia::render('Dashboard/Index', [
             'role' => $user_role,
             'reference' => $reference,
-            'resultados' => $this->buildTeamPayload($members),
+            'resultados' => $this->buildTeamPayload($members, $network, $networkRole),
         ]);
     }
 
@@ -1720,12 +1946,17 @@ class DashboardController extends Controller
      * Roles whose dashboard actually renders each team tab.
      *
      * Taken from the NavButtons the role's dashboard component draws: the
-     * Equipa tab exists on TeamDirectorDashboard, JuniorDistrictDirectorDashboard,
-     * CEODashboard and AdministrativeCoordinator; the C's / DE's / DDJ's tabs on
-     * CoordinatorDashboard, NationalCoordinatorDashboard and CEODashboard.
+     * Equipa tab exists on TeamDirectorDashboard, JuniorDistrictDirectorDashboard
+     * and CEODashboard; the C's / DE's / DDJ's tabs on CoordinatorDashboard,
+     * NationalCoordinatorDashboard and CEODashboard.
+     *
+     * The Coordenadora Administrativa's «Produção» tab used to be this one —
+     * her direct subordinates, of which she has none, so it rendered an empty
+     * carousel over zeros. Since LF-1375 it is the company-wide Produção tab
+     * (dashboard.production), the same the Financeira sees.
      */
     private const TEAM_TAB_ROLES = [
-        'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator'],
+        'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
         'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'des'  => ['CEO', 'Coordinator', 'NationalCoordinator'],
         'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator'],
@@ -1759,36 +1990,70 @@ class DashboardController extends Controller
 
     public function ddjs()
     {
-        return $this->guardTeamTab('ddjs')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'JuniorDistrictDirector'),
-                'ddjs'
-            );
+        if ($redirect = $this->guardTeamTab('ddjs')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'JuniorDistrictDirector');
+
+        return $this->renderTeamDashboard($members, 'ddjs', $network, 'JuniorDistrictDirector');
     }
 
     public function des()
     {
-        return $this->guardTeamTab('des')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'TeamDirector'),
-                'des'
-            );
+        if ($redirect = $this->guardTeamTab('des')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'TeamDirector');
+
+        return $this->renderTeamDashboard($members, 'des', $network, 'TeamDirector');
     }
 
     public function cs()
     {
-        return $this->guardTeamTab('cs')
-            ?? $this->renderTeamDashboard(
-                $this->subtreeMembers(Auth::user(), 'Consultant'),
-                'cs'
-            );
+        if ($redirect = $this->guardTeamTab('cs')) {
+            return $redirect;
+        }
+
+        [$members, $network] = $this->tabMembers(Auth::user(), 'Consultant');
+
+        return $this->renderTeamDashboard($members, 'cs', $network, 'Consultant');
     }
+
+    /**
+     * Roles whose dashboard draws no Pagamentos tab and must not reach the
+     * route by hand (LF-1375: payments are the CEO's and the Financeira's —
+     * theirs are the only two components that render `reference = payments`).
+     *
+     * Narrow on purpose, like CHARGES_HIDDEN_ROLES: it names the role the
+     * client took the area away from rather than flipping every other role's
+     * URL over in the same breath. For the Administrativa the page answered
+     * 200 with nothing but the tab bar and a payload of zeros: a navigable
+     * URL that shows nothing. (Not "harmless because empty" — payments()
+     * applies no role or user filter at all, which is the point of the
+     * paragraph below.)
+     *
+     * NOT AUTHORIZATION. This list (like CHARGES_HIDDEN_ROLES and
+     * ANALYSE_WITHOUT_EMISSIONS_ROLES) says what a role's dashboard SHOWS, not
+     * what it may reach: the /painel group carries no role middleware, so any
+     * authenticated account can still fetch /painel/pagamentos and read the
+     * company payments payload out of the Inertia props, and production()
+     * never authorizes ?user_id=. Adding a role here hides an area; it does
+     * not protect one. The real guard — role middleware on the /painel group
+     * and authorization of ?user_id= — is LF-100124 (PR #290), already open.
+     */
+    private const PAYMENTS_HIDDEN_ROLES = ['AdministrativeCoordinator'];
 
     public function payments()
     {
         $user_role = Auth::user()->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+
+        if (in_array($user_role, self::PAYMENTS_HIDDEN_ROLES, true)) {
+            return redirect()->route('dashboard');
+        }
 
         $currentYear = now()->year;
         $currentMonth = now()->month;
@@ -2329,7 +2594,17 @@ class DashboardController extends Controller
      * always has. Everyone else sees the book the Apólices em Risco page
      * gives them (scopeFor): own portfolio, or own + team for directors.
      */
-    private const CHARGES_COMPANY_WIDE_ROLES = ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'];
+    private const CHARGES_COMPANY_WIDE_ROLES = ['CEO', 'FinancialDirector'];
+
+    /**
+     * Roles whose dashboard has no Cobranças tab at all (LF-1375, decision 6
+     * of 20/09: collections stay with the CEO and the Financeira). Typing the
+     * URL sends them home instead of shipping the whole company's receipts to
+     * a screen with nothing to draw them.
+     *
+     * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
+     */
+    private const CHARGES_HIDDEN_ROLES = ['AdministrativeCoordinator'];
 
     /**
      * The Cobranças tab: the collection cycle read from the Real Vida
@@ -2372,6 +2647,10 @@ class DashboardController extends Controller
         // Same wall as the reminders routes (insurance.access middleware):
         // the snapshot is insurance data, so credit-only accounts get 404.
         abort_unless($user->can_access_insurance, 404);
+
+        if (in_array($user_role, self::CHARGES_HIDDEN_ROLES, true)) {
+            return redirect()->route('dashboard');
+        }
 
         if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true)) {
             $ownerIds = null;
@@ -2547,7 +2826,12 @@ class DashboardController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
-        $isCoordinator = $user_role === 'Coordinator';
+        // LF-1374 (auditoria) — the same four roles as everywhere else. This
+        // one said `=== 'Coordinator'`, so a Coordenador Nacional typing
+        // /painel/producao got colleagues' full names and emails where a
+        // regional coordinator gets a first name and no email. The page has no
+        // tab on either dashboard; the URL is reachable all the same.
+        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], true);
 
         // Get user_id from request (for linking from wallets page)
         $selectedUserId = request()->get('user_id');

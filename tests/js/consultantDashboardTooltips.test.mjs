@@ -106,8 +106,14 @@ const assertCovered = (tab, html, floor) => {
     }
 
     for (const name of cards) {
-        const match = tips.find(([label]) => label.includes(name));
-        assert.ok(match, `${tab}: card "${name}" has no tooltip naming it (labels: ${tips.map(([l]) => l).join(' | ')})`);
+        // EXACT label, not a substring: `label.includes(name)` let the
+        // "Recuperados do Mês" tooltip stand in for the "Recuperados" card,
+        // so a card whose name is a prefix of another's could lose its ⓘ
+        // with the test still green (found in review of LF-1375). These are
+        // the two labels InfoTip is given across the dashboards.
+        const wanted = [`O que conta em "${name}"`, `Como funciona "${name}"`];
+        const match = tips.find(([label]) => wanted.includes(label));
+        assert.ok(match, `${tab}: card "${name}" has no tooltip of its own (labels: ${tips.map(([l]) => l).join(' | ')})`);
         const [, text] = match;
         assert.ok(text.length >= 40, `${tab}: tooltip of "${name}" is too short to explain anything: "${text}"`);
         // A dashboard hint has to say over which period / snapshot the number
