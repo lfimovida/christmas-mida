@@ -90,10 +90,23 @@ class AcademyModuleVideoPrivacyTest extends TestCase
                 'tipo'   => 'consultor',
                 'ordem'  => 0,
                 'videos' => [
-                    ['titulo' => 'Aula', 'file' => UploadedFile::fake()->create('aula.mp4', 512, 'video/mp4')],
+                    [
+                        'titulo' => 'Aula',
+                        'file'   => UploadedFile::fake()->create('aula.mp4', 512, 'video/mp4'),
+                        // LF-100277: a duração passou a ser OBRIGATÓRIA no upload
+                        // (LF-271 no-skip, AcademyModulesController::store). Sem ela
+                        // o pedido era recusado pela validação e redirecionava para
+                        // `/`, pelo que este teste nunca chegava à asserção de
+                        // privacidade — ficou semanas vermelho a testar nada.
+                        'duration' => 512,
+                    ],
                 ],
             ]);
 
+        // Guarda-costas do LF-100277: se amanhã aparecer mais um campo
+        // obrigatório, falha AQUI a dizer qual é, em vez de se disfarçar de
+        // redirecionamento inesperado e ser lido como "ruído de fundo".
+        $response->assertSessionHasNoErrors();
         $response->assertRedirect(route('academy.modules.index'));
 
         $video = AcademyModuleVideo::firstOrFail();

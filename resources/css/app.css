@@ -260,3 +260,12 @@ textarea::placeholder {
 }
 
 
+
+/* Mida em ecrã inteiro: o palco cobre o ecrã, por isso o body não deve fazer scroll
+   por baixo. Feito por classe e não pelo style inline do <body> de propósito — o
+   react-remove-scroll do Radix (usado pela Sheet quando volta a ser modal) fotografa e
+   repõe o style inline, e um "hidden" nosso apanhado nessa fotografia deixava a página
+   presa depois de fechar a Mida. Ver resources/js/Components/Mida/MidaWidget.jsx. */
+body.mida-stage-open {
+    overflow: hidden;
+}
