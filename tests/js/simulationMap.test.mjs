@@ -13,6 +13,37 @@
 // vistas (×12, ×12×duração, custos únicos só uma vez) parte este. Os totais
 // literais abaixo são os mesmos que o teste PHP repete, de propósito.
 //
+// ── REESCRITO DELIBERADAMENTE (LF-1423, revisão do #352) ───────────────────
+//
+// Este ficheiro nunca correu: estava fora da cadeia escrita à mão do
+// `npm run test:js`, e ficou meses a afirmar coisas que já não eram verdade.
+// Quando o #352 o trouxe de volta, cinco asserções em três testes estavam
+// desactualizadas, por DUAS causas independentes:
+//
+//  1. o fixture tem `multirriscos: ""`. Pela regra deliberada «uma célula EM
+//     BRANCO não é 0€», qualquer total que inclua os Multirriscos é SUPRIMIDO e
+//     explicado por extenso. Quatro totais (mensal, anual, "Despesas recorrentes
+//     (período completo)" e "Custo total da operação") são `""` e não um número;
+//  2. a linha "Custos de escritura (uma vez)" foi renomeada para "Custos de
+//     escritura, impostos incluídos (uma vez)" — e esta só se via DEPOIS de a
+//     primeira estar resolvida, porque o ficheiro abortava antes de lá chegar.
+//
+// O fixture NÃO pode ser alterado: tests/Unit/CreditSimulatorServiceTest.php
+// compara-o byte a byte com o output de buildScenarios(), e o motor emite `""`.
+// A correcção é toda deste lado.
+//
+// E é uma reescrita, não um afrouxamento. Pôr `''` nas quatro asserções de
+// total esvaziava a intenção do ficheiro — deixava de afirmar total nenhum, que
+// é precisamente o que uma "paridade" não pode fazer. Por isso cada total
+// aparece agora DUAS vezes:
+//
+//   • na coluna do fixture, afirmando a SUPRESSÃO e a nota que a explica (é a
+//     regra do branco a funcionar, e passa a estar coberta aqui);
+//   • numa cópia da coluna com `multirriscos: "0,00"`, afirmando os MESMOS
+//     literais de sempre (682,43 / 8189,16 / 245674,80 / 253416,84) — que são
+//     os que o teste PHP repete, e que continuam a ser o par de números cuja
+//     deriva tem de partir alguma coisa.
+//
 // Correr: `node tests/js/simulationMap.test.mjs`.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
@@ -43,6 +74,28 @@ const byType = Object.fromEntries(scenarios.map((sc, i) => [sc.type, mapped[i]])
 const cell = (table, label) => table.expenseRows.find((r) => r.label.startsWith(label))?.values[0];
 const total = (table, label) => table.totalRows.find((r) => r.label === label)?.values[0];
 
+// A MESMA coluna do fixture com os Multirriscos preenchidos a zero. Não é um
+// fixture alternativo: é o payload do motor com uma única célula completada, o
+// que isola a regra do branco de tudo o resto. Serve para os totais voltarem a
+// ser números e os literais da paridade continuarem afirmados.
+const fixaCompleta = simScenarioFromBackend(
+    (() => {
+        const sc = scenarios.find((s) => s.type === 'fixa');
+        return { ...sc, banks: sc.banks.map((b) => ({ ...b, multirriscos: '0,00' })) };
+    })(),
+    scenarios.find((s) => s.type === 'fixa').banks[0].loan_amount
+);
+
+/** O total foi suprimido, e a nota diz que é por falta dos Multirriscos. */
+const assertSuprimido = (table, label) => {
+    assert.strictEqual(total(table, label), '', `"${label}" tem de sair suprimido (célula em branco)`);
+    assert.deepStrictEqual(table.incomplete, [{ bank: 'Estimativa L&F', missing: ['Multirriscos'] }]);
+    assert.ok(
+        table.incompleteNote?.includes('Estimativa L&F — falta Multirriscos'),
+        `a supressão tem de ser explicada por extenso; obtido: ${table.incompleteNote}`
+    );
+};
+
 test('o fixture tem os quatro cenários de taxa, na ordem do motor', () => {
     assert.deepStrictEqual(
         scenarios.map((s) => s.type),
@@ -63,21 +116,38 @@ test('as células do payload chegam todas à coluna (nada fica vazio em silênci
     assert.strictEqual(cell(table, 'Mensalidade'), '656,93€');
     assert.strictEqual(cell(table, 'Duração'), '30');
     assert.strictEqual(cell(table, 'Seguro de Vida'), '25,50€');
+    // O motor não cota Multirriscos, e emite um branco em vez de um zero. É
+    // esta célula que suprime os totais mais abaixo — fica afirmada aqui para
+    // a causa estar escrita no ficheiro, e não só nos efeitos.
+    assert.strictEqual(cell(table, 'Multirriscos'), '');
 });
 
-test('vista Mensal: despesas recorrentes = prestação + seguros', () => {
+test('vista Mensal: o total do fixture é suprimido, porque os Multirriscos vêm em branco', () => {
     const table = simBuildView(byType.fixa, 'mensal');
-    // 656,93 + 25,50 = 682,43 — o mesmo literal que o teste PHP afirma.
-    assert.strictEqual(total(table, 'Despesas Totais'), '682,43€');
+    // O motor emite `multirriscos: ""`. Um branco não é 0€, por isso a soma não
+    // é apresentada — é a regra a funcionar, não um defeito.
+    assertSuprimido(table, 'Despesas Totais');
     // Os custos únicos da escritura NÃO aparecem na vista mensal.
     assert.strictEqual(cell(table, 'Impostos de escritura'), undefined);
 });
 
+test('vista Mensal: com a coluna completa, despesas recorrentes = prestação + seguros', () => {
+    const table = simBuildView(fixaCompleta, 'mensal');
+    // 656,93 + 25,50 + 0 = 682,43 — o mesmo literal que o teste PHP afirma.
+    assert.strictEqual(total(table, 'Despesas Totais'), '682,43€');
+    assert.deepStrictEqual(table.incomplete, []);
+});
+
 test('vista Anual: as recorrentes ×12, os custos únicos continuam fora', () => {
     const table = simBuildView(byType.fixa, 'anual');
-    assert.strictEqual(total(table, 'Despesas Totais'), '8189,16€');
+    // As PARCELAS escalam sempre — é a semântica da vista, e continua afirmada
+    // sobre o fixture tal como o motor o produz.
     assert.strictEqual(cell(table, 'Mensalidade'), '7883,16€'); // 656,93 × 12
     assert.strictEqual(cell(table, 'Seguro de Vida'), '306,00€'); // 25,50 × 12
+    // O total, esse, herda a supressão da parcela em branco.
+    assertSuprimido(table, 'Despesas Totais');
+    // E com a coluna completa volta a ser o literal do teste PHP: 682,43 × 12.
+    assert.strictEqual(total(simBuildView(fixaCompleta, 'anual'), 'Despesas Totais'), '8189,16€');
 });
 
 test('vista 1º Mês: só os custos de escritura (IMT/Selo + contratuais + DPA)', () => {
@@ -93,14 +163,33 @@ test('vista 1º Mês: só os custos de escritura (IMT/Selo + contratuais + DPA)'
 
 test('vista Até-ao-fim: recorrentes ×12×duração + escritura uma só vez', () => {
     const table = simBuildView(byType.fixa, 'final');
-    assert.strictEqual(total(table, 'Despesas recorrentes (período completo)'), '245674,80€');
-    assert.strictEqual(total(table, 'Custos de escritura (uma vez)'), '7742,04€');
-    // 682,43 × 12 × 30 + 7742,04 — o mesmo literal que o teste PHP afirma.
-    assert.strictEqual(total(table, 'Custo total da operação'), '253416,84€');
+
+    // A linha da escritura NÃO inclui os Multirriscos, por isso é a única das
+    // três que continua a ser um número sobre o fixture cru. O rótulo é o de
+    // 09/09: "impostos incluídos" entrou para a distinguir dos custos de
+    // escritura SEM impostos, que valem ~8.500€ menos.
+    assert.strictEqual(total(table, 'Custos de escritura, impostos incluídos (uma vez)'), '7742,04€');
+    assert.strictEqual(
+        total(table, 'Custos de escritura (uma vez)'),
+        undefined,
+        'o rótulo antigo não pode voltar: sem "impostos incluídos" a mesma palavra nomeia dois totais a ~8.500€ de distância'
+    );
+
+    // As duas que somam os Multirriscos herdam a supressão.
+    assertSuprimido(table, 'Despesas recorrentes (período completo)');
+    assertSuprimido(table, 'Custo total da operação');
+
     // Os custos únicos não escalam com o prazo.
     assert.strictEqual(cell(table, 'Impostos de escritura'), '6042,04€');
     // E a ressalva D2 acompanha sempre esta vista.
     assert.ok(table.caveat && table.caveat.includes('período inicial'));
+
+    // Com a coluna completa, os dois totais voltam a ser os literais que o
+    // teste PHP repete: 682,43 × 12 × 30 e + 7742,04.
+    const completa = simBuildView(fixaCompleta, 'final');
+    assert.strictEqual(total(completa, 'Despesas recorrentes (período completo)'), '245674,80€');
+    assert.strictEqual(total(completa, 'Custo total da operação'), '253416,84€');
+    assert.deepStrictEqual(completa.incomplete, []);
 });
 
 test('as linhas de taxa transportam o par (spread, TAN) de cada cenário', () => {
