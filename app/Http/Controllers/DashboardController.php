@@ -1396,13 +1396,6 @@ class DashboardController extends Controller
     }
 
     /**
-     * Whether this viewer's C's / DE's / DDJ's tabs are the whole company.
-     *
-     * Public because the lists those tabs link to have to answer the same
-     * question: ProposalsController resolves `scope=network` through it instead
-     * of trusting a role name in the query string.
-     */
-    /**
      * The roles a `scope=network&network_role=…` marker may name: the three the
      * C's / DE's / DDJ's tabs are about.
      *
@@ -1419,6 +1412,14 @@ class DashboardController extends Controller
      */
     public const NETWORK_MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
 
+    /**
+     * Whether this viewer's C's / DE's / DDJ's tabs are the whole company.
+     *
+     * Public because the lists those tabs link to have to answer the same
+     * question: ProposalsController and ProcessManagementController both
+     * resolve `scope=network` through it instead of trusting a role name in
+     * the query string.
+     */
     public static function readsWholeNetwork(?User $user): bool
     {
         $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');

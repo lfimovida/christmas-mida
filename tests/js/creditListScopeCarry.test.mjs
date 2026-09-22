@@ -99,6 +99,25 @@ test('as chaves que estreitam e as que o ✕ limpa são uma só lista', () => {
         assert.ok(CREDIT_SCOPE_KEYS.includes(key), `${key} tem de estreitar`);
         assert.ok(TEAM_KEYS.includes(key), `${key} tem de ser limpa pelo ✕`);
     }
+
+    // E o chip TEM DE AS USAR.
+    //
+    // Tudo o que está acima mede a DERIVAÇÃO: que a `TEAM_KEYS` sai da
+    // `CREDIT_SCOPE_KEYS`. Nada disso obriga o ✕ a chamar a `TEAM_KEYS` —
+    // repor ali o literal `["consultant_ids", "team_roots"]`, que é a linha
+    // exata de antes da correção, deixava a suite inteira verde com o ✕ outra
+    // vez inerte no caminho do marcador.
+    //
+    // Ou seja: a rede escrita para segurar o bloqueante 1 tinha o defeito do
+    // bloqueante 1 — media a constante e não o sítio que a consome. Uma
+    // constante partilhada só vale enquanto for a que o código chama, e isso
+    // não se lê da constante: lê-se da linha que a usa.
+    assert.match(
+        readFileSync(join(root, 'resources/js/Components/ProcessManagement/ActiveListFilters.jsx'), 'utf8'),
+        /key:\s*TEAM_KEYS/,
+        'o chip de equipa voltou a ter a sua própria lista de chaves em vez de usar a TEAM_KEYS — '
+        + 'a derivação acima passa a medir uma constante que ninguém chama',
+    );
 });
 
 test('uma navegação interna leva o estreitamento do URL atual', () => {
