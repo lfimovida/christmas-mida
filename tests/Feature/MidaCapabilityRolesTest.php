@@ -277,6 +277,42 @@ class MidaCapabilityRolesTest extends TestCase
         $this->assertGreaterThan(0, $overrideAuth, 'se nenhuma página substituísse o `auth`, a razão de este prop existir tinha de ser reescrita');
     }
 
+    /**
+     * O 404 privado NÃO traz os props partilhados — e o cliente tem de contar
+     * com isso.
+     *
+     * O `Errors/Private404` é renderizado a partir do tratador de excepções, em
+     * `bootstrap/app.php`, que está FORA do `HandleInertiaRequests`: chega com o
+     * `auth` passado à mão e mais nada. Como o URL muda, o Inertia dispara
+     * `navigate` na mesma — e é por isso que o store do lado do cliente ignora
+     * páginas sem a chave `authUserId` (ver `resources/js/lib/livePageProps.js`).
+     * Sem isso, ir parar a um 404 apagava a conversa da Mida e cortava-lhe a voz
+     * a meio: uma navegação a fazer o que só uma troca de pessoa pode fazer.
+     *
+     * MEDIÇÃO LIMPA, de propósito: o `Inertia::share()` acumula no singleton ao
+     * longo do MESMO método de teste, por isso um pedido normal antes deste
+     * deixava lá os props partilhados e o 404 parecia trazê-los. Este é o
+     * primeiro render Inertia do método. (Mesma família da armadilha da config
+     * que o `freshProcess()` do CreditSimulatorSettingsTest documenta.)
+     */
+    public function test_the_private_404_carries_no_shared_props(): void
+    {
+        $response = $this->actingAs($this->ceo)->get('/uma-rota-que-de-certeza-nao-existe');
+        $response->assertStatus(404);
+
+        $body = $response->getContent();
+        $this->assertTrue(
+            (bool) preg_match('/data-page="([^"]*)"/', $body, $matches),
+            'a resposta tem de transportar uma página Inertia'
+        );
+        $page = json_decode(html_entity_decode($matches[1], ENT_QUOTES), true);
+
+        $this->assertSame('Errors/Private404', $page['component']);
+        // A chave que o cliente usa para saber se pode acreditar nesta página.
+        $this->assertArrayNotHasKey('authUserId', $page['props']);
+        $this->assertArrayNotHasKey('midaEnabled', $page['props']);
+    }
+
     public function test_the_speech_token_endpoint_is_gated_by_the_voice_role(): void
     {
         config()->set('services.mida.speech.key', 'k');

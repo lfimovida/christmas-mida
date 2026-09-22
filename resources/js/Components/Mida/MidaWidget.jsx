@@ -163,10 +163,26 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages, loading]);
 
+    // LF-100276 (adenda) — a GERAÇÃO da conversa. Sobe sempre que a pessoa
+    // muda (ver o efeito da identidade). Um turno guarda a geração em que
+    // começou e desiste se ela já não for a actual: limpar a transcrição não
+    // chegaria se a resposta que estava a caminho da pessoa ANTERIOR aterrasse
+    // — em texto ou em voz — no painel da pessoa seguinte.
+    const turnGenRef = useRef(0);
+
     const ensureConversation = useCallback(async () => {
         if (conversationId) return conversationId;
+        const gen = turnGenRef.current;
         const res = await window.axios.post(apiUrl("/web-api/mida/conversations"));
         const id = res.data.conversation.id;
+        // A troca de pessoa apanhou este pedido a meio: o id que voltou é do
+        // dono ANTERIOR. Guardá-lo agora repunha-o DEPOIS de o efeito da
+        // identidade o ter posto a `null`, e as mensagens da pessoa nova iam
+        // para a conversa da anterior. Não é fuga nenhuma — o
+        // `ownedConversation()` recusa os três endpoints com 403 — mas deixava
+        // a Mida dela permanentemente partida neste separador, atrás de um erro
+        // genérico que não explica nada.
+        if (gen !== turnGenRef.current) return id;
         setConversationId(id);
         return id;
     }, [conversationId]);
@@ -180,13 +196,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!m) return [null, buffer];
         return [m[0], buffer.slice(m[0].length)];
     };
-
-    // LF-100276 (adenda) — a GERAÇÃO da conversa. Sobe sempre que a pessoa
-    // muda (ver o efeito da identidade). Um turno guarda a geração em que
-    // começou e desiste se ela já não for a actual: limpar a transcrição não
-    // chegaria se a resposta que estava a caminho da pessoa ANTERIOR aterrasse
-    // — em texto ou em voz — no painel da pessoa seguinte.
-    const turnGenRef = useRef(0);
 
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
@@ -211,6 +220,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
         try {
             const id = await ensureConversation();
+            // Criar a conversa é um ida-e-volta, e a troca de pessoa pode cair
+            // lá dentro. Parar aqui poupa um pedido que só podia levar 403.
+            if (gen !== turnGenRef.current) return;
             const streamed = await sendStreaming(id, text, gen);
             if (!streamed) {
                 // No streaming endpoint on this deployment: fall back to the original request.
@@ -289,6 +301,15 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const handle = (evt, dataText) => {
             // Uma fatia que chega depois de a pessoa ter mudado não escreve
             // nem fala: o stream continua a ser drenado, mas em silêncio.
+            //
+            // A guarda é AQUI, dentro do `handle`, e não só à volta do laço, por
+            // uma razão que não se vê à primeira: sem ela, a metade VISÍVEL
+            // cura-se sozinha — a transcrição já foi limpa e o `setMessages`
+            // procura um `liveId` que já não existe, por isso não aparece bolha
+            // nenhuma — e só a metade AUDÍVEL escapa. A resposta da pessoa
+            // anterior seria lida em voz alta à pessoa seguinte, sem deixar
+            // nada no ecrã que o denunciasse. Tirá-la daqui não parece partir
+            // nada, e é exactamente por isso que tem de ficar.
             if (gen !== turnGenRef.current) return;
             let data = {};
             try { data = JSON.parse(dataText); } catch { /* keep going */ }
@@ -603,7 +624,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
                     }}
                 >
-                    <MidaProactive enabled={enabled} onOpen={() => setOpen(true)} />
+                    <MidaProactive enabled={enabled} userId={userId} onOpen={() => setOpen(true)} />
                     <button
                     type="button"
                     onClick={() => setOpen(true)}

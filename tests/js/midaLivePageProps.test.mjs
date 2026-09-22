@@ -356,6 +356,57 @@ test('dois utilizadores com o mesmo cargo são pessoas diferentes', () => {
     assert.equal(whoami(tree), 99);
 });
 
+// ------------------------------------ páginas SEM os props partilhados (B1)
+// Nem todas as páginas Inertia passam pelo `HandleInertiaRequests`. O
+// `Errors/Private404` é renderizado a partir do tratador de excepções, que está
+// FORA do middleware, e chega com `auth` e mais nada. Como o URL muda, o
+// `navigate` dispara na mesma — e sem guarda o store publicava um mundo onde
+// ninguém está autenticado e ninguém tem Mida: uma navegação a apagar a
+// conversa e a cortar a voz a meio, que é precisamente o que este PR existe
+// para impedir.
+
+/** O que o tratador de excepções manda: `auth` e nada mais. */
+const PRIVATE_404 = { component: 'Errors/Private404', url: '/nao-existe', props: { auth: { user: { id: 7 } } } };
+
+test('um 404 privado não mexe em nada — nem nas capacidades nem na identidade', () => {
+    const tree = mount(CEO);
+    const capability0 = mod.probe.capabilityRuns;
+    const identity0 = mod.probe.identityRuns;
+
+    act(() => mod.emit('navigate', PRIVATE_404));
+
+    assert.deepEqual(
+        caps(tree),
+        { enabled: true, avatar: true, voice: true, speech: true },
+        'uma página sem props partilhados não é uma página sem Mida'
+    );
+    assert.equal(whoami(tree), 7, 'nem é uma página sem ninguém autenticado');
+    assert.equal(mod.probe.capabilityRuns, capability0, 'a voz não pode ser cortada por um 404');
+    assert.equal(mod.probe.identityRuns, identity0, 'nem a conversa apagada');
+});
+
+test('e sair da sessão CONTINUA a contar — a diferença é a chave, não o valor', () => {
+    // Sair traz `authUserId: null`: a chave ESTÁ lá. Um teste por valor falsy
+    // tratava isto como «página sem props» e deixava a Mida da pessoa anterior
+    // montada — o mesmo defeito ao contrário.
+    const tree = mount(CEO);
+
+    act(() => mod.emit('navigate', LOGIN));
+
+    assert.equal(whoami(tree), null);
+    assert.equal(caps(tree).enabled, false);
+});
+
+test('o store guarda os props da última página VÁLIDA', () => {
+    const tree = mount(CEO);
+
+    act(() => mod.emit('navigate', PRIVATE_404));
+    act(() => mod.emit('navigate', PRIVATE_404));
+
+    assert.equal(mod.getLivePageProps().authUserId, 7, 'dois 404 seguidos não apagam o que se sabia');
+    assert.equal(whoami(tree), 7);
+});
+
 // ---------------------------------------------------------------- o app.jsx
 // A ligação em si não se vê no teste acima: o `MidaMount` podia estar certo e o
 // `app.jsx` continuar a montar o widget velho com a fotografia velha.

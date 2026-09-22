@@ -36,8 +36,36 @@ let currentProps = {};
 const listeners = new Set();
 let unsubscribeRouter = null;
 
+/**
+ * A chave que só existe quando os props PARTILHADOS lá estão — ou seja, quando
+ * a resposta passou pelo `HandleInertiaRequests`.
+ *
+ * Nem todas as páginas Inertia passam por lá. O `Errors/Private404` é
+ * renderizado a partir do tratador de excepções, que está FORA do middleware, e
+ * chega com `auth` e mais nada: sem `authUserId`, sem `mida*`. Como o URL muda,
+ * o Inertia dispara `navigate` na mesma, e sem esta guarda o store publicava um
+ * mundo em que ninguém está autenticado e ninguém tem Mida — uma navegação a
+ * fazer o que só uma troca de pessoa pode fazer: apagar a conversa e cortar a
+ * voz a meio da frase. Só o 404 faz isto; 419/403/405/429/503/500 devolvem
+ * Blade e o cliente nem chega a chamar o `setPage`.
+ */
+const SHARED_PROPS_MARKER = 'authUserId';
+
+/**
+ * Tem esta página os props partilhados?
+ *
+ * Pela PRESENÇA DA CHAVE, nunca pelo valor. Sair da sessão é uma navegação
+ * legítima e chega com `authUserId: null` — um teste por valor falsy tratava
+ * uma saída de sessão como uma página sem props e deixava a Mida da pessoa
+ * anterior montada, que é o defeito ao contrário.
+ */
+const hasSharedProps = (props) =>
+    typeof props === 'object' && props !== null && SHARED_PROPS_MARKER in props;
+
 function publish(props) {
-    currentProps = props ?? {};
+    if (!hasSharedProps(props)) return;
+
+    currentProps = props;
     listeners.forEach((listener) => listener());
 }
 
