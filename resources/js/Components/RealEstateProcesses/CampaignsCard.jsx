@@ -103,9 +103,14 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
     };
 
     const remove = (c) => {
-        const extra = c.leads_count > 0
-            ? `\n\nAs ${c.leads_count} leads desta campanha ficam no Centro de Leads — não são apagadas.`
-            : "";
+        // A concordância acompanha a contagem: «As 1 leads» aparecia aqui e no
+        // flash do servidor, nos dois sítios onde a frase é composta.
+        const extra =
+            c.leads_count === 0
+                ? ""
+                : c.leads_count === 1
+                  ? "\n\nA lead desta campanha fica no Centro de Leads — não é apagada."
+                  : `\n\nAs ${c.leads_count} leads desta campanha ficam no Centro de Leads — não são apagadas.`;
         if (!window.confirm(`Remover a campanha «${c.name}»?${extra}`)) return;
         router.delete(route("real-estate.process.delete-campaign", { id: process.id, campaignId: c.id }), {
             preserveScroll: true,

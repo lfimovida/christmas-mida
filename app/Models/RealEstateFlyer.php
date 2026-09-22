@@ -52,7 +52,14 @@ class RealEstateFlyer extends Model
     public const TEMPLATE_DESCRIPTIONS = [
         'classico' => 'Fotografia em cima, faixa de preço e grelha de características.',
         'moderno' => 'Fotografia a toda a página com o texto por cima.',
-        'minimal' => 'Fundo branco, tipografia grande, tira de fotografias em baixo.',
+        // «Tira de fotografias» era uma promessa que o desenho não cumpre: o
+        // flyer tem UMA fotografia, a que o consultor escolheu. E é assim de
+        // propósito — puxar as outras do imóvel faria o criativo mudar sozinho
+        // quando alguém acrescentasse uma fotografia, sem ninguém o gravar, e
+        // era precisamente isso que a comparação com a fotografia dos dados
+        // existe para impedir. O que se corrige é a frase, que é o que o
+        // consultor lê para escolher o modelo.
+        'minimal' => 'Fundo branco, tipografia grande, fotografia em baixo.',
     ];
 
     /** Os campos editáveis do criativo, pela ordem em que aparecem no ecrã. */
@@ -241,10 +248,14 @@ class RealEstateFlyer extends Model
         if (($area = self::formatArea($house?->area)) !== null) {
             $specs[] = ['label' => 'Área bruta', 'value' => $area];
         }
-        if ($house?->bedrooms !== null) {
+        // `> 0` e não `!== null`: um terreno tem zero quartos e zero casas de
+        // banho, e imprimir «Quartos 0 / Casas de banho 0» num flyer de terreno
+        // lê-se como defeito a quem o recebe. Não ter quartos não é uma
+        // característica do imóvel — é a ausência de uma.
+        if (($house?->bedrooms ?? 0) > 0) {
             $specs[] = ['label' => 'Quartos', 'value' => (string) $house->bedrooms];
         }
-        if ($house?->bathrooms !== null) {
+        if (($house?->bathrooms ?? 0) > 0) {
             $specs[] = ['label' => 'Casas de banho', 'value' => (string) $house->bathrooms];
         }
         if ($house?->energy_rating) {

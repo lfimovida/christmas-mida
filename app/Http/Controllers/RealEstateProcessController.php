@@ -2162,9 +2162,11 @@ class RealEstateProcessController extends Controller
         $leads = $campaign->leads()->count();
         $campaign->delete();
 
-        return redirect()->back()->with('success', $leads > 0
-            ? 'Campanha removida. As ' . $leads . ' leads que tinha ficam no Centro de Leads, sem campanha associada.'
-            : 'Campanha removida.');
+        return redirect()->back()->with('success', 'Campanha removida.' . match (true) {
+            $leads === 0 => '',
+            $leads === 1 => ' A lead que tinha fica no Centro de Leads, sem campanha associada.',
+            default => ' As ' . $leads . ' leads que tinha ficam no Centro de Leads, sem campanha associada.',
+        });
     }
 
     private function validateCampaign(Request $request): array

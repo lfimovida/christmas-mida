@@ -207,13 +207,34 @@ class RealEstateCampaignTest extends TestCase
             'real_estate_campaign_id' => $campaign->id,
         ]);
 
+        // Uma lead, singular — «As 1 leads» era o que se lia, aqui e na
+        // confirmação do browser.
         $this->actingAs($process->assignee)
             ->delete(route('real-estate.process.delete-campaign', ['id' => $process->id, 'campaignId' => $campaign->id]))
-            ->assertSessionHas('success', fn ($m) => str_contains($m, '1 leads') && str_contains($m, 'Centro de Leads'));
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'A lead que tinha fica no Centro de Leads')
+                && ! str_contains($m, '1 leads'));
 
         $this->assertDatabaseMissing('real_estate_campaigns', ['id' => $campaign->id]);
         $this->assertSame(1, Lead::count());
         $this->assertNull(Lead::first()->real_estate_campaign_id);
+    }
+
+    /** Com mais do que uma, a frase vai ao plural e conta. */
+    public function test_deleting_a_campaign_with_several_leads_counts_them(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        foreach (['a', 'b', 'c'] as $n) {
+            Lead::create([
+                'name' => $n, 'email' => $n . '@example.test',
+                'interest' => 'imobiliario', 'status' => 'novo',
+                'real_estate_campaign_id' => $campaign->id,
+            ]);
+        }
+
+        $this->actingAs($process->assignee)
+            ->delete(route('real-estate.process.delete-campaign', ['id' => $process->id, 'campaignId' => $campaign->id]))
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'As 3 leads que tinha ficam'));
     }
 
     /** Sem leads a frase não inventa um número. */

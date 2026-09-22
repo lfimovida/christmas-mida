@@ -105,6 +105,28 @@ class RealEstateFlyerTest extends TestCase
         $this->assertSame($first->id, $this->createFlyer($process)->hero_house_image_id);
     }
 
+    /**
+     * Um terreno não leva «Quartos 0 / Casas de banho 0».
+     *
+     * Não ter quartos não é uma característica do imóvel, é a ausência de uma —
+     * e impressa num flyer lê-se como defeito a quem o recebe.
+     */
+    public function test_a_plot_does_not_advertise_zero_bedrooms(): void
+    {
+        $process = $this->openProcess();
+        $process->house->update([
+            'property_type' => 'Terreno', 'bedrooms' => 0, 'bathrooms' => 0, 'area' => 1200,
+        ]);
+
+        $labels = array_column($this->createFlyer($process->fresh())->fields['specs'], 'label');
+
+        $this->assertNotContains('Quartos', $labels);
+        $this->assertNotContains('Casas de banho', $labels);
+        // …e o que o terreno tem continua lá.
+        $this->assertContains('Tipologia', $labels);
+        $this->assertContains('Área bruta', $labels);
+    }
+
     public function test_three_templates_and_no_more(): void
     {
         $process = $this->openProcess();
@@ -124,6 +146,22 @@ class RealEstateFlyerTest extends TestCase
         $this->actingAs($process->assignee)
             ->post(route('real-estate.process.store-flyer', ['id' => $process->id]), ['template' => 'classico'])
             ->assertSessionHasErrors('template');
+    }
+
+    /**
+     * A descrição de cada modelo é o que o consultor lê para o escolher, por
+     * isso não pode prometer o que o desenho não faz: a do Minimal dizia «tira
+     * de fotografias» e o flyer tem uma só — a que o consultor escolheu.
+     */
+    public function test_no_template_description_promises_a_photo_strip(): void
+    {
+        foreach (RealEstateFlyer::TEMPLATE_DESCRIPTIONS as $template => $description) {
+            $this->assertStringNotContainsString(
+                'tira de fotografias',
+                mb_strtolower($description),
+                "O modelo «{$template}» promete uma tira de fotografias; o flyer leva uma fotografia só."
+            );
+        }
     }
 
     // --------------------------------------------------- edição do criativo

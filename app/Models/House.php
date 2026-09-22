@@ -187,11 +187,17 @@ class House extends Model
                 : 'o imóvel está desativado na Gestão de Imóveis';
         }
 
+        // A razão é só a CAUSA, sem moldura a repetir o sujeito: o ecrã já disse
+        // «O imóvel não está no site público» por cima, e «O imóvel não aparece
+        // no site público porque o imóvel está desativado…» dizia-o duas vezes
+        // na mesma linha.
+        $reason = $causes ? implode(' e ', $causes) . '.' : null;
+
         return [
             'published' => $published,
-            'reason' => $causes
-                ? 'O imóvel não aparece no site público porque ' . implode(' e ', $causes) . '.'
-                : null,
+            'reason' => $reason === null
+                ? null
+                : mb_strtoupper(mb_substr($reason, 0, 1)) . mb_substr($reason, 1),
             'advertising_process' => $advertising,
             'latest_process' => $latest,
         ];
