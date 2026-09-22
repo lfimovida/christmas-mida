@@ -218,6 +218,36 @@ async function loadComponent(relPath) {
     return (await import(pathToFileURL(out).href)).default;
 }
 
+// O MÓDULO inteiro, e não só o default: há lógica exportada à parte do
+// componente por ser a única forma de a alcançar sem um clique (ver
+// simulatorExpenseRowLabel).
+async function loadModule(relPath) {
+    const cache = join(root, "node_modules", ".cache", "lf-js-tests");
+    mkdirSync(cache, { recursive: true });
+    const dir = mkdtempSync(join(cache, "mod-"));
+    const stub = join(dir, "inertia-stub.js");
+    writeFileSync(
+        stub,
+        "export const router = {}; export const usePage = () => ({ props: {} }); export const Link = () => null; export const Head = () => null; export const useForm = () => ({});"
+    );
+    const out = join(dir, "component.mjs");
+    await build({
+        entryPoints: [join(root, "resources/js", relPath)],
+        outfile: out,
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        jsx: "automatic",
+        logLevel: "silent",
+        define: { "import.meta.env": "{}" },
+        external: ["react", "react-dom", "react/jsx-runtime"],
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+        alias: { "@": join(root, "resources/js"), "@inertiajs/react": stub },
+        loader: { ".jsx": "jsx", ".js": "jsx", ".png": "dataurl", ".svg": "dataurl", ".jpg": "dataurl" },
+    });
+    return await import(pathToFileURL(out).href);
+}
+
 const html = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 // As entidades voltam a ser caracteres: o React escapa `>` em «> 1.000%» e um
 // teste que procurasse o texto como ele aparece no ecrã não o encontrava.
@@ -455,4 +485,115 @@ test("a regra da idade dá o mesmo que o servidor, caso a caso", () => {
         assert.equal(r.effectiveMaxTerm, c.effectiveMaxTerm, `${c.nome} (com o teto do segurador)`);
         assert.equal(r.impossible, c.impossible, `${c.nome} (não é possível simular?)`);
     }
+});
+
+// ---------------------------------------------------------------------------
+// 5. LF-100280 — o aviso dos impostos descreve o imposto que EXISTE
+// ---------------------------------------------------------------------------
+//
+// A validação em browser do #348 encontrou, num segundo sítio, o defeito que o
+// M-A corrigiu na nota da TAEG: uma frase que nomeia encargos sem perguntar
+// quais entraram no cenário. Numa transferência os impostos de escritura são só
+// o Selo do CRÉDITO (1 080,00 € = 0,6% de 180 000), e a página mandava na mesma
+// o cliente confirmar junto da Autoridade Tributária um IMT que nunca lhe foi
+// cobrado — contradizendo o formulário do ecrã anterior, que diz «Sem IMT nem
+// Imposto do Selo da aquisição».
+//
+// O aviso NÃO desaparece: passa a descrever o imposto que existe. As duas
+// versões (confirmada pela L&F e por confirmar) são exercidas, porque as duas
+// estavam erradas numa transferência.
+
+const withAcquisitionTaxes = (included) =>
+    FIXTURE.map((sc) => ({ ...sc, impostos_aquisicao_incluidos: included }));
+
+const DISPLAY_UNCONFIRMED = { ...DISPLAY, imtConfirmed: false };
+const DISPLAY_CONFIRMED = { ...DISPLAY, imtConfirmed: true, imtConfirmedAt: "21/09/2026" };
+
+test("SimulationResults: numa AQUISIÇÃO o aviso do IMT fica como estava", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const t = text(html(Results, { scenarios: withAcquisitionTaxes(true), display: DISPLAY_UNCONFIRMED }));
+    assert.match(t, /IMT e Imposto do Selo são ESTIMATIVAS/);
+    assert.match(t, /Autoridade Tributária/);
+    assert.match(t, /IMT Jovem/, "as ressalvas de regime só fazem sentido onde há IMT");
+});
+
+test("SimulationResults: sem impostos da compra, o aviso deixa de falar de IMT", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const t = text(html(Results, { scenarios: withAcquisitionTaxes(false), display: DISPLAY_UNCONFIRMED }));
+
+    // Continua a avisar — há um imposto (o Selo do crédito) e ele é estimado.
+    assert.match(t, /ESTIMATIVA/, "o aviso não pode desaparecer: há um imposto para avisar");
+    assert.match(t, /não há IMT nem Imposto do Selo da aquisição/);
+    assert.match(t, /Selo do crédito/);
+
+    // E deixa de mandar confirmar um IMT que ninguém cobrou.
+    assert.doesNotMatch(t, /IMT e Imposto do Selo são ESTIMATIVAS/);
+    assert.doesNotMatch(t, /Autoridade Tributária/);
+    assert.doesNotMatch(t, /IMT Jovem|2\.ª habitação|Açores e Madeira/);
+});
+
+test("SimulationResults: a versão CONFIRMADA pela L&F também não anuncia IMT numa transferência", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const comprou = text(html(Results, { scenarios: withAcquisitionTaxes(true), display: DISPLAY_CONFIRMED }));
+    assert.match(comprou, /Tabela de IMT e taxas de Imposto do Selo confirmadas pela L&F em 21\/09\/2026/);
+
+    const transferiu = text(html(Results, { scenarios: withAcquisitionTaxes(false), display: DISPLAY_CONFIRMED }));
+    assert.match(transferiu, /Taxas de Imposto do Selo confirmadas pela L&F em 21\/09\/2026/);
+    assert.doesNotMatch(transferiu, /Tabela de IMT/, "não há tabela de IMT a confirmar quando não há IMT");
+    assert.match(transferiu, /não há IMT nem Imposto do Selo da aquisição/);
+});
+
+test("SimulationResults: sem a chave no payload, o aviso do IMT mantém-se (comportamento antigo)", async () => {
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    // Uma sessão aberta antes do deploy não traz `impostos_aquisicao_incluidos`.
+    // Avisar a mais sobre um imposto que existe é inofensivo; avisar sobre um
+    // que não existe é o defeito — por isso o default é o aviso completo.
+    const semChave = FIXTURE.map(({ impostos_aquisicao_incluidos, ...rest }) => rest);
+    const t = text(html(Results, { scenarios: semChave, display: DISPLAY_UNCONFIRMED }));
+
+    assert.match(t, /IMT e Imposto do Selo são ESTIMATIVAS/);
+});
+
+test("SimulationResults: a LINHA dos impostos também não nomeia um IMT que não entrou", async () => {
+    // O terceiro sítio do mesmo defeito, e o que explica porque escapou: a
+    // linha dos custos únicos só existe nas vistas «1º Mês» e «Até fim do
+    // empréstimo», e a vista por defeito é a mensal. Trocar de vista é um
+    // clique, que o render estático não dá — por isso o rótulo é testado pela
+    // função que o decide.
+    const { simulatorExpenseRowLabel } = await loadModule("Components/CreditSimulator/SimulationResults.jsx");
+
+    const base = "Impostos de escritura (IMT + Selo)";
+    const final = "Impostos de escritura (IMT + Selo) (uma vez, na escritura)";
+
+    // Com compra, fica tudo como está.
+    assert.equal(simulatorExpenseRowLabel(base, true), base);
+    assert.equal(simulatorExpenseRowLabel(final, true), final);
+
+    // Sem compra, a linha não nomeia o IMT — nas duas vistas.
+    assert.equal(simulatorExpenseRowLabel(base, false), "Impostos de escritura (Selo do crédito)");
+    assert.equal(
+        simulatorExpenseRowLabel(final, false),
+        "Impostos de escritura (Selo do crédito) (uma vez, na escritura)",
+        "a vista «Até fim do empréstimo» acrescenta um sufixo ao rótulo"
+    );
+
+    // E não toca em mais nenhuma linha.
+    for (const outra of ["Seguro de Vida", "DPA (Documento particular autenticado)", "Custos Contratuais"]) {
+        assert.equal(simulatorExpenseRowLabel(outra, false), outra, outra);
+    }
+    assert.doesNotThrow(() => simulatorExpenseRowLabel(undefined, false));
+});
+
+test("SimulationResults: a vista por defeito (mensal) não mostra a linha dos impostos", async () => {
+    // Fixa a razão por que o defeito escapou, para que deixar de ser verdade se
+    // note: se um dia a linha passar a aparecer na vista por defeito, o teste
+    // acima deixa de ser a única cobertura e este avisa.
+    const Results = await loadComponent("Components/CreditSimulator/SimulationResults.jsx");
+
+    const t = text(html(Results, { scenarios: withAcquisitionTaxes(false), display: DISPLAY_UNCONFIRMED }));
+    assert.doesNotMatch(t, /Impostos de escritura/);
 });

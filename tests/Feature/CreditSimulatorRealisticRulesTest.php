@@ -745,6 +745,104 @@ class CreditSimulatorRealisticRulesTest extends TestCase
         $this->assertNull($response->json('scenarios.0.taxa_esforco_nota'));
     }
 
+    /**
+     * LF-100280 — o aviso dos impostos tem de descrever o imposto que EXISTE.
+     *
+     * A validação em browser do #348 encontrou, num segundo sítio, o defeito que
+     * o M-A corrigiu na nota da TAEG: uma frase que nomeia encargos sem
+     * perguntar quais entraram no cenário. Aqui fixa-se o que o servidor
+     * PROMETE à página — `impostos_aquisicao_incluidos` tem de concordar, tipo a
+     * tipo, com os impostos que de facto entraram em `impostos_escritura`.
+     *
+     * A verificação é sobre os NÚMEROS e não sobre o tipo de financiamento: o
+     * que interessa é o que entrou na conta, e é isso que a frase afirma.
+     */
+    public function test_the_payload_says_whether_the_purchase_taxes_actually_entered(): void
+    {
+        $user = $this->internalUser();
+
+        $taxOf = fn ($r) => (float) str_replace(
+            ['.', ','],
+            ['', '.'],
+            $r->json('scenarios.0.banks.0.impostos_escritura')
+        );
+
+        // Só o Selo do crédito: 0,6% de 180 000 (verba 17.1.3, prazo ≥ 5 anos).
+        // É o número que a validação em browser leu no ecrã — 1 080,00 €.
+        $seloDoCredito = 180000 * 0.6 / 100;
+
+        $acquisition = $this->internalSimulate($user, ['financing_type' => 'aquisicao'])->assertOk();
+        $this->assertTrue(
+            $acquisition->json('scenarios.0.impostos_aquisicao_incluidos'),
+            'numa aquisição o IMT e o Selo da compra entram mesmo'
+        );
+        $this->assertGreaterThan(
+            $seloDoCredito,
+            $taxOf($acquisition),
+            'e vêem-se no total: há mais do que o Selo do crédito'
+        );
+
+        foreach (['transferencia', 'medida_100'] as $type) {
+            $response = $this->internalSimulate($user, ['financing_type' => $type])->assertOk();
+
+            $this->assertFalse(
+                $response->json('scenarios.0.impostos_aquisicao_incluidos'),
+                "em «{$type}» não há compra a tributar"
+            );
+            $this->assertEqualsWithDelta(
+                $seloDoCredito,
+                $taxOf($response),
+                0.01,
+                "em «{$type}» os impostos de escritura são SÓ o Selo do crédito — é isso que a frase tem de dizer"
+            );
+
+            // A resposta é a mesma nos quatro cenários: o tipo de financiamento
+            // não muda com a estrutura de taxa.
+            foreach ($response->json('scenarios') as $i => $scenario) {
+                $this->assertFalse($scenario['impostos_aquisicao_incluidos'], "cenário {$i} de «{$type}»");
+            }
+        }
+    }
+
+    /**
+     * E o mesmo pelo simulador PÚBLICO, que é onde a validação em browser
+     * encontrou o defeito: a página de resultados recebe a resposta por cenário.
+     */
+    public function test_the_public_results_carry_the_same_answer(): void
+    {
+        $this->simulatePublicly(['financing_type' => CreditSimulatorService::FINANCING_TRANSFER]);
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Public/SimularCreditoResultados')
+                ->where('scenarios.0.impostos_aquisicao_incluidos', false));
+
+        $this->simulatePublicly(['financing_type' => CreditSimulatorService::FINANCING_ACQUISITION]);
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Public/SimularCreditoResultados')
+                ->where('scenarios.0.impostos_aquisicao_incluidos', true));
+    }
+
+    /**
+     * Sem valor de aquisição não há IMT nem Selo da compra a entrar, mesmo numa
+     * AQUISIÇÃO — e a frase segue os números, não o rótulo do produto. É o caso
+     * que mostra porque é que a pergunta não é «que tipo de financiamento é?».
+     */
+    public function test_an_acquisition_without_an_acquisition_value_has_no_purchase_taxes_either(): void
+    {
+        $response = $this->internalSimulate($this->internalUser(), [
+            'financing_type' => CreditSimulatorService::FINANCING_ACQUISITION,
+            'acquisition_value' => null,
+        ])->assertOk();
+
+        $this->assertFalse(
+            $response->json('scenarios.0.impostos_aquisicao_incluidos'),
+            'sem valor de aquisição não há IMT calculado — a frase não o pode anunciar'
+        );
+    }
+
     // ------------------------------------------------------------- utilitários
 
     private function simulatePublicly(array $overrides = [])
