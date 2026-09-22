@@ -62,6 +62,37 @@ class RealEstateMarketingTest extends TestCase
         $this->assertSame(1, HouseImage::where('house_id', $this->process->house_id)->count());
     }
 
+    /**
+     * LF-1422. An SVG is XML that can carry a <script>, and these files go to
+     * the PUBLIC disk: Apache serves them off our own origin, unauthenticated,
+     * as image/svg+xml. Laravel's `image` rule allows svg (and gif and bmp),
+     * so the rule used to accept exactly the one format that turns an upload
+     * into stored XSS — while the error message promised JPG/PNG/WEBP.
+     *
+     * The legitimate half of this test matters as much as the SVG half: a
+     * rule so tight that nothing gets through would pass the rejection
+     * assertion and break the feature.
+     */
+    public function test_a_scriptable_image_format_is_rejected_as_a_photo(): void
+    {
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-house-images', ['id' => $this->process->id]),
+            ['images' => [UploadedFile::fake()->createWithContent('planta.svg', $svg)]]
+        )->assertSessionHasErrors('images.0');
+
+        $this->assertSame(0, HouseImage::where('house_id', $this->process->house_id)->count());
+
+        // And the formats the message promises still go through.
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-house-images', ['id' => $this->process->id]),
+            ['images' => [UploadedFile::fake()->image('fachada.png'), UploadedFile::fake()->image('sala.jpg')]]
+        )->assertSessionHasNoErrors();
+
+        $this->assertSame(2, HouseImage::where('house_id', $this->process->house_id)->count());
+    }
+
     public function test_a_photo_of_another_house_cannot_be_deleted_through_this_process(): void
     {
         $other = $this->makeHouse();

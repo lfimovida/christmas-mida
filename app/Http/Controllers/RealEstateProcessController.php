@@ -1334,6 +1334,13 @@ class RealEstateProcessController extends Controller
     public const PROPERTY_DOCUMENT_MIMES = 'pdf,jpg,jpeg,png';
 
     /**
+     * The only formats a house photo may be (LF-1422). Narrower than Laravel's
+     * `image` rule on purpose — see uploadHouseImages(). Admin\HouseController
+     * uses the same list for the same reason: both write to the public disk.
+     */
+    public const HOUSE_IMAGE_MIMES = 'jpg,jpeg,png,webp';
+
+    /**
      * Carrega (ou substitui) o ficheiro de uma linha da checklist de documentos
      * do imóvel.
      *
@@ -1521,12 +1528,19 @@ class RealEstateProcessController extends Controller
         }
         $this->assertMarketingUnlocked($process);
 
+        // `mimes` and not `image` alone (LF-1422): Laravel's `image` rule is
+        // jpg, jpeg, png, gif, bmp, SVG, webp — and an SVG is XML that can
+        // carry a <script>. These files land on the PUBLIC disk and are served
+        // straight off our own origin, unauthenticated, under the content type
+        // the extension implies, so an accepted SVG is stored XSS. The message
+        // below already promised three formats; the rule now matches it.
         $request->validate([
             'images' => 'required|array|min:1|max:20',
-            'images.*' => 'image|max:' . self::CONTRACT_MAX_KB,
+            'images.*' => 'image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . self::CONTRACT_MAX_KB,
         ], [
             'images.required' => 'Escolhe pelo menos uma fotografia.',
             'images.*.image' => 'Só são aceites imagens (JPG, PNG, WEBP).',
+            'images.*.mimes' => 'Só são aceites imagens (JPG, PNG, WEBP).',
             'images.*.max' => 'Cada fotografia não pode exceder 16MB.',
         ]);
 
