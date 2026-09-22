@@ -310,8 +310,19 @@ export default function TeamDashboard({ resultados }) {
         ...periodParams('team_policies'),
     });
 
-    // "Pendentes" spans several statuses and the list filters by a single one,
-    // so it passes none and shows every proposal in the period.
+    // The status id pre-selects the list's own filter — same as on the Pessoal
+    // tab (Personal.jsx), and the two must stay the same link with a different
+    // "whose".
+    //
+    // "Pendentes" IS several statuses, and until 10 Aug that was the reason
+    // this link passed none: no single id could express the group, so it opened
+    // the list on every status in the period. That stopped being true with
+    // cb38d3e29 — ProposalStatus::PENDING_FILTER_VALUE ('pending') travels as a
+    // sentinel the list expands into the six ids, exactly the ones the counter
+    // used. The comment that said otherwise outlived its own premise here by
+    // six weeks and contradicted the model's docblock, which already promised
+    // that the counter, this list's filter and the "pendentes de meses
+    // anteriores" banner all read the same rule (LF-1374).
     const proposalsLink = (statusId = null) => route('proposal.review', {
         ...memberParam,
         ...(statusId ? { status_id: statusId } : {}),
@@ -486,7 +497,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Pendentes"
                             hint={HINTS.pendingProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
-                            plusHyperLinkRoute={proposalsLink()}
+                            plusHyperLinkRoute={proposalsLink('pending')}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
