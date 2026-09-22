@@ -34,6 +34,28 @@ class CreditSimulatorService
      */
     public const EFFORT_RATE_DISPLAY_CAP_PCT = 1000.0;
 
+    /**
+     * LF-100280 — PORQUÊ não entraram impostos da compra neste cenário.
+     *
+     * O booleano sozinho não chega, e a revisão do #349 mostrou porquê: são
+     * dois casos com consequências opostas para o cliente, e a página dizia a
+     * frase de um deles aos dois.
+     *
+     *  - SEM_COMPRA: transferência (ou medida 100%) — não há compra de imóvel a
+     *    tributar, e dizê-lo é correto.
+     *  - SEM_VALOR: é uma AQUISIÇÃO, mas o valor de aquisição não foi indicado
+     *    (o campo é opcional). Não há número para estimar o IMT — mas a compra
+     *    existe e o imposto é devido. Dizer «não há compra a tributar» a este
+     *    cliente é uma afirmação sobre a OBRIGAÇÃO FISCAL dele, não sobre o
+     *    número, e é falsa.
+     *
+     * `null` = não se afirma nada, e a página mostra a ressalva completa do IMT.
+     * É o lado seguro: avisar a mais sobre um imposto que existe é inofensivo;
+     * negar um que existe não é.
+     */
+    public const NO_ACQUISITION_TAXES_NO_PURCHASE = 'sem_compra';
+    public const NO_ACQUISITION_TAXES_NO_VALUE = 'sem_valor';
+
     /** @return array<int, string> */
     public static function financingTypes(): array
     {
@@ -621,11 +643,35 @@ class CreditSimulatorService
         // mesma afirmação sem a fazer (o aviso de estimativa do IMT). A resposta
         // passa a ir no payload, para que nenhuma terceira frase tenha de a
         // adivinhar a partir do tipo de financiamento.
+        //
+        // A SOMA é deliberada e não estética: o primeiro escalão da tabela em
+        // vigor é 0% até 106 346 €, por isso `imt > 0` sozinho teria suprimido a
+        // ressalva em TODAS as compras abaixo desse valor (uma compra de
+        // 100 000 € tem imt = 0,00 e selo_aquisicao = 800,00). Soma de dois
+        // não-negativos só é zero quando ambos são zero. Não trocar por um `||`
+        // sobre uma das parcelas.
         $acquisitionTaxesInScenario = ($breakdown['imt'] + $breakdown['selo_aquisicao']) > 0;
+
+        // LF-100280 — e PORQUÊ, quando não entraram. Ver as constantes: a mesma
+        // origem, um campo a mais, nenhum segundo mecanismo. O servidor é o
+        // único sítio onde as duas coisas se sabem ao mesmo tempo (o tipo de
+        // financiamento e o valor de aquisição); no componente uma transferência
+        // e uma aquisição sem valor são indistinguíveis, porque as duas deixam o
+        // campo vazio.
+        $acquisitionValueGiven = $acquisitionValue !== null && $acquisitionValue > 0;
+        $acquisitionTaxesReason = match (true) {
+            $acquisitionTaxesInScenario => null,
+            ! self::paysAcquisitionTaxes($financingType) => self::NO_ACQUISITION_TAXES_NO_PURCHASE,
+            ! $acquisitionValueGiven => self::NO_ACQUISITION_TAXES_NO_VALUE,
+            // Uma compra COM valor cujos impostos deram zero (só possível com a
+            // configuração alterada). Não se afirma nada: fica a ressalva
+            // completa, que é sempre verdadeira para quem compra.
+            default => null,
+        };
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInScenario) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInScenario, $acquisitionTaxesReason) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
@@ -671,6 +717,8 @@ class CreditSimulatorService
                 // a partir do tipo de financiamento: a pergunta é sobre o que
                 // entrou na conta, não sobre o rótulo do produto.
                 'impostos_aquisicao_incluidos' => $acquisitionTaxesInScenario,
+                // LF-100280 — o motivo, quando não entraram. Ver as constantes.
+                'impostos_aquisicao_motivo' => $acquisitionTaxesReason,
                 // M-D — quando não há TAEG, dizer porquê em vez de a linha
                 // simplesmente desaparecer.
                 'taeg_note' => $taeg === null
