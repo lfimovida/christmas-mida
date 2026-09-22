@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import axios from "axios";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
@@ -67,13 +68,13 @@ export default function CpcvCard({ process, canManage }) {
     const draft = async () => {
         setDrafting(true);
         try {
-            const res = await window.axios.post(route("real-estate.process.draft-cpcv-clause", { id: process.id }), { brief });
-            addClause(res.data?.draft || "");
+            const { data } = await axios.post(route("real-estate.process.draft-cpcv-clause", { id: process.id }), { brief });
+            addClause(data.draft || "");
             setBrief("");
             handleToast({ message: "Rascunho da Mida acrescentado. Revê-o e guarda.", type: "success" });
-        } catch (e) {
-            const errors = e?.response?.data?.errors;
-            toastErrors(errors, e?.response?.data?.message || "A Mida não conseguiu redigir a cláusula.");
+        } catch (error) {
+            const errors = error?.response?.data?.errors;
+            toastErrors(errors, "A Mida não conseguiu redigir a cláusula agora.");
         } finally {
             setDrafting(false);
         }
