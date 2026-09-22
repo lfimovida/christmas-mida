@@ -8,6 +8,7 @@ import MarketingConsentsCard from "../../ResponsibilityCards/MarketingConsents";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import CreditSimulatorSettingsCard from "../../ResponsibilityCards/CreditSimulatorSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
+import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 
@@ -49,9 +50,13 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <CreditSimulatorSettingsCard />}
-            {/* «Documentos Exigidos» moved to Gestão Imobiliário (Ricardo,
-                22/09/2026): it is opened from the property checklist far more
-                often than from here, and that is where people look for it. */}
+            {/* Stays here, and not under Gestão Imobiliário, because the screen
+                governs BOTH checklists — the property one and the funding one.
+                Filing it under real estate would say it is a real-estate
+                setting, and whoever needed to change the credit checklist would
+                look in the wrong area (Ricardo, 22/09/2026, reverting the move
+                made earlier the same day). */}
+            {isCEO && <RequiredDocumentsCard />}
             {isCEO && <PostTrainingFollowupCard />}
         </ResponsibilityContainer>
     );
