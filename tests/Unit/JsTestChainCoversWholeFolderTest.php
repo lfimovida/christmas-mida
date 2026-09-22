@@ -25,6 +25,12 @@ use PHPUnit\Framework\TestCase;
  * Vive no PHPUnit de propósito: se o defeito voltasse a ser só do lado do JS, a
  * própria cadeia partida seria quem teria de o denunciar — e uma cadeia partida
  * não denuncia nada.
+ *
+ * A revisão adversarial do #352 chegou depois da fusão e encontrou dois buracos
+ * NESTA rede, os dois corrigidos aqui: o `str_starts_with` que aceitava
+ * `node tests/js/run.mjs || true` (A1) e a varredura não recursiva, que deixava
+ * `mkdir` + `mv` esconder um terço da suite das duas redes ao mesmo tempo (A2).
+ * Uma rede com um buraco é pior do que nenhuma, porque se confia nela.
  */
 class JsTestChainCoversWholeFolderTest extends TestCase
 {
@@ -41,11 +47,31 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         return $json['scripts'] ?? [];
     }
 
-    /** Ficheiros `.mjs` em tests/js/, e quais deles são testes. */
+    /**
+     * Ficheiros em tests/js/, RECURSIVAMENTE, em caminhos relativos à pasta.
+     *
+     * O `scandir` não descia a subpastas (revisão do #352, A2): um
+     * `mkdir tests/js/arquivo` seguido de `mv` tirava ficheiros das DUAS redes
+     * de uma vez — não contavam como testes nem como *strays*. Medido: 10 dos
+     * 32 movidos, incluindo os dois vermelhos, e as duas redes verdes.
+     *
+     * Lista TUDO, e não só os `.mjs`, para as duas redes concordarem sobre o
+     * que é "um ficheiro que ninguém corre": o corredor já trata qualquer
+     * ficheiro não-`.mjs` como *stray*, e a rede PHP olhava só para `.mjs`.
+     */
     private function jsFolder(): array
     {
         $dir = $this->repoRoot() . '/tests/js';
-        $all = array_values(array_filter(scandir($dir), fn ($f) => str_ends_with($f, '.mjs')));
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+        );
+
+        $all = [];
+        foreach ($iterator as $file) {
+            if ($file->isFile()) {
+                $all[] = str_replace('\\', '/', substr($file->getPathname(), strlen($dir) + 1));
+            }
+        }
         sort($all);
 
         return [
@@ -73,14 +99,29 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         $scripts = $this->packageScripts();
 
         $this->assertArrayHasKey('test:js', $scripts, 'o package.json deixou de ter um `test:js`');
-        // `str_starts_with` e não igualdade: acrescentar uma opção ao corredor é
-        // legítimo; o que não pode voltar é a cadeia começar por nomes de
-        // ficheiros (garantido pelo teste da enumeração, a seguir).
-        $this->assertTrue(
-            str_starts_with($scripts['test:js'], 'node tests/js/run.mjs'),
-            'o `test:js` tem de delegar no corredor que percorre a pasta (tests/js/run.mjs); '
-            . "está: {$scripts['test:js']}. Qualquer outra coisa volta a deixar ficheiros de "
-            . 'fora sem ninguém dar por isso.'
+        // IGUALDADE EXACTA, e não `str_starts_with` (revisão do #352, A1). A
+        // folga entrou "para permitir opções ao corredor", mas o run.mjs não lê
+        // o `process.argv` — não há opção nenhuma para permitir. O que a folga
+        // permitia mesmo era isto:
+        //
+        //     "test:js": "node tests/js/run.mjs || true"
+        //
+        // que faz as quatro redes passarem e a cadeia sair a 0 com ficheiros
+        // vermelhos lá dentro. Medido. E não é hipótese de laboratório: o #352
+        // deixou dois vermelhos de propósito, e `|| true` é o gesto mais
+        // tentador de quem quiser uma execução limpa — a mesma armadilha do
+        // `build`-`||`-mask que já mordeu este repositório.
+        //
+        // Se um dia o corredor passar mesmo a aceitar uma opção, acrescenta-se
+        // aqui a forma exata permitida (uma lista de valores aceites), nunca um
+        // prefixo: um prefixo aceita tudo o que venha a seguir, incluindo
+        // operadores de shell.
+        $this->assertSame(
+            'node tests/js/run.mjs',
+            $scripts['test:js'],
+            'o `test:js` tem de ser exatamente a delegação no corredor que percorre a pasta; '
+            . "está: {$scripts['test:js']}. Qualquer sufixo (`|| true`, `; exit 0`, um `&&` com "
+            . 'outro ficheiro) volta a deixar testes de fora ou a calar os que falham.'
         );
     }
 
@@ -109,7 +150,8 @@ class JsTestChainCoversWholeFolderTest extends TestCase
             [],
             $strays,
             'ficheiro(s) em tests/js/ que ninguém corre: ' . implode(', ', $strays) . '. '
-            . 'Ou terminam em `.test.mjs` (e o corredor apanha-os), ou são declarados no HELPERS do tests/js/run.mjs.'
+            . 'Ou terminam em `.test.mjs` (e o corredor apanha-os), ou são declarados no HELPERS '
+            . 'do tests/js/run.mjs — com a subpasta no nome, se estiverem numa.'
         );
     }
 
@@ -117,10 +159,24 @@ class JsTestChainCoversWholeFolderTest extends TestCase
     {
         // Uma pasta vazia (ou um sufixo mudado em massa) também deixa a cadeia
         // verde a correr nada. O piso mínimo obriga a que a falha apareça.
-        $this->assertGreaterThan(
-            20,
+        //
+        // O piso É 32 e já não 20 (revisão do #352, A2). Um piso de 20 estava
+        // catorze abaixo da contagem real e absorvia a perda de um terço da
+        // suite sem acender nada — foi exatamente o que aconteceu na reprodução
+        // da subpasta, onde 10 ficheiros desapareceram e este teste continuou
+        // verde. Um piso que engole um terço da suite não é um piso.
+        //
+        // A REGRA, que é o que interessa quando este número envelhecer: o piso
+        // fica DOIS abaixo da contagem real (hoje 34). Dois tolera a remoção
+        // deliberada de um ficheiro ou dois — acontece, e não tem de partir a
+        // suite — e acende em qualquer perda maior. Quem acrescentar ficheiros
+        // sobe este número com eles; subi-lo é uma linha, e descobrir a perda
+        // meses depois não é.
+        $this->assertGreaterThanOrEqual(
+            32,
             count($this->jsFolder()['tests']),
-            'tests/js/ tem muito menos testes do que o esperado — o sufixo mudou ou a pasta esvaziou-se.'
+            'tests/js/ tem muito menos testes do que o esperado — o sufixo mudou, a pasta '
+            . 'esvaziou-se, ou os ficheiros foram para onde o corredor não os vê.'
         );
     }
 }

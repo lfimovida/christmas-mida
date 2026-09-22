@@ -253,6 +253,28 @@ class CreditSimulatorServiceTest extends TestCase
      * Os totais que a biblioteca JS deriva do fixture, afirmados aqui com os
      * MESMOS literais que tests/js/simulationMap.test.mjs afirma. É este par de
      * números repetidos que faz a deriva partir alguma coisa.
+     *
+     * ── PORQUE É QUE ISTO FOI REESCRITO ──────────────────────────────────
+     *
+     * Até aqui, as quatro asserções de total eram aritmética literal pura:
+     *
+     *     $this->assertSame(682.43, round(656.93 + 25.50, 2));
+     *
+     * Nenhuma tocava no `$bank`. Afirmavam que a calculadora do PHP sabe somar,
+     * e nada mais: se o motor passasse a devolver outra prestação, a linha do
+     * `assertSame('656,93', $bank['prestacao'])` ficava vermelha, mas estas
+     * quatro continuavam verdes — e quem actualizasse a primeira e se
+     * esquecesse destas deixava o literal 682,43 de pé dos dois lados.
+     *
+     * E há um agravante que explica porque é que isto durou: a metade JS desta
+     * "paridade" era o tests/js/simulationMap.test.mjs, que estava fora da
+     * cadeia do `npm run test:js` e NUNCA CORRIA (LF-100279). As duas metades
+     * estavam ocas ao mesmo tempo — uma por tautologia, a outra por não
+     * existir na execução. Por isso não havia nada que pudesse dar o alarme.
+     *
+     * Agora os operandos vêm todos do payload do motor. Um número que mude no
+     * motor muda estes totais, e a deriva contra os literais do lado JS parte
+     * aqui.
      */
     public function test_the_fixture_totals_are_the_ones_the_js_test_asserts(): void
     {
@@ -269,12 +291,33 @@ class CreditSimulatorServiceTest extends TestCase
         $this->assertSame('700,00', $bank['custos_operacao']);
         $this->assertSame('6.042,04', $bank['impostos_escritura']);
 
-        // Vista Mensal: prestação + seguros (multirriscos vazio).
-        $this->assertSame(682.43, round(656.93 + 25.50, 2));
+        // O motor NÃO cota Multirriscos e emite um branco, não um zero. É esta
+        // célula que faz a biblioteca JS suprimir os totais que a incluem — o
+        // simulationMap.test.mjs afirma essa supressão, e afirma os números
+        // abaixo sobre a mesma coluna com o branco completado a zero. Se o
+        // motor passar a emitir "0,00", os dois lados têm de mudar juntos.
+        $this->assertSame('', $bank['multirriscos']);
+
+        // Os operandos vêm do payload, não de literais reescritos. `simParseNum`
+        // (resources/js/lib/simulationMap.js) faz o mesmo do outro lado.
+        $num = static fn (string $v): float => (float) str_replace(',', '.', str_replace('.', '', $v));
+
+        $prestacao = $num($bank['prestacao']);
+        $seguroVida = $num($bank['seguro_vida']);
+        $duracao = (int) $bank['duracao'];
+        $escritura = $num($bank['outras_obrigacoes'])
+            + $num($bank['custos_operacao'])
+            + $num($bank['impostos_escritura']);
+
+        // Vista Mensal: prestação + seguros (multirriscos em branco = 0 nesta
+        // soma, e é por isso que o lado JS a suprime em vez de a apresentar).
+        $mensal = round($prestacao + $seguroVida, 2);
+        $this->assertSame(682.43, $mensal);
         // Vista Anual: ×12. Até-ao-fim: ×12×duração + custos únicos da escritura.
-        $this->assertSame(8189.16, round(682.43 * 12, 2));
-        $this->assertSame(7742.04, round(1000.00 + 700.00 + 6042.04, 2));
-        $this->assertSame(253416.84, round(682.43 * 12 * 30 + 7742.04, 2));
+        $this->assertSame(8189.16, round($mensal * 12, 2));
+        $this->assertSame(7742.04, round($escritura, 2));
+        $this->assertSame(245674.80, round($mensal * 12 * $duracao, 2));
+        $this->assertSame(253416.84, round($mensal * 12 * $duracao + $escritura, 2));
     }
 
     /**
