@@ -554,28 +554,54 @@ class RealEstateProcess extends Model
      * Porque é que o processo não pode passar de «Angariação do Imóvel» —
      * null quando pode. A mesma frase serve o 422 do servidor e o tooltip.
      */
-    public function gateBlockReason(): ?string
+    /**
+     * O que falta para o portão abrir, em sintagma nominal
+     * («o consentimento RGPD assinado pelo proprietário»), ou null.
+     *
+     * UMA COISA DE CADA VEZ, e por esta ordem. O consentimento e o contrato
+     * não são um par de condições simultâneas: é o consentimento que nos
+     * autoriza a tratar os dados do proprietário, e pedir-lhe o contrato é
+     * tratá-los. Enquanto ele não assinar, o contrato não está «em falta» —
+     * ainda não é altura de o pedir, e dizer que falta era dar como pendente
+     * uma coisa sobre a qual não há nada a fazer.
+     *
+     * O portão continua a exigir OS DOIS para se passar de GATE_STAGE: o que
+     * muda é o que se diz a quem está a meio, não o que se permite.
+     *
+     * **É um sintagma e não uma frase de propósito.** Quem precisa de explicar
+     * um bloqueio — o avanço de etapa, o marketing, as campanhas, os flyers —
+     * escreve a SUA frase e encaixa isto. Antes, os cartões de campanhas e de
+     * flyers colavam a frase inteira do avanço de etapa à sua, e o utilizador
+     * lia «O processo não pode avançar para além de «Angariação do Imóvel»
+     * sem o consentimento RGPD assinado pelo proprietário. As campanhas abrem
+     * quando isso estiver tratado.» — duas metades sobre assuntos diferentes,
+     * gramaticais e sem ninguém a tê-las escrito juntas. Reutilizar a REGRA é
+     * o que se quer; reutilizar a PROSA foi o erro.
+     */
+    public function gateMissingItem(): ?string
     {
-        // UMA COISA DE CADA VEZ, e por esta ordem. O consentimento e o contrato
-        // não são um par de condições simultâneas: é o consentimento que nos
-        // autoriza a tratar os dados do proprietário, e pedir-lhe o contrato é
-        // tratá-los. Enquanto ele não assinar, o contrato não está «em falta» —
-        // ainda não é altura de o pedir, e dizer que falta era dar como
-        // pendente uma coisa sobre a qual não há nada a fazer.
-        //
-        // O portão continua a exigir OS DOIS para se passar de GATE_STAGE: o
-        // que muda é o que se diz a quem está a meio, não o que se permite.
         if (! $this->rgpdSigned()) {
-            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
-                . '» sem o consentimento RGPD assinado pelo proprietário.';
+            return 'o consentimento RGPD assinado pelo proprietário';
         }
 
         if (! $this->hasListingContract()) {
-            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
-                . '» sem o contrato de angariação assinado (PDF carregado).';
+            return 'o contrato de angariação assinado';
         }
 
         return null;
+    }
+
+    /**
+     * Porque é que o processo não passa de «Angariação do Imóvel» — a frase do
+     * cartão de etapa. Null quando passa.
+     */
+    public function gateBlockReason(): ?string
+    {
+        $missing = $this->gateMissingItem();
+
+        return $missing === null
+            ? null
+            : 'O processo não pode avançar para além de «' . self::GATE_STAGE . '» sem ' . $missing . '.';
     }
 
     /**

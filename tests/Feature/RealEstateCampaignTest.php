@@ -453,6 +453,117 @@ class RealEstateCampaignTest extends TestCase
         $this->assertSame(0, Lead::count());
     }
 
+    // ------------------------------- a frase da recusa é de quem a mostra
+
+    /**
+     * Cada bloco explica o SEU bloqueio, e a explicação não muda de assunto
+     * conforme o ramo do portão que disparou.
+     *
+     * O defeito que isto guarda não falhava nada: o cartão colava
+     * `gateBlockReason()` — uma frase escrita para o cartão de ETAPA — à sua
+     * própria, e lia-se «O processo não pode avançar para além de «Angariação
+     * do Imóvel» sem o consentimento RGPD assinado pelo proprietário. As
+     * campanhas abrem quando isso estiver tratado.» Duas metades sobre
+     * assuntos diferentes, gramaticais, que ninguém escreveu juntas — porque
+     * uma vive num modelo que outro ramo reescreveu e a outra num literal de
+     * JSX, e nenhum dos autores viu a junção.
+     *
+     * Por isso o teste **não fixa o texto de hoje**. Exige três invariantes:
+     *
+     *  1. cada frase nomeia o seu assunto (campanhas / flyers / marketing);
+     *  2. nenhuma nomeia a etapa do portão — se voltar a pedir emprestada a
+     *     frase do avanço de etapa, «Angariação do Imóvel» reaparece;
+     *  3. a **moldura** (o que vem antes dos dois pontos) é a MESMA nos dois
+     *     ramos do portão. A regra das campanhas não muda quando o proprietário
+     *     assina o RGPD, por isso a frase sobre as campanhas também não pode
+     *     mudar de assunto — só a causa, depois dos dois pontos, muda.
+     */
+    public function test_each_blocked_card_explains_its_own_lock_in_its_own_words(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+
+        $frames = [];
+        $causes = [];
+
+        foreach (['sem_rgpd', 'rgpd_assinado_sem_contrato'] as $state) {
+            $process = $this->makeProcess($consultant);
+            if ($state === 'rgpd_assinado_sem_contrato') {
+                $this->signRgpd($process);
+                $process = $process->fresh();
+            }
+
+            $props = $this->actingAs($consultant)
+                ->get(route('real-estate.process.detail', ['id' => $process->id]))
+                ->viewData('page')['props']['process'];
+
+            $reasons = [
+                'campanhas' => $props['campaigns_locked_reason'],
+                'flyers' => $props['flyers_locked_reason'],
+                'marketing' => $props['marketing']['locked_reason'],
+            ];
+
+            foreach ($reasons as $subject => $reason) {
+                $this->assertNotNull($reason, "{$subject} devia estar fechado em «{$state}».");
+
+                // 1 — a frase é sobre o assunto do cartão.
+                $this->assertStringContainsString(
+                    $subject,
+                    mb_strtolower($reason),
+                    "A recusa de «{$subject}» não fala de {$subject} («{$state}»)."
+                );
+
+                // 2 — e não é a frase do cartão de etapa emprestada.
+                $this->assertStringNotContainsString(
+                    RealEstateProcess::GATE_STAGE,
+                    $reason,
+                    "A recusa de «{$subject}» voltou a pedir emprestada a frase do avanço de etapa."
+                );
+
+                // 3 — a causa entra LIGADA, não justaposta.
+                $this->assertStringContainsString(': falta ', $reason);
+
+                $frames[$subject][$state] = \Illuminate\Support\Str::before($reason, ': falta ');
+                $causes[$subject][$state] = \Illuminate\Support\Str::after($reason, ': falta ');
+            }
+        }
+
+        // 3 (continuação) — a moldura é estável nos dois ramos do portão…
+        foreach ($frames as $subject => $byState) {
+            $this->assertSame(
+                $byState['sem_rgpd'],
+                $byState['rgpd_assinado_sem_contrato'],
+                "A moldura da recusa de «{$subject}» mudou com o ramo do portão que disparou."
+            );
+        }
+
+        // …e a CAUSA muda, que é para o que ela serve. Sem este controlo, uma
+        // frase que ignorasse o portão por completo passaria nos três pontos
+        // acima.
+        foreach ($causes as $subject => $byState) {
+            $this->assertNotSame(
+                $byState['sem_rgpd'],
+                $byState['rgpd_assinado_sem_contrato'],
+                "A causa da recusa de «{$subject}» não acompanhou o estado do portão."
+            );
+        }
+        $this->assertStringContainsString('RGPD', $causes['campanhas']['sem_rgpd']);
+        $this->assertStringContainsString('contrato', $causes['campanhas']['rgpd_assinado_sem_contrato']);
+    }
+
+    /** Aberto o portão, não há recusa nenhuma a mostrar. */
+    public function test_no_card_claims_to_be_locked_once_the_gate_is_open(): void
+    {
+        $process = $this->openProcess();
+
+        $props = $this->actingAs($process->assignee)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process'];
+
+        $this->assertNull($props['campaigns_locked_reason']);
+        $this->assertNull($props['flyers_locked_reason']);
+        $this->assertNull($props['marketing']['locked_reason']);
+    }
+
     /** Uma campanha de outro processo não se toca por este. */
     public function test_a_campaign_of_another_process_cannot_be_reached(): void
     {

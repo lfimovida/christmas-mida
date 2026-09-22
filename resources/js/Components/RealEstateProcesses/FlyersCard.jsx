@@ -31,7 +31,10 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
     const textFields = constants.flyerTextFields || {};
     const fieldMax = constants.flyerFieldMax || {};
     const maxSpecs = constants.flyerMaxSpecs || 6;
-    const locked = !!process.marketing?.locked_reason;
+    // A razão é a DOS FLYERS, vinda do servidor já escrita — ver a nota
+    // equivalente no CampaignsCard.
+    const lockedReason = process.flyers_locked_reason;
+    const locked = !!lockedReason;
     const canWrite = canManage && !locked;
 
     // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
@@ -145,7 +148,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                     {locked && (
                         <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-                            <span>{process.marketing.locked_reason} Os flyers abrem quando isso estiver tratado.</span>
+                            <span>{lockedReason}</span>
                         </p>
                     )}
 

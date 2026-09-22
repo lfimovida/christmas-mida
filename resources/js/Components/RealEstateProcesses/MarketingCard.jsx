@@ -161,9 +161,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">Marketing fechado</strong>
-                                {marketing.locked_reason} Só se trabalha o anúncio de um imóvel
-                                depois de a L&amp;F ter autorização do proprietário para o vender.
-                                Podes continuar a remover o que já cá esteja.
+                                {marketing.locked_reason} Podes continuar a remover o que já cá esteja.
                             </span>
                         </p>
                     )}

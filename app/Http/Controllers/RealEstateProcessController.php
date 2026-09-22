@@ -896,7 +896,10 @@ class RealEstateProcessController extends Controller
                 // registo manual e os flyers.
                 'advertising' => $this->advertisingPayload($process),
                 'campaigns' => $this->campaignsPayload($process),
+                // Cada bloco diz por palavras suas porque é que está fechado.
+                'campaigns_locked_reason' => $this->gateLockedReason($process, 'As campanhas deste imóvel só abrem'),
                 'flyers' => $this->flyersPayload($process),
+                'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -1724,7 +1727,9 @@ class RealEstateProcessController extends Controller
             // (decisão de 06/09). Sem backend, de propósito.
             'drone_available' => false,
             // M3 — o marketing só abre depois do RGPD e do contrato. Null = aberto.
-            'locked_reason' => $process->gateBlockReason(),
+            // A frase é a DO MARKETING (ver gateLockedReason), não a do cartão
+            // de etapa: a regra é a mesma, a prosa não se empresta.
+            'locked_reason' => $this->gateLockedReason($process, 'O marketing deste imóvel só abre'),
             // LF-1421 — as fotografias estão à vista de toda a gente? É a
             // mesma pergunta que o site e a rota das fotografias fazem, para a
             // frase do cartão não poder discordar delas.
@@ -1962,6 +1967,37 @@ class RealEstateProcessController extends Controller
      * `public_url` só existe quando o imóvel está mesmo publicado — um «Ver no
      * site» que abrisse um 404 seria o «Ver» sem destino da F3 outra vez.
      */
+    /**
+     * Porque é que ESTE bloco está fechado, nas palavras dele.
+     *
+     * Todos derivam do mesmo portão — é por isso que passam a estar abertos no
+     * mesmo instante, e é isso que se deve reutilizar. O que não se reutiliza é
+     * a frase escrita para outra pergunta: o cartão de etapa fala de avançar no
+     * funil, e colar essa frase ao cartão de campanhas dava duas metades sobre
+     * assuntos diferentes, gramaticais, que ninguém escreveu juntas.
+     *
+     * A causa entra **ligada** («… : falta X»), não justaposta, e a moldura —
+     * a parte antes dos dois pontos — não depende de qual das condições do
+     * portão falhou: a regra das campanhas não muda quando o processo avança,
+     * por isso a frase sobre as campanhas também não deve mudar de assunto.
+     *
+     * @param string $lead o sujeito e o verbo, já concordados
+     *                     («As campanhas deste imóvel só abrem»)
+     */
+    private function gateLockedReason(RealEstateProcess $process, string $lead): ?string
+    {
+        $missing = $process->gateMissingItem();
+
+        if ($missing === null) {
+            return null;
+        }
+
+        // «a L&F ter autorização» e não «o proprietário autorizar»: a causa
+        // que se encaixa a seguir já nomeia o proprietário, e as duas juntas
+        // davam a mesma palavra duas vezes na mesma frase.
+        return $lead . ' depois de a L&F ter autorização para anunciar o imóvel: falta ' . $missing . '.';
+    }
+
     private function advertisingPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();

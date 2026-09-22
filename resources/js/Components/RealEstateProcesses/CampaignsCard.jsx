@@ -32,7 +32,13 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
     const campaigns = process.campaigns || [];
     const channels = constants.campaignChannels || ["meta", "google", "portal", "imprensa", "flyers", "outro"];
     const channelLabels = constants.campaignChannelLabels || {};
-    const locked = !!process.marketing?.locked_reason;
+    // A razão é a DAS CAMPANHAS, vinda do servidor já escrita (ver
+    // gateLockedReason). Antes lia-se `marketing.locked_reason` — a frase do
+    // cartão de etapa — e colava-se-lhe uma segunda a seguir: o utilizador
+    // lia uma metade sobre avançar no funil e outra sobre campanhas, sem nada
+    // no ecrã a ligá-las. A regra continua a ser a mesma; a prosa é nossa.
+    const lockedReason = process.campaigns_locked_reason;
+    const locked = !!lockedReason;
     const canWrite = canManage && !locked;
 
     // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
@@ -143,7 +149,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                     {locked && (
                         <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-                            <span>{process.marketing.locked_reason} As campanhas abrem quando isso estiver tratado.</span>
+                            <span>{lockedReason}</span>
                         </p>
                     )}
 
