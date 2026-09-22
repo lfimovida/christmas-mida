@@ -46,11 +46,27 @@ export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, pro
 `;
 
 /**
+ * O MÓDULO da página, não só o componente — para os testes que precisam de um
+ * export nomeado (ex.: `serverStateFromResponse`, LF-100281).
+ *
+ * @param {string} pagePath  caminho relativo a resources/js/Pages
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+export async function loadPageModule(pagePath, options = {}) {
+    return loadPageBundle(pagePath, options);
+}
+
+/**
  * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
  * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
  * @returns {Promise<Function>} o componente da página
  */
-export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
+export async function loadPage(pagePath, options = {}) {
+    return (await loadPageBundle(pagePath, options)).default;
+}
+
+async function loadPageBundle(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
@@ -87,8 +103,7 @@ export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 
-    const mod = await import(pathToFileURL(out).href);
-    return mod.default;
+    return import(pathToFileURL(out).href);
 }
 
 /** HTML estático da página com estes props. */

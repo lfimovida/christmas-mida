@@ -502,6 +502,10 @@ class CreditSimulatorSettings
      * calculada sem prémio nenhum, porque a cotação daquele cenário tinha
      * falhado.
      *
+     * `$acquisitionTaxesIncluded` faz o mesmo para o IMT + Selo da aquisição,
+     * que numa transferência ou medida 100% vêm a zero do breakdown e não
+     * entram na TAEG (LF-100235).
+     *
      * `$charges` deixa quem já tem os valores em vigor passá-los explicitamente;
      * sem ele mantém-se a leitura da config, que é o que o motor
      * (CreditSimulatorService) faz — nesse caminho `apply()` correu de certeza,
@@ -509,8 +513,11 @@ class CreditSimulatorSettings
      *
      * @param  array<string, mixed>|null  $charges
      */
-    public static function taegChargeLabels(?bool $lifeIncluded = null, ?array $charges = null): array
-    {
+    public static function taegChargeLabels(
+        ?bool $lifeIncluded = null,
+        ?bool $acquisitionTaxesIncluded = null,
+        ?array $charges = null
+    ): array {
         $charges ??= (array) config('credit_simulator.taeg_charges', []);
         $labels = [
             'seguro_vida' => 'seguro de vida',
@@ -525,6 +532,14 @@ class CreditSimulatorSettings
             $on = (bool) ($charges[$key] ?? false);
             if ($key === 'seguro_vida' && $lifeIncluded !== null) {
                 $on = $on && $lifeIncluded;
+            }
+            // LF-100235 — numa transferência ou medida 100% não há compra a
+            // tributar: o IMT e o Selo da aquisição vêm a ZERO do breakdown e
+            // não entram na TAEG, mas a frase anunciava-os na mesma. Mesmo
+            // remédio do M-A (seguro de vida): a lista descreve o que ENTROU no
+            // cálculo DESTE cenário, não o que está ligado na configuração.
+            if ($key === 'impostos_aquisicao' && $acquisitionTaxesIncluded !== null) {
+                $on = $on && $acquisitionTaxesIncluded;
             }
             if ($on) {
                 $included[] = $label;
