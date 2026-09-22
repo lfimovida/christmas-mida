@@ -69,7 +69,10 @@ class RealEstateProcessStageTest extends TestCase
         $response = $this->moveTo($this->consultant, 'Marketing do Imóvel');
         $response->assertSessionHasErrors('stage');
         $this->assertStringContainsString('consentimento RGPD', session('errors')->first('stage'));
-        $this->assertStringContainsString('contrato de angariação', session('errors')->first('stage'));
+        // One thing at a time, in order. The gate still demands both — the
+        // blocked move above proves it — but the message names only what is
+        // actually next: before the consent the contract is not pending yet.
+        $this->assertStringNotContainsString('contrato de angariação', session('errors')->first('stage'));
         $this->assertSame('Novo', $this->process->fresh()->stage);
 
         $this->signRgpd($this->process);

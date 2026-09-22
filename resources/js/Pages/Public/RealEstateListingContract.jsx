@@ -1,5 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import { formatPercent } from "@/lib/realEstateProcess";
 
 const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
 
@@ -12,7 +13,7 @@ const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
  * existem para o proprietário saber o que está a confirmar antes de enviar o
  * ficheiro — não para as negociar.
  */
-export default function RealEstateListingContract({ state, token, clientName, propertyLabel, propertyCity, terms, uploadedAt, uploadedName, acceptedFormats }) {
+export default function RealEstateListingContract({ state, token, clientName, propertyLabel, propertyCity, terms, hasDocument = false, uploadedAt, uploadedName, acceptedFormats }) {
     const { setData, post, processing, errors, progress } = useForm({ file: null });
 
     const submit = (e) => {
@@ -27,12 +28,25 @@ export default function RealEstateListingContract({ state, token, clientName, pr
     // — não se mostram campos vazios, que só levantariam a pergunta «e isto?».
     const termRows = [
         terms?.type ? { label: "Tipo de contrato", value: TYPE_LABELS[terms.type] || terms.type } : null,
-        terms?.commissionPct !== null && terms?.commissionPct !== undefined ? { label: "Comissão", value: `${terms.commissionPct}%` } : null,
+        terms?.commissionPct !== null && terms?.commissionPct !== undefined ? { label: "Comissão", value: formatPercent(terms.commissionPct) } : null,
         terms?.startsAt ? { label: "Início", value: formatDay(terms.startsAt) } : null,
         terms?.endsAt ? { label: "Fim / validade", value: formatDay(terms.endsAt) } : null,
     ].filter(Boolean);
 
     const accepted = (acceptedFormats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",");
+
+    // The agency drafts the contract; the owner only signs it. This is where he
+    // gets it — shown only when there is one, so an old request made before
+    // prepared contracts existed never offers a link that leads to a 404.
+    const downloadBlock = hasDocument ? (
+        <div className="mt-8">
+            <p className="font-bold text-black">1. Descarrega o contrato</p>
+            <p className="mt-1 text-sm text-neutral-500">Lê-o com calma, confirma que as condições são as de cima e assina todas as páginas onde for pedido.</p>
+            <a href={route("public.real-estate-listing-contract.document", { token })} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-full bg-black px-6 py-2.5 text-sm font-bold text-white hover:bg-neutral-800">
+                Descarregar o contrato
+            </a>
+        </div>
+    ) : null;
 
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
@@ -42,10 +56,10 @@ export default function RealEstateListingContract({ state, token, clientName, pr
             <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "pending" && (
                     <>
-                        <h1 className="text-2xl font-black text-black sm:text-4xl">Envia-nos o contrato assinado</h1>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">O teu contrato de angariação</h1>
                         <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{clientName ? `, ${clientName}` : ""}!</h2>
                         <p className="mt-4 leading-relaxed text-neutral-700">
-                            Para avançarmos com a angariação do teu imóvel{propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}{propertyCity ? `, ${propertyCity}` : ""}</span>)</> : ""}, falta-nos o <span className="font-bold text-black">contrato de angariação assinado</span>. Confirma as condições abaixo e envia-nos o documento.
+                            Para avançarmos com a angariação do teu imóvel{propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}{propertyCity ? `, ${propertyCity}` : ""}</span>)</> : ""}, preparámos o <span className="font-bold text-black">contrato de angariação</span>. Confirma as condições, descarrega-o, assina e envia-nos de volta.
                         </p>
 
                         {termRows.length > 0 && (
@@ -63,8 +77,10 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                             </>
                         )}
 
+                        {downloadBlock}
+
                         <form onSubmit={submit} noValidate>
-                            <p className="mt-8 font-bold text-black">O contrato assinado:</p>
+                            <p className="mt-8 font-bold text-black">{hasDocument ? "2. Envia-nos o contrato assinado" : "O contrato assinado:"}</p>
                             <p className="mt-1 text-sm text-neutral-500">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
                             <input
                                 id="file"
@@ -97,6 +113,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                             Obrigado{clientName ? `, ${clientName}` : ""}. Recebemos o documento{uploadedName ? <> <span className="font-bold text-black">{uploadedName}</span></> : ""}{uploadedAt ? ` em ${formatDate(uploadedAt)}` : ""}. O teu consultor vai confirmá-lo e damos seguimento ao processo.
                         </p>
                         <p className="mt-4 text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o teu consultor não o confirmar.</p>
+                        {downloadBlock}
 
                         <form onSubmit={submit} noValidate>
                             <input

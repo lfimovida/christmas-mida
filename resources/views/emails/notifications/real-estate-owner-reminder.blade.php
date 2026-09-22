@@ -7,6 +7,7 @@
     @php
         $items = $data['pending_items'] ?? [];
         $signingUrl = $data['signing_url'] ?? null;
+        $contractUrl = $data['contract_url'] ?? null;
     @endphp
 
     <tr>
@@ -62,6 +63,23 @@
                     <tr>
                         <td style="background-color: #E2A90C; border-radius: 30px;">
                             <a href="{{ $signingUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Autorizar Tratamento de Dados</a>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- The contract is only asked for after the RGPD is signed, so the two
+         buttons never appear together: the owner always has exactly one thing
+         to do, and the email points at it. --}}
+    @if($contractUrl)
+        <tr>
+            <td align="center" style="padding: 26px 32px 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                    <tr>
+                        <td style="background-color: #E2A90C; border-radius: 30px;">
+                            <a href="{{ $contractUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Ver e Enviar o Contrato</a>
                         </td>
                     </tr>
                 </table>

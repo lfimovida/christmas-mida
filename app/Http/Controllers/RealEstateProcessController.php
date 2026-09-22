@@ -749,9 +749,24 @@ class RealEstateProcessController extends Controller
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
             ] : null,
             'complete' => $process->hasListingContract(),
+            // The prepared contract the owner downloads and signs.
+            'draft' => ($draft = $process->listingContractDraftDocument) ? [
+                'id' => $draft->id,
+                'name' => $draft->name,
+                'url' => route('documents.view', ['id' => $draft->id]),
+            ] : null,
             // O pedido por link, quando existe. `awaiting` é o que o detalhe
             // destaca: chegou ficheiro do proprietário e ninguém o validou.
             'request' => $this->contractRequestPayload($process),
+            // What is still missing for the link request to go out — shown only
+            // when there is something to act on: RGPD signed, contract not yet
+            // registered and no request already out. Before the signature it
+            // stays null, so the page does not talk about the contract early.
+            'request_block_reason' => $process->rgpdSigned()
+                && ! $process->hasListingContract()
+                && ! RealEstateListingContractRequest::activeFor($process)
+                    ? RealEstateListingContractRequest::blockReason($process)
+                    : null,
         ];
     }
 
@@ -787,7 +802,7 @@ class RealEstateProcessController extends Controller
         $process = $this->scopedQuery()
             ->with([
                 'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
-                'listingContractDocument.creator', 'listingContractRegistrar',
+                'listingContractDocument.creator', 'listingContractDraftDocument', 'listingContractRegistrar',
                 'marketingTextAuthor', 'marketingDocuments.creator',
                 // LF-100243 — anúncio, campanhas (com as leads do Centro de
                 // Leads) e flyers.
@@ -1257,89 +1272,49 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate([
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
-            // Obrigatório enquanto não houver PDF no processo; depois é substituição.
-            'file' => ($process->listing_contract_document_id ? 'nullable' : 'required') . '|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
-        ], [
-            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
-            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
-            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
-            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
-            'file.required' => 'Carrega o PDF do contrato de angariação assinado.',
+        $validated = $request->validate(self::contractTermRules() + [
+            // Both optional. The signed PDF used to be required while there was
+            // no contract, which made it impossible to save the terms and the
+            // prepared contract alone — the link route was blocked at the door.
+            'file' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+            'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+        ], self::contractTermMessages() + [
             'file.mimes' => 'O contrato de angariação tem de ser um ficheiro PDF.',
             'file.max' => 'O ficheiro não pode exceder 16MB.',
+            'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
+            'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
 
-        // O ficheiro é escrito ANTES da transacção — o disco não faz rollback —
-        // e apagado se a gravação falhar, para não ficar um PDF órfão com dados
-        // do proprietário no disco privado.
-        $file = $request->file('file');
-        $path = $file ? DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/contract') : null;
+        $signed = $request->file('file');
+        $old = $this->storeContractFiles($process, $validated, $signed, $request->file('draft'));
 
-        try {
-            $old = DB::transaction(function () use ($file, $path, $process, $validated) {
-                $old = null;
-                if ($file) {
-                    // Só real_estate_process_id, NUNCA house_id: com house_id o
-                    // contrato entrava no ramo dos documentos do imóvel
-                    // (DocumentsController, Admin\HouseController::edit) e ficava
-                    // legível/apagável por qualquer agente imobiliário (H1).
-                    $document = Document::create([
-                        'name' => $file->getClientOriginalName(),
-                        'path' => $path,
-                        'size' => $file->getSize(),
-                        'url' => '',
-                        'is_public' => false,
-                        'is_sensitive' => true,
-                        'document_type' => 'listing_contract',
-                        'real_estate_process_id' => $process->id,
-                        'created_by' => Auth::id(),
-                    ]);
-
-                    $old = $process->listingContractDocument;
-                    $process->listing_contract_document_id = $document->id;
-                }
-
-                $process->listing_contract_type = $validated['listing_contract_type'];
-                $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
-                $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
-                $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
-                $process->listing_contract_registered_by = Auth::id();
-                $process->listing_contract_registered_at = now();
-                $process->save();
-
-                return $old;
-            });
-        } catch (\Throwable $e) {
-            if ($path) {
-                DocumentStorageService::deleteFile($path);
+        foreach ($old as $document) {
+            if (! DocumentStorageService::deleteDocument($document)) {
+                Log::warning('Documento de contrato anterior não apagado', [
+                    'process_id' => $process->id,
+                    'document_id' => $document->id,
+                    'path' => $document->path,
+                ]);
             }
-            throw $e;
         }
 
-        // O anterior sai do disco e da tabela depois de o novo estar gravado:
-        // só há um contrato válido. Os discos estão a 'throw' => false, por
-        // isso o resultado é verificado — um apagar falhado fica registado em
-        // vez de deixar um PDF sem linha.
-        if ($old && ! DocumentStorageService::deleteDocument($old)) {
-            Log::warning('Contrato de angariação anterior não apagado', [
-                'process_id' => $process->id,
-                'document_id' => $old->id,
-                'path' => $old->path,
-            ]);
-        }
-
-        // LF-100242 — com o RGPD assinado, o contrato registado fecha o portão
-        // e o processo segue sozinho para a requisição de documentos.
+        // With the RGPD signed, a registered contract opens the gate and the
+        // process moves on by itself.
         $moved = RealEstateStageAutoAdvance::evaluate($process);
 
-        return redirect()->back()->with('success', $moved
-            ? 'Contrato de angariação registado. O processo avançou para «' . end($moved) . '».'
-            : 'Contrato de angariação registado.');
+        // And if what the consultant just saved was the last missing piece for
+        // the link request — terms, prepared contract — it goes out now,
+        // without a second click.
+        $dispatched = RealEstateListingContractRequest::dispatchIfReady($process->fresh(), Auth::id());
+
+        $message = match (true) {
+            (bool) $moved => 'Contrato de angariação registado. O processo avançou para «' . end($moved) . '».',
+            $signed !== null => 'Contrato de angariação registado.',
+            $dispatched && $dispatched->sent_at => 'Condições guardadas. O pedido do contrato foi enviado ao proprietário.',
+            default => 'Condições do contrato guardadas.',
+        };
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**
@@ -1347,10 +1322,10 @@ class RealEstateProcessController extends Controller
      * (Ricardo, 22/09/2026 — as duas coisas que o proprietário tem de nos
      * devolver passam a chegar-lhe da mesma maneira).
      *
-     * As condições vêm neste mesmo pedido e ficam gravadas ANTES do email: a
-     * página que ele vai abrir mostra-lhas, e mandá-lo assinar um contrato cujo
-     * tipo e comissão ainda não existem na base seria mostrar-lhe uma página
-     * vazia. O upload pelo consultor não desaparece — é a via do papel.
+     * The terms and the prepared contract travel with this same request, so the
+     * consultant never has to press «Guardar» and then «Pedir» in the right
+     * order. What must be true for it to go out lives in one place:
+     * RealEstateListingContractRequest::blockReason().
      */
     public function sendListingContractLink(Request $request, $id)
     {
@@ -1360,31 +1335,30 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate([
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
-        ], [
-            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto) antes de o pedir ao proprietário.',
-            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
-            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
-            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+        $validated = $request->validate(self::contractTermRules() + [
+            'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+        ], self::contractTermMessages() + [
+            'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
+            'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
 
-        // Sem email não há link que chegue a lado nenhum: dizê-lo aqui poupa ao
-        // consultor descobrir pelo silêncio que o pedido nunca saiu.
-        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+        // Checked before anything is written: no point saving a prepared
+        // contract for an owner who has not consented yet.
+        if (! $process->rgpdSigned()) {
             throw ValidationException::withMessages([
-                'owner_email' => 'O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de pedir o contrato.',
+                'contract_request' => RealEstateListingContractRequest::blockReason($process),
             ]);
         }
 
-        $process->listing_contract_type = $validated['listing_contract_type'];
-        $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
-        $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
-        $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
-        $process->save();
+        $old = $this->storeContractFiles($process, $validated, null, $request->file('draft'));
+        foreach ($old as $document) {
+            DocumentStorageService::deleteDocument($document);
+        }
+
+        $process->refresh();
+        if ($reason = RealEstateListingContractRequest::blockReason($process)) {
+            throw ValidationException::withMessages(['contract_request' => $reason]);
+        }
 
         $contractRequest = RealEstateListingContractRequest::dispatchForProcess($process, Auth::id());
 
@@ -1394,6 +1368,100 @@ class RealEstateProcessController extends Controller
                 ? 'Pedido do contrato de angariação enviado ao proprietário.'
                 : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
         );
+    }
+
+    /** The contract terms — shared by the paper route and the link route. */
+    private static function contractTermRules(): array
+    {
+        return [
+            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => 'nullable|date',
+            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+        ];
+    }
+
+    private static function contractTermMessages(): array
+    {
+        return [
+            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
+            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
+            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
+            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+        ];
+    }
+
+    /**
+     * Saves the terms and whichever contract files came in, and returns the
+     * documents they replaced so the caller deletes them once the new ones are
+     * committed.
+     *
+     * Files are written to disk BEFORE the transaction (the disk does not roll
+     * back) and removed if the write fails, so no orphan PDF with the owner's
+     * data is left on the private disk.
+     *
+     * The signed contract is what registers the contract: only it writes
+     * registered_by/_at. Saving terms alone used to stamp «registado em X por
+     * Y» onto a contract that did not exist.
+     *
+     * @return array<int, Document>
+     */
+    private function storeContractFiles(RealEstateProcess $process, array $validated, $signed, $draft): array
+    {
+        $dir = 'real-estate-processes/' . $process->id . '/contract';
+        $signedPath = $signed ? DocumentStorageService::storePersonalFile($signed, $dir) : null;
+        $draftPath = $draft ? DocumentStorageService::storePersonalFile($draft, $dir) : null;
+
+        try {
+            return DB::transaction(function () use ($process, $validated, $signed, $draft, $signedPath, $draftPath) {
+                $old = [];
+
+                // Never house_id, only real_estate_process_id: with house_id
+                // the file would fall into the property-documents branch
+                // (DocumentsController, Admin\HouseController::edit) and be
+                // readable by any real-estate agent (H1 of #298).
+                $make = fn ($file, $path, $type) => Document::create([
+                    'name' => $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => '',
+                    'is_public' => false,
+                    'is_sensitive' => true,
+                    'document_type' => $type,
+                    'real_estate_process_id' => $process->id,
+                    'created_by' => Auth::id(),
+                ]);
+
+                if ($signed) {
+                    if ($previous = $process->listingContractDocument) {
+                        $old[] = $previous;
+                    }
+                    $process->listing_contract_document_id = $make($signed, $signedPath, 'listing_contract')->id;
+                    $process->listing_contract_registered_by = Auth::id();
+                    $process->listing_contract_registered_at = now();
+                }
+
+                if ($draft) {
+                    if ($previous = $process->listingContractDraftDocument) {
+                        $old[] = $previous;
+                    }
+                    $process->listing_contract_draft_document_id = $make($draft, $draftPath, 'listing_contract_draft')->id;
+                }
+
+                $process->listing_contract_type = $validated['listing_contract_type'];
+                $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
+                $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
+                $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
+                $process->save();
+
+                return $old;
+            });
+        } catch (\Throwable $e) {
+            foreach (array_filter([$signedPath, $draftPath]) as $path) {
+                DocumentStorageService::deleteFile($path);
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -1686,7 +1754,7 @@ class RealEstateProcessController extends Controller
     {
         if ($reason = $process->gateBlockReason()) {
             throw ValidationException::withMessages([
-                'marketing' => $reason . ' O marketing do imóvel abre quando essas duas coisas estiverem tratadas.',
+                'marketing' => $reason . ' O marketing do imóvel abre a seguir.',
             ]);
         }
     }

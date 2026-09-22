@@ -84,9 +84,19 @@ class RealEstateListingContractTest extends TestCase
         $this->assertSame(0, Document::count());
     }
 
-    public function test_the_first_registration_requires_the_pdf_but_later_edits_do_not(): void
+    /**
+     * The signed PDF is no longer required to save: the terms (and the
+     * prepared contract) are saved first on the link route, before any signed
+     * copy exists. What the PDF still decides is whether a contract is
+     * REGISTERED — saving without it must not register anything, nor stamp
+     * «registado em X por Y» on a contract that does not exist.
+     */
+    public function test_only_the_signed_pdf_registers_the_contract_and_later_edits_keep_it(): void
     {
-        $this->upload($this->consultant, ['file' => null])->assertSessionHasErrors(['file']);
+        $this->upload($this->consultant, ['file' => null])->assertSessionHasNoErrors();
+        $fresh = $this->process->fresh();
+        $this->assertFalse($fresh->hasListingContract());
+        $this->assertNull($fresh->listing_contract_registered_at);
 
         $this->upload($this->consultant)->assertSessionHasNoErrors();
         $first = $this->process->fresh()->listing_contract_document_id;

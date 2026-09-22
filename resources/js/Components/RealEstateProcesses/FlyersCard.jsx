@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaImage, FaPlus, FaPrint, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { hasReachedStage } from "@/lib/realEstateProcess";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
 
 const toastErrors = (errors, fallback) =>
@@ -33,7 +34,23 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
     const locked = !!process.marketing?.locked_reason;
     const canWrite = canManage && !locked;
 
-    const [collapsed, setCollapsed] = useState(false);
+    // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
+    // que este bloco pertence — e abre-se sozinho quando lá chegar. É o padrão
+    // que os cartões de documentos e de marketing já seguem; sem isto, estes
+    // três seriam os únicos sempre abertos num processo em «Novo».
+    // Recolhido, não escondido: o título fica, por isso o caminho todo é
+    // visível, e um clique abre-o mais cedo a quem quiser adiantar-se.
+    //
+    // O nome da etapa vem do servidor (`constants.advertisingStage`), como o
+    // resto do vocabulário deste módulo: uma cópia escrita à mão aqui era mais
+    // uma lista a poder divergir da do modelo.
+    const reached = hasReachedStage(process.stage, constants.advertisingStage, constants.stages || []);
+    const [collapsed, setCollapsed] = useState(!reached);
+    // As acções desta página não a remontam, por isso o estado inicial acima
+    // não é recalculado quando o processo avança. Isto abre o bloco no momento
+    // em que a etapa é atingida. Só abre, nunca fecha: não desfaz o que o
+    // consultor escolheu à mão.
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [editingId, setEditingId] = useState(null);
     const [draft, setDraft] = useState(null);
     const [busy, setBusy] = useState(false);
