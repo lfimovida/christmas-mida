@@ -5,19 +5,43 @@ import { PersonIcon } from "@/Components/Icons";
 import PriorityIcon from "./PriorityIcon";
 import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_MENU } from "@/lib/realEstateProcess";
 
-/** Ícones dos grupos «Concluídas» (XD: estrela, triângulo, X). */
-export function CompletedIcon({ slug, className = "w-8 h-8" }) {
-    const base = `${className} rounded-lg flex items-center justify-center flex-shrink-0`;
-    switch (slug) {
-        case "escriturados":
-            return <div className={`${base} bg-white shadow-below`}><FaStar className="w-4 h-4 text-accent" /></div>;
-        case "nao-qualificados":
-            return <div className={`${base} bg-black`}><FaExclamationTriangle className="w-4 h-4 text-white" /></div>;
-        case "recusados":
-            return <div className={`${base} bg-black`}><FaTimes className="w-4 h-4 text-white" /></div>;
-        default:
-            return <div className={`${base} bg-gray-700`}><FaHourglassEnd className="w-4 h-4 text-white" /></div>;
-    }
+/**
+ * Ícones dos grupos «Concluídas» (XD: estrela, triângulo, X).
+ *
+ * Dois tamanhos, como o [[PriorityIcon]] ao lado:
+ *
+ * - **md** — o quadrado pequeno do menu lateral, à largura das outras linhas.
+ * - **lg** — o quadrado PREENCHE o cartão, que é como os alvos do arrastar
+ *   («Arrasta o cartão se quiseres alterar a prioridade ou o estado») e as
+ *   prioridades do hub já se desenham: a cor é o cartão, não uma caixinha lá
+ *   dentro. Um `md` esticado dentro de um cartão branco dava caixa dentro de
+ *   caixa — e, no «Escriturados», um quadrado branco sobre um cartão branco,
+ *   que se lia como um erro de renderização.
+ *
+ * O «Expirados» acompanha o preto dos outros estados de fecho, em vez do
+ * cinzento que tinha: na secção do arrastar os três estados que fecham um
+ * processo são todos pretos e é o ícone que os distingue.
+ */
+export function CompletedIcon({ slug, size = "md", className = "" }) {
+    const meta = {
+        escriturados: { Icon: FaStar, bg: "bg-white shadow-below", fg: "text-accent" },
+        "nao-qualificados": { Icon: FaExclamationTriangle, bg: "bg-black", fg: "text-white" },
+        recusados: { Icon: FaTimes, bg: "bg-black", fg: "text-white" },
+        expirados: { Icon: FaHourglassEnd, bg: "bg-black", fg: "text-white" },
+    }[slug] || { Icon: FaHourglassEnd, bg: "bg-black", fg: "text-white" };
+
+    const { Icon, bg, fg } = meta;
+
+    const box = size === "lg"
+        ? "w-full aspect-square rounded-3xl"
+        : "w-8 h-8 rounded-lg flex-shrink-0";
+    const glyph = size === "lg" ? "w-10 h-10 md:w-12 md:h-12" : "w-4 h-4";
+
+    return (
+        <div className={`${box} ${bg} flex items-center justify-center ${className}`}>
+            <Icon className={`${glyph} ${fg}`} />
+        </div>
+    );
 }
 
 /**
