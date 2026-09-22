@@ -381,6 +381,14 @@ class ProposalsController extends Controller
             // can never widen what a role is allowed to see.
             $requestedUserIds = $this->requestedUserIds($request);
 
+            // What the query ENDED UP filtering on, which is not always what
+            // the link asked for: the team branches below intersect the
+            // parameter with getTeamMembers(), and for a TeamDirector that is
+            // direct reports only. The page announces its narrowing from this,
+            // never from $requestedUserIds — otherwise the chip describes a set
+            // the list does not contain (LF-1391).
+            $effectiveUserIds = $requestedUserIds;
+
             // Apply user filter
             if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
@@ -425,6 +433,7 @@ class ProposalsController extends Controller
                     // Intersected with the team, so the parameter can only ever
                     // narrow. An id from outside simply drops out.
                     $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $effectiveUserIds = $scoped;
                     $proposalsQuery->where(function ($q) use ($scoped) {
                         $q->whereIn('creator_id', $scoped)
                           ->orWhereIn('assigned_id', $scoped);
@@ -578,6 +587,7 @@ class ProposalsController extends Controller
                     // Intersected with the team, so the parameter can only ever
                     // narrow. An id from outside simply drops out.
                     $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $effectiveUserIds = $scoped;
                     $policiesQuery->whereIn('user_id', $scoped);
                 } else {
                     // Show all team members' policies by default
@@ -825,15 +835,27 @@ class ProposalsController extends Controller
             'selectedUserId' => $request->user_id,
             // Sent back parsed, not raw, so what the page announces is what the
             // query actually matched — a hand-typed URL cannot make the two differ.
-            'selectedUserIds' => $requestedUserIds ? implode(',', $requestedUserIds) : null,
+            'selectedUserIds' => $effectiveUserIds ? implode(',', $effectiveUserIds) : null,
             // Named by what those people are ("3 diretores de equipa"), because the
             // consultant dropdown shows this as its own selection: one control,
             // one truth. The roots also decide whether the note says their teams
             // came along.
+            // From the EFFECTIVE ids, not the requested ones. The label decides
+            // "Inclui as respetivas equipas" by comparing the set against its
+            // roots, so fed the requested ids it announced teams that the team
+            // branches had just intersected away: a Diretor de Equipa read
+            // "3 consultores · Inclui as respetivas equipas" over a list that
+            // demonstrably excluded them. The right sentence was already in the
+            // class — it just needed to be asked the right question (LF-1391).
+            //
             // In network scope the roots ARE the people counted (no teams were
             // folded in), so the label reads "377 consultores" and the note
             // says their teams are not included — without the URL having to
-            // carry every id a second time.
+            // carry every id a second time (LF-1374). Só as ramificações de
+            // equipa (DE/DDJ) estreitam os ids; o scope=network do Coordenador
+            // Nacional passa pela ramificação de topo, onde o conjunto efetivo
+            // e o pedido são o mesmo — por isso as duas correções somam-se em
+            // vez de se anularem.
             //
             // Belt and braces, deliberately: TeamFilterLabel converges today
             // ($roots ?: $userIds, and $includesTeams false either way), so
@@ -845,9 +867,9 @@ class ProposalsController extends Controller
             // goes red if that service ever starts distinguishing them, which
             // is the moment this line starts doing work.
             'teamFilter' => \App\Services\TeamFilterLabel::for(
-                $requestedUserIds,
+                $effectiveUserIds,
                 self::idList($request->input('team_roots'))
-                    ?? ($request->input('scope') === 'network' ? $requestedUserIds : null)
+                    ?? ($request->input('scope') === 'network' ? $effectiveUserIds : null)
             ),
             'selectedTeamRoots' => $request->filled('team_roots') ? implode(',', self::idList($request->input('team_roots')) ?? []) : null,
             'selectedPolicyStatusId' => $request->policy_status_id,

@@ -51,37 +51,50 @@ const PRIORITIES = [
 // The ⓘ texts of this tab (LF-1390). Every figure is a slice of the same
 // Real Vida snapshot, so the common ground is stated once and each card adds
 // only what makes it different.
-const SNAPSHOT_NOTE =
-    "Dados do último sincronismo da carteira Real Vida (não da plataforma), só das apólices de que és consultor. Sem período: cada sincronismo substitui os dados anteriores, por isso é sempre a posição atual.";
+//
+// LF-1391 — the scope is NOT the same for everyone. This one component serves
+// the consultant, the Diretor de Equipa, o DDJ, a Gestora de Crédito and the
+// company-wide roles, and AtRiskPolicyService::scopeFor gives each of them a
+// different book: a consultant only their own, a director their whole
+// structure (on dev: 150 apólices over 8 books for a DE, 146 over 10 for o
+// DDJ), o CEO / Financeira everything. The sentence used to be hard-coded to
+// the consultant's case, so on a director's screen sixteen tooltips made a
+// claim the number underneath them did not honour. It now comes from the
+// server (`resultados.scope_label`), which words it from the very ids the
+// counters were built with.
+const DEFAULT_SCOPE_LABEL = "só das apólices de que és consultor";
+
+const snapshotNote = (whose) =>
+    `Dados do último sincronismo da carteira Real Vida (não da plataforma), ${whose}. Sem período: cada sincronismo substitui os dados anteriores, por isso é sempre a posição atual.`;
 
 const ROWS_NOTE =
     "Apólices = apólices distintas com recibos neste relatório; Recibos = número de recibos; Valor = soma do prémio total desses recibos.";
 
-const SUMMARY_HINTS = {
-    in_collection: `Relatório RVS «Apólices com recibos em cobrança» — recibos emitidos e ainda por cobrar, dentro do prazo. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
-    overdue: `Relatório RVS «Apólices com atraso de pagamento» — recibos vencidos e não pagos. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
-    pending_cancellation: `Relatório RVS «Apólices em processo de anulação» — recibos cujo atraso já desencadeou o aviso de anulação. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
-    paid: `Relatório RVS «Recibos cobrados». ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
-    cancelled: `Relatório RVS «Recibos anulados». ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
-};
+const summaryHints = (snapshot) => ({
+    in_collection: `Relatório RVS «Apólices com recibos em cobrança» — recibos emitidos e ainda por cobrar, dentro do prazo. ${ROWS_NOTE} ${snapshot}`,
+    overdue: `Relatório RVS «Apólices com atraso de pagamento» — recibos vencidos e não pagos. ${ROWS_NOTE} ${snapshot}`,
+    pending_cancellation: `Relatório RVS «Apólices em processo de anulação» — recibos cujo atraso já desencadeou o aviso de anulação. ${ROWS_NOTE} ${snapshot}`,
+    paid: `Relatório RVS «Recibos cobrados». ${ROWS_NOTE} ${snapshot}`,
+    cancelled: `Relatório RVS «Recibos anulados». ${ROWS_NOTE} ${snapshot}`,
+});
 
-const SECTION_HINTS = {
-    resumo: `Os cinco relatórios da carteira Real Vida, um quadro por relatório. ${ROWS_NOTE} ${SNAPSHOT_NOTE}`,
+const sectionHints = (snapshot) => ({
+    resumo: `Os cinco relatórios da carteira Real Vida, um quadro por relatório. ${ROWS_NOTE} ${snapshot}`,
     prioridade:
-        "Apólices do relatório «Atraso de pagamento», classificadas pelo recibo mais atrasado de cada uma. Baixa: 1–30 dias · Média: 31–60 · Alta: 61–90 · Muito Alta: mais de 90. Só este relatório tem dias de atraso; os outros não entram.",
+        `Apólices do relatório «Atraso de pagamento», classificadas pelo recibo mais atrasado de cada uma. Baixa: 1–30 dias · Média: 31–60 · Alta: 61–90 · Muito Alta: mais de 90. Só este relatório tem dias de atraso; os outros não entram. ${snapshot}`,
     etapa:
-        `O número de apólices de cada quadro do Resumo, pela ordem do ciclo de cobrança. Não é um funil: a mesma apólice pode estar em mais do que uma etapa e não há histórico entre sincronismos — «Recuperadas» não existe nos dados por isso. ${SNAPSHOT_NOTE}`,
+        `O número de apólices de cada quadro do Resumo, pela ordem do ciclo de cobrança. Não é um funil: a mesma apólice pode estar em mais do que uma etapa e não há histórico entre sincronismos — «Recuperadas» não existe nos dados por isso. ${snapshot}`,
     concluidas:
         "Atalhos para as listas «Atraso de pagamento» e «Recibos anulados» da página Apólices em Risco — não mostram número; os valores estão no Resumo.",
-};
+});
 
-const STAGE_HINTS = {
-    in_collection: `Apólices com recibos em cobrança (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
-    overdue: `Apólices com recibos vencidos e não pagos (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
-    pending_cancellation: `Apólices com aviso de anulação por falta de pagamento (o mesmo número do Resumo, onde se chama «Processo de Anulação»). ${SNAPSHOT_NOTE}`,
-    cancelled: `Apólices com recibos anulados (o mesmo número do Resumo). ${SNAPSHOT_NOTE}`,
-    paid: `Apólices com recibos cobrados (o mesmo número do Resumo). Fecha o ciclo no lugar de «Recuperadas», que os dados não permitem calcular. ${SNAPSHOT_NOTE}`,
-};
+const stageHints = (snapshot) => ({
+    in_collection: `Apólices com recibos em cobrança (o mesmo número do Resumo). ${snapshot}`,
+    overdue: `Apólices com recibos vencidos e não pagos (o mesmo número do Resumo). ${snapshot}`,
+    pending_cancellation: `Apólices com aviso de anulação por falta de pagamento (o mesmo número do Resumo, onde se chama «Processo de Anulação»). ${snapshot}`,
+    cancelled: `Apólices com recibos anulados (o mesmo número do Resumo). ${snapshot}`,
+    paid: `Apólices com recibos cobrados (o mesmo número do Resumo). Fecha o ciclo no lugar de «Recuperadas», que os dados não permitem calcular. ${snapshot}`,
+});
 
 const PRIORITY_RANGES = {
     very_high: "mais de 90 dias de atraso",
@@ -90,8 +103,11 @@ const PRIORITY_RANGES = {
     low: "1 a 30 dias de atraso",
 };
 
-const priorityHint = (key) =>
-    `Apólices do relatório «Atraso de pagamento» cujo recibo mais atrasado tem ${PRIORITY_RANGES[key]}. Cada apólice conta numa só prioridade. ${SNAPSHOT_NOTE}`;
+const priorityHints = (snapshot) =>
+    Object.fromEntries(Object.entries(PRIORITY_RANGES).map(([key, range]) => [
+        key,
+        `Apólices do relatório «Atraso de pagamento» cujo recibo mais atrasado tem ${range}. Cada apólice conta numa só prioridade. ${snapshot}`,
+    ]));
 
 const CONCLUDED_HINTS = {
     overdue: "Abre a lista «Atraso de pagamento» da página Apólices em Risco. O número está no quadro «Atraso de Pagamento» do Resumo.",
@@ -149,7 +165,7 @@ function SectionTitle({ children, hint }) {
 }
 
 /** One RESUMO quadro: gold pill title + Apólices / Recibos / Valor rows. */
-function SummaryCard({ card, data }) {
+function SummaryCard({ card, data, hint }) {
     const name = `Resumo · ${SUMMARY_TITLES[card]}`;
 
     // The ⓘ sits BESIDE the link, not inside it: a button nested in an anchor
@@ -165,7 +181,7 @@ function SummaryCard({ card, data }) {
                 >
                     {SUMMARY_TITLES[card]}
                 </Link>
-                <CardTip name={name}>{SUMMARY_HINTS[card]}</CardTip>
+                <CardTip name={name}>{hint}</CardTip>
             </span>
             <Link href={atRiskUrl(card)} tabIndex={-1} aria-hidden="true" className="w-full">
             <dl className="w-full flex flex-col gap-2 text-sm">
@@ -200,7 +216,7 @@ function PriorityFunnel({ faded }) {
 }
 
 /** Coloured priority card — the processes PriorityCard with the XD palette. */
-function PriorityCard({ priorityKey, label, bg, faded, count }) {
+function PriorityCard({ priorityKey, label, bg, faded, count, hint }) {
     const name = `Prioridade ${label}`;
 
     return (
@@ -214,7 +230,7 @@ function PriorityCard({ priorityKey, label, bg, faded, count }) {
             </Link>
             <span className="mt-3 sm:mt-4 inline-flex items-center gap-1 text-black font-normal text-center text-xs sm:text-sm">
                 {label}
-                <CardTip name={name}>{priorityHint(priorityKey)}</CardTip>
+                <CardTip name={name}>{hint}</CardTip>
             </span>
             <span className="text-gray-600 text-center text-xs">{fmtNumber(count)} apólices</span>
         </div>
@@ -222,7 +238,7 @@ function PriorityCard({ priorityKey, label, bg, faded, count }) {
 }
 
 /** Journey step — the processes Stage circle: count inside, label below. */
-function StageCircle({ card, label, count }) {
+function StageCircle({ card, label, count, hint }) {
     const name = `Etapa · ${label}`;
 
     return (
@@ -236,7 +252,7 @@ function StageCircle({ card, label, count }) {
             </Link>
             <span className="mt-3 inline-flex items-center justify-center gap-1 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
-                <CardTip name={name}>{STAGE_HINTS[card]}</CardTip>
+                <CardTip name={name}>{hint}</CardTip>
             </span>
         </div>
     );
@@ -269,16 +285,37 @@ export default function CollectionsPanel({ resultados }) {
     const lastSync = fmtDateTime(resultados?.last_sync);
     const canSync = Boolean(resultados?.can_sync);
 
+    // Whose books these figures cover, in the server's words — it is the only
+    // part of the tab that changes with the viewer's role, and every ⓘ on the
+    // page has to carry it (LF-1391). Falls back to the consultant's scope,
+    // which is what the payload meant before it said so.
+    const SNAPSHOT_NOTE = snapshotNote(resultados?.scope_label || DEFAULT_SCOPE_LABEL);
+    const SUMMARY_HINTS = summaryHints(SNAPSHOT_NOTE);
+    const SECTION_HINTS = sectionHints(SNAPSHOT_NOTE);
+    const STAGE_HINTS = stageHints(SNAPSHOT_NOTE);
+    const PRIORITY_HINTS = priorityHints(SNAPSHOT_NOTE);
+
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-10 sm:space-y-12">
             {/* Freshness + sync shortcut, top-right like the Apólices em Risco
                 header — it is the first thing whoever doubts the numbers looks
                 for. The button only goes to CEO/FinancialDirector (rvs.sync). */}
-            {(lastSync || canSync) && (
+            {(lastSync || canSync || resultados?.scope_label) && (
                 <div className="flex flex-wrap items-center justify-end gap-3 -mb-4 sm:-mb-6">
                     {lastSync && (
                         <p className="text-xs text-gray-500">
                             Atualizado a <span className="font-semibold text-gray-700">{lastSync}</span> · dados da carteira Real Vida
+                        </p>
+                    )}
+                    {/* Whose book, on screen and not only in the ⓘ — a Diretor
+                        de Equipa reading "Em cobrança 150" over his own 83
+                        apólices needs to know the other 67 are his team's
+                        before he goes looking for a bug (LF-1391). Omitted for
+                        the consultant, where there is only one possible answer
+                        and the line would be noise. */}
+                    {resultados?.scope_label && resultados.scope_label !== DEFAULT_SCOPE_LABEL && (
+                        <p className="text-xs text-gray-500">
+                            · números {resultados.scope_label}
                         </p>
                     )}
                     {canSync && (
@@ -301,12 +338,12 @@ export default function CollectionsPanel({ resultados }) {
                     reads better stacked. */}
                 <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-3 gap-6 justify-items-center">
                     {SUMMARY_ORDER.slice(0, 3).map((card) => (
-                        <SummaryCard key={card} card={card} data={cards[card]} />
+                        <SummaryCard key={card} card={card} data={cards[card]} hint={SUMMARY_HINTS[card]} />
                     ))}
                 </div>
                 <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6 justify-items-center md:px-24">
                     {SUMMARY_ORDER.slice(3).map((card) => (
-                        <SummaryCard key={card} card={card} data={cards[card]} />
+                        <SummaryCard key={card} card={card} data={cards[card]} hint={SUMMARY_HINTS[card]} />
                     ))}
                 </div>
             </section>
@@ -318,7 +355,7 @@ export default function CollectionsPanel({ resultados }) {
                 </SectionTitle>
                 <div className="w-full max-w-4xl grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
                     {PRIORITIES.map(({ key, label, bg, faded }) => (
-                        <PriorityCard key={key} priorityKey={key} label={label} bg={bg} faded={faded} count={priorities[key] ?? 0} />
+                        <PriorityCard key={key} priorityKey={key} label={label} bg={bg} faded={faded} count={priorities[key] ?? 0} hint={PRIORITY_HINTS[key]} />
                     ))}
                 </div>
             </section>
@@ -329,7 +366,7 @@ export default function CollectionsPanel({ resultados }) {
                 <div className="w-full flex flex-wrap justify-between items-start gap-2 sm:gap-4 md:gap-6 px-2 sm:px-4">
                     {STAGES.map(({ card, label }) => (
                         <div key={card} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
-                            <StageCircle card={card} label={label} count={cards[card]?.policies ?? 0} />
+                            <StageCircle card={card} label={label} count={cards[card]?.policies ?? 0} hint={STAGE_HINTS[card]} />
                         </div>
                     ))}
                 </div>

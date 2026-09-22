@@ -240,11 +240,7 @@ export default function TeamDashboard({ resultados }) {
     const setTeamScope = (scope) => {
         const params = new URLSearchParams(window.location.search);
 
-        if (scope === 'team') {
-            params.set('team_scope', 'team');
-        } else {
-            params.delete('team_scope');
-        }
+        params.set('team_scope', scope === 'team' ? 'team' : 'personal');
 
         reload(params);
     };
@@ -413,6 +409,7 @@ export default function TeamDashboard({ resultados }) {
                     : "Ainda não há ninguém para analisar aqui."}
                 scope={teamScope ? 'team' : 'personal'}
                 scopeAvailable={scopeAvailable}
+                drilldownLimited={resultados?.team?.drilldown_limited ?? false}
                 onScopeChange={setTeamScope}
             />
 

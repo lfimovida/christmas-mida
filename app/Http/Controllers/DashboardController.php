@@ -1197,10 +1197,85 @@ class DashboardController extends Controller
      * TeamDirectorWalletUnlock::teamPolicies() measures the team wallet against
      * $teamDirector->subordinates(). The same route serves both levels, so a DE
      * gets consultants here and a DDJ gets the DEs below them.
+     *
+     * The RAIL is direct reports; the NUMBERS are not necessarily. See
+     * defaultTeamScope(): for a DE / DDJ the tab opens in "Com equipa", where
+     * each card on the rail stands for that person plus everyone under them, so
+     * the counters cover the whole subtree without the rail growing a second
+     * row of faces for people the viewer does not manage directly.
      */
     private function teamMembers(User $user)
     {
         return $user->subordinates()->with('roles')->orderBy('name')->get();
+    }
+
+    /**
+     * Roles whose Equipa tab is about their HIERARCHY, not just their direct
+     * reports — so it opens already counting it.
+     *
+     * LF-1391 (decisão do cliente de 20/09): o DE e o DDJ têm o dashboard do
+     * consultor MAIS a vista da sua hierarquia. "Hierarquia" is the subtree:
+     * a DDJ's Diretores de Equipa AND their consultants.
+     *
+     * Until here the tab opened in "Individual", where each card on the rail
+     * counted only that person's own sales, so anyone deeper than a direct
+     * report was in no number on the tab at all. On dev the DDJ has 8 direct
+     * consultants and one of them has a consultant of their own: 9 people in
+     * the structure, 8 in every counter, and nothing on screen said so. The
+     * switch was there — one click away, defaulted off, and by definition
+     * invisible to whoever did not already know the number was short.
+     *
+     * "Individual" stays available and is now written into the query string
+     * explicitly (Team.jsx), so the choice survives this default.
+     *
+     * Only these two roles: the CEO and the Coordenadora Administrativa reach
+     * the same tab and their dashboards are validated under their own cards
+     * (LF-1378, LF-1375). When nobody on the rail has people under them the
+     * two modes return the same numbers and the switch is not even offered
+     * (team.scope_available), so for a DE with a flat team nothing moves.
+     */
+    private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * Roles for which the "Mais >>" warning can ever be due.
+     *
+     * ProposalsController narrows by `getTeamMembers()` for three roles
+     * (ProposalsController.php:321) — TeamDirector, JuniorDistrictDirector and
+     * CreditTeamManager — but only the first can ever come out SHORT, and this
+     * list is the first one only. The other two are not omissions:
+     *
+     *  - JuniorDistrictDirector: getTeamMembers() is already getAllSubordinates(),
+     *    so the destination's set contains this tab's — which is built by
+     *    subtreeByRoot() from the direct reports and capped at 10 levels, so it
+     *    is the SHORTER of the two even in a hierarchy deeper than the cap.
+     *    The comparison can only answer false.
+     *  - CreditTeamManager: never reaches this payload at all. No team tab in
+     *    TEAM_TAB_ROLES lists that role.
+     *
+     * This list is NOT what makes the warning correct — the comparison in
+     * buildTeamPayload() is, and it answers false for these two by itself
+     * (the test pins that for the DDJ). What the narrowing buys is the crash
+     * path: getTeamMembers() for a DDJ is the UNGUARDED recursion in
+     * User::getAllSubordinates(), one query per node and no "already seen"
+     * filter, so a single row with supervisor_id = id exhausted 512 MB on
+     * /painel/equipa — a tab that answered in 0,14 s before this block existed
+     * and whose own defence against cycles (subtreeByRoot) was the property
+     * documented in docs/dashboards/de-ddj.md. Calling it only for a
+     * TeamDirector keeps that property: there getTeamMembers() is
+     * getDirectSubordinates(), a single query.
+     *
+     * (The exposure is not gone from the app — Leads and Cobranças still walk
+     * getAllSubordinates() for a DDJ. It is gone from this tab, which is what
+     * the document claims. See LF-100264.)
+     */
+    private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
+
+    /** Which scope the Equipa tab opens in when the query string says nothing. */
+    private function defaultTeamScope(): string
+    {
+        $role = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
+
+        return in_array($role, self::TEAM_TAB_SUBTREE_ROLES, true) ? 'team' : 'personal';
     }
 
     /**
@@ -1343,6 +1418,7 @@ class DashboardController extends Controller
     private function buildTeamPayload($members, bool $network = false, ?string $networkRole = null): array
     {
         $memberIds = $members->pluck('id')->all();
+        $viewerRole = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
 
         // The carousel doubles as the filter for the whole tab: "Todos" reports
         // on the team, picking someone narrows every block below to that person.
@@ -1356,8 +1432,14 @@ class DashboardController extends Controller
         // a Diretor de Equipa asks (those consultants are what he manages), but
         // not the one a Diretor de Distrito Júnior asks: his three directors sold
         // 6 policies this month while the district sold 22, and the district was
-        // nowhere on screen. Default stays "pessoal", so nothing moves unasked.
-        $teamScope = request()->get('team_scope') === 'team';
+        // nowhere on screen.
+        //
+        // LF-1391: which mode the tab OPENS in now depends on the viewer —
+        // see defaultTeamScope(). For a DE / DDJ the Equipa tab is the
+        // hierarchy, so it opens counting it; everyone else keeps "Individual".
+        // Team.jsx writes `team_scope=personal` explicitly when the switch is
+        // turned off, so the default never overrides a deliberate choice.
+        $teamScope = (request()->get('team_scope') ?? $this->defaultTeamScope()) === 'team';
 
         // LF-1374 — never on a network tab. There the rail already holds EVERY
         // holder of the role, so "Com equipa" cannot add another consultant to
@@ -1392,6 +1474,43 @@ class DashboardController extends Controller
         $scopeAvailable = !$network
             && !empty($memberIds)
             && User::whereIn('supervisor_id', $memberIds)->exists();
+
+        // Whether "Mais >>" can open a SHORTER list than the counter beside it.
+        //
+        // The counters here are built from $scopeIds. The lists they open are
+        // not: ProposalsController intersects whatever ids the link carries
+        // with `getTeamMembers() + self` (ProposalsController.php:323), and for
+        // a TeamDirector getTeamMembers() is DIRECT reports only, while for a
+        // JuniorDistrictDirector it is the whole subtree. So a DE whose
+        // consultants have consultants of their own reads "Ativas 56" over a
+        // list of 27, and the switch's own tooltip promised the opposite.
+        //
+        // It never over-shows — the list is always a subset of what was
+        // counted — so this is an honesty problem, not a visibility hole, and
+        // it is NOT fixed here. getTeamMembers() is the company's authorisation
+        // boundary (24 call sites: StaffController aborts 403 on it when a
+        // director edits somebody's role, and documents, commission receipts,
+        // credit processes and what Mida discloses all hang off it). Widening
+        // it for TeamDirector is a product decision, not a display fix — it is
+        // the three-definitions problem in docs/dashboards/de-ddj.md, open as
+        // LF-100264 and as question 6 of that document.
+        //
+        // What is fixed here is the promise: the tab now says, only when it is
+        // actually true, that the lists are narrower. Computed rather than
+        // written down, so it never appears for a DDJ (whose drill-through does
+        // match) nor for a DE with a flat team, and so it disappears by itself
+        // the day LF-100264 lands.
+        //
+        // The role gate is about COST, not correctness — see
+        // DRILLDOWN_TEAM_SCOPED_ROLES. getTeamMembers() is the unguarded
+        // recursion for every role above a Diretor de Equipa, and this tab is
+        // the one place that had defended itself against a supervisor_id cycle.
+        $drilldownLimited = false;
+
+        if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {
+            $drilldownIds = Auth::user()->getTeamMembers()->pluck('id')->push(Auth::id())->unique()->all();
+            $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
+        }
 
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -1755,6 +1874,11 @@ class DashboardController extends Controller
                 'selected' => $selectedMember,
                 'scope' => $teamScope ? 'team' : 'personal',
                 'scope_available' => $scopeAvailable,
+                // True when "Mais >>" opens a list SHORTER than the counter it
+                // sits under, because the destination narrows by
+                // getTeamMembers() and this tab does not. See $drilldownLimited
+                // above and LF-100264 — the tab says so instead of pretending.
+                'drilldown_limited' => $drilldownLimited,
                 // What to call these people in a sentence ("os diretores de
                 // equipa"). Plurals in Portuguese are not a suffix rule —
                 // "diretor distrital júnior" pluralises in two words — so the
@@ -2489,6 +2613,30 @@ class DashboardController extends Controller
      * scope changes. This replaced the commission-table figures the old
      * ChargesPanel showed (unscoped, and with placeholder receipt counts).
      */
+    /**
+     * Whose books the Cobranças figures cover, worded for a tooltip.
+     *
+     * Mirrors leads()'s `scope_label`: same three cases, same shape, so the two
+     * tabs of the same dashboard describe their scope in the same way.
+     *
+     * @param int[]|null $ownerIds  null = every book in the company.
+     */
+    private function chargesScopeLabel(?array $ownerIds): string
+    {
+        if ($ownerIds === null) {
+            return 'de toda a carteira da L&F';
+        }
+
+        if (count($ownerIds) <= 1) {
+            return 'só das apólices de que és consultor';
+        }
+
+        // "(N pessoas)" glued to "a tua equipa" reads as N people BESIDES
+        // the viewer, and N counts the viewer. leads()'s label does not have
+        // the problem because it opens with "Tu e"; here "ao todo" closes it.
+        return 'das apólices da tua carteira e das da tua equipa (' . count($ownerIds) . ' pessoas ao todo)';
+    }
+
     public function charges(AtRiskPolicyService $atRisk)
     {
         $user = Auth::user();
@@ -2520,6 +2668,15 @@ class DashboardController extends Controller
                 'cards'      => $summary['cards'],
                 'last_sync'  => $summary['last_sync'],
                 'priorities' => $atRisk->overduePriorities($ownerIds),
+                // WHOSE book these figures are, in the tab's own words —
+                // LF-1391. This tab is the same component for every role and
+                // the scope changes underneath it: a consultant sees only the
+                // policies they are the consultant of, while a Diretor de
+                // Equipa or um DDJ sees their whole structure's (on dev, 150
+                // and 146 apólices against 8 and 10 books). Every ⓘ on the tab
+                // claimed the consultant's scope to all of them. The counters
+                // were right; the sentence under them was not.
+                'scope_label' => $this->chargesScopeLabel($ownerIds),
                 // Shortcut to the RVS sync page for whoever finds the data
                 // stale. Gated by the same roles as the rvs.sync route —
                 // showing it to anyone else would link straight into a 403.
