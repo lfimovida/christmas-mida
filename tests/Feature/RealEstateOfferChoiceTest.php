@@ -302,6 +302,116 @@ class RealEstateOfferChoiceTest extends TestCase
         $this->get(route('public.real-estate-offer-choice.register', ['token' => $request->token]))->assertNotFound();
     }
 
+    // ------------------------------------------- H3: uma autoridade para «viva»
+
+    /**
+     * O proprietário escolhe, o consultor recusa essa proposta — e o processo
+     * deixa de a tratar como o negócio.
+     *
+     * Antes, o `ownerChosenOffer()` devolvia-a sem olhar ao estado: o cartão do
+     * CPCV mostrava-a como o negócio e o `saveCpcvClauses` fixava-a e
+     * fotografava-a. É a assinatura de defeito que esta fatia nomeia — uma
+     * afirmação verdadeira sobre um estado que já não existe — dentro da fatia
+     * que a nomeia.
+     */
+    public function test_an_offer_rejected_after_the_owner_chose_it_stops_being_the_deal(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $request = $this->sendChoice([$offer]);
+        $this->post(route('public.real-estate-offer-choice.choose', ['token' => $request->token]), ['offer_id' => $offer->id]);
+
+        $this->assertSame($offer->id, $this->process->fresh()->dealOffer()?->id);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.reject-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'reason' => 'Valor irrealista.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($this->process->fresh()->dealOffer());
+        $this->assertNull($this->process->fresh()->ownerChosenOffer());
+
+        // E o ecrã do CPCV deixa de a apresentar como o negócio.
+        $cpcv = $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->viewData('page')['props']['process']['cpcv'];
+
+        $this->assertNull($cpcv['deal']);
+    }
+
+    /** O mesmo pelo outro ramo: uma proposta aceite e depois retirada. */
+    public function test_an_accepted_offer_that_is_withdrawn_stops_being_the_deal(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.accept-offer', ['id' => $this->process->id, 'offerId' => $offer->id]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($offer->id, $this->process->fresh()->dealOffer()?->id);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.withdraw-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'reason' => 'Desistiu.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($this->process->fresh()->dealOffer());
+    }
+
+    // ------------------------------- M2: o link do proprietário fecha com o processo
+
+    /**
+     * Fechado o processo, o link deixa de abrir e o CSV deixa de sair.
+     *
+     * Sem isto, quem alguma vez recebeu (ou a quem reencaminharam) aquele email
+     * ficava com uma janela permanente para o nome e o valor de TODOS os
+     * compradores, muito depois da escritura.
+     */
+    public function test_the_owner_link_closes_when_the_process_closes(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $request = $this->sendChoice([$offer]);
+
+        $this->assertSame('pending', $this->choiceState($request->token));
+
+        foreach (['Escriturado', 'Recusado', 'Não Qualificado', 'Expirado'] as $stage) {
+            $this->process->forceFill(['stage' => $stage])->save();
+
+            $props = $this->get(route('public.real-estate-offer-choice.show', ['token' => $request->token]))
+                ->assertOk()
+                ->viewData('page')['props'];
+
+            $this->assertSame('closed', $props['state'], $stage);
+            // Nada de dados: nem os dele, nem os dos compradores.
+            $this->assertArrayNotHasKey('offers', $props);
+            $this->assertArrayNotHasKey('ownerName', $props);
+
+            $this->get(route('public.real-estate-offer-choice.register', ['token' => $request->token]))
+                ->assertNotFound();
+            $this->post(route('public.real-estate-offer-choice.choose', ['token' => $request->token]), ['offer_id' => $offer->id])
+                ->assertNotFound();
+        }
+    }
+
+    /** E volta a abrir se o processo for reaberto — não é uma porta que se tranca. */
+    public function test_reopening_the_process_reopens_the_owner_link(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $request = $this->sendChoice([$offer]);
+
+        $this->process->forceFill(['stage' => 'Escriturado'])->save();
+        $this->assertSame('closed', $this->choiceState($request->token));
+
+        $this->process->forceFill(['stage' => 'Propostas Recebidas'])->save();
+        $this->assertSame('pending', $this->choiceState($request->token));
+    }
+
+    private function choiceState(string $token): string
+    {
+        return $this->get(route('public.real-estate-offer-choice.show', ['token' => $token]))
+            ->viewData('page')['props']['state'];
+    }
+
     // -------------------------------------------------------------- helpers
 
     /** @param array<int, \App\Models\RealEstateOffer> $offers */

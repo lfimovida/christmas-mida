@@ -209,6 +209,19 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(60)->by('re-offer-ip:'.$request->ip()),
         ]);
 
+        // LF-100244 (M3 da revisão) — o CPCV assinado que chega de fora é um
+        // upload ANÓNIMO de 16 MB. O raciocínio do tecto foi escrito ao lado,
+        // para a proposta, e não tinha sido aplicado aqui.
+        //
+        // Os números são mais apertados do que os da proposta e por uma razão:
+        // este link vai para UMA pessoa, não circula com o anúncio, e um envio
+        // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
+        // corrigir um PDF errado são dois ou três envios, não trinta.
+        RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),

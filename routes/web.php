@@ -271,9 +271,12 @@ Route::group(['prefix' => 'publico'], function () {
         ->name('public.real-estate-offer-choice.register');
 
     // O CPCV assinado chega de fora. Fica RECEBIDO até o consultor o validar.
+    // Tecto próprio (M3): é um upload anónimo de 16 MB, e o raciocínio do
+    // tecto da proposta vale aqui — ver AppServiceProvider.
     Route::get('/cpcv-imobiliario/{token}', [\App\Http\Controllers\RealEstateCpcvSignatureController::class, 'show'])
         ->name('public.real-estate-cpcv.show');
     Route::post('/cpcv-imobiliario/{token}', [\App\Http\Controllers\RealEstateCpcvSignatureController::class, 'upload'])
+        ->middleware('throttle:public-real-estate-cpcv')
         ->name('public.real-estate-cpcv.upload');
 
     // Funding documents upload (token-based, no auth)

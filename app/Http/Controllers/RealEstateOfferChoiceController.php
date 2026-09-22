@@ -33,6 +33,26 @@ use Inertia\Response;
  *
  * `chosen_at` é o acto dele, autenticado pelo token, e vale como escolha. Mas
  * quem regista a aceitação e faz o processo andar é o consultor, no detalhe.
+ *
+ * ## Quando é que este link deixa de abrir
+ *
+ * Duas condições, e são de naturezas diferentes de propósito:
+ *
+ *  - `superseded_at` — o consultor enviou uma lista nova. Vive na tabela,
+ *    porque é um facto sobre **este pedido**;
+ *  - **o processo fechou** (Escriturado ou terminal) — perguntado à porta, como
+ *    o link do comprador pergunta `advertises()`, porque é um facto sobre o
+ *    **processo** e não sobre o pedido.
+ *
+ * A segunda é nova (M2 da revisão): sem ela o token continuava a abrir e a
+ * servir um CSV com o nome e o valor de TODOS os compradores muito depois da
+ * escritura, a quem quer que tivesse (ou a quem reencaminhassem) aquele email.
+ * O link do contrato da F2 tem a mesma forma, mas não transporta dados
+ * pessoais de terceiros — este transporta.
+ *
+ * **Isto é uma decisão do agente, não uma resposta da L&F.** A retenção é a Q10
+ * (Francisco) e continua por responder; escolheu-se a regra mais apertada que
+ * não estraga o uso normal, e está num sítio só.
  */
 class RealEstateOfferChoiceController extends Controller
 {
@@ -45,6 +65,15 @@ class RealEstateOfferChoiceController extends Controller
         if (! $request->isOpen()) {
             return Inertia::render('Public/RealEstateOfferChoice', [
                 'state' => 'expired',
+                'token' => $request->token,
+            ]);
+        }
+
+        // Processo fechado: o assunto acabou. Também não se mostram dados —
+        // nem os dele, nem os dos compradores que não ganharam.
+        if ($this->processClosed($request)) {
+            return Inertia::render('Public/RealEstateOfferChoice', [
+                'state' => 'closed',
                 'token' => $request->token,
             ]);
         }
@@ -129,9 +158,9 @@ class RealEstateOfferChoiceController extends Controller
      */
     public function choose(Request $httpRequest, string $token)
     {
-        $request = RealEstateOfferChoiceRequest::where('token', $token)->firstOrFail();
+        $request = RealEstateOfferChoiceRequest::with('process')->where('token', $token)->firstOrFail();
 
-        if (! $request->isOpen() || $request->chosen_at !== null) {
+        if (! $request->isOpen() || $request->chosen_at !== null || $this->processClosed($request)) {
             abort(404);
         }
 
@@ -167,15 +196,31 @@ class RealEstateOfferChoiceController extends Controller
         return redirect()->route('public.real-estate-offer-choice.show', ['token' => $token]);
     }
 
-    /** «Descarregar o registo de propostas» (Margarida, 09/09). */
+    /**
+     * «Descarregar o registo de propostas» (Margarida, 09/09).
+     *
+     * Fecha-se pelas mesmas duas condições da página. O ficheiro leva o nome e
+     * o valor de todos os compradores: não pode sobreviver ao link.
+     */
     public function register(string $token)
     {
         $request = RealEstateOfferChoiceRequest::with('process')->where('token', $token)->firstOrFail();
 
-        if (! $request->isOpen()) {
+        if (! $request->isOpen() || $this->processClosed($request)) {
             abort(404);
         }
 
         return RealEstateOfferRegister::downloadForChoiceRequest($request);
+    }
+
+    /**
+     * O processo já fechou? Um pedido sem processo também conta como fechado —
+     * não há nada para escolher e não se serve nada.
+     */
+    private function processClosed(RealEstateOfferChoiceRequest $request): bool
+    {
+        $process = $request->process;
+
+        return ! $process || $process->isCompleted();
     }
 }

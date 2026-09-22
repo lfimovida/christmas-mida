@@ -21,6 +21,18 @@ use Inertia\Response;
  * O CPCV é um **documento**, não uma fotografia: vai para o disco **privado**,
  * atrás de uma rota autenticada, como os documentos do imóvel. Nada do que
  * entra por aqui toca no disco público nem no ramo das fotografias.
+ *
+ * ## Quando é que este link deixa de abrir
+ *
+ * Três condições, e a terceira é nova (M3 da revisão):
+ *
+ *  - substituído (o consultor pediu de novo) ou já validado — colunas do
+ *    pedido, factos sobre **este pedido**;
+ *  - **o processo fechou** — perguntado à porta, como o link do comprador
+ *    pergunta `advertises()` e o do proprietário pergunta `isCompleted()`.
+ *    Sem isto, um token aceitava ficheiros num processo já **Recusado**: não
+ *    é disco sem limite (cada envio substitui o anterior) mas é trabalho sem
+ *    limite, no disco privado, a pedido de um anónimo.
  */
 class RealEstateCpcvSignatureController extends Controller
 {
@@ -39,6 +51,7 @@ class RealEstateCpcvSignatureController extends Controller
 
         $state = match (true) {
             ! $signatureRequest->isOpen() => 'expired',
+            $this->processClosed($signatureRequest) => 'expired',
             $signatureRequest->document_id !== null => 'received',
             default => 'pending',
         };
@@ -67,7 +80,7 @@ class RealEstateCpcvSignatureController extends Controller
             ->where('token', $token)
             ->firstOrFail();
 
-        if (! $signatureRequest->acceptsUpload()) {
+        if (! $signatureRequest->acceptsUpload() || $this->processClosed($signatureRequest)) {
             abort(404);
         }
 
@@ -127,5 +140,16 @@ class RealEstateCpcvSignatureController extends Controller
         }
 
         return redirect()->route('public.real-estate-cpcv.show', ['token' => $token]);
+    }
+
+    /**
+     * O processo já fechou? Um pedido sem processo também conta como fechado —
+     * não há a que anexar o ficheiro.
+     */
+    private function processClosed(RealEstateCpcvSignatureRequest $signatureRequest): bool
+    {
+        $process = $signatureRequest->process;
+
+        return ! $process || $process->isCompleted();
     }
 }

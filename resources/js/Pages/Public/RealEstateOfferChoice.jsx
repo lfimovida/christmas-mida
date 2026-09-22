@@ -58,7 +58,19 @@ export default function RealEstateOfferChoice({
                     </>
                 )}
 
-                {state !== "expired" && (
+                {/* Processo fechado (escriturado, recusado, cancelado): o link
+                    fecha com ele. Não se diz em que estado ficou — quem abre
+                    este link pode não ser quem o recebeu. */}
+                {state === "closed" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">Este processo já está fechado</h1>
+                        <p className="mt-5 leading-relaxed text-neutral-700">
+                            Já não há propostas para escolher. Se precisares de alguma coisa sobre este imóvel, fala com o teu consultor do Grupo L&amp;F.
+                        </p>
+                    </>
+                )}
+
+                {state !== "expired" && state !== "closed" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">
                             {state === "chosen" ? "A tua escolha está registada" : "As propostas para o teu imóvel"}
