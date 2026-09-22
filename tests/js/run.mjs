@@ -48,6 +48,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const HELPERS = new Set([
     'run.mjs',        // este corredor
     'renderPage.mjs', // harness de render SSR partilhado pelos testes de página
+    // LF-100276 — renderizador React mínimo (sobre o react-reconciler), para os
+    // testes que precisam de ver o que acontece ENTRE dois renders: o
+    // `renderPage.mjs` dá HTML estático e não consegue responder a «os props
+    // mudaram E o componente NÃO foi remontado?».
+    'reactHarness.mjs',
 ]);
 
 const SUFFIX = '.test.mjs';

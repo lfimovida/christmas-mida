@@ -45,9 +45,19 @@ test('the JSON path navigates with the action the reply carried', () => {
 
 test('the SSE path reads data.navigation on done and navigates after the stream drains', () => {
     assert.match(src, /navigation = data\.navigation \?\? null;/);
-    // The visit happens after the read loop, not inside handle().
-    const afterLoop = src.slice(src.indexOf('lastInputVoiceRef.current = false;\n        navigate(navigation);'));
-    assert.ok(afterLoop.startsWith('lastInputVoiceRef.current = false;'), 'navigate(navigation) must follow the drain loop');
+
+    // The visit happens after the read loop, not inside handle() — while the
+    // answer may still be replaced. Asserted by POSITION rather than by the
+    // exact neighbouring line, so that a guard added between the two (the
+    // LF-100276 generation check) does not read as a regression.
+    const stream = src.slice(src.indexOf('const sendStreaming = useCallback'), src.indexOf('const onTranscript = '));
+    const handle = stream.slice(stream.indexOf('const handle = (evt, dataText) => {'), stream.indexOf('// eslint-disable-next-line no-constant-condition'));
+    assert.ok(handle.length > 0, 'handle() não foi encontrado');
+    assert.doesNotMatch(handle, /navigate\(/, 'handle() must not navigate mid-stream');
+
+    const drainEnd = stream.indexOf('lastInputVoiceRef.current = false;');
+    const visit = stream.indexOf('navigate(navigation);');
+    assert.ok(drainEnd !== -1 && visit > drainEnd, 'navigate(navigation) must follow the drain loop');
 });
 
 test('Tier 2 speaks the server correction instead of the queued tail', () => {

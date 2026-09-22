@@ -12,6 +12,7 @@
             "Imposto do Selo do crédito"
         ],
         "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -50,6 +51,7 @@
             "Imposto do Selo do crédito"
         ],
         "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -88,6 +90,7 @@
             "Imposto do Selo do crédito"
         ],
         "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -126,6 +129,7 @@
             "Imposto do Selo do crédito"
         ],
         "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,

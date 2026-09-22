@@ -141,6 +141,27 @@ export default function SimulationResults({
     // sempre lá: os dois simuladores recalculam os cenários a cada pedido.
     const acquisitionTaxesIncluded = scenarios[scenarioIdx]?.impostos_aquisicao_incluidos !== false;
 
+    // LF-100280 (revisão do #349) — e PORQUÊ não entraram, quando não entraram.
+    //
+    // Sem o motivo, a página dizia «não há compra de imóvel a tributar» a duas
+    // situações opostas: a transferência (onde é verdade) e a AQUISIÇÃO sem
+    // valor de aquisição, onde é falso — o campo é opcional, a compra existe e o
+    // imposto é devido. Esse cliente perdia a ressalva do IMT e ainda ouvia uma
+    // negação da obrigação fiscal dele, um ecrã depois de o formulário lhe dizer
+    // «Aquisição: inclui IMT e Imposto do Selo da compra».
+    //
+    // O motivo TEM de vir do servidor: aqui, uma transferência e uma aquisição
+    // sem valor são indistinguíveis — as duas deixam o campo vazio, e é por isso
+    // que o `acquisitionMissing` que já existe neste ficheiro não serve.
+    const noAcquisitionTaxesReason = scenarios[scenarioIdx]?.impostos_aquisicao_motivo ?? null;
+
+    // Sem motivo declarado não se afirma nada sobre a compra: fica a ressalva
+    // completa do IMT, que é sempre verdadeira para quem compra. Avisar a mais
+    // sobre um imposto que existe é inofensivo; negar um que existe não é.
+    const noPurchaseToTax = !acquisitionTaxesIncluded && noAcquisitionTaxesReason === "sem_compra";
+    const acquisitionValueMissing = !acquisitionTaxesIncluded && noAcquisitionTaxesReason === "sem_valor";
+    const fullPurchaseTaxCaveat = !noPurchaseToTax && !acquisitionValueMissing;
+
     const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
     // M-D — quando não há TAEG, o servidor explica porquê; a linha deixa de
     // desaparecer em silêncio.
@@ -424,34 +445,52 @@ export default function SimulationResults({
                 preso a um único booleano global. */}
             {imtConfirmed ? (
                 <p className="text-xs text-neutral-600 leading-relaxed">
-                    {acquisitionTaxesIncluded ? (
+                    {fullPurchaseTaxCaveat ? (
                         <>
                             Tabela de IMT e taxas de Imposto do Selo confirmadas pela L&F
                             {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. São as da habitação própria e permanente no
                             Continente e não contemplam outros regimes (2.ª habitação, IMT Jovem, Açores e Madeira).
                         </>
-                    ) : (
+                    ) : noPurchaseToTax ? (
                         <>
                             Taxas de Imposto do Selo confirmadas pela L&F
                             {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. Nesta simulação não há IMT nem Imposto do
                             Selo da aquisição — não há compra de imóvel a tributar; os impostos de escritura
                             apresentados são apenas o Imposto do Selo do crédito, sobre o capital.
                         </>
+                    ) : (
+                        <>
+                            Taxas de Imposto do Selo confirmadas pela L&F
+                            {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. Como não indicou o valor de aquisição, o
+                            IMT e o Imposto do Selo da compra NÃO estão estimados: os impostos de escritura
+                            apresentados são apenas o Imposto do Selo do crédito. Havendo compra, esses impostos são
+                            devidos e acrescem a estes valores.
+                        </>
                     )}
                 </p>
-            ) : acquisitionTaxesIncluded ? (
+            ) : fullPurchaseTaxCaveat ? (
                 <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
                     <span className="font-bold">IMT e Imposto do Selo são ESTIMATIVAS, ainda por confirmar.</span> São
                     calculados com a tabela de habitação própria e permanente no Continente e não contemplam outros
                     regimes (2.ª habitação, IMT Jovem, Açores e Madeira). Confirme sempre os valores devidos junto da
                     Autoridade Tributária ou do seu notário antes de contar com eles.
                 </p>
-            ) : (
+            ) : noPurchaseToTax ? (
                 <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
                     <span className="font-bold">O Imposto do Selo é uma ESTIMATIVA, ainda por confirmar.</span> Nesta
                     simulação não há IMT nem Imposto do Selo da aquisição — não há compra de imóvel a tributar; os
                     impostos de escritura apresentados são apenas o Imposto do Selo do crédito, calculado sobre o
                     capital. Confirme sempre os valores devidos junto do seu notário antes de contar com eles.
+                </p>
+            ) : (
+                <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+                    <span className="font-bold">
+                        O IMT e o Imposto do Selo da compra NÃO estão estimados nesta simulação.
+                    </span>{" "}
+                    Não indicou o valor de aquisição, e é dele que esses impostos dependem — os impostos de escritura
+                    apresentados são apenas o Imposto do Selo do crédito. Havendo compra de imóvel, o IMT e o Imposto
+                    do Selo da aquisição são devidos e acrescem a estes valores: indique o valor de aquisição para os
+                    estimar, ou confirme-os junto da Autoridade Tributária ou do seu notário.
                 </p>
             )}
 

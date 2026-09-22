@@ -363,3 +363,213 @@ test("a Sheet escondida por trás do palco sai da ordem de tabulação", () => {
         "sem aprisionamento de foco, o Tab chegava aos botões da Sheet escondida"
     );
 });
+
+// LF-100276 — SÉTIMA saída. As capacidades deixaram de ser fixas (passaram a
+// acompanhar a página actual), e o `if (!enabled) return null` ESCONDE a Mida
+// sem desmontar os hooks de voz, que vivem acima dele. Sem esta saída, sair da
+// sessão com ela a meio de uma frase deixava-a a falar na página de entrada.
+test("largar a voz larga SEMPRE os dois níveis", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const release = src.slice(
+        src.indexOf("const releaseVoice = useCallback"),
+        src.indexOf("// LF-100276 — SÉTIMO caminho de saída da fala,")
+    );
+    assert.ok(release.length > 0, "o releaseVoice não foi encontrado");
+
+    // Qual dos níveis estava a falar é o que já se perdeu quando se chega aqui.
+    assert.ok(/browserVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(release), "o nível do browser tem de ser calado");
+    assert.ok(/browserVoiceRef\.current\?\.stopListening\?\.\(\)/.test(release), "e largar o microfone");
+    assert.ok(/azureVoiceRef\.current\?\.cancelSpeech\?\.\(\)/.test(release), "o nível Azure tem de ser calado");
+    assert.ok(/azureVoiceRef\.current\?\.stopListening\?\.\(\)/.test(release), "e largar o microfone");
+});
+
+test("perder as capacidades cala a Mida", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const effect = src.slice(src.indexOf("const capabilitiesRef = useRef(null);"));
+    assert.ok(effect.length > 0, "o efeito das capacidades não foi encontrado");
+
+    const body = effect.slice(0, effect.indexOf("}, [enabled, voice, speech, releaseVoice]);"));
+    assert.ok(body.length > 0, "o efeito tem de depender de enabled, voice e speech — e só deles");
+
+    assert.ok(/releaseVoice\(\)/.test(body), "a voz tem de ser largada nos dois níveis");
+    assert.ok(/setConversation\(false\)/.test(body), "as mãos livres não podem ficar ligadas");
+
+    // A primeira montagem não larga nada: uma chamada a cancelSpeech() à entrada
+    // não faz mal nenhum hoje, mas é a diferença entre "reagir a uma mudança" e
+    // "correr a cada render" — e esta guarda é o que impede o segundo.
+    assert.ok(
+        /if \(capabilitiesRef\.current === null\) \{[\s\S]*?return;/.test(body),
+        "a primeira montagem não tem capacidade nenhuma para largar"
+    );
+    // E NUNCA na navegação: é isso que deixa a voz continuar a falar através
+    // dela (validado com áudio real no #346/#347).
+    assert.doesNotMatch(body, /router\.on\(/, "a guarda é a mudança de capacidades, não a navegação");
+});
+
+// LF-100276 (adenda — Francisco, em testes, 22/09). As capacidades não chegam:
+// CEO → MarketingDirector não lhes mexe (ambos os cargos têm avatar e voz de
+// origem), e o histórico visível da pessoa anterior ficava à vista.
+test("mudar de PESSOA limpa a conversa e cala a Mida", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const effect = src.slice(src.indexOf("const userRef = useRef(undefined);"));
+    assert.ok(effect.length > 0, "o efeito da identidade não foi encontrado");
+
+    const body = effect.slice(0, effect.indexOf("}, [userId, releaseVoice]);"));
+    assert.ok(body.length > 0, "o efeito tem de depender do userId — e só dele");
+
+    // O que é da PESSOA e não da página.
+    assert.ok(/setMessages\(\[\]\)/.test(body), "a transcrição tem de ser limpa");
+    assert.ok(/setConversationId\(null\)/.test(body), "a conversa do servidor deixa de estar acessível daqui");
+    assert.ok(/setInput\(""\)/.test(body), "o que estava por enviar era da pessoa anterior");
+    assert.ok(/releaseVoice\(\)/.test(body), "e a voz cala-se");
+    assert.ok(/turnGenRef\.current \+= 1;/.test(body), "um turno já a caminho tem de desistir");
+
+    // A MESMA pessoa a navegar não pode perder nada: é a metade que o card
+    // avisava que se parte sem dar por ela.
+    assert.ok(
+        /if \(userRef\.current === userId\) return;/.test(body),
+        "sem isto, cada render limpava a conversa"
+    );
+    assert.ok(
+        /if \(userRef\.current === undefined\) \{[\s\S]*?return;/.test(body),
+        "a primeira montagem não é uma troca de pessoa"
+    );
+    // O discriminador é a identidade, nunca o cargo (dois utilizadores podem
+    // partilhar cargo) e nunca a navegação.
+    assert.doesNotMatch(body, /enabled|voice|speech/, "a identidade não se infere das capacidades");
+    assert.doesNotMatch(body, /router\.on\(|window\.location/, "e não se infere da navegação");
+});
+
+// A INTERACÇÃO com o #350 (LF-100278), que trouxe repetição e vigia à síntese.
+//
+// Vale um teste próprio porque atravessa duas correcções e nenhuma das duas o
+// cobria sozinha: o #350 prende o que a repetição faz, o LF-100276 prende o que
+// a troca de pessoa limpa, e a pergunta que fica entre os dois é «uma repetição
+// AGENDADA, que dispara depois de a pessoa ter mudado, chega a falar?». Se
+// chegasse, falava a conversa da pessoa anterior à pessoa seguinte em voz alta
+// — a pior forma possível deste defeito. Os dois lados ligam-se por uma
+// GERAÇÃO, e é essa ligação que aqui se prende.
+test("uma repetição agendada não sobrevive a uma troca de pessoa", () => {
+    const hook = read("resources/js/Components/Mida/useMidaAzureVoice.js");
+    const widget = read("resources/js/Components/Mida/MidaWidget.jsx");
+
+    // 1. Quem cala, invalida: o cancelamento sobe a geração.
+    const cancel = hook.slice(hook.indexOf("const cancelSpeech = useCallback"), hook.indexOf("const stale = synthRef.current;"));
+    assert.ok(cancel.length > 0, "cancelSpeech não foi encontrado");
+    assert.ok(/speakGenRef\.current \+= 1;/.test(cancel), "calar a voz tem de invalidar o que está em voo");
+
+    // 2. A repetição agendada confirma a geração ANTES de tentar outra vez.
+    const retry = hook.slice(hook.indexOf("if (plan.retry) {"), hook.indexOf("if (plan.surfaceError)"));
+    assert.ok(retry.length > 0, "o ramo da repetição não foi encontrado");
+    assert.ok(
+        /if \(number !== attemptNo \|\| cancelled\(\)\) \{[\s\S]*?return;/.test(retry),
+        "a repetição tem de desistir quando a geração já mudou"
+    );
+    assert.ok(/const cancelled = \(\) => gen !== speakGenRef\.current;/.test(hook), "e `cancelled` é isso mesmo");
+
+    // 3. O vigia também, no ponto em que volta de um await.
+    assert.ok(
+        /if \(cancelled\(\)\) \{[^\n]*\n\s*stopWatchdog\(\);/.test(hook),
+        "o vigia tem de desistir quando a geração mudou durante a espera do token"
+    );
+
+    // 4. E a ponta deste lado: a troca de pessoa CALA antes de limpar, que é o
+    //    que faz subir a geração que os pontos 2 e 3 consultam.
+    const effect = widget.slice(widget.indexOf("const userRef = useRef(undefined);"));
+    const body = effect.slice(0, effect.indexOf("}, [userId, releaseVoice]);"));
+    assert.ok(
+        body.indexOf("releaseVoice()") < body.indexOf("setMessages([])"),
+        "calar tem de vir antes de limpar: ao contrário, a repetição ainda via a geração antiga"
+    );
+    assert.ok(/releaseVoice\(\)/.test(body) && /cancelSpeech/.test(read("resources/js/Components/Mida/MidaWidget.jsx")),
+        "e o largar passa pelo cancelSpeech dos dois níveis");
+});
+
+test("a troca de pessoa a meio de criar a conversa não repõe o id do dono anterior", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const ensure = src.slice(src.indexOf("const ensureConversation = useCallback"), src.indexOf("const splitSpeakable"));
+    assert.ok(ensure.length > 0, "ensureConversation não foi encontrado");
+
+    // O `POST /conversations` é um ida-e-volta como outro qualquer, e a troca
+    // pode cair lá dentro. Sem esta guarda, o `setConversationId` corria DEPOIS
+    // de o efeito da identidade ter posto o id a `null` e repunha-o: as
+    // mensagens da pessoa nova iam para a conversa da anterior. Não há fuga — o
+    // `ownedConversation()` recusa com 403 — mas a Mida dela ficava partida
+    // neste separador, atrás de um erro genérico.
+    assert.ok(/const gen = turnGenRef\.current;/.test(ensure), "tem de guardar a geração antes do pedido");
+    assert.ok(
+        /if \(gen !== turnGenRef\.current\) return id;\s*\n\s*setConversationId\(id\);/.test(ensure),
+        "e não guardar o id quando a geração já mudou"
+    );
+
+    // E o turno pára já a seguir, para não gastar um pedido que só podia levar 403.
+    const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
+    assert.ok(
+        /const id = await ensureConversation\(\);\s*\n(?:[^\n]*\n)*?\s*if \(gen !== turnGenRef\.current\) return;/.test(send),
+        "depois de criar a conversa, o turno confirma a geração antes de seguir"
+    );
+});
+
+test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+
+    // Limpar a transcrição não chega: o turno que estava em voo voltava a
+    // enchê-la — e, com a leitura em voz alta ligada, a dizê-la em voz alta.
+    const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
+    assert.ok(/const gen = turnGenRef\.current;/.test(send), "o turno tem de guardar a geração em que começou");
+    assert.ok(/sendStreaming\(id, text, gen\)/.test(send), "e passá-la ao caminho streaming");
+    assert.equal(
+        (send.match(/if \(gen !== turnGenRef\.current\) return;/g) || []).length,
+        3,
+        "os três pontos em que se volta de um await — criar a conversa, o caminho alternativo e o catch — desistem todos"
+    );
+
+    const stream = src.slice(src.indexOf("const sendStreaming = useCallback"), src.indexOf("const onTranscript = "));
+    // A guarda tem de estar DENTRO do `handle`, e antes de qualquer coisa que
+    // escreva ou fale. Afirmado por POSIÇÃO e não por linhas contadas, para que
+    // um comentário entre as duas não passe por regressão.
+    const handle = stream.slice(stream.indexOf("const handle = (evt, dataText) => {"), stream.indexOf("// eslint-disable-next-line no-constant-condition"));
+    assert.ok(handle.length > 0, "handle() não foi encontrado");
+    const guarda = handle.indexOf("if (gen !== turnGenRef.current) return;");
+    const primeiraEscrita = handle.indexOf("setMessages(");
+    const primeiraFala = handle.indexOf("voiceRef.current?.speakNext");
+    assert.ok(guarda !== -1, "cada fatia do stream tem de confirmar a geração");
+    assert.ok(guarda < primeiraEscrita, "antes de escrever");
+    assert.ok(guarda < primeiraFala, "e antes de falar — é a metade audível que escapa sem isto");
+    // `true` e não `false`: devolver false punha quem chamou a repetir a
+    // pergunta da pessoa anterior pelo caminho alternativo.
+    assert.equal(
+        (stream.match(/if \(gen !== turnGenRef\.current\) return true;/g) || []).length,
+        2,
+        "o stream desiste sem mandar o chamador repetir a pergunta"
+    );
+});
+
+// LF-100276 (adenda B3) — o resumo proactivo é da PESSOA, e desenha-se por cima
+// do botão FECHADO. O Francisco viu a transcrição porque ABRIU o painel; isto
+// vê-se sem tocar em nada — nome de cliente e número de processo da pessoa
+// anterior, à vista de quem entrar a seguir.
+test("o resumo proactivo segue a pessoa, não só o `enabled`", () => {
+    const src = read("resources/js/Components/Mida/MidaProactive.jsx");
+
+    // `enabled` NÃO muda de CEO para MarketingDirector: os dois cargos veem a
+    // Mida. Sem o `userId` nas dependências não havia pedido novo nenhum.
+    assert.ok(/\}, \[enabled, userId\]\);/.test(src), "o efeito do resumo tem de depender também do userId");
+    assert.ok(/setItems\(\[\]\);/.test(src), "e limpar o resumo anterior antes de pedir o novo");
+
+    // As dispensas eram uma chave só, partilhada: quem trocasse de conta
+    // herdava as dispensas da pessoa anterior e ficava sem ver os SEUS alertas.
+    assert.doesNotMatch(src, /const STORAGE_KEY = /, "a chave única foi substituída por uma por pessoa");
+    assert.ok(/storageKey = \(userId\) =>/.test(src), "a chave do localStorage é por pessoa");
+    assert.ok(/readDismissed\(userId\)/.test(src), "ler é por pessoa");
+    assert.ok(/writeDismissed\(userId, next\)/.test(src), "escrever também");
+});
+
+test("o widget passa mesmo a identidade ao resumo proactivo", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    assert.match(
+        src,
+        /<MidaProactive enabled=\{enabled\} userId=\{userId\}/,
+        "sem isto o resumo nunca sabe que a pessoa mudou"
+    );
+});

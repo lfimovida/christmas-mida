@@ -360,7 +360,17 @@ test("NÃO REGREDIR: a voz continua a falar através de uma navegação do Inert
     // navegação não a desmonta e a locução não é interrompida. Nada nesta
     // correcção pode ligar cancelamento a navegação.
     const app = read("resources/js/app.jsx");
-    assert.match(app, /<MidaWidget/, "a Mida é montada ao lado do <App>, não dentro dele");
+    // LF-100276 — o ponto de montagem passou a chamar-se <MidaMount>: é ele que
+    // lê os props da página ACTUAL (antes vinham da fotografia do primeiro
+    // carregamento) e monta o <MidaWidget> sem o remontar. A propriedade que
+    // este teste guarda é a mesma e não mudou — e fica aqui dita pelo que
+    // realmente importa, a POSIÇÃO, em vez do nome do componente:
+    assert.match(app, /<App \{\.\.\.props\} \/>/, "o <App> é auto-fechado — a Mida não pode estar lá dentro");
+    assert.match(app, /<MidaMount \/>/, "a Mida é montada ao lado do <App>");
+    assert.ok(
+        app.indexOf("<MidaMount />") > app.indexOf("<App {...props} />"),
+        "a Mida é IRMÃ do <App>, a seguir a ele — dentro dele seria desmontada a cada visita"
+    );
     assert.doesNotMatch(hook, /router\.(visit|on)|inertia:/i, "a voz não sabe o que é navegar");
 });
 
