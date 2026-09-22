@@ -613,11 +613,19 @@ class CreditSimulatorService
         // e o Selo da aquisição a ZERO, logo não entram na TAEG. A FRASE é que
         // continuava a anunciá-los. Mesmo remédio do M-A para o seguro de vida:
         // a nota descreve o que ENTROU no cálculo deste cenário.
-        $acquisitionTaxesInTaeg = ($breakdown['imt'] + $breakdown['selo_aquisicao']) > 0;
+        //
+        // LF-100280 — o nome mudou de `...InTaeg` para `...InScenario` porque a
+        // pergunta não é da TAEG, é do CENÁRIO: «os impostos da COMPRA entraram
+        // nestes impostos de escritura?». A TAEG era só o primeiro a precisar da
+        // resposta; a validação em browser encontrou uma segunda frase a fazer a
+        // mesma afirmação sem a fazer (o aviso de estimativa do IMT). A resposta
+        // passa a ir no payload, para que nenhuma terceira frase tenha de a
+        // adivinhar a partir do tipo de financiamento.
+        $acquisitionTaxesInScenario = ($breakdown['imt'] + $breakdown['selo_aquisicao']) > 0;
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInTaeg) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInScenario) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
@@ -653,7 +661,16 @@ class CreditSimulatorService
                 // ENTROU no cálculo deste cenário, não o que está ligado na
                 // configuração. Antes a página podia dizer "inclui seguro de
                 // vida" sobre uma TAEG calculada sem prémio nenhum.
-                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg, $acquisitionTaxesInTaeg),
+                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg, $acquisitionTaxesInScenario),
+                // LF-100280 — o IMT e o Selo da aquisição ENTRARAM nestes
+                // impostos de escritura? Numa transferência ou medida 100% não
+                // há compra a tributar e os dois vêm a zero, ficando só o Selo
+                // do CRÉDITO. Vai no payload porque é uma pergunta que a página
+                // faz mais do que uma vez — a nota da TAEG e o aviso de que os
+                // impostos são estimativas — e nenhuma das duas a deve responder
+                // a partir do tipo de financiamento: a pergunta é sobre o que
+                // entrou na conta, não sobre o rótulo do produto.
+                'impostos_aquisicao_incluidos' => $acquisitionTaxesInScenario,
                 // M-D — quando não há TAEG, dizer porquê em vez de a linha
                 // simplesmente desaparecer.
                 'taeg_note' => $taeg === null

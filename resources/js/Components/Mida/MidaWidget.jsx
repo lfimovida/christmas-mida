@@ -694,6 +694,15 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         </div>
 
                         <div className="bg-white/85 backdrop-blur border-t lg:border-t-0 lg:border-l border-white/60 flex flex-col max-h-[45vh] lg:max-h-none lg:w-[26rem] xl:w-[30rem] lg:shrink-0">
+                            {/* LF-100278: o aviso de voz existia SÓ no cabeçalho da Sheet — e com o
+                                palco aberto a Sheet está `inert`, por trás. O sinal existia e não
+                                tinha onde aparecer, que é metade do bug. Aqui aparece onde a pessoa
+                                está mesmo a olhar. */}
+                            {voiceTier.error && (
+                                <p role="status" className="text-[11px] text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
+                                    {voiceTier.error}
+                                </p>
+                            )}
                             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
                                 {toolStatus && <p className="text-xs text-neutral-600 italic mb-2">{toolStatus}</p>}
                                 {messages.slice(-6).map((m) => (
@@ -803,7 +812,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                             <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} />
                             {voiceTier.error && (
-                                <p className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                <p role="status" className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
                                     {voiceTier.error}
                                 </p>
                             )}
