@@ -1180,9 +1180,21 @@ class CreditSimulatorServiceTest extends TestCase
                 $case['nome'].' (limite pela idade, sem o teto)'
             );
 
+            // A DECISÃO, não uma cópia da conta escrita aqui: esta asserção
+            // corria antes sobre `$case['effectiveMaxTerm'] < $spec['floor']`,
+            // que é o ficheiro a comparar-se a si mesmo — partir a regra
+            // verdadeira no controlador deixava este teste VERDE. Agora chama a
+            // função que a validação também chama.
             $this->assertSame(
                 $case['impossible'],
-                $case['effectiveMaxTerm'] < $spec['floor'],
+                CreditSimulatorService::ageMakesSimulationImpossible(
+                    CreditSimulatorService::maxTermYearsByAge(
+                        $birthDates,
+                        $spec['maxAgeAtPayoff'],
+                        $spec['ceiling']
+                    ),
+                    $spec['floor']
+                ),
                 $case['nome'].' (abaixo do piso do crédito à habitação?)'
             );
         }

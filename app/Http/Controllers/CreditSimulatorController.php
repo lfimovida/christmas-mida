@@ -48,6 +48,18 @@ class CreditSimulatorController extends Controller
      * por isso um `income_1` POSTado à força ao endpoint público ia parar a
      * `session[_old_input][income_1]` — o caminho do 422 é precisamente o que
      * ninguém inspeciona. Ver forgetIncome() e o `dontFlash` em bootstrap/app.php.
+     *
+     * ── SE ACRESCENTAR UM CAMPO DE RENDIMENTO, ACRESCENTE-O AQUI ─────────────
+     *
+     * Isto é uma LISTA DE NOMES, e uma lista de nomes só cobre os nomes que lá
+     * estão. A revisão do #348 mediu-lhe a borda: `income_1`, `income_2` e
+     * `income_1[]` (a forma hostil) ficam limpos; `income_3`, `rendimento` ou
+     * `INCOME_1` em maiúsculas passam e vão para o flash. Nenhum é uma
+     * vulnerabilidade hoje — são campos que não existem, com os dados do
+     * próprio atacante, na sessão do próprio atacante — mas um
+     * `rendimento_conjuge` amanhã cai FORA desta lista em silêncio, sem nada
+     * ficar vermelho. O mesmo vale para o `dontFlash` de bootstrap/app.php, que
+     * tem de ser mudado em conjunto.
      */
     private const INCOME_FIELDS = ['income_1', 'income_2'];
 
@@ -176,7 +188,7 @@ class CreditSimulatorController extends Controller
         // Laravel (que corre sobre `$request->input()`, não sobre o
         // `$validated`) escrevia-o na sessão em TODO o 422. Aqui o endpoint
         // público deixa de ter forma de lhe tocar.
-        if ($dropped = $this->forgetIncome($request)) {
+        if ($dropped = self::forgetIncome($request)) {
             // O formulário público não tem campos de rendimento: se algum
             // chegou aqui, ou é uma sonda ou é um erro nosso — e nos dois casos
             // a equipa quer saber. Só os NOMES dos campos: o valor é
@@ -892,8 +904,19 @@ class CreditSimulatorController extends Controller
      * `$request->input()` — que é o que o flash de old input do Laravel lê
      * (Handler::invalid) — junta a query string e o corpo, por isso limpar só
      * uma delas deixava a outra passar.
+     *
+     * Devolve os NOMES dos campos que estavam no pedido (nunca os valores), para
+     * quem chama poder avisar.
+     *
+     * PÚBLICA E ESTÁTICA de propósito: é o que deixa um teste afirmar
+     * DIRETAMENTE que o valor deixou de estar no pedido. A primeira versão desta
+     * guarda só tinha o aviso como observável, e apagar as três chamadas a
+     * `remove()` — deixando a deteção de pé — não pintava nada de vermelho: o
+     * teste chamava-se «stripped and reported» e só afirmava o «reported». É a
+     * lição do F3 (uma guarda cuja mutação sobrevive é uma guarda que ninguém dá
+     * por removida) aplicada a esta.
      */
-    private function forgetIncome(Request $request): array
+    public static function forgetIncome(Request $request): array
     {
         $removed = [];
         foreach (self::INCOME_FIELDS as $field) {
@@ -976,7 +999,7 @@ class CreditSimulatorController extends Controller
                     // instrução: não há prazo nenhum que sirva. A mensagem tem
                     // de dizer isso, senão manda a pessoa procurar um número que
                     // não existe.
-                    if ($maxByAge < $minTerm) {
+                    if (CreditSimulatorService::ageMakesSimulationImpossible($maxByAge, $minTerm)) {
                         $fail(self::ageMakesSimulationImpossibleMessage(
                             CreditSimulatorService::oldestAgeOf([
                                 $request->input('birth_date_1'),

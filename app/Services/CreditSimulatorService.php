@@ -116,6 +116,25 @@ class CreditSimulatorService
     }
 
     /**
+     * LF-100235 — «com esta idade não há prazo nenhum que sirva».
+     *
+     * O máximo pela idade cai ABAIXO do piso do crédito à habitação: não é um
+     * prazo a corrigir, é a ausência de qualquer prazo válido. É o que faz a
+     * mensagem dizer «não é possível simular» em vez de «o prazo máximo é de 0
+     * anos», que manda a pessoa procurar um número que não existe.
+     *
+     * Tem nome próprio para a DECISÃO ter um só dono: a validação do controlador
+     * chama-a, e o teste dos casos partilhados com o JS
+     * (tests/fixtures/credit_term_by_age_cases.json) afirma-a sobre ESTA função
+     * e não sobre uma cópia da conta escrita no próprio teste — senão o ficheiro
+     * que diz garantir a paridade estaria a comparar-se a si mesmo.
+     */
+    public static function ageMakesSimulationImpossible(int $maxTermByAge, int $minTermYears): bool
+    {
+        return $maxTermByAge < $minTermYears;
+    }
+
+    /**
      * LF-100235 — a idade (anos completos) do proponente MAIS VELHO de entre as
      * datas legíveis; null quando nenhuma o é.
      *

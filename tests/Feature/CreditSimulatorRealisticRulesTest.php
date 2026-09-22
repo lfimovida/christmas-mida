@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CreditSimulatorController;
 use App\Models\CreditSimulatorSetting;
 use App\Models\Lead;
 use App\Models\User;
 use App\Services\CreditSimulatorService;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Role;
@@ -413,6 +415,62 @@ class CreditSimulatorRealisticRulesTest extends TestCase
             'income_1' => '913377.41',
             'income_2' => '913377.41',
         ]))->assertRedirect(route('credit-simulator.public.results'));
+    }
+
+    /**
+     * E o outro meio da promessa do nome: que o rendimento foi mesmo APAGADO.
+     *
+     * O teste acima afirma o «reported» — o aviso. Só ele deixava apagar as três
+     * chamadas a `remove()` (mantendo a deteção de pé) sem nada ficar vermelho:
+     * o `dontFlash` cobre a sessão, por isso nenhum outro teste dava por isso. É
+     * a lição do F3 outra vez — uma guarda cuja mutação sobrevive é uma guarda
+     * que ninguém dá por removida. Aqui afirma-se o «stripped», diretamente e
+     * sobre as três fontes de input que `$request->input()` junta.
+     */
+    public function test_forgetting_income_really_removes_it_from_every_input_source(): void
+    {
+        $needle = '913377.41';
+
+        // Query string E corpo, no mesmo pedido: limpar só uma das duas deixava
+        // a outra passar, e é `$request->input()` (que as junta) que o flash lê.
+        $form = Request::create(
+            '/simular-credito?income_1='.$needle.'&loan_amount=180000',
+            'POST',
+            ['income_2' => $needle, 'term_years' => '25']
+        );
+
+        $this->assertSame($needle, $form->input('income_1'), 'pré-condição: o valor está no pedido');
+        $this->assertSame($needle, $form->input('income_2'));
+
+        $removed = CreditSimulatorController::forgetIncome($form);
+
+        $this->assertSame(['income_1', 'income_2'], $removed);
+        $this->assertNull($form->input('income_1'), 'o rendimento da query string tem de sair');
+        $this->assertNull($form->input('income_2'), 'o rendimento do corpo tem de sair');
+        $this->assertValueAbsentFrom($form->all(), $needle, 'o pedido depois de forgetIncome()');
+
+        // E o que é legítimo fica: isto não pode ser uma limpeza cega.
+        $this->assertSame('180000', $form->input('loan_amount'));
+        $this->assertSame('25', $form->input('term_years'));
+
+        // A terceira fonte: um pedido JSON, onde o input vive no `json()` e não
+        // no `request`.
+        $json = Request::create(
+            '/simular-credito',
+            'POST',
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/json'],
+            json_encode(['income_1' => $needle, 'loan_amount' => 180000])
+        );
+
+        $this->assertSame($needle, $json->input('income_1'), 'pré-condição (JSON)');
+
+        $this->assertSame(['income_1'], CreditSimulatorController::forgetIncome($json));
+        $this->assertNull($json->input('income_1'), 'o rendimento do corpo JSON tem de sair');
+        $this->assertValueAbsentFrom($json->all(), $needle, 'o pedido JSON depois de forgetIncome()');
+        $this->assertSame(180000, $json->input('loan_amount'));
     }
 
     /** Sem rendimento no pedido (o caso normal) não há aviso nenhum. */
