@@ -11,6 +11,7 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -48,6 +49,7 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -85,6 +87,7 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,
@@ -122,6 +125,7 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
         "taeg_note": null,
         "taxa_esforco": null,
         "taxa_esforco_excede": false,

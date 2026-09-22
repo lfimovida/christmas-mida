@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+    SIM_EXPENSE_ROWS,
     SIM_VIEWS,
     simBuildView,
     simScenarioFromBackend,
@@ -25,6 +26,38 @@ import {
 const SEGURO_VIDA_LABEL = "Seguro de Vida";
 const MULTIRRISCOS_LABEL = "Multirriscos";
 const VALOR_AQUISICAO_LABEL = "Valor de Aquisição";
+
+// LF-100280 — a linha dos impostos chama-se «Impostos de escritura (IMT + Selo)»
+// na biblioteca partilhada, e nas vistas "1º Mês" e "Até fim do empréstimo" é
+// isso que o cliente lê. Numa transferência não entrou IMT nenhum: o rótulo
+// nomeia um imposto que não está no número ao lado dele.
+//
+// O rótulo é LIDO da biblioteca em vez de reescrito aqui, para que renomear a
+// linha lá não faça esta substituição deixar de encontrar nada em silêncio. E a
+// correção fica NESTE componente, que já reescreve e filtra linhas (esconde a
+// Multirriscos e a Valor de Aquisição): o mapa da Gestora e o PDF continuam com
+// o rótulo deles, onde está certo — são sempre aquisições com FINE.
+const IMPOSTOS_ESCRITURA_LABEL = SIM_EXPENSE_ROWS.find((r) => r.key === "impostosEscritura")?.label ?? "";
+const IMPOSTOS_ESCRITURA_SEM_COMPRA = "Impostos de escritura (Selo do crédito)";
+
+/**
+ * LF-100280 — o rótulo da linha dos impostos, para o cenário que está à frente.
+ *
+ * Exportada porque é a única forma de a testar: a linha dos custos únicos só
+ * aparece nas vistas "1º Mês" e "Até fim do empréstimo", e trocar de vista é um
+ * clique — `renderToStaticMarkup` não clica. Foi exatamente por a vista por
+ * defeito não a mostrar que este terceiro sítio escapou à primeira leitura.
+ *
+ * O `startsWith` é preciso porque a vista "Até fim do empréstimo" acrescenta
+ * « (uma vez, na escritura)» ao rótulo da biblioteca.
+ */
+export function simulatorExpenseRowLabel(label, acquisitionTaxesIncluded) {
+    if (acquisitionTaxesIncluded || !IMPOSTOS_ESCRITURA_LABEL || typeof label !== "string") return label;
+
+    return label.startsWith(IMPOSTOS_ESCRITURA_LABEL)
+        ? label.replace(IMPOSTOS_ESCRITURA_LABEL, IMPOSTOS_ESCRITURA_SEM_COMPRA)
+        : label;
+}
 
 // LF-264 (A3) — a vista "Até fim do empréstimo" é a que traz a linha "Custo
 // total da operação". Escondê-la na página pública é uma decisão de produto
@@ -96,6 +129,18 @@ export default function SimulationResults({
     // (antes a linha desaparecia em silêncio).
     const effortNote = scenarios[scenarioIdx]?.taxa_esforco_nota ?? null;
 
+    // LF-100280 — o IMT e o Selo da aquisição entraram MESMO nos impostos de
+    // escritura deste cenário? Numa transferência ou medida 100% não há compra
+    // a tributar e sobra só o Selo do crédito. É por cenário, como o prémio do
+    // seguro e a taxa de esforço, e vem do servidor: a página não deduz nada do
+    // tipo de financiamento, lê o que entrou na conta.
+    //
+    // O default é `true` porque é assim que a página se comportou sempre, e
+    // porque avisar a mais sobre um imposto que existe é inofensivo enquanto
+    // avisar sobre um que não existe é o defeito. Na prática a chave está
+    // sempre lá: os dois simuladores recalculam os cenários a cada pedido.
+    const acquisitionTaxesIncluded = scenarios[scenarioIdx]?.impostos_aquisicao_incluidos !== false;
+
     const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
     // M-D — quando não há TAEG, o servidor explica porquê; a linha deixa de
     // desaparecer em silêncio.
@@ -126,11 +171,14 @@ export default function SimulationResults({
     // partilhado com o Mapa de Simulações da GC, onde a célula é editável e o
     // "0,00€" é o ponto de partida esperado.)
     const acquisitionMissing = !String(scenarios[scenarioIdx]?.banks?.[0]?.valor_aquisicao ?? "").trim();
-    const expenseRows = table.expenseRows.filter(
-        (row) =>
-            row.label !== MULTIRRISCOS_LABEL &&
-            !(acquisitionMissing && row.label === VALOR_AQUISICAO_LABEL)
-    );
+    const expenseRows = table.expenseRows
+        .filter(
+            (row) =>
+                row.label !== MULTIRRISCOS_LABEL &&
+                !(acquisitionMissing && row.label === VALOR_AQUISICAO_LABEL)
+        )
+        // LF-100280 — sem impostos da compra, a linha não os pode nomear.
+        .map((row) => ({ ...row, label: simulatorExpenseRowLabel(row.label, acquisitionTaxesIncluded) }));
 
     const copyValues = async () => {
         const lines = [
@@ -362,19 +410,48 @@ export default function SimulationResults({
                 backoffice, o aviso é dito por extenso e em destaque — não em
                 cinzento de 11px no fim da página. Assim que for confirmada, o
                 aviso de "estimativa" cai sozinho: fica só a ressalva que
-                continua verdadeira (outros regimes não são contemplados). */}
+                continua verdadeira (outros regimes não são contemplados).
+
+                LF-100280 — e as DUAS versões dependem agora de o IMT ter mesmo
+                entrado na conta. Numa transferência os impostos de escritura são
+                só o Selo do crédito, e a página mandava na mesma o cliente
+                confirmar junto da Autoridade Tributária um IMT que nunca lhe foi
+                cobrado — contradizendo o ecrã anterior, onde o próprio formulário
+                diz «Sem IMT nem Imposto do Selo da aquisição». O aviso não
+                desaparece: passa a descrever o imposto que existe. É o mesmo
+                defeito que o M-A corrigiu na nota da TAEG, num segundo sítio que
+                aquela correção não conseguia alcançar, por ser JSX estático
+                preso a um único booleano global. */}
             {imtConfirmed ? (
                 <p className="text-xs text-neutral-600 leading-relaxed">
-                    Tabela de IMT e taxas de Imposto do Selo confirmadas pela L&F
-                    {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. São as da habitação própria e permanente no
-                    Continente e não contemplam outros regimes (2.ª habitação, IMT Jovem, Açores e Madeira).
+                    {acquisitionTaxesIncluded ? (
+                        <>
+                            Tabela de IMT e taxas de Imposto do Selo confirmadas pela L&F
+                            {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. São as da habitação própria e permanente no
+                            Continente e não contemplam outros regimes (2.ª habitação, IMT Jovem, Açores e Madeira).
+                        </>
+                    ) : (
+                        <>
+                            Taxas de Imposto do Selo confirmadas pela L&F
+                            {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. Nesta simulação não há IMT nem Imposto do
+                            Selo da aquisição — não há compra de imóvel a tributar; os impostos de escritura
+                            apresentados são apenas o Imposto do Selo do crédito, sobre o capital.
+                        </>
+                    )}
                 </p>
-            ) : (
+            ) : acquisitionTaxesIncluded ? (
                 <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
                     <span className="font-bold">IMT e Imposto do Selo são ESTIMATIVAS, ainda por confirmar.</span> São
                     calculados com a tabela de habitação própria e permanente no Continente e não contemplam outros
                     regimes (2.ª habitação, IMT Jovem, Açores e Madeira). Confirme sempre os valores devidos junto da
                     Autoridade Tributária ou do seu notário antes de contar com eles.
+                </p>
+            ) : (
+                <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+                    <span className="font-bold">O Imposto do Selo é uma ESTIMATIVA, ainda por confirmar.</span> Nesta
+                    simulação não há IMT nem Imposto do Selo da aquisição — não há compra de imóvel a tributar; os
+                    impostos de escritura apresentados são apenas o Imposto do Selo do crédito, calculado sobre o
+                    capital. Confirme sempre os valores devidos junto do seu notário antes de contar com eles.
                 </p>
             )}
 
