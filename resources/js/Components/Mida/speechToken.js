@@ -12,12 +12,22 @@
 //
 // A regra é uma só e está aqui para poder ser testada sem browser:
 // **o prazo do cliente nunca pode passar o prazo real do token.**
+//
+// ── Porque é que se usam DOIS prazos e se fica com o menor ───────────────────
+// O `expires_at` absoluto sozinho promoveria o relógio do browser a terceiro
+// árbitro: passariam a ser três relógios (Azure, servidor, browser) onde antes
+// eram dois. Um portátil >135 s atrasado calcularia vida positiva num token que
+// o Azure já recusa — o bug original de volta, só para aquele utilizador. O
+// `expires_in` relativo não tem esse problema (mede-se com o mesmo relógio que
+// depois conta o tempo), mas ignora a viagem da resposta. Ficando com o MÍNIMO
+// dos dois, nenhum relógio mal acertado consegue ALARGAR a validade: só
+// encurtá-la, que é o lado seguro de errar.
 
 /** Folga para a viagem até ao Azure e para o handshake do websocket. */
 export const TOKEN_SAFETY_MS = 60 * 1000;
 
 /**
- * Quanto assumir quando a resposta não traz validade absoluta (servidor antigo).
+ * Quanto assumir quando a resposta não traz validade nenhuma (servidor antigo).
  * O MÍNIMO plausível, nunca o máximo: pedir um token a mais custa um pedido à
  * nossa própria API, que o guarda em cache; confiar a mais custa dois minutos de
  * assistente muda.
@@ -27,23 +37,29 @@ export const TOKEN_FALLBACK_MS = 60 * 1000;
 /**
  * O instante (ms epoch) a partir do qual se deve pedir um token novo.
  *
- * @param {{ expires_at?: number|string }} data  corpo de /web-api/mida/speech/token
+ * @param {{ expires_at?: number|string, expires_in?: number|string }} data
+ *        corpo de /web-api/mida/speech/token
  * @param {number} now  ms epoch (injectável para testes)
  * @returns {number}
  */
 export function resolveTokenExpiry(data, now = Date.now()) {
-    const exp = Number(data?.expires_at);
-    if (!Number.isFinite(exp) || exp <= 0) {
-        return now + TOKEN_FALLBACK_MS;
-    }
+    // `expires_at` vem em segundos unix (é o `exp` do JWT do Azure, tal e qual);
+    // `expires_in` em segundos a contar de quando o servidor respondeu.
+    const absolute = positive(data?.expires_at) ? Number(data.expires_at) * 1000 - TOKEN_SAFETY_MS : null;
+    const relative = positive(data?.expires_in) ? now + Number(data.expires_in) * 1000 - TOKEN_SAFETY_MS : null;
 
-    // `expires_at` vem em segundos unix (é o `exp` do JWT do Azure, tal e qual).
-    const deadline = exp * 1000 - TOKEN_SAFETY_MS;
+    if (absolute === null && relative === null) return now + TOKEN_FALLBACK_MS;
+    if (absolute === null) return relative;
+    if (relative === null) return absolute;
 
-    // Um token que já chega sem margem não se usa: devolve-se um prazo no
-    // passado para que o próximo pedido force uma renovação em vez de tentar
-    // falar com um token morto.
-    return deadline;
+    // O menor dos dois. Um prazo no passado é um resultado legítimo: obriga o
+    // pedido seguinte a renovar em vez de tentar falar com um token morto.
+    return Math.min(absolute, relative);
 }
+
+const positive = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0;
+};
 
 export default resolveTokenExpiry;

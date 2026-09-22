@@ -135,6 +135,13 @@ class MidaController extends Controller
             // Absoluto, em segundos unix, e vindo do próprio token: é isto que
             // impede o browser de confiar num token que o Azure já não aceita.
             'expires_at' => $entry['expires_at'],
+            // E a MESMA coisa em relativo, porque o absoluto sozinho promoveria
+            // o relógio do browser a terceiro árbitro: um portátil atrasado
+            // calcularia vida positiva num token já recusado — o bug original de
+            // volta, só para esse utilizador e ainda mais difícil de acreditar.
+            // O cliente fica com o MÍNIMO dos dois, por isso nenhum relógio mal
+            // acertado pode ALARGAR a validade; só encurtá-la.
+            'expires_in' => max(0, $entry['expires_at'] - $now),
             'region' => $region,
             'voice' => $voice,
             'style' => $style ?: null,

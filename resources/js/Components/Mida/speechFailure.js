@@ -37,11 +37,28 @@
 // Puro de propósito (sem React, sem SDK, sem temporizadores) para que estas três
 // decisões se testem sem browser: tests/js/midaSpeechFailure.test.mjs.
 
-/** Quanto esperar pelo serviço antes de dar a locução por perdida. */
+/** Quanto esperar pela reprodução antes de dar a locução por perdida. */
 export const SYNTHESIS_TIMEOUT_MS = 8000;
 
 /** Quantas vezes se tenta a MESMA locução, no total. */
 export const MAX_SPEECH_ATTEMPTS = 2;
+
+/**
+ * Espera antes de repetir. Repetir no mesmo instante não ajuda em nada — se o
+ * Azure acabou de recusar o handshake, recusa-o outra vez — e numa resposta em
+ * streaming de N frases seriam 2N sockets encostados uns aos outros. A dispersão
+ * (o chamador soma até `RETRY_JITTER_MS`) evita que as frases de uma resposta
+ * batam todas à porta ao mesmo tempo.
+ */
+/**
+ * Timeout do POST a /web-api/mida/speech/token. O `window.axios` não define
+ * nenhum, e sem ele um pedido que nunca resolvesse pendurava a locução — fila
+ * presa e o `onIdle` (que reabre o micro em mãos livres) a nunca disparar.
+ */
+export const TOKEN_REQUEST_TIMEOUT_MS = 5000;
+
+export const RETRY_DELAY_MS = 400;
+export const RETRY_JITTER_MS = 200;
 
 /**
  * @typedef {object} SpeechFailureContext
@@ -58,7 +75,9 @@ export const MAX_SPEECH_ATTEMPTS = 2;
  * @property {boolean} clearPlayer     tirar o leitor morto do playerRef
  * @property {boolean} invalidateToken forçar token novo no próximo pedido
  * @property {boolean} retry           tentar outra vez esta mesma locução
- * @property {boolean} report          registar (consola + GlitchTip)
+ * @property {false|"breadcrumb"|"event"} report  como registar. UM evento por
+ *   locução perdida; a falha que ainda vai ser repetida fica em migalha, senão
+ *   uma resposta em streaming de N frases enchia o GlitchTip com 2N entradas.
  * @property {boolean} surfaceError    dizer ao utilizador que a voz falhou
  * @property {boolean} release         libertar o bloqueio da fila
  */
@@ -90,23 +109,23 @@ export function decideSpeechFailure({
     }
 
     // Avaria a sério. Há tentativa nova? Então ainda não se desiste: não se
-    // liberta a fila (a locução continua em curso) nem se assusta o utilizador,
-    // mas REGISTA-SE — o primeiro falhanço é o sinal que nunca existiu, e é ele
-    // que diz que o Azure recusou, mesmo quando a repetição salva o turno.
+    // liberta a fila (a locução continua em curso) nem se assusta o utilizador.
+    // Fica na consola e numa migalha — se a repetição salvar o turno, não vale
+    // um evento; se não salvar, o evento a seguir conta a história inteira.
     if (attempt < maxAttempts) {
         return plan({
             clearPlayer: true,
             invalidateToken: true,
             retry: true,
-            report: true,
+            report: "breadcrumb",
         });
     }
 
-    // Esgotadas as tentativas: perde-se a locução, mas em voz alta.
+    // Esgotadas as tentativas: perde-se a locução, mas em voz alta — e UMA vez.
     return plan({
         clearPlayer: true,
         invalidateToken: true,
-        report: true,
+        report: "event",
         surfaceError: true,
         release: true,
     });

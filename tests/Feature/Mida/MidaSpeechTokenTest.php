@@ -39,11 +39,24 @@ use Tests\TestCase;
  *   duração prevista `a − 1`  ≈ 2,8 min    observado ≈ 2,8–3,1 min
  *
  * Nove recusas seguidas, todas `opened:false`, `sends:0`, fecho 1006 sem razão.
- * Um limite de débito do Azure não sararia exactamente na nossa fronteira de
- * renovação, com 22 s entre a última recusa e o primeiro sucesso — e um reload
- * também não reporia um limite do lado deles. Explica-se ainda por que é que a
- * pista do token tinha sido (bem) posta de lado: a fronteira que interessa é a
- * da cache do SERVIDOR, e essa é invisível no browser.
+ *
+ * DUAS CORRECÇÕES a uma versão anterior deste comentário, porque uma razão errada
+ * para uma conclusão certa é uma armadilha para quem vier a seguir:
+ *
+ *  - «22 s entre a última recusa e o primeiro sucesso, logo não é estrangulamento»
+ *    NÃO SERVE. Há intervalos de 21,9 s e 22,2 s na parte SAUDÁVEL da mesma
+ *    corrida: 22 s é a cadência normal e não carrega informação nenhuma. O
+ *    estrangulamento fica excluído por outras razões — a sincronização com a
+ *    renovação do cliente, o volume muito abaixo de qualquer limite do Azure, e o
+ *    facto de um reload curar (um limite do lado deles não se repõe com um F5).
+ *  - A conta `a − 1` para a DURAÇÃO está superada: o Azure dá ~75 s de graça
+ *    depois do `exp`, por isso a concordância com os ~2,8 min era em parte sorte.
+ *    A previsão que se mantém intacta — e que é a que interessa — é a do FIM da
+ *    janela: `POST do cliente + 9 min`, que não depende nem de `a` nem da graça.
+ *
+ * Explica-se ainda por que é que a pista do token tinha sido (bem) posta de lado:
+ * procurou-se a fronteira no `exp` (e a graça de ~75 s escondeu-a), e a fronteira
+ * que manda é a da cache do SERVIDOR, invisível no browser.
  *
  * A invariante que estes testes fixam: **um token entregue tem sempre vida
  * suficiente, e a resposta diz quando ele morre de verdade.** O prazo é lido do
@@ -79,6 +92,12 @@ class MidaSpeechTokenTest extends TestCase
 
         $this->user = User::factory()->create(['email_verified_at' => now()]);
         $this->user->assignRole('CEO');
+
+        // Estes testes comparam instantes ao segundo. Sem congelar o relógio, um
+        // pedido que atravesse a viragem de um segundo faz falhar uma asserção
+        // correcta — e um teste que falha de vez em quando ensina toda a gente a
+        // ignorá-lo. O `travel()` mais abaixo continua a andar a partir daqui.
+        $this->freezeTime();
     }
 
     /** Um JWT com o `exp` pedido — a mesma forma que o STS do Azure devolve. */
@@ -110,6 +129,25 @@ class MidaSpeechTokenTest extends TestCase
         $res->assertOk();
 
         return $res->json();
+    }
+
+    public function test_a_resposta_manda_os_dois_prazos_para_nenhum_relogio_mandar_sozinho(): void
+    {
+        $this->fakeAzure();
+
+        $corpo = $this->pedir();
+
+        // O absoluto sozinho promoveria o relógio do BROWSER a terceiro árbitro:
+        // um portátil atrasado calcularia vida positiva num token já recusado. O
+        // relativo sozinho ignoraria a viagem da resposta. O cliente fica com o
+        // mínimo dos dois, por isso nenhum relógio pode ALARGAR a validade.
+        $this->assertArrayHasKey('expires_in', $corpo);
+        $this->assertSame(
+            $corpo['expires_at'] - now()->getTimestamp(),
+            $corpo['expires_in'],
+            'os dois prazos têm de descrever o MESMO instante'
+        );
+        $this->assertGreaterThanOrEqual(self::SAFETY, $corpo['expires_in']);
     }
 
     public function test_a_resposta_diz_quando_o_token_morre_de_verdade(): void
@@ -194,9 +232,42 @@ class MidaSpeechTokenTest extends TestCase
                 $corpo['expires_at'],
                 "aos {$decorrido}s o prazo anunciado não é o do token entregue"
             );
+            $this->assertSame(
+                $restante,
+                $corpo['expires_in'],
+                "aos {$decorrido}s os dois prazos discordam entre si"
+            );
 
             $this->travel(30)->seconds();
         }
+    }
+
+    public function test_uma_entrada_em_cache_quase_morta_e_recusada_na_LEITURA(): void
+    {
+        // A margem é aplicada em dois sítios — no PRAZO com que a entrada é
+        // guardada e na GUARDA com que é lida — e os testes acima só exercitam o
+        // primeiro, porque a própria cache expira a entrada a tempo. Este exercita
+        // o segundo: uma entrada escrita com prazo longo e um token quase morto
+        // lá dentro, que é o que fica de um deploy anterior ou de um token que
+        // veio com menos vida do que se supunha. Sem a guarda na leitura, era
+        // servido — e é exactamente o bug do LF-100278 outra vez.
+        $this->fakeAzure();
+
+        $agora = now()->getTimestamp();
+        Cache::put('mida.speech.token', [
+            'token' => $this->jwt($agora + 30, 'quase-morto'),
+            'expires_at' => $agora + 30,
+        ], 600);
+
+        $corpo = $this->pedir();
+
+        $this->assertGreaterThanOrEqual(
+            self::SAFETY,
+            $corpo['expires_in'],
+            'a guarda da leitura tem de recusar a entrada e pedir um token novo'
+        );
+        $this->assertSame($this->expClaim($corpo['token']), $corpo['expires_at']);
+        Http::assertSentCount(1);
     }
 
     public function test_um_token_que_nao_seja_um_jwt_legivel_assume_o_minimo(): void

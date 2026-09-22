@@ -260,7 +260,7 @@ test("speakOne liberta a fila em todos os caminhos de saída", () => {
     // Uma guarda por cada saída descrita no relatório.
     assert.ok(/if \(!clean\) \{\s*release\(\);/.test(body), "texto vazio depois de limpo liberta");
     assert.ok(
-        /if \(cancelled\(\)\) \{\s*(?:\/\/[^\n]*\n\s*)?releaseAttempt\(\);/.test(body),
+        /if \(cancelled\(\)\) \{\s*(?:\/\/[^\n]*\n\s*)?(?:stopWatchdog\(\);\s*)?releaseAttempt\(\);/.test(body),
         "geração obsoleta (cancelada durante o pedido do token) liberta"
     );
     assert.ok(/catch \(e\) \{[\s\S]*?releaseAttempt\(\);/.test(body), "a exceção liberta");
