@@ -304,6 +304,48 @@ class RealEstateFlyerTest extends TestCase
         $this->assertSame('none_chosen', $payload['hero_status']);
     }
 
+    /**
+     * Apagar o imóvel NÃO faz o flyer afirmar que tudo mudou.
+     *
+     * `snapshotOf(null)` devolve tudo a null, e comparar contra isso produzia
+     * sete linhas do género «Preço: 240.000 € → —». O preço não mudou: o
+     * imóvel deixou de existir. É a mesma família de defeitos ao contrário —
+     * uma afirmação concreta sobre um estado que não existe.
+     */
+    public function test_deleting_the_property_does_not_make_the_flyer_claim_everything_changed(): void
+    {
+        $process = $this->openProcess();
+        $flyer = $this->createFlyer($process);
+        $this->assertSame([], $flyer->changesSinceSnapshot($process->house));
+
+        $process->house->delete();
+
+        $payload = $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['flyers'][0];
+
+        $this->assertTrue($payload['property_missing']);
+        $this->assertSame([], $payload['changes']);
+        // E o flyer continua lá, com o criativo que tinha.
+        $this->assertDatabaseHas('real_estate_flyers', ['id' => $flyer->id]);
+    }
+
+    /** O mesmo na página de impressão. */
+    public function test_the_print_page_says_the_property_was_deleted_instead_of_listing_changes(): void
+    {
+        $process = $this->openProcess();
+        $flyer = $this->createFlyer($process);
+        $process->house->delete();
+
+        $props = $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->get(route('real-estate.process.print-flyer', ['id' => $process->id, 'flyerId' => $flyer->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertTrue($props['flyer']['property_missing']);
+        $this->assertSame([], $props['flyer']['changes']);
+    }
+
     // --------------------------------------------------- impressão e acessos
 
     public function test_the_print_page_renders_the_same_flyer(): void

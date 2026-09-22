@@ -296,6 +296,163 @@ class RealEstateCampaignTest extends TestCase
             ->assertNotFound();
     }
 
+    /**
+     * O cartão mostra exactamente as leads que o Centro de Leads mostraria a
+     * esse utilizador.
+     *
+     * Estava a mostrar mais: `$c->leads` sem filtro nenhum. Medido na revisão,
+     * um Gestor(a) de Imobiliário via 1 lead no cartão e 0 no Centro de Leads
+     * para a mesma campanha — e «Analisar leads» levava-o de uma lista com
+     * gente para uma faixa a dizer «(0)». Dois ecrãs a discordar sobre o que um
+     * papel pode ver é como uma regra de visibilidade se perde.
+     */
+    public function test_the_card_and_the_lead_centre_agree_on_what_a_role_may_see(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+
+        // Uma lead de outra pessoa, atribuída e fora do pool: o Centro de
+        // Leads esconde-a a quem não é da estrutura dela.
+        $outsider = $this->userWithRole('Consultant');
+        Lead::create([
+            'name' => 'De outra pessoa', 'email' => 'x@example.test',
+            'interest' => 'imobiliario', 'status' => 'novo',
+            'owner_id' => $outsider->id, 'assigned_consultant_id' => $outsider->id,
+            'real_estate_campaign_id' => $campaign->id,
+        ]);
+
+        $manager = $this->userWithRole('RealEstateManager');
+
+        $card = $this->actingAs($manager)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns'][0];
+
+        $centre = $this->actingAs($manager)
+            ->get(route('leads.index', ['campanha' => $campaign->id]))
+            ->viewData('page')['props'];
+
+        // O número do cartão e o número do Centro de Leads são o mesmo número.
+        $this->assertSame(count($centre['leads']), $card['leads_count']);
+        $this->assertCount($card['leads_count'], $card['leads']);
+    }
+
+    /** E quem PODE ver continua a ver — o filtro não é um mudo geral. */
+    public function test_a_company_wide_role_still_sees_the_campaign_leads(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $outsider = $this->userWithRole('Consultant');
+        Lead::create([
+            'name' => 'De outra pessoa', 'email' => 'x@example.test',
+            'interest' => 'imobiliario', 'status' => 'novo',
+            'owner_id' => $outsider->id, 'assigned_consultant_id' => $outsider->id,
+            'real_estate_campaign_id' => $campaign->id,
+        ]);
+
+        $card = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns'][0];
+
+        $this->assertSame(1, $card['leads_count']);
+    }
+
+    /**
+     * O nome de uma campanha não se lê a adivinhar ids.
+     *
+     * O nome diz de que imóvel e de que proprietário se trata. As leads sempre
+     * estiveram com escopo; o nome não estava.
+     */
+    public function test_the_campaign_name_is_not_readable_by_someone_without_the_process(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'SEGREDO — Moradia da Dra. M.', 'channel' => 'meta']);
+        $stranger = $this->userWithRole('Consultant');
+
+        $props = $this->actingAs($stranger)
+            ->get(route('leads.index', ['campanha' => $campaign->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertNull($props['filters']['campaign_name']);
+        $this->assertNull($props['filters']['campaign_id']);
+    }
+
+    /** Os contadores por origem contam o que a lista mostra, não outra coisa. */
+    public function test_the_origin_counters_follow_the_campaign_filter(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $manager = $this->userWithRole('CEO');
+
+        Lead::create(['name' => 'Da campanha', 'email' => 'a@example.test', 'interest' => 'imobiliario', 'status' => 'novo', 'real_estate_campaign_id' => $campaign->id]);
+        Lead::create(['name' => 'Doutro sítio', 'email' => 'b@example.test', 'interest' => 'seguro', 'status' => 'novo']);
+
+        $props = $this->actingAs($manager)
+            ->get(route('leads.index', ['campanha' => $campaign->id]))
+            ->viewData('page')['props'];
+
+        $todas = collect($props['origins'])->firstWhere('id', 'todas');
+        $this->assertCount(1, $props['leads']);
+        // A faixa dizia «(1)» e a aba logo abaixo dizia «2»: dois números sobre
+        // a mesma lista, um deles a contar o que a lista não mostra.
+        $this->assertSame(1, $todas['count']);
+    }
+
+    /** Uma campanha REALMENTE apagada não finge filtrar (o id existiu). */
+    public function test_a_deleted_campaign_id_does_not_pretend_to_filter(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $id = $campaign->id;
+        $campaign->delete();
+
+        $props = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('leads.index', ['campanha' => $id]))
+            ->viewData('page')['props'];
+
+        $this->assertNull($props['filters']['campaign_id']);
+        $this->assertNull($props['filters']['campaign_name']);
+    }
+
+    /** Registar uma lead é uma escrita, e segue o mesmo portão da campanha. */
+    public function test_registering_a_lead_is_closed_while_the_rgpd_gate_is_closed(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        // A campanha é plantada à mão: pelo ecrã não se conseguiria criar uma
+        // com o portão fechado, e é precisamente o buraco que isto guarda.
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+
+        $this->actingAs($consultant)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]), [
+                'name' => 'Alguém', 'email' => 'alguem@example.test',
+            ])
+            ->assertSessionHasErrors('marketing');
+
+        $this->assertSame(0, Lead::count());
+    }
+
+    /** Um estranho não edita nem regista leads. */
+    public function test_a_stranger_cannot_update_a_campaign_or_register_a_lead(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $stranger = $this->userWithRole('Consultant');
+
+        $this->actingAs($stranger)
+            ->patch(route('real-estate.process.update-campaign', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'X', 'channel' => 'meta'])
+            ->assertNotFound();
+
+        $this->actingAs($stranger)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'A', 'email' => 'a@example.test'])
+            ->assertNotFound();
+
+        $this->assertSame('C', $campaign->fresh()->name);
+        $this->assertSame(0, Lead::count());
+    }
+
     /** Uma campanha de outro processo não se toca por este. */
     public function test_a_campaign_of_another_process_cannot_be_reached(): void
     {

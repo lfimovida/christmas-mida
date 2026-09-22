@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Head } from "@inertiajs/react";
 import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
@@ -15,6 +16,11 @@ import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
  * impresso não pode levar recados nossos.
  */
 export default function FlyerPrint({ flyer, process }) {
+    // Medido na folha que está aqui desenhada — que é a mesma que vai sair na
+    // impressora. O aviso é `print:hidden`: quem está prestes a imprimir tem de
+    // o ver, e o papel não leva recados nossos.
+    const [clipped, setClipped] = useState(false);
+
     return (
         <>
             <Head title={`Flyer — Processo N° ${process.number}`} />
@@ -51,7 +57,14 @@ export default function FlyerPrint({ flyer, process }) {
                         </p>
                     )}
 
-                    {flyer.changes?.length > 0 && (
+                    {flyer.property_missing && (
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            O imóvel deste processo foi apagado na Gestão de Imóveis. O criativo gravado é o que vai sair.
+                        </p>
+                    )}
+
+                    {!flyer.property_missing && flyer.changes?.length > 0 && (
                         <div className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3">
                             <p className="font-bold flex items-start gap-2">
                                 <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
@@ -67,7 +80,17 @@ export default function FlyerPrint({ flyer, process }) {
                         </div>
                     )}
 
-                    <FlyerPreview flyer={flyer} className="shadow-lg" />
+                    {clipped && (
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <span>
+                                <strong className="block">O criativo não cabe na folha.</strong>
+                                O fim — normalmente a linha de contacto — vai ser cortado. Volta ao processo e encurta o texto.
+                            </span>
+                        </p>
+                    )}
+
+                    <FlyerPreview flyer={flyer} onOverflow={setClipped} className="shadow-lg" />
                 </div>
             </div>
         </>

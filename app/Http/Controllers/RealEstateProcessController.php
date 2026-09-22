@@ -791,7 +791,11 @@ class RealEstateProcessController extends Controller
                 'marketingTextAuthor', 'marketingDocuments.creator',
                 // LF-100243 — anúncio, campanhas (com as leads do Centro de
                 // Leads) e flyers.
-                'campaigns.creator', 'campaigns.leads', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                // `campaigns.leads` de propósito NÃO vai aqui: as leads são
+                // lidas com o escopo de visibilidade do Centro de Leads dentro
+                // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
+                // depois era a maneira de a regra se perder numa refactorização.
+                'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
                 // .roles: os autores das notas passam por getRoleNames() e a
                 // guarda de lazy loading (fora de produção) não perdoa.
                 'notes.user.roles', 'stageHistories.user', 'reminderLogs.sender',
@@ -1893,26 +1897,69 @@ class RealEstateProcessController extends Controller
     private function advertisingPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();
-        $published = $house ? $house->isPubliclyAdvertised() : false;
+        $state = $house
+            ? $house->publicationState()
+            : ['published' => false, 'reason' => null, 'advertising_process' => null];
+
+        $published = $state['published'];
+        $thisOne = $process->advertises();
+
+        // O imóvel está no site por causa de OUTRO processo deste imóvel.
+        //
+        // Acontece a sério: assim que um processo deixa de estar activo, o
+        // imóvel volta a poder ser ligado a um processo novo (re-angariação),
+        // e passam a existir dois. Antes, o cartão lia só o estado do IMÓVEL e
+        // mostrava a faixa verde «O imóvel está publicado no site público» com
+        // link, aberta a partir de um processo **escriturado**. Verdade sobre o
+        // imóvel, e falsa sobre o processo que se estava a ver.
+        $otherProcess = null;
+        if ($published && ! $thisOne && $state['advertising_process']) {
+            $other = $state['advertising_process'];
+            $otherProcess = ['number' => $other->number, 'stage' => $other->stage];
+        }
 
         return [
             'advertising_stage' => RealEstateProcess::ADVERTISING_STAGE,
             'advertised_stages' => RealEstateProcess::ADVERTISED_STAGES,
             'exit_reasons' => RealEstateProcess::ADVERTISING_EXIT_REASONS,
-            // A etapa manda publicar?
-            'stage_advertises' => $process->advertises(),
-            // E o imóvel está mesmo no site? (a Gestão de Imóveis pode vetar)
+            // A etapa DESTE processo manda publicar?
+            'stage_advertises' => $thisOne,
+            // O imóvel está no site (por este processo ou por outro)?
             'published' => $published,
-            'blocked_reason' => $house
-                ? $house->notAdvertisedReason()
-                : 'O processo não tem imóvel associado, por isso não há nada para publicar.',
-            'since_formatted' => $published ? $process->advertisingStartedAt()?->format('d-m-Y H:i') : null,
+            // É ESTE processo que o lá põe. É esta a chave que o cartão lê
+            // antes de dizer «publicado».
+            'published_by_this_process' => $published && $thisOne,
+            'published_by_other_process' => $otherProcess,
+            'property_missing' => $process->propertyMissing(),
+            'blocked_reason' => $this->propertyReason($process) ?? $state['reason'],
+            'since_formatted' => ($published && $thisOne)
+                ? $process->advertisingStartedAt()?->format('d-m-Y H:i')
+                : null,
             'public_url' => $published && $house ? route('property-details', ['id' => $house->id]) : null,
             'photo_count' => $house ? $house->images->count() : 0,
             'has_listing_text' => (bool) $process->marketing_listing_text,
             // A palavra com que saiu (vendido / reservado / cancelado), quando já saiu.
             'exit_reason' => $process->advertisingExitReason(),
         ];
+    }
+
+    /**
+     * «Não há imóvel» tem duas causas e elas não são a mesma coisa: o processo
+     * nunca teve imóvel, ou tinha e ele foi apagado. Dizer a segunda com a
+     * frase da primeira é afirmar um passado que não aconteceu.
+     */
+    private function propertyReason(RealEstateProcess $process): ?string
+    {
+        if ($process->propertyMissing()) {
+            return 'O imóvel deste processo foi apagado na Gestão de Imóveis, '
+                . 'por isso não há nada publicado nem nada para publicar.';
+        }
+
+        if (! $process->house_id) {
+            return 'O processo não tem imóvel associado, por isso não há nada para publicar.';
+        }
+
+        return null;
     }
 
     // ================================================ campanhas (LF-100243)
@@ -1922,8 +1969,17 @@ class RealEstateProcessController extends Controller
 
     private function campaignsPayload(RealEstateProcess $process): array
     {
-        return $process->campaigns->map(function (RealEstateCampaign $c) {
-            $leads = $c->leads;
+        // A MESMA regra de visibilidade do Centro de Leads (Lead::visibleTo).
+        // Sem isto o cartão mostrava leads que o Centro de Leads esconde ao
+        // mesmo utilizador — medido: Gestor(a) de Imobiliário via 1 aqui e 0
+        // lá. Dois ecrãs a discordar sobre o que um papel pode ver é como se
+        // contorna uma regra de visibilidade sem ninguém dar por isso, e é
+        // também o que fazia o «Analisar leads» levar de uma lista com gente
+        // para uma faixa a dizer «(0)».
+        $scopeIds = Lead::visibleScopeIds(Auth::user());
+
+        return $process->campaigns->map(function (RealEstateCampaign $c) use ($scopeIds) {
+            $leads = $c->leads()->visibleToScopeIds($scopeIds)->get();
 
             return [
                 'id' => $c->id,
@@ -2042,6 +2098,12 @@ class RealEstateProcessController extends Controller
             abort(403, 'Não tens permissão para registar leads neste processo.');
         }
 
+        // Registar uma lead é uma ESCRITA no marketing do imóvel, e segue o
+        // mesmo portão que registar a campanha: sem RGPD e contrato não se
+        // trabalha o anúncio deste imóvel. (Apagar continua isento, como no
+        // resto do cartão — tirar do ar tem de funcionar sempre.)
+        $this->assertMarketingUnlocked($process);
+
         $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
 
         $validated = $request->validate([
@@ -2086,8 +2148,9 @@ class RealEstateProcessController extends Controller
     private function flyersPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
 
-        return $process->flyers->map(function (RealEstateFlyer $f) use ($process, $house) {
+        return $process->flyers->map(function (RealEstateFlyer $f) use ($process, $house, $missing) {
             $hero = $f->heroImage;
 
             return [
@@ -2109,6 +2172,9 @@ class RealEstateProcessController extends Controller
                 // O que mudou no imóvel desde que este flyer foi gravado.
                 // Vazio = está de acordo. Nunca se AFIRMA que está.
                 'changes' => $f->changesSinceSnapshot($house),
+                // E «não há imóvel» não é «mudou tudo»: o ecrã diz que o
+                // imóvel foi apagado, em vez de listar sete campos a «—».
+                'property_missing' => $missing,
                 'created_by' => $f->creator?->name,
                 'updated_by' => $f->editor?->name,
                 'updated_at_formatted' => $f->updated_at?->format('d-m-Y H:i'),
@@ -2257,6 +2323,7 @@ class RealEstateProcessController extends Controller
                     ? 'ok'
                     : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
                 'changes' => $flyer->changesSinceSnapshot($house),
+                'property_missing' => $process->propertyMissing(),
             ],
             'photos' => $house ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->url])->values() : [],
             'process' => ['id' => $process->id, 'number' => $process->number],

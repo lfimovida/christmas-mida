@@ -164,6 +164,17 @@ class RealEstateFlyer extends Model
      */
     public function changesSinceSnapshot(?House $house): array
     {
+        // **Sem imóvel não há comparação.** `snapshotOf(null)` devolve tudo a
+        // null, e comparar contra isso produzia sete linhas a afirmar
+        // «Preço: 240.000 € → —», «Área: 108 m² → —». O preço não mudou: o
+        // imóvel foi apagado. Quem lê o resultado desta função precisa de
+        // perguntar antes se há imóvel (`property_missing` no payload) — é a
+        // mesma família de defeitos ao contrário, uma afirmação concreta sobre
+        // um estado que não existe.
+        if (! $house) {
+            return [];
+        }
+
         $now = self::snapshotOf($house);
         $then = $this->source_snapshot ?: [];
         $changes = [];

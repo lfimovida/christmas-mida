@@ -92,20 +92,12 @@ class LeadController extends Controller
      */
     private function scopeIds(User $user, string $role): ?array
     {
-        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
-            return null;
-        }
-
-        if ($role === 'Consultant' || $role === 'Trainee' || $role === 'RealEstateAgent') {
-            return [$user->id];
-        }
-
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->unique()
-            ->values()
-            ->all();
+        // A regra vive no modelo desde a LF-100243 (Lead::visibleScopeIds):
+        // o cartão de campanhas do processo de imobiliário faz a MESMA
+        // pergunta, e duas cópias desta lista acabariam a discordar sobre o
+        // que um papel pode ver. `$role` fica na assinatura porque os
+        // chamadores já o têm calculado, mas a decisão é uma só.
+        return Lead::visibleScopeIds($user);
     }
 
     /**
@@ -126,16 +118,8 @@ class LeadController extends Controller
      */
     private function applyScope($query, ?array $scopeIds)
     {
-        if ($scopeIds === null) {
-            return $query;
-        }
-
-        return $query->where(function ($q) use ($scopeIds) {
-            $q->whereIn('owner_id', $scopeIds)
-                ->orWhereIn('assigned_consultant_id', $scopeIds)
-                ->orWhere(fn ($p) => $p->availableInPool())
-                ->orWhere(fn ($p) => $p->unowned());
-        });
+        // Mesma razão do scopeIds(): o filtro é o do modelo (LF-100243).
+        return $query->visibleToScopeIds($scopeIds);
     }
 
     /**
@@ -300,12 +284,15 @@ class LeadController extends Controller
     }
 
     /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
-    private function originCounts(?array $scopeIds, array $origins): array
+    private function originCounts(?array $scopeIds, array $origins, ?int $campaignId = null): array
     {
         $counts = [];
 
         foreach ($origins as $origin) {
             $q = $this->applyScope(Lead::query(), $scopeIds);
+            if ($campaignId) {
+                $q->where('real_estate_campaign_id', $campaignId);
+            }
             $this->applyOrigin($q, $origin);
             $counts[$origin] = (int) $q->count();
         }
@@ -349,8 +336,18 @@ class LeadController extends Controller
         // LF-100243 — «Analisar leads» de uma campanha de imobiliário abre o
         // Centro de Leads já filtrado por essa campanha. O filtro é um id, não
         // uma pesquisa por texto: o nome da campanha pode mudar.
+        //
+        // A campanha só é resolvida para quem VÊ o processo dela. Sem isso,
+        // qualquer utilizador do Centro de Leads lia o **nome** de qualquer
+        // campanha a adivinhar ids — e o nome de uma campanha diz de que
+        // imóvel e de que proprietário se trata. As leads em si nunca
+        // estiveram expostas (o escopo abaixo trata disso); o nome estava.
         $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
-        $campaign = $campaignId ? \App\Models\RealEstateCampaign::find($campaignId) : null;
+        $campaign = $campaignId
+            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
+                ->whereHas('process', fn ($p) => $p->visibleTo($user))
+                ->first()
+            : null;
 
         $filters = [
             'interest' => $request->get('interest'),
@@ -365,8 +362,11 @@ class LeadController extends Controller
             'campaign_name' => $campaign?->name,
         ];
 
-        // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
-        $originCounts = $this->originCounts($scopeIds, $origins);
+        // Contadores por origem do sub-nav «ORIGEM DA LEAD» — com escopo E
+        // com o filtro de campanha. Sem o segundo, a faixa dizia «(1)» e as
+        // abas logo por baixo diziam «Todas as Leads 2»: dois números sobre a
+        // mesma lista, um deles a contar o que a lista não mostra.
+        $originCounts = $this->originCounts($scopeIds, $origins, $campaign?->id);
 
         $query = Lead::query()
             ->with(['assignedConsultant:id,name', 'owner:id,name', 'creditSimulation'])

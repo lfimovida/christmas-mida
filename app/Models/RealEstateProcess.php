@@ -632,7 +632,35 @@ class RealEstateProcess extends Model
             return $this->house;
         }
 
-        return $this->house_id ? House::find($this->house_id) : null;
+        if (! $this->house_id) {
+            return null;
+        }
+
+        // Memoizado: o detalhe pergunta por ele no anúncio, nos flyers e no
+        // marketing, e sem isto eram três `find()` por render (B5 da revisão).
+        // `false` distingue «ainda não procurei» de «procurei e não há».
+        if ($this->resolvedHouse === false) {
+            $this->resolvedHouse = House::find($this->house_id);
+        }
+
+        return $this->resolvedHouse;
+    }
+
+    /** @var House|null|false Cache de resolvedHouse(); false = por resolver. */
+    private $resolvedHouse = false;
+
+    /**
+     * O processo TINHA imóvel e ele já não existe (apagado na Gestão de
+     * Imóveis — soft delete).
+     *
+     * Distinguir isto de «nunca teve» não é preciosismo: sem a distinção, o
+     * ecrã dizia «o processo não tem imóvel associado» sobre um processo que
+     * teve, e os flyers afirmavam «Preço: 240.000 € → —» como se o preço
+     * tivesse mudado. O imóvel desapareceu; não mudou de preço.
+     */
+    public function propertyMissing(): bool
+    {
+        return $this->house_id !== null && $this->resolvedHouse() === null;
     }
 
     /**

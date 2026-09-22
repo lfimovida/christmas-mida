@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 /**
  * O flyer desenhado — LF-100243.
  *
@@ -12,7 +14,7 @@
  * composição no telemóvel mostraria ao consultor uma coisa diferente da que vai
  * imprimir.
  */
-export default function FlyerPreview({ flyer, className = "" }) {
+export default function FlyerPreview({ flyer, className = "", onOverflow }) {
     const f = flyer?.fields || {};
     const specs = (f.specs || []).filter((s) => s.label || s.value);
     const hero = flyer?.hero_src;
@@ -48,8 +50,33 @@ export default function FlyerPreview({ flyer, className = "" }) {
         </div>
     );
 
+    // **O corte não pode ser silencioso.** A folha tem `overflow-hidden` e
+    // proporção de A4: um texto comprido sai do papel sem nada avisar, e o que
+    // se perde é o fim do criativo — na Clássico, a linha de contacto. Em vez
+    // de adivinhar um limite de caracteres que depende do modelo, da fotografia
+    // e do número de características, mede-se o que está desenhado e diz-se.
+    const sheetRef = useRef(null);
+
+    useEffect(() => {
+        if (!onOverflow) return undefined;
+        const el = sheetRef.current;
+        if (!el) return undefined;
+
+        const measure = () => {
+            // Uma folga de 2 px absorve o arredondamento sub-pixel do layout,
+            // que de outra forma acusava corte em flyers que cabem.
+            onOverflow(el.scrollHeight - el.clientHeight > 2);
+        };
+
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    });
+
     return (
         <div
+            ref={sheetRef}
             className={`flyer-sheet bg-white text-black overflow-hidden ${className}`}
             style={{ aspectRatio: "1 / 1.414", containerType: "inline-size" }}
         >
