@@ -79,6 +79,23 @@ export default function SimulationResults({
     const safeView = views.some((v) => v.key === view) ? view : "mensal";
     const table = useMemo(() => (scenario ? simBuildView(scenario, safeView) : null), [scenario, safeView]);
 
+    // LF-14 — taxa de esforço deste cenário (só existe no simulador interno,
+    // onde se pede rendimento). Acima do limite mostra-se na mesma, a vermelho.
+    const effortRate = scenarios[scenarioIdx]?.taxa_esforco ?? null;
+    const effortExceeds = scenarios[scenarioIdx]?.taxa_esforco_excede === true;
+    const effortLimit = scenarios[scenarioIdx]?.taxa_esforco_limite ?? 45;
+    // LF-100235 — o texto da percentagem vem JÁ ESCRITO do servidor
+    // (CreditSimulatorService::effortRateLabel): é lá que está o corte acima de
+    // 1 000%, sem o qual um rendimento de 0,01 € produzia «9156700,0%», que só
+    // se lê como uma avaria. O fallback mantém o comportamento antigo se a
+    // chave faltar (sessão aberta antes do deploy).
+    const effortLabel =
+        scenarios[scenarioIdx]?.taxa_esforco_label ??
+        (effortRate !== null ? `${Number(effortRate).toFixed(1).replace(".", ",")}%` : null);
+    // Rendimento escrito a 0: sem taxa de esforço, mas com a razão à vista
+    // (antes a linha desaparecia em silêncio).
+    const effortNote = scenarios[scenarioIdx]?.taxa_esforco_nota ?? null;
+
     const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
     // M-D — quando não há TAEG, o servidor explica porquê; a linha deixa de
     // desaparecer em silêncio.
@@ -243,6 +260,45 @@ export default function SimulationResults({
                                 </td>
                             </tr>
                         )}
+                        {/* LF-100235 — rendimento escrito a 0: sem taxa de
+                            esforço, mas com a razão à vista. Antes a linha
+                            desaparecia em silêncio. */}
+                        {effortLabel === null && effortNote !== null && (
+                            <tr>
+                                <td className="rounded-lg px-4 py-2 text-sm font-bold bg-secondary text-neutral-900">
+                                    Taxa de esforço
+                                </td>
+                                <td
+                                    data-testid="effort-note"
+                                    className="rounded-lg px-4 py-2 text-sm text-right bg-white border border-neutral-200 text-neutral-600"
+                                >
+                                    {effortNote}
+                                </td>
+                            </tr>
+                        )}
+                        {/* LF-14 — taxa de esforço (só no interno, quando há
+                            rendimento). Acima do limite fica a vermelho, mas
+                            aparece na mesma: é uma estimativa, não um bloqueio. */}
+                        {effortLabel !== null && (
+                            <tr>
+                                <td
+                                    className={`rounded-lg px-4 py-2 text-sm font-bold ${
+                                        effortExceeds ? "bg-red-600 text-white" : "bg-secondary text-neutral-900"
+                                    }`}
+                                >
+                                    Taxa de esforço
+                                </td>
+                                <td
+                                    className={`rounded-lg px-4 py-2 text-sm text-right font-bold ${
+                                        effortExceeds
+                                            ? "bg-red-600 text-white"
+                                            : "bg-white border border-neutral-200 text-neutral-900"
+                                    }`}
+                                >
+                                    {effortLabel}
+                                </td>
+                            </tr>
+                        )}
                     </tbody>
                 </table>
             </div>
@@ -260,6 +316,18 @@ export default function SimulationResults({
                 <p className="text-xs text-neutral-600 leading-relaxed">
                     Não foi possível obter agora o indicativo do seguro de vida — a linha ficará disponível assim que o
                     nosso simulador responder. Os totais apresentados não incluem o seguro de vida.
+                </p>
+            )}
+
+            {/* LF-14 — a taxa de esforço passa o limite dos bancos. Não bloqueia
+                a simulação (decisão LF): assinala-se, para a Gestora ver o quão
+                acima ficou e ajustar prazo/capital. */}
+            {effortExceeds && (
+                <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 leading-relaxed">
+                    <span className="font-bold">Taxa de esforço acima de {effortLimit}%.</span> A prestação deste
+                    cenário representa {effortLabel} do rendimento indicado — acima do limite que os bancos costumam
+                    aceitar. Ajuste o prazo, o capital ou o rendimento considerado. Calculada sobre a prestação do
+                    crédito; não inclui outros encargos (seguros, outros créditos).
                 </p>
             )}
 
