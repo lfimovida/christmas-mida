@@ -127,6 +127,35 @@ class RealEstateFlyerTest extends TestCase
         $this->assertContains('Área bruta', $labels);
     }
 
+    /**
+     * Um imóvel sem preço não sai com «0 €» em destaque.
+     *
+     * É o mesmo defeito dos quartos, uma casa mais visível: `houses.price` é
+     * NOT NULL, por isso o `?? 'Sob consulta'` encostado ao `formatPrice()`
+     * era código morto e um terreno por orçamentar ia para o papel com «0 €»
+     * como preço de destaque, para as mãos de um comprador.
+     */
+    public function test_a_property_with_no_price_says_sob_consulta_instead_of_zero(): void
+    {
+        $process = $this->openProcess();
+        $process->house->update(['price' => 0, 'area' => 0]);
+
+        $fields = $this->createFlyer($process->fresh())->fields;
+
+        $this->assertSame('Sob consulta', $fields['price_label']);
+        $this->assertStringNotContainsString('0 €', $fields['price_label']);
+        // E a área a zero também não vira uma característica.
+        $this->assertNotContains('Área bruta', array_column($fields['specs'], 'label'));
+    }
+
+    /** O controlo positivo: com preço, o preço aparece. */
+    public function test_a_property_with_a_price_still_shows_it(): void
+    {
+        $process = $this->openProcess();
+
+        $this->assertSame('240.000 €', $this->createFlyer($process)->fields['price_label']);
+    }
+
     public function test_three_templates_and_no_more(): void
     {
         $process = $this->openProcess();

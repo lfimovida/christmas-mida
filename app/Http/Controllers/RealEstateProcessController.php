@@ -2071,6 +2071,18 @@ class RealEstateProcessController extends Controller
     /** `leads.capture_channel` das leads registadas a partir de uma campanha. */
     public const CAMPAIGN_LEAD_CHANNEL = 'campanha_imobiliario';
 
+    /**
+     * Quantas leads desta campanha é que QUEM ESTÁ A OLHAR vê no Centro de
+     * Leads — a única contagem que o módulo mostra.
+     *
+     * Uma função só, usada pelo cartão e pela frase do apagar: era assim que
+     * as duas deixavam de poder discordar.
+     */
+    private function visibleLeadCount(RealEstateCampaign $campaign): int
+    {
+        return $campaign->leads()->visibleTo(Auth::user())->count();
+    }
+
     private function campaignsPayload(RealEstateProcess $process): array
     {
         // A MESMA regra de visibilidade do Centro de Leads (Lead::visibleTo).
@@ -2158,8 +2170,19 @@ class RealEstateProcessController extends Controller
         $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
         // Apagar a campanha NUNCA apaga leads (nullOnDelete): uma lead é uma
         // pessoa que pediu contacto e não desaparece porque o registo da
-        // campanha foi corrigido. A frase conta é o que aconteceu de facto.
-        $leads = $campaign->leads()->count();
+        // campanha foi corrigido.
+        //
+        // A contagem é a MESMA que o cartão mostrou — `visibleLeadCount()`, com
+        // o escopo do Centro de Leads. A caixa de confirmação do browser usa o
+        // `leads_count` do payload, que já era escopado desde o M4, e esta
+        // frase contava sem escopo: a mesma frase, duas aritméticas. Medido
+        // com um Gestor(a) de Imobiliário, a caixa não dizia nada sobre leads e
+        // o flash a seguir dizia «A lead que tinha fica no Centro de Leads».
+        //
+        // Escopado e não o total, porque é o número que quem está a ler pode
+        // verificar: mandá-lo procurar uma lead que o Centro de Leads lhe
+        // esconde seria um beco sem saída, e é a regra do M4 outra vez.
+        $leads = $this->visibleLeadCount($campaign);
         $campaign->delete();
 
         return redirect()->back()->with('success', 'Campanha removida.' . match (true) {

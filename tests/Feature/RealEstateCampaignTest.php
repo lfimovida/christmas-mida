@@ -237,6 +237,72 @@ class RealEstateCampaignTest extends TestCase
             ->assertSessionHas('success', fn ($m) => str_contains($m, 'As 3 leads que tinha ficam'));
     }
 
+    /**
+     * A frase do apagar conta o MESMO que o cartão mostrou.
+     *
+     * A caixa de confirmação do browser usa o `leads_count` do payload, já
+     * escopado desde o M4; o flash do servidor contava sem escopo. A mesma
+     * frase, duas aritméticas — o mesmo defeito do plural, uma camada abaixo.
+     * Reproduzido: a caixa não dizia nada sobre leads e o flash a seguir dizia
+     * «A lead que tinha fica no Centro de Leads».
+     */
+    public function test_the_delete_message_counts_what_the_card_showed(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+
+        // Uma lead de outra pessoa: o Centro de Leads esconde-a ao Gestor(a).
+        $outsider = $this->userWithRole('Consultant');
+        Lead::create([
+            'name' => 'De outra pessoa', 'email' => 'x@example.test',
+            'interest' => 'imobiliario', 'status' => 'novo',
+            'owner_id' => $outsider->id, 'assigned_consultant_id' => $outsider->id,
+            'real_estate_campaign_id' => $campaign->id,
+        ]);
+
+        $manager = $this->userWithRole('RealEstateManager');
+
+        // O que a caixa de confirmação vai dizer…
+        $card = $this->actingAs($manager)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns'][0];
+        $this->assertSame(0, $card['leads_count']);
+
+        // …e o que o flash diz a seguir. Zero é zero nos dois.
+        $this->actingAs($manager)
+            ->delete(route('real-estate.process.delete-campaign', ['id' => $process->id, 'campaignId' => $campaign->id]))
+            ->assertSessionHas('success', 'Campanha removida.');
+
+        // A lead sobrevive à mesma — o que muda é o que se conta a quem olha.
+        $this->assertSame(1, Lead::count());
+        $this->assertNull(Lead::first()->real_estate_campaign_id);
+    }
+
+    /** E a quem a vê, os dois dizem um. */
+    public function test_a_viewer_who_sees_the_lead_is_told_about_it(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $outsider = $this->userWithRole('Consultant');
+        Lead::create([
+            'name' => 'De outra pessoa', 'email' => 'x@example.test',
+            'interest' => 'imobiliario', 'status' => 'novo',
+            'owner_id' => $outsider->id, 'assigned_consultant_id' => $outsider->id,
+            'real_estate_campaign_id' => $campaign->id,
+        ]);
+
+        $ceo = $this->userWithRole('CEO');
+
+        $card = $this->actingAs($ceo)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns'][0];
+        $this->assertSame(1, $card['leads_count']);
+
+        $this->actingAs($ceo)
+            ->delete(route('real-estate.process.delete-campaign', ['id' => $process->id, 'campaignId' => $campaign->id]))
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'A lead que tinha fica no Centro de Leads'));
+    }
+
     /** Sem leads a frase não inventa um número. */
     public function test_deleting_an_empty_campaign_says_only_that(): void
     {

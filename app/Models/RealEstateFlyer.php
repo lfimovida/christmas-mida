@@ -113,16 +113,25 @@ class RealEstateFlyer extends Model
 
     // ------------------------------------------------------ preenchimento
 
-    /** «250.000 €», ou null. */
+    /**
+     * «250.000 €», ou null quando não há preço.
+     *
+     * **Zero conta como «não há».** `houses.price` é NOT NULL, por isso o ramo
+     * do null nunca chegava a correr num imóvel real e o `?? 'Sob consulta'`
+     * que lhe estava encostado era código morto: um terreno por orçamentar
+     * saía com **«0 €» como preço de destaque num flyer impresso**, entregue
+     * a um comprador. Nesta base 0 é a única forma que a ausência tem de ser
+     * guardada — não há um «zero genuíno» de que isto se distinga.
+     */
     public static function formatPrice($price): ?string
     {
-        return $price === null ? null : number_format((float) $price, 0, ',', '.') . ' €';
+        return ((float) $price) > 0 ? number_format((float) $price, 0, ',', '.') . ' €' : null;
     }
 
-    /** «120 m²», ou null. */
+    /** «120 m²», ou null quando não há área. Mesma razão do preço. */
     public static function formatArea($area): ?string
     {
-        return $area === null ? null : number_format((float) $area, 0, ',', '.') . ' m²';
+        return ((float) $area) > 0 ? number_format((float) $area, 0, ',', '.') . ' m²' : null;
     }
 
     /**
@@ -248,10 +257,16 @@ class RealEstateFlyer extends Model
         if (($area = self::formatArea($house?->area)) !== null) {
             $specs[] = ['label' => 'Área bruta', 'value' => $area];
         }
-        // `> 0` e não `!== null`: um terreno tem zero quartos e zero casas de
-        // banho, e imprimir «Quartos 0 / Casas de banho 0» num flyer de terreno
-        // lê-se como defeito a quem o recebe. Não ter quartos não é uma
-        // característica do imóvel — é a ausência de uma.
+        // `> 0` e não `!== null`. E a razão é mais forte do que «zero é feio»:
+        // `houses.bedrooms` e `houses.bathrooms` são **NOT NULL**, por isso o
+        // `!== null` que aqui estava era inalcançável e nunca suprimiu nada.
+        // Nesta base **0 é a única forma que a ausência tem de ser guardada**;
+        // não existe um «zero genuíno» de que a distinguir.
+        //
+        // O caso do T0 fica bem — perde «Quartos», mantém «Casas de banho», e a
+        // Tipologia já diz T0. O custo real é um T2 com 0 casas de banho, que
+        // deixa de mostrar a lacuna nos dados — e esse aviso pertence ao ecrã
+        // do imóvel, não ao flyer de marketing.
         if (($house?->bedrooms ?? 0) > 0) {
             $specs[] = ['label' => 'Quartos', 'value' => (string) $house->bedrooms];
         }
