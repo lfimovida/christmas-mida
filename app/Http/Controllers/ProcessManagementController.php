@@ -113,22 +113,57 @@ class ProcessManagementController extends Controller
     /**
      * Check if user has access to processos management
      */
+    /**
+     * The roles that may open /processos at all.
+     *
+     * Public and a constant since LF-100244: the Imobiliário module needs to
+     * know whether the person looking at a real-estate process can actually
+     * follow the "Aceder aqui" link into the credit analysis, so that it never
+     * renders a link that 404s — the F3 defect family («Ver» with no
+     * destination). One list, read from both sides, instead of two that drift.
+     */
+    public const ACCESS_ROLES = [
+        'CreditManager',
+        'CreditTeamManager',
+        'CEO',
+        'Consultant',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'Coordinator',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'OperationsDirector',
+        'FinancialDirector',
+    ];
+
+    /**
+     * Does the current user actually get to OPEN this credit process?
+     *
+     * LF-100244. The Imobiliário module renders an "Aceder aqui" link into the
+     * credit analysis, and a link that 404s is the F3 defect family («Ver» with
+     * no destination). Role access is not enough: a Consultant may open
+     * /processos and still 404 on a process that is not his, because the
+     * per-process gate is the visibility query.
+     *
+     * So the question is answered HERE, with the same query the detail page
+     * uses, instead of being re-derived on the other side — one source, no
+     * second list to drift.
+     */
+    public static function userSeesProposal(?int $proposalId): bool
+    {
+        $user = Auth::user();
+
+        if (! $proposalId || ! $user || ! $user->hasAnyRole(self::ACCESS_ROLES)) {
+            return false;
+        }
+
+        return (new self)->getFilteredProposalsQuery()->whereKey($proposalId)->exists();
+    }
+
     private function checkAccess(): void
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        $allowedRoles = [
-            'CreditManager',
-            'CreditTeamManager',
-            'CEO',
-            'Consultant',
-            'TeamDirector',
-            'JuniorDistrictDirector',
-            'Coordinator',
-            'NationalCoordinator',
-            'AdministrativeCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-        ];
+        $allowedRoles = self::ACCESS_ROLES;
 
         // Allow Trainee users - they're always in mock mode
         if ($user_role == 'Trainee') {
