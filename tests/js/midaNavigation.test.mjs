@@ -1,10 +1,37 @@
+// A Mida só navega para destinos LOCAIS: um `url` que aponte para fora (ou um
+// `javascript:`) tem de sair como `null`, nunca como destino.
+//
+// Este ficheiro asseria desde sempre, mas não IMPRIMIA nada por asserção — só
+// uma frase no fim. Para o corredor (tests/js/run.mjs) isso é indistinguível de
+// um ficheiro que não executa nada: zero linhas `ok`, saída 0, verde. Foi o
+// primeiro apanhado pelo piso por ficheiro do #352-bis; passa a declarar o que
+// verifica, em vez de o guardar para si.
+//
+// Correr: `node tests/js/midaNavigation.test.mjs`.
 import assert from 'node:assert/strict';
 import { navigationUrl } from '../../resources/js/Components/Mida/navigation.js';
 
 const origin = 'https://lf.example';
-assert.equal(navigationUrl({ url: '/comissoes?month=9&year=2026' }, origin), '/comissoes?month=9&year=2026');
-for (const url of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/\nevil.example']) {
-    assert.equal(navigationUrl({ url }, origin), null);
+
+let passed = 0;
+function test(name, fn) {
+    fn();
+    passed++;
+    console.log('  ok -', name);
 }
-assert.equal(navigationUrl(null, origin), null);
-console.log('Mida navigation: local destinations accepted, unsafe URLs rejected.');
+
+test('um destino local passa tal e qual, com query string incluída', () => {
+    assert.equal(navigationUrl({ url: '/comissoes?month=9&year=2026' }, origin), '/comissoes?month=9&year=2026');
+});
+
+for (const url of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/\nevil.example']) {
+    test(`recusa ${JSON.stringify(url)}`, () => {
+        assert.equal(navigationUrl({ url }, origin), null);
+    });
+}
+
+test('sem destino nenhum não se navega', () => {
+    assert.equal(navigationUrl(null, origin), null);
+});
+
+console.log(`\n${passed} testes OK (Mida navigation: destinos locais aceites, URLs inseguros recusados).`);

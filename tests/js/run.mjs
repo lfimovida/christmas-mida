@@ -21,11 +21,18 @@
 // FICHEIROS, casos `node:test` e linhas `ok` dos scripts: um corredor que
 // silenciosamente corra menos ficheiros também é verde.
 //
+// DUAS CORREÇÕES da revisão adversarial do #352 (o resumo sozinho não chegava):
+//   • a descoberta é RECURSIVA — sem isso, `mkdir arquivo && mv` tirava
+//     ficheiros da rede e o corredor dizia «toda a pasta correu e passou»;
+//   • há um PISO POR FICHEIRO — um ficheiro que sai a 0 sem executar nada
+//     contável deixou de contar como verde, porque é indistinguível de um
+//     ficheiro que passa (a doença inteira do LF-100279, em ponto pequeno).
+//
 // Correr: `npm run test:js` (ou `node tests/js/run.mjs`).
 
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +42,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // comando falhar, em vez de ficar calado fora da rede (é o nº 32 do LF-100279).
 // NÃO usar isto como lista de exclusão de testes — um teste que chateia
 // corrige-se ou abre card, nunca se muda de nome para aqui.
+// Caminhos RELATIVOS a tests/js/ (com `/`), não nomes: a descoberta desce a
+// subpastas, por isso um auxiliar dentro de uma subpasta tem de ser declarado
+// com a subpasta.
 const HELPERS = new Set([
     'run.mjs',        // este corredor
     'renderPage.mjs', // harness de render SSR partilhado pelos testes de página
@@ -43,9 +53,19 @@ const HELPERS = new Set([
 const SUFFIX = '.test.mjs';
 const TIMEOUT_MS = 5 * 60 * 1000;
 
-const entries = readdirSync(here, { withFileTypes: true })
+// RECURSIVO de propósito (revisão do #352, A2). Com `readdirSync(here)` a
+// varredura parava à porta da primeira subpasta: um `mkdir tests/js/arquivo`
+// seguido de `mv` tirava ficheiros da rede sem acender nada — não contavam
+// como testes (não estavam na pasta) nem como *strays* (o filtro `isFile()`
+// ignorava-os). Medido: mover 10 dos 32, incluindo os dois vermelhos, dava
+// «toda a pasta correu e passou» e saída 0. É o nº 32 do LF-100279 a nascer
+// fora da rede outra vez, pela porta do lado.
+//
+// `parentPath` é o campo do Node ≥ 20.12 (aqui: 22.23.1); o `path` antigo fica
+// como alternativa para não depender da versão exata do runtime.
+const entries = readdirSync(here, { withFileTypes: true, recursive: true })
     .filter((e) => e.isFile())
-    .map((e) => e.name)
+    .map((e) => relative(here, join(e.parentPath ?? e.path, e.name)).split(sep).join('/'))
     .sort();
 
 const testFiles = entries.filter((n) => n.endsWith(SUFFIX));
@@ -114,6 +134,13 @@ const sum = (list, k) => list.reduce((a, r) => a + r[k], 0);
 const nodeTest = results.filter((r) => r.mode === 'node:test');
 const scripts = results.filter((r) => r.mode === 'script');
 const broken = results.filter((r) => r.code !== 0);
+// PISO POR FICHEIRO (revisão do #352, M1). Um ficheiro que sai a 0 sem executar
+// uma única asserção era contado como corrido e verde: somava 0 e não aparecia
+// em lado nenhum. O resumo MOSTRAVA as contagens mas nunca as AFIRMAVA — quem
+// tinha de reparar na descida era um humano a comparar números entre execuções,
+// que é exatamente a disciplina que falhou no LF-100277. Um ficheiro só conta
+// como corrido se deixar prova de que correu.
+const silent = results.filter((r) => r.code === 0 && r.cases === 0);
 
 console.log('\n══ resumo (LF-100279) ══');
 console.log(`ficheiros descobertos : ${testFiles.length}`);
@@ -122,6 +149,17 @@ console.log(`  node:test  : ${nodeTest.length} ficheiros, ${sum(nodeTest, 'cases
 console.log(`  scripts    : ${scripts.length} ficheiros, ${sum(scripts, 'cases')} asserções impressas`);
 console.log(`ficheiros vermelhos   : ${broken.length}`);
 for (const r of broken) console.log(`  ✗ ${r.name} [${r.mode}] (saída ${r.code})`);
+console.log(`ficheiros sem prova   : ${silent.length}`);
+
+if (silent.length > 0) {
+    console.error('\n✗ ficheiros que saíram a 0 sem executar nada de contável:');
+    for (const r of silent) console.error(`    ${r.name} [${r.mode}] — 0 ${r.mode === 'node:test' ? 'casos' : 'linhas ok'}`);
+    console.error(
+        '  Um ficheiro assim é indistinguível de um ficheiro que passa. Um teste `node:test`\n'
+        + '  tem de declarar pelo menos um `test(...)`; um script de asserções tem de imprimir\n'
+        + '  pelo menos uma linha `  ok - …` (é como o corredor o vê correr).'
+    );
+}
 
 if (strays.length > 0) {
     console.error('\n✗ ficheiros em tests/js/ que NINGUÉM corre (nem terminam em .test.mjs nem estão declarados como auxiliares):');
@@ -129,5 +167,5 @@ if (strays.length > 0) {
     console.error('  Ou lhes dás o sufixo .test.mjs (e passam a correr), ou os declaras em HELPERS aqui.');
 }
 
-if (broken.length > 0 || strays.length > 0) process.exit(1);
+if (broken.length > 0 || strays.length > 0 || silent.length > 0) process.exit(1);
 console.log('\n✓ toda a pasta tests/js/ correu e passou.');
