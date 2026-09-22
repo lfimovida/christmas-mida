@@ -127,6 +127,15 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 | Agendadas / Escriturados / Descontinuados / Cancelados / RGPD / Pendentes | `process.stage` / `process.completed` / `processes` com `consultant_ids` | **Depende do LF-100236** (branch `task15`, pr-approved, ainda não em main): em main o Coordenador Nacional só vê os processos da sua subárvore, por isso um contador de rede abre uma lista mais curta até esse branch entrar. Não se duplicou aqui (o `task15` traz também os guards dos documentos, que não podem ficar de fora). |
 | Por registar | `financial.escriturados` | Só CEO / Financeira; sem link para o coordenador (como no consultor). |
 
+**`status_id` em «Pendentes» ([[LF-1374]], corrigido depois deste PR).** O
+cartão «Pendentes» das Propostas abria a lista **sem filtro de estado** — o
+contador soma os seis estados pendentes e o destino mostrava todas as propostas
+de seguro do período. Com o marcador de rede isso deixou de ser o ramo de um
+diretor e passou a ser a empresa inteira. Passa a levar
+`status_id=pending` (`ProposalStatus::PENDING_FILTER_VALUE`), o mesmo sentinela
+que o separador Pessoal envia desde 10/08 e que o `ProposalsController` expande
+para os seis ids.
+
 ## Privacidade do coordenador (o que ele NÃO recebe)
 
 A regra «vê o ponto de situação de tudo, exceto a documentação do cliente»

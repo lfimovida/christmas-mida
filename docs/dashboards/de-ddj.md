@@ -107,6 +107,29 @@ verdade (nunca num DDJ, nunca num DE de equipa plana, nunca no CEO, cujo ramo
 no `ProposalsController` não intersecta nada) e desaparece sozinho quando o
 [[LF-100264]] for feito.
 
+**O outro lado do mesmo problema, e este corrigiu-se ([[LF-1374]]).** O
+«Mais >>» do cartão «Pendentes» (Propostas, seguros) do separador Equipa saía
+**sem `status_id`**: o cartão contava os seis estados pendentes e a lista abria
+com **todas** as propostas de seguro do período, aprovadas e recusadas
+incluídas. Em validação de browser, **cartão a 0 sobre uma lista de 1** — a
+proposta 44, `proposal_status_id = 1`, «Aprovada». Aqui o número também estava
+certo; o que mentia era o destino.
+
+Não era regressão dos merges de 22/09: a chamada estava nua em
+`4b4642da9`, `6747934c7`, `3a5042342`, `2ed8a5918` e `85d6ccb7b`. O que mudou
+foi o **raio**: o `Team.jsx` é o separador Equipa/rede de cinco dashboards
+(CEO, Coordenador, Coordenador Nacional, DE e DDJ), e com o [[LF-1374]] o mesmo
+link passou a apontar à rede toda — na produção, os 378 consultores da empresa
+sob um título que diz «Pendentes».
+
+A correção é uma palavra (`proposalsLink('pending')`, como no Pessoal desde
+cb38d3e29) e o comentário que a justificava a menos foi apagado: dizia que a
+lista filtra por um único estado e por isso não podia receber nenhum — verdade
+quando foi escrito (1df4c20cc, 05/08), falsa cinco dias depois, quando o
+`ProposalStatus::PENDING_FILTER_VALUE` passou a exprimir o grupo. O docblock
+desse modelo já prometia que contador, filtro da lista e aviso de «pendentes de
+meses anteriores» leem todos a mesma regra.
+
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
 tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
