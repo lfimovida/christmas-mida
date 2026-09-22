@@ -23,7 +23,7 @@ export default function CoordinatorResponsibilities({ user }) {
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            {<RecruitmentCard invertColors />}
+            {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}

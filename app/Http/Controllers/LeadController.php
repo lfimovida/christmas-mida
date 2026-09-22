@@ -1261,6 +1261,9 @@ class LeadController extends Controller
                 'Montante do Crédito (€)',
                 'Valor de Aquisição (€)',
                 'Prazo (anos)',
+                // LF-100235 — a escolha do cliente muda os impostos de
+                // escritura; sem ela, a coluna do montante conta metade.
+                'Tipo de Financiamento',
                 'Data de Nascimento 1.º Titular',
                 'Data de Nascimento 2.º Titular',
                 'Consentimento de Dados',
@@ -1320,6 +1323,7 @@ class LeadController extends Controller
                             $this->csvNumber($sim?->loan_amount),
                             $this->csvNumber($sim?->acquisition_value),
                             $sim?->term_years,
+                            $sim?->financingTypeLabel() ?? '',
                             $sim?->birth_date_1?->format('Y-m-d'),
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',

@@ -218,4 +218,4 @@ const p2 = assertCovered('Pessoal · Financiamentos', render('people', personal,
 ]);
 assert.ok(p2 >= 11, `Pessoal · Financiamentos: expected at least 11 cards, found ${p2}`);
 
-console.log(`nationalCoordinatorDashboardTooltips: ok (${n1} + ${n2} network cards, ${p1} + ${p2} Pessoal cards covered)`);
+console.log(`  ok - nationalCoordinatorDashboardTooltips (${n1} + ${n2} network cards, ${p1} + ${p2} Pessoal cards covered)`);
