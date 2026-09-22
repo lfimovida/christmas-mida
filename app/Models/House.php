@@ -50,6 +50,11 @@ class House extends Model
     {
         return $this->hasMany(RealEstateLead::class);
     }
+
+    public function realEstateProcesses()
+    {
+        return $this->hasMany(RealEstateProcess::class);
+    }
     
     public function documents()
     {
@@ -101,5 +106,104 @@ class House extends Model
     public function hasPendingChanges()
     {
         return !empty($this->pending_changes);
+    }
+
+    // ------------------------------------------------- publicação (LF-100243)
+
+    /**
+     * O imóvel está anunciado ao público? — a ÚNICA definição.
+     *
+     * Duas condições, e são as duas necessárias:
+     *
+     *  1. `is_active` — o interruptor da Gestão de Imóveis. Continua a poder
+     *     tirar um imóvel do ar (motivo legal, pedido do proprietário) mesmo
+     *     com o processo na etapa de anúncio; é um **veto**, não a regra.
+     *  2. **Se o imóvel tem processo de imobiliário**, esse processo manda:
+     *     está anunciado enquanto estiver numa etapa de anúncio
+     *     (RealEstateProcess::ADVERTISED_STAGES) e sai quando fica vendido,
+     *     reservado ou cancelado. Um imóvel SEM processo mantém a regra antiga
+     *     de sempre — só o `is_active` — porque a Gestão de Imóveis é anterior
+     *     ao módulo e continua a ser dona desses.
+     *
+     * Isto é **derivado**, não guardado. Não há campo «publicado» para
+     * sincronizar: entrar na etapa publica, sair despublica, e não há estado
+     * intermédio que possa mentir sobre o outro.
+     *
+     * É esta função que fecha a LF-1421: as fotografias do imóvel deixaram o
+     * disco público e passam por uma rota que faz **exactamente esta
+     * pergunta** antes de servir os bytes. Anunciado, qualquer um vê; não
+     * anunciado, só quem tem o processo.
+     */
+    public function isPubliclyAdvertised(): bool
+    {
+        if (! $this->is_active) {
+            return false;
+        }
+
+        $processes = $this->relationLoaded('realEstateProcesses')
+            ? $this->realEstateProcesses
+            : $this->realEstateProcesses()->get(['id', 'stage']);
+
+        if ($processes->isEmpty()) {
+            return true;
+        }
+
+        return $processes->contains(fn (RealEstateProcess $p) => $p->advertises());
+    }
+
+    /**
+     * A mesma regra em SQL, para as listagens do site público.
+     *
+     * Espelha `isPubliclyAdvertised()` linha a linha. São duas expressões da
+     * mesma regra (uma por linha, outra em conjunto) e podiam divergir — por
+     * isso há um teste que percorre todos os estados possíveis e exige que as
+     * duas concordem sobre cada imóvel, em vez de confiar na leitura.
+     */
+    public function scopePubliclyAdvertised($query)
+    {
+        return $query->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereDoesntHave('realEstateProcesses')
+                    ->orWhereHas('realEstateProcesses', function ($p) {
+                        $p->whereIn('stage', RealEstateProcess::ADVERTISED_STAGES);
+                    });
+            });
+    }
+
+    /**
+     * Porque é que o imóvel NÃO está no site — a frase que o ecrã do processo
+     * mostra. Null quando está publicado.
+     *
+     * Derivada do mesmo sítio que a decisão, para não poder contradizê-la.
+     */
+    public function notAdvertisedReason(): ?string
+    {
+        if ($this->isPubliclyAdvertised()) {
+            return null;
+        }
+
+        $process = $this->realEstateProcesses()->orderByDesc('id')->first();
+
+        // Sem processo, só pode ser o interruptor.
+        if (! $process) {
+            return 'O imóvel está desativado na Gestão de Imóveis, por isso não aparece no site público.';
+        }
+
+        // A ordem importa, e é deliberada: **o motivo que se dá tem de ser o
+        // motivo que se aplica**. Um imóvel desativado E ainda longe da etapa
+        // de anúncio não está fora do site «apesar de estar anunciado» — nunca
+        // chegou lá. Dizê-lo ao contrário era uma frase verdadeira sobre um
+        // estado que não existe, que é o defeito que esta fatia não repete.
+        if (! $process->advertises()) {
+            $exit = $process->advertisingExitReason();
+
+            return $exit
+                ? 'O imóvel saiu do site público: o processo ficou ' . $exit . ' («' . $process->stage . '»).'
+                : 'O processo ainda não chegou à etapa «' . RealEstateProcess::ADVERTISING_STAGE . '».';
+        }
+
+        // A etapa manda publicar e mesmo assim não está no site: só sobra o veto.
+        return 'O processo está em «' . $process->stage . '», mas o imóvel está desativado na '
+            . 'Gestão de Imóveis, por isso não aparece no site público.';
     }
 }

@@ -126,6 +126,73 @@ class RealEstateProcess extends Model
      */
     public const GATE_STAGE = 'Angariação do Imóvel';
 
+    /**
+     * Etapa a partir da qual o imóvel é ANUNCIADO no site público
+     * (Margarida, 09/09: «publicado logo ao entrar em Anúncio do Imóvel»).
+     */
+    public const ADVERTISING_STAGE = 'Anúncio do Imóvel';
+
+    /**
+     * As etapas em que o imóvel está anunciado — LF-100243.
+     *
+     * A resposta da Margarida (09/09) dá a entrada e a saída em linguagem de
+     * negócio: entra em «Anúncio do Imóvel», sai quando fica **vendido,
+     * reservado ou cancelado**. Essas três palavras traduzem-se assim no funil:
+     *
+     *  - **vendido**   → `Escriturado`
+     *  - **reservado** → `CPCV` e o que vem depois (uma promessa de compra e
+     *    venda tira o imóvel do mercado)
+     *  - **cancelado** → os três estados terminais
+     *
+     * Fica de fora dessa leitura uma etapa só: `Propostas Recebidas`. Receber
+     * propostas não tira o imóvel do mercado — continua à venda enquanto o
+     * proprietário decide —, por isso continua anunciado.
+     *
+     * **A tradução «reservado = CPCV» é nossa, não da Margarida** (pergunta em
+     * aberto no PR). Está aqui numa constante só, e é daqui que saem tanto a
+     * consulta do site público como a frase do ecrã: se a L&F responder outra
+     * coisa, muda-se esta lista e não há mais nada a acertar.
+     */
+    public const ADVERTISED_STAGES = ['Anúncio do Imóvel', 'Propostas Recebidas'];
+
+    /**
+     * Porque é que o imóvel saiu (ou vai sair) do site, na palavra que a
+     * Margarida usou. Chave = etapa; valor = a palavra dela.
+     */
+    public const ADVERTISING_EXIT_REASONS = [
+        'CPCV' => 'reservado',
+        'Processo em Análise de Crédito' => 'reservado',
+        'Escriturado' => 'vendido',
+        'Não Qualificado' => 'cancelado',
+        'Recusado' => 'cancelado',
+        'Expirado' => 'cancelado',
+    ];
+
+    /** A etapa anuncia o imóvel no site público? */
+    public static function stageAdvertises(?string $stage): bool
+    {
+        return in_array($stage, self::ADVERTISED_STAGES, true);
+    }
+
+    /**
+     * Este processo manda anunciar o imóvel?
+     *
+     * É **derivado da etapa**, nunca guardado. Um campo `publicado` teria de
+     * ser sincronizado em cada mudança de etapa e ficaria a dizer «publicado»
+     * sobre um processo que já foi escriturado — exactamente a família de
+     * defeitos que a F3 produziu quatro vezes.
+     */
+    public function advertises(): bool
+    {
+        return self::stageAdvertises($this->stage);
+    }
+
+    /** A palavra com que o imóvel saiu do site, ou null se ainda lá está. */
+    public function advertisingExitReason(): ?string
+    {
+        return self::ADVERTISING_EXIT_REASONS[$this->stage] ?? null;
+    }
+
     public const CONTRACT_TYPES = ['exclusivo', 'aberto'];
 
     public const CONTRACT_TYPE_LABELS = ['exclusivo' => 'Exclusivo', 'aberto' => 'Aberto'];
@@ -766,5 +833,44 @@ class RealEstateProcess extends Model
             ->where('is_required', true)
             ->filter(fn (array $row) => $row['document'] === null)
             ->count();
+    }
+
+    // ------------------------------------ anúncio, campanhas e flyers (F4)
+
+    public function campaigns(): HasMany
+    {
+        return $this->hasMany(RealEstateCampaign::class)->orderByDesc('id');
+    }
+
+    public function flyers(): HasMany
+    {
+        return $this->hasMany(RealEstateFlyer::class)->orderByDesc('id');
+    }
+
+    /**
+     * Quando é que o processo entrou na etapa de anúncio, da última vez.
+     *
+     * Lido do **histórico de etapas**, não de uma coluna `publicado_em`: o
+     * histórico é o registo do que aconteceu e não pode discordar da etapa
+     * actual, enquanto uma coluna paralela pode (e, pela experiência da F3,
+     * acaba por discordar). Null quando nunca lá entrou.
+     */
+    public function advertisingStartedAt(): ?Carbon
+    {
+        if (! $this->advertises()) {
+            return null;
+        }
+
+        // Do mais recente para trás, enquanto as etapas forem anunciadas: a
+        // que interessa é a ENTRADA nessa corrida, não a última mudança dentro
+        // dela — passar de «Anúncio do Imóvel» para «Propostas Recebidas» não
+        // é uma publicação nova.
+        $row = $this->stageHistories()
+            ->reorder('id', 'desc')
+            ->get()
+            ->takeWhile(fn ($h) => self::stageAdvertises($h->to_stage))
+            ->last();
+
+        return $row?->created_at;
     }
 }

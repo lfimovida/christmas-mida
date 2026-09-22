@@ -135,6 +135,7 @@ class Lead extends Model
         'created_by_id',
         'notes',
         'real_estate_lead_id',
+        'real_estate_campaign_id',
         'proposal_id',
         'last_contacted_at',
     ];
@@ -258,6 +259,16 @@ class Lead extends Model
     public function createdBy()
     {
         return $this->belongsTo(User::class, 'created_by_id');
+    }
+
+    /**
+     * A campanha de imobiliário que trouxe esta lead (LF-100243), quando veio
+     * de uma. A lead continua a ser uma lead do Centro de Leads como todas as
+     * outras — isto é só a origem.
+     */
+    public function realEstateCampaign()
+    {
+        return $this->belongsTo(RealEstateCampaign::class, 'real_estate_campaign_id');
     }
 
     public function activities()

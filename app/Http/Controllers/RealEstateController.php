@@ -25,7 +25,7 @@ class RealEstateController extends Controller
         });
 
         // Get newest houses for "Novidades" section
-        $houses = House::active()
+        $houses = House::publiclyAdvertised()
             ->with(['images', 'agent', 'documents' => function ($query) {
                 $query->where('is_public', true);
             }])
@@ -51,7 +51,7 @@ class RealEstateController extends Controller
      */
     public function show($id)
     {
-        $house = House::active()
+        $house = House::publiclyAdvertised()
             ->with(['images', 'agent', 'documents' => function ($query) {
                 $query->where('is_public', true);
             }])
@@ -80,7 +80,7 @@ class RealEstateController extends Controller
             return response()->json(['error' => 'Search not available in simplified mode'], 403);
         }
 
-        $query = House::active()->with(['images', 'agent', 'documents' => function ($query) {
+        $query = House::publiclyAdvertised()->with(['images', 'agent', 'documents' => function ($query) {
             $query->where('is_public', true);
         }]);
 
@@ -157,7 +157,7 @@ class RealEstateController extends Controller
             
             $houses = [];
             if (!empty($favoriteIds)) {
-                $houses = House::active()
+                $houses = House::publiclyAdvertised()
                     ->with(['images', 'agent', 'documents' => function ($query) {
                         $query->where('is_public', true);
                     }])
@@ -207,8 +207,11 @@ class RealEstateController extends Controller
             'bathrooms' => $house->bathrooms,
             'area' => $house->area,
             'formatted_area' => $house->formatted_area,
+            // ->url e nao ->image_path (LF-1421): as fotografias sairam do
+            // disco publico e sao servidas por uma rota que so as mostra
+            // enquanto o imovel estiver anunciado.
             'images' => $house->images->map(function ($image) {
-                return $image->image_path;
+                return $image->url;
             })->toArray(),
             'is_highlighted' => $house->is_highlighted,
             'highlight_message' => $house->highlight_message,

@@ -346,12 +346,23 @@ class LeadController extends Controller
 
         $origin = in_array($request->get('origin'), $origins, true) ? $request->get('origin') : 'todas';
 
+        // LF-100243 — «Analisar leads» de uma campanha de imobiliário abre o
+        // Centro de Leads já filtrado por essa campanha. O filtro é um id, não
+        // uma pesquisa por texto: o nome da campanha pode mudar.
+        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
+        $campaign = $campaignId ? \App\Models\RealEstateCampaign::find($campaignId) : null;
+
         $filters = [
             'interest' => $request->get('interest'),
             'source' => $request->get('source'),
             'origin' => $origin,
             'search' => $request->get('search'),
             'view' => in_array($request->get('view'), ['board', 'list'], true) ? $request->get('view') : 'board',
+            // Null quando a campanha não existe (apagada, id inventado): o ecrã
+            // mostra todas as leads e não uma lista vazia com o nome de uma
+            // campanha que já não existe.
+            'campaign_id' => $campaign?->id,
+            'campaign_name' => $campaign?->name,
         ];
 
         // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
@@ -369,6 +380,9 @@ class LeadController extends Controller
         }
         if ($filters['source']) {
             $query->where('source', $filters['source']);
+        }
+        if ($filters['campaign_id']) {
+            $query->where('real_estate_campaign_id', $filters['campaign_id']);
         }
         if ($filters['search']) {
             $term = trim($filters['search']);

@@ -9,6 +9,9 @@ import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
 import PropertyDocumentsCard from "@/Components/RealEstateProcesses/PropertyDocumentsCard";
 import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
+import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
+import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
+import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -714,6 +717,10 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <HouseCard process={process} permissions={permissions} />
                         <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} />
                         <MarketingCard process={process} canManage={permissions.canManageMarketing} />
+                        {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
+                        <AdvertisingCard process={process} constants={constants} />
+                        <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
+                        <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />

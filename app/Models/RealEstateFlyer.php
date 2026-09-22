@@ -1,0 +1,245 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * Flyer do imóvel — LF-100243.
+ *
+ * **Três modelos que se geram sozinhos** a partir dos dados do imóvel, com o
+ * consultor a editar o criativo por cima (decisão do André, 22/09). Não é um
+ * ecrã de desenho livre: os campos são sempre os mesmos, o que muda entre
+ * modelos é a composição.
+ *
+ * O que preenche um flyer novo (`defaultFields`): fotografias, preço,
+ * localização, tipologia, áreas, quartos, casas de banho, o texto do anúncio
+ * que a F3 já guarda e os contactos do consultor responsável. A partir daí o
+ * texto é do consultor — nada volta a sobrepor-se ao que ele escreveu.
+ *
+ * **O que impede a mentira:** ao gravar guarda-se também uma fotografia dos
+ * dados do imóvel (`source_snapshot`). O ecrã não diz «gerado a partir dos
+ * dados actuais» — compara, e diz o que mudou desde então. `snapshotOf()` é
+ * uma função só, usada para escrever e para comparar: duas seriam a mesma
+ * armadilha em que a F3 caiu com os títulos da checklist.
+ */
+class RealEstateFlyer extends Model
+{
+    use HasFactory;
+
+    protected $guarded = [];
+
+    protected $casts = [
+        'real_estate_process_id' => 'integer',
+        'hero_house_image_id' => 'integer',
+        'created_by' => 'integer',
+        'updated_by' => 'integer',
+        'fields' => 'array',
+        'source_snapshot' => 'array',
+    ];
+
+    /** Os modelos. Três, como o André pediu («2 ou 3»). */
+    public const TEMPLATES = ['classico', 'moderno', 'minimal'];
+
+    public const TEMPLATE_LABELS = [
+        'classico' => 'Clássico',
+        'moderno' => 'Moderno',
+        'minimal' => 'Minimal',
+    ];
+
+    public const TEMPLATE_DESCRIPTIONS = [
+        'classico' => 'Fotografia em cima, faixa de preço e grelha de características.',
+        'moderno' => 'Fotografia a toda a página com o texto por cima.',
+        'minimal' => 'Fundo branco, tipografia grande, tira de fotografias em baixo.',
+    ];
+
+    /** Os campos editáveis do criativo, pela ordem em que aparecem no ecrã. */
+    public const TEXT_FIELDS = [
+        'kicker' => 'Etiqueta',
+        'headline' => 'Título',
+        'price_label' => 'Preço',
+        'location_label' => 'Localização',
+        'body' => 'Texto',
+        'cta' => 'Chamada à ação',
+        'contact_name' => 'Contacto — nome',
+        'contact_phone' => 'Contacto — telefone',
+        'contact_email' => 'Contacto — email',
+    ];
+
+    /** Limite por campo de texto, para o criativo caber no papel. */
+    public const FIELD_MAX = [
+        'kicker' => 40,
+        'headline' => 120,
+        'price_label' => 40,
+        'location_label' => 120,
+        'body' => 1200,
+        'cta' => 120,
+        'contact_name' => 120,
+        'contact_phone' => 40,
+        'contact_email' => 120,
+    ];
+
+    /** Quantas características (tipologia, área, quartos, WC) cabem. */
+    public const MAX_SPECS = 6;
+
+    public function process(): BelongsTo
+    {
+        return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');
+    }
+
+    public function heroImage(): BelongsTo
+    {
+        return $this->belongsTo(HouseImage::class, 'hero_house_image_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function editor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    // ------------------------------------------------------ preenchimento
+
+    /** «250.000 €», ou null. */
+    public static function formatPrice($price): ?string
+    {
+        return $price === null ? null : number_format((float) $price, 0, ',', '.') . ' €';
+    }
+
+    /** «120 m²», ou null. */
+    public static function formatArea($area): ?string
+    {
+        return $area === null ? null : number_format((float) $area, 0, ',', '.') . ' m²';
+    }
+
+    /**
+     * Os dados do imóvel que um flyer usa — a fotografia contra a qual se
+     * compara mais tarde.
+     *
+     * **Uma função só.** É esta que escreve `source_snapshot` ao gravar e é
+     * esta que produz o lado «agora» da comparação. Se fossem duas, podiam
+     * concordar por acaso e discordar quando interessasse.
+     *
+     * @return array<string, string|null>
+     */
+    public static function snapshotOf(?House $house): array
+    {
+        return [
+            'title' => $house?->title,
+            'price' => self::formatPrice($house?->price),
+            'location' => trim(implode(', ', array_filter([$house?->location, $house?->city]))) ?: null,
+            'property_type' => $house?->property_type,
+            'area' => self::formatArea($house?->area),
+            'bedrooms' => $house?->bedrooms === null ? null : (string) $house->bedrooms,
+            'bathrooms' => $house?->bathrooms === null ? null : (string) $house->bathrooms,
+            'listing_type' => $house?->listing_type,
+        ];
+    }
+
+    /** Como se chama cada linha da fotografia, para a frase do ecrã. */
+    public const SNAPSHOT_LABELS = [
+        'title' => 'Título',
+        'price' => 'Preço',
+        'location' => 'Localização',
+        'property_type' => 'Tipologia',
+        'area' => 'Área',
+        'bedrooms' => 'Quartos',
+        'bathrooms' => 'Casas de banho',
+        'listing_type' => 'Tipo de negócio',
+    ];
+
+    /**
+     * O que mudou no imóvel desde que este flyer foi gravado.
+     *
+     * Vazio = o flyer está de acordo com o imóvel. O ecrã mostra a lista; não
+     * há botão nem frase que **afirme** que está actualizado sem ter comparado.
+     *
+     * @return array<int, array{field: string, label: string, before: ?string, after: ?string}>
+     */
+    public function changesSinceSnapshot(?House $house): array
+    {
+        $now = self::snapshotOf($house);
+        $then = $this->source_snapshot ?: [];
+        $changes = [];
+
+        foreach ($now as $key => $value) {
+            $before = $then[$key] ?? null;
+            if ((string) $before !== (string) $value) {
+                $changes[] = [
+                    'field' => $key,
+                    'label' => self::SNAPSHOT_LABELS[$key] ?? $key,
+                    'before' => $before,
+                    'after' => $value,
+                ];
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * O criativo com que um flyer novo nasce, a partir do imóvel e do processo.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaultFields(RealEstateProcess $process, ?House $house): array
+    {
+        $consultant = $process->responsibleConsultant();
+        $isRent = ($house?->listing_type) === 'rent';
+
+        return [
+            'kicker' => $isRent ? 'Arrenda-se' : 'Vende-se',
+            'headline' => $house?->title ?: ($house?->property_type ?: 'Imóvel'),
+            'price_label' => self::formatPrice($house?->price) ?? 'Sob consulta',
+            'location_label' => trim(implode(', ', array_filter([$house?->location, $house?->city]))) ?: '',
+            'body' => self::bodyFrom($process, $house),
+            'cta' => 'Marca a tua visita com a L&F Imovida.',
+            'contact_name' => $consultant?->name ?? '',
+            'contact_phone' => $consultant?->phone_number ?? '',
+            'contact_email' => $consultant?->email ?? '',
+            'specs' => self::defaultSpecs($house),
+        ];
+    }
+
+    /**
+     * O texto do flyer nasce do texto do anúncio que a F3 já guarda (escrito
+     * pela Mida ou pelo consultor). Sem ele, a descrição do imóvel; sem
+     * nenhuma das duas, vazio — nunca texto inventado.
+     */
+    private static function bodyFrom(RealEstateProcess $process, ?House $house): string
+    {
+        $text = trim((string) ($process->marketing_listing_text ?: $house?->description ?: ''));
+
+        return mb_substr($text, 0, self::FIELD_MAX['body']);
+    }
+
+    /** @return array<int, array{label: string, value: string}> */
+    public static function defaultSpecs(?House $house): array
+    {
+        $specs = [];
+
+        if ($house?->property_type) {
+            $specs[] = ['label' => 'Tipologia', 'value' => $house->property_type];
+        }
+        if (($area = self::formatArea($house?->area)) !== null) {
+            $specs[] = ['label' => 'Área bruta', 'value' => $area];
+        }
+        if ($house?->bedrooms !== null) {
+            $specs[] = ['label' => 'Quartos', 'value' => (string) $house->bedrooms];
+        }
+        if ($house?->bathrooms !== null) {
+            $specs[] = ['label' => 'Casas de banho', 'value' => (string) $house->bathrooms];
+        }
+        if ($house?->energy_rating) {
+            $specs[] = ['label' => 'Classe energética', 'value' => $house->energy_rating];
+        }
+
+        return array_slice($specs, 0, self::MAX_SPECS);
+    }
+}
