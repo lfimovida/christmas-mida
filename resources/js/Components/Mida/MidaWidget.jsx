@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { router } from "@inertiajs/react";
+import { navigationUrl } from "./navigation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -134,6 +136,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const speakRepliesRef = useRef(false);
     const scrollRef = useRef(null);
 
+    const navigate = useCallback((action) => {
+        const url = navigationUrl(action, window.location.origin);
+        if (!url) return;
+        setStage(false);
+        // Mida is mounted outside Inertia's page component, so its conversation survives.
+        router.visit(url, { method: 'get', preserveScroll: false });
+    }, []);
+
     useEffect(() => {
         const el = scrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
@@ -188,6 +198,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
                     voiceRef.current?.speak?.(assistant.content);
                 }
+                navigate(assistant?.navigation);
             }
         } catch (e) {
             const msg =
@@ -201,7 +212,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             lastInputVoiceRef.current = false;
             setLoading(false);
         }
-    }, [input, loading, ensureConversation]);
+    }, [input, loading, ensureConversation, navigate]);
 
     /**
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
@@ -240,6 +251,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         let raw = "";
         let full = "";
         let pending = "";          // not yet spoken
+        let navigation = null;
         const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
 
         const handle = (evt, dataText) => {
@@ -259,12 +271,22 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     }
                 }
             } else if (evt === "done") {
+                navigation = data.navigation ?? null;
+                const streamed = full;
                 if (data.content) full = data.content;
                 setMessages((m) =>
                     m.map((x) => (x.id === liveId ? { id: data.message_id ?? liveId, role: "assistant", content: full } : x))
                 );
                 setToolStatus(null);
-                if (wantSpoken && speech && pending.trim()) voiceRef.current?.speakNext?.(pending);
+                if (wantSpoken && speech) {
+                    // The server can replace what the model said (a refused
+                    // navigation, above all). A rewritten bubble is recoverable;
+                    // speech is not — so when the answer changed, drop what is
+                    // still queued and say what the server decided instead. Only
+                    // when nothing changed does the un-spoken tail finish.
+                    if (full !== streamed) voiceRef.current?.speak?.(full);
+                    else if (pending.trim()) voiceRef.current?.speakNext?.(pending);
+                }
                 // Browser tier cannot queue, so it speaks the finished answer in one go.
                 if (wantSpoken && !speech) voiceRef.current?.speak?.(full);
             } else if (evt === "error") {
@@ -294,8 +316,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             }
         }
         lastInputVoiceRef.current = false;
+        navigate(navigation);
         return true;
-    }, [speech]);
+    }, [speech, navigate]);
 
     // Voice (Tier 1, browser-native). Dictation feeds straight into send();
     // controls below are only rendered where the browser supports each API.
