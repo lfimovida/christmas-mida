@@ -4,8 +4,9 @@
 // Este ficheiro asseria desde sempre, mas não IMPRIMIA nada por asserção — só
 // uma frase no fim. Para o corredor (tests/js/run.mjs) isso é indistinguível de
 // um ficheiro que não executa nada: zero linhas `ok`, saída 0, verde. Foi o
-// primeiro apanhado pelo piso por ficheiro do #352-bis; passa a declarar o que
-// verifica, em vez de o guardar para si.
+// primeiro ficheiro apanhado pelo piso por ficheiro que o corredor passou a ter
+// (seguimento do #352); passa a declarar o que verifica, em vez de o guardar
+// para si.
 //
 // Correr: `node tests/js/midaNavigation.test.mjs`.
 import assert from 'node:assert/strict';
