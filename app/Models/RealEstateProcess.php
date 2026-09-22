@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -49,6 +50,14 @@ class RealEstateProcess extends Model
         'marketing_listing_text_updated_by' => 'integer',
         'marketing_listing_text_updated_at' => 'datetime',
         'auto_advance_enabled' => 'boolean',
+        // LF-100244 — ligação à análise de crédito.
+        'credit_proposal_id' => 'integer',
+        'credit_offer_id' => 'integer',
+        'credit_handoff_at' => 'datetime',
+        'credit_handoff_by' => 'integer',
+        'credit_approval_document_id' => 'integer',
+        'credit_approval_registered_at' => 'datetime',
+        'credit_approval_registered_by' => 'integer',
     ];
 
     /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
@@ -872,5 +881,106 @@ class RealEstateProcess extends Model
             ->last();
 
         return $row?->created_at;
+    }
+
+    // ------------------ propostas, CPCV e análise de crédito (F5, LF-100244)
+
+    public function offers(): HasMany
+    {
+        return $this->hasMany(RealEstateOffer::class)->orderByDesc('id');
+    }
+
+    public function offerLinks(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferLink::class)->orderByDesc('id');
+    }
+
+    public function offerChoiceRequests(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferChoiceRequest::class)->orderByDesc('id');
+    }
+
+    public function cpcv(): HasOne
+    {
+        return $this->hasOne(RealEstateCpcv::class);
+    }
+
+    public function creditProposal(): BelongsTo
+    {
+        return $this->belongsTo(Proposal::class, 'credit_proposal_id');
+    }
+
+    public function creditOffer(): BelongsTo
+    {
+        return $this->belongsTo(RealEstateOffer::class, 'credit_offer_id');
+    }
+
+    public function creditHandoffBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'credit_handoff_by');
+    }
+
+    public function creditApprovalDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'credit_approval_document_id');
+    }
+
+    /** As duas vias da Q7: análise nossa ou crédito trazido de fora. */
+    public const CREDIT_MODE_INTERNAL = 'interna';
+
+    public const CREDIT_MODE_EXTERNAL = 'externa';
+
+    public const CREDIT_MODES = [self::CREDIT_MODE_INTERNAL, self::CREDIT_MODE_EXTERNAL];
+
+    public const CREDIT_MODE_LABELS = [
+        self::CREDIT_MODE_INTERNAL => 'Análise de crédito connosco',
+        self::CREDIT_MODE_EXTERNAL => 'Crédito fora da empresa',
+    ];
+
+    /** A etapa em que a ligação ao crédito passa a fazer sentido (ecrãs 55/56). */
+    public const CREDIT_STAGE = 'Processo em Análise de Crédito';
+
+    /**
+     * As propostas que contam: registadas e ainda em jogo.
+     *
+     * Uma proposta que chegou pelo link e ainda não foi registada NÃO está
+     * aqui, de propósito — «recebida» não é «registada».
+     */
+    public function liveOffers()
+    {
+        return $this->offers()->live()->get();
+    }
+
+    /** O pedido de escolha activo (o único link do proprietário que abre). */
+    public function activeOfferChoiceRequest(): ?RealEstateOfferChoiceRequest
+    {
+        return RealEstateOfferChoiceRequest::activeFor($this);
+    }
+
+    /**
+     * A proposta que o proprietário escolheu, se escolheu — derivada do pedido
+     * activo, nunca guardada no processo. Se o pedido for substituído, a
+     * escolha deixa de valer com ele, e é assim que tem de ser: a escolha era
+     * sobre aquela lista.
+     */
+    public function ownerChosenOffer(): ?RealEstateOffer
+    {
+        $request = $this->activeOfferChoiceRequest();
+
+        if (! $request || ! $request->chosen_offer_id) {
+            return null;
+        }
+
+        return $this->offers()->whereKey($request->chosen_offer_id)->first();
+    }
+
+    /**
+     * A proposta em que assenta o CPCV e a análise de crédito: a aceite, e na
+     * falta dela a escolhida pelo proprietário. Null quando ainda não há.
+     */
+    public function dealOffer(): ?RealEstateOffer
+    {
+        return $this->offers()->whereNotNull('accepted_at')->whereNull('withdrawn_at')->latest('accepted_at')->first()
+            ?? $this->ownerChosenOffer();
     }
 }
