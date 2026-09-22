@@ -72,6 +72,7 @@ class MidaToolRegistry
      * label falls back to a generic phrase, and labelFor() is the only reader.
      */
     private const TOOL_LABELS = [
+        'navigate_platform' => 'A preparar a navegação…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
         'get_process' => 'A abrir o processo…',
@@ -280,6 +281,7 @@ class MidaToolRegistry
 
         try {
             return match ($name) {
+                'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
                 'get_process' => $this->getProcess($args, $user),
@@ -2570,6 +2572,23 @@ class MidaToolRegistry
     private function catalog(): array
     {
         return [
+            'navigate_platform' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'navigate_platform',
+                    'description' => 'Abre uma página da plataforma. Use para pedidos de abrir, ir ou navegar e para "quero saber o total do meu recibo" (monthly_receipts). Não consulta valores nem altera registos. Para comissões ou recibos de um mês, indique month e year. Só suporta as páginas listadas; não suporta detalhes por ID ou filtros de processos pendentes. Para perguntas explicativas use o manual; para pedidos explícitos de análise ou valores no chat use as ferramentas de consulta.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['destination'],
+                        'properties' => [
+                            'destination' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::DESTINATIONS)],
+                            'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
+                            'year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2100],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
             'get_current_user' => [
                 'roles' => '*',
                 'def' => [

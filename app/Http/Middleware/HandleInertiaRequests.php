@@ -55,6 +55,24 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
+            //
+            // Existe para quem vive FORA do <App> e tem de saber que a PESSOA
+            // mudou (a Mida: a conversa dela é da pessoa, não da página). `null`
+            // para visitante.
+            //
+            // Deliberadamente NÃO se lê isto de `auth.user.id`: `auth` é um prop
+            // partilhado que algumas páginas SUBSTITUEM com uma forma própria
+            // (InsuranceProposalEmissionController manda `Auth::user()` direto,
+            // sem o nível `user`). Quem lesse `auth.user.id` via essas páginas
+            // via a identidade desaparecer e concluía «mudou de utilizador» —
+            // apagando a conversa a meio, numa simples navegação. Um prop só
+            // para isto, que nenhuma página substitui, não tem esse problema.
+            //
+            // E é o ID, não o papel: dois utilizadores podem partilhar cargo, e
+            // uma identidade inferida das capacidades não distingue duas pessoas
+            // com o mesmo papel.
+            'authUserId' => $user?->id,
             // Mida AI agent — see $midaEnabled above.
             'midaEnabled' => $midaEnabled,
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait

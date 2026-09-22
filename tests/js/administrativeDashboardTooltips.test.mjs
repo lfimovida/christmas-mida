@@ -251,4 +251,4 @@ for (const reference of ['charges', 'team', 'people']) {
     assert.ok(!/Resumo|Por Prioridade|Carteira pessoal|Equipa/.test(html), `${reference}: no removed panel may render`);
 }
 
-console.log(`administrativeDashboardTooltips: ok (${contratos} Contratos, ${analiseCards} Análise, ${producaoCards} Produção, ${leadsCards} Leads cards covered)`);
+console.log(`  ok - administrativeDashboardTooltips (${contratos} Contratos, ${analiseCards} Análise, ${producaoCards} Produção, ${leadsCards} Leads cards covered)`);

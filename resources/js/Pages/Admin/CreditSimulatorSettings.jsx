@@ -58,15 +58,72 @@ const eur = (v) =>
 
 // Os valores FISCAIS (escalões + Selo). São estes — e só estes — que a
 // confirmação da L&F atesta, por isso é a mudança destes que a faz cair (H-A).
-const fiscalSnapshot = (brackets, selo) =>
+//
+// LF-100281 — TUDO passa por aqui como NÚMERO. A fotografia é comparada com
+// outra tirada do outro lado da submissão, e os dois lados falam línguas
+// diferentes: o formulário guarda o que se escreveu nos campos (`"0.8"`,
+// `"6"`), o servidor devolve floats (`0.8`, `6`). Sem esta normalização, o
+// `JSON.stringify` de valores iguais dava strings diferentes, `fiscalChanged`
+// ficava eternamente verdadeiro, e o aviso âmbar «a confirmação da L&F será
+// removida» continuava a falar da tabela que acabara de ser gravada — com a
+// pré-visualização a comparar a tabela consigo própria, pedido atrás de pedido.
+// Uma fotografia só serve para comparar se as duas forem tiradas na mesma
+// unidade.
+const fiscalNumber = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+
+export const fiscalSnapshot = (brackets, selo) =>
     JSON.stringify([
-        (brackets || []).map((b) => [numberOrNull(b.limit), b.rate, numberOrNull(b.abate)]),
-        [selo?.aquisicao_pct, selo?.credito_pct_ate_5_anos, selo?.credito_pct_5_ou_mais_anos],
+        (brackets || []).map((b) => [fiscalNumber(b.limit), fiscalNumber(b.rate), fiscalNumber(b.abate)]),
+        [
+            fiscalNumber(selo?.aquisicao_pct),
+            fiscalNumber(selo?.credito_pct_ate_5_anos),
+            fiscalNumber(selo?.credito_pct_5_ou_mais_anos),
+        ],
     ]);
 
 // LF-100232 — DPA composition rows: {bank, parts[]} on the server, {bank, parts: "a + b"} in the form.
 const dpaRowsToForm = (rows) =>
     (rows || []).map((row) => ({ bank: row.bank ?? "", parts: simDpaPartsToText(row.parts) }));
+
+/**
+ * LF-100281 — TUDO o que esta página guarda sobre o ESTADO DO SERVIDOR, lido da
+ * resposta a uma gravação.
+ *
+ * São três testemunhos, e os três ficam velhos no instante em que a gravação
+ * desta mesma página passa:
+ *
+ *  - `version`: o bloqueio otimista (H-B). O `useForm` fixa-a no primeiro
+ *    render e nunca mais a relê — por isso a SEGUNDA gravação seguida vinha com
+ *    a versão de antes da primeira e era recusada. Nada ficava mal gravado:
+ *    simplesmente não era gravado, e a resposta trazia os valores anteriores,
+ *    de modo que quem confirmasse pela resposta concluía o contrário do que
+ *    acontecera;
+ *  - `fiscal`: a tabela de IMT/Selo que estava EM VIGOR quando a página abriu.
+ *    É contra ela que se calcula «esta alteração vai remover a confirmação»
+ *    (H-A) — sem a re-armar, o aviso continuava a falar de uma tabela que
+ *    entretanto já tinha sido gravada;
+ *  - `confirmed`: a confirmação da L&F nessa mesma altura, pela mesma razão.
+ *
+ * Exportado para os testes: é aqui que o defeito vivia.
+ */
+export const serverStateFromResponse = (page) => {
+    const settings = page?.props?.settings ?? {};
+    const version = page?.props?.version;
+
+    return {
+        // `null` e não `""` quando a resposta não traz versão nenhuma. O
+        // servidor não bloqueia uma submissão com a versão vazia (trata-a como
+        // «formulário antigo em cache», e não finge que houve verificação): pôr
+        // `""` no formulário DESLIGAVA o bloqueio otimista em silêncio, e quem
+        // gravasse a seguir escrevia por cima do trabalho de outra pessoa com a
+        // guarda a parecer que estava lá. Uma guarda que falha ABERTA é pior do
+        // que não ter guarda nenhuma, porque toda a gente a jusante acredita
+        // nela. Quem consome isto tem de manter a versão que já tinha.
+        version: version ?? null,
+        fiscal: fiscalSnapshot(settings.imt_hpp_continente, settings.selo),
+        confirmed: !!settings.imt_confirmed,
+    };
+};
 
 export default function CreditSimulatorSettings({
     auth,
@@ -240,7 +297,31 @@ export default function CreditSimulatorSettings({
         }));
         post(route("admin.credit-simulator-settings.update"), {
             preserveScroll: true,
-            onError: () => handleToast({ message: "Verifique os valores assinalados.", type: "error" }),
+            // LF-100281 — a gravação passou: tudo o que esta página guardava
+            // sobre o estado do servidor acabou de ficar velho. Re-armar a
+            // partir da RESPOSTA (e não dos props do primeiro carregamento) é o
+            // que permite gravar duas vezes seguidas sem recarregar — antes, a
+            // segunda gravação ia com a versão de antes da primeira, era
+            // recusada pelo bloqueio otimista, e a resposta trazia os valores
+            // anteriores a quem estivesse a confirmar pela resposta.
+            onSuccess: (page) => {
+                const server = serverStateFromResponse(page);
+                // `?? current.version`: uma resposta sem versão não pode
+                // desligar o bloqueio otimista — mantém-se a que já cá estava,
+                // e a submissão seguinte é recusada em vez de passar por cima.
+                setData((current) => ({ ...current, version: server.version ?? current.version }));
+                loadedFiscal.current = server.fiscal;
+                wasConfirmed.current = server.confirmed;
+            },
+            onError: (formErrors) =>
+                handleToast({
+                    // A recusa por desactualização não é "verifique os valores":
+                    // os valores estão bons, o que está velho é a página. Dizer
+                    // a frase errada aqui é o que manda a pessoa procurar um
+                    // campo marcado a vermelho que não existe.
+                    message: formErrors?.version || "Verifique os valores assinalados.",
+                    type: "error",
+                }),
         });
     };
 

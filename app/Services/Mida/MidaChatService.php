@@ -63,6 +63,28 @@ class MidaChatService
             'content' => $userText,
         ]);
 
+        // Clear navigation commands must execute, not rely on the model
+        // choosing a tool instead of merely saying "A abrir…".
+        $command = app(MidaNavigation::class)->explicitCommand($userText);
+        if ($command !== null) {
+            $this->tools->forConversation($conversation->id);
+            $result = $this->tools->execute('navigate_platform', $command, $user);
+            $navigation = $result['ok'] ? ($result['navigation'] ?? null) : null;
+            $content = $navigation
+                ? 'A abrir ' . $navigation['label'] . '…'
+                : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
+            $assistant = $conversation->messages()->create([
+                'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
+            ]);
+            $assistant->navigation = $navigation;
+            $this->maybeAutoTitle($conversation, $userText);
+            if ($emit) {
+                $emit('delta', ['text' => $content]);
+            }
+
+            return $assistant;
+        }
+
         $history = $conversation->messages()
             ->orderBy('created_at')->orderBy('id')
             ->get()
@@ -89,6 +111,7 @@ class MidaChatService
 
         $totalTokens = 0;
         $final = null;
+        $navigation = null;
 
         for ($i = 0; $i < $maxIterations; $i++) {
             if (microtime(true) > $deadline) {
@@ -129,6 +152,15 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
+                if ($tc['name'] === 'navigate_platform' && $result['ok'] && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $final = ['content' => 'A abrir ' . $navigation['label'] . '…'];
+                    if ($emit) {
+                        $emit('delta', ['text' => $final['content']]);
+                    }
+                    // One navigation per turn; no extra model round-trip or subsequent action.
+                    break 2;
+                }
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $tc['id'],
@@ -144,6 +176,91 @@ class MidaChatService
             $final = $response;
         }
 
+        // ------------------------------------------- «descrever versus fazer» --
+        // Terceiro caminho: o modelo NÃO chamou navigate_platform e mesmo assim
+        // diz que está a navegar («Claro! A abrir o calendário… já o tem no
+        // ecrã.» com navigation = NULL). Era o bug que esta feature existe para
+        // corrigir e só o prompt o travava. Aqui a afirmação deixa de ficar por
+        // verificar: ou cumprimos a navegação afirmada — e a frase passa a ser
+        // verdade — ou a afirmação é substituída por uma frase honesta.
+        //
+        // TRÊS condições, e as três são precisas (revisão da PR #347):
+        //   • o turno do UTILIZADOR tem de parecer um pedido de navegação. Sem
+        //     isto, uma explicação como «Normalmente, quando vou abrir as
+        //     comissões, filtro por mês» era executada — e a explicação (ou um
+        //     total já calculado) era apagada;
+        //   • o utilizador tem de ter nomeado O MESMO destino. O travão de cima
+        //     pergunta SE quis navegar, nunca PARA ONDE: a resposta «A carregar
+        //     os documentos do recibo para o servidor» a um «abre-me as
+        //     comissões» levava-o a /documentos. Pediu X e a Mida afirma Y: não
+        //     temos negócio nenhum a abrir Y;
+        //   • a afirmação tem de ser a oração principal de uma frase sem
+        //     condição nem negação (MidaNavigation::claims()).
+        //
+        // Quando a navegação é CUMPRIDA, o texto do modelo fica como está: a
+        // frase dele passou a ser verdade, e reescrevê-la só podia destruir o
+        // que a acompanhava. A confirmação gerada no servidor continua a ser a
+        // dos outros dois caminhos, onde é o servidor que inventa a frase.
+        //
+        // As OUTRAS afirmações da mesma mensagem não podem ficar de pé: uma
+        // navegação por turno, logo «A abrir o calendário. Vou abrir também os
+        // processos.» deixava uma promessa por cumprir — o «descrever versus
+        // fazer» a voltar pela porta que abrimos para o fechar. São substituídas,
+        // mas SÓ quando já agimos neste turno (se não fizemos nada, não há
+        // contradição nenhuma a desfazer) e SÓ quando o verbo não é ambíguo
+        // (`certain`): «A carregar os documentos para o servidor» não é uma
+        // promessa de navegação e não pode ser apagada por engano.
+        //
+        // Só afirmações que nomeiem um destino do catálogo podem ser fechadas
+        // assim; uma afirmação vaga não tem nada de executável e continua a
+        // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
+        $navigator = app(MidaNavigation::class);
+        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== ''
+            && $navigator->navigationRequest($userText)) {
+            $requested = $navigator->requestedDestinations($userText);
+            $claims = $navigator->claims($final['content']);
+            $edits = [];
+            $fulfilled = null;
+            foreach ($claims as $index => $claim) {
+                if (!in_array($claim['destination'], $requested, true) || $navigation !== null) {
+                    continue;   // pediu outra coisa, ou já navegámos: fica para baixo
+                }
+                $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
+                if (($result['ok'] ?? false) && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $fulfilled = $index;
+                } else {
+                    $edits[$index] = json_decode($result['content'], true)['error']
+                        ?? 'Não foi possível abrir essa página.';
+                }
+            }
+            if ($navigation !== null || $edits !== []) {
+                $honest = $navigation !== null
+                    ? 'Só abro uma página de cada vez.'
+                    : 'Não abri nenhuma página.';
+                foreach ($claims as $index => $claim) {
+                    if ($index === $fulfilled || isset($edits[$index]) || !$claim['certain']) {
+                        continue;
+                    }
+                    $edits[$index] = $honest;
+                }
+            }
+            if ($edits !== []) {
+                $final['content'] = MidaNavigation::replaceSentences($final['content'], array_map(
+                    fn ($index, $text) => [
+                        'offset' => $claims[$index]['offset'],
+                        'sentence' => $claims[$index]['sentence'],
+                        'text' => $text,
+                    ],
+                    array_keys($edits),
+                    $edits
+                ));
+            }
+            // Em streaming os deltas já levaram o texto do modelo; é o
+            // `done` que manda (o widget substitui o conteúdo por
+            // data.content). Emitir outro delta duplicaria a frase.
+        }
+
         $assistant = $conversation->messages()->create([
             'role' => 'assistant',
             'content' => $final['content'] ?: 'Não consegui gerar uma resposta. Tente reformular a pergunta.',
@@ -151,6 +268,8 @@ class MidaChatService
         ]);
 
         $this->maybeAutoTitle($conversation, $userText);
+
+        $assistant->navigation = $navigation;
 
         return $assistant;
     }

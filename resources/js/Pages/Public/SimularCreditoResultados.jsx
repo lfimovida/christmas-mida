@@ -14,6 +14,7 @@ import { FaUser } from "react-icons/fa";
 // gestor de crédito. É esse passo, e só ele, que grava uma lead.
 export default function SimularCreditoResultados({
     inputs = {},
+    financingTypeLabel = "",
     scenarios = [],
     insuranceUnavailable = false,
     creditDisclosure = {},
@@ -57,6 +58,42 @@ export default function SimularCreditoResultados({
                             <span className="font-semibold">{inputs.term_years} anos</span>. Compare a estrutura de taxa
                             de cada cenário — e fale connosco para negociarmos as melhores condições junto dos bancos.
                         </p>
+
+                        {/* LF-100235 (F5) — o que foi simulado, dito por extenso.
+                            O tipo de financiamento muda os impostos de escritura
+                            logo ali abaixo (numa transferência ou medida 100% não
+                            há IMT nem Selo da aquisição) e a página não tinha nada
+                            a confirmar a escolha: quem voltasse a esta página não
+                            sabia dizer qual das simulações estava a ver. */}
+                        <dl
+                            data-testid="simulation-summary"
+                            className="mx-auto max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm bg-neutral-50 border border-neutral-200 rounded-2xl p-5"
+                        >
+                            <div className="flex justify-between gap-4">
+                                <dt className="text-neutral-500">Montante do empréstimo</dt>
+                                <dd className="font-semibold text-neutral-900">
+                                    {Number(inputs.loan_amount || 0).toLocaleString("pt-PT")} €
+                                </dd>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                                <dt className="text-neutral-500">Prazo</dt>
+                                <dd className="font-semibold text-neutral-900">{inputs.term_years} anos</dd>
+                            </div>
+                            {inputs.acquisition_value ? (
+                                <div className="flex justify-between gap-4">
+                                    <dt className="text-neutral-500">Valor de aquisição</dt>
+                                    <dd className="font-semibold text-neutral-900">
+                                        {Number(inputs.acquisition_value).toLocaleString("pt-PT")} €
+                                    </dd>
+                                </div>
+                            ) : null}
+                            {financingTypeLabel ? (
+                                <div className="flex justify-between gap-4">
+                                    <dt className="text-neutral-500">Tipo de financiamento</dt>
+                                    <dd className="font-semibold text-neutral-900">{financingTypeLabel}</dd>
+                                </div>
+                            ) : null}
+                        </dl>
 
                         <div className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm">
                             <SimulationResults

@@ -1,0 +1,86 @@
+{
+    "_": [
+        "LF-100235 — os casos da regra da idade, partilhados pelos DOIS lados.",
+        "",
+        "A revisão adversarial do #348 apontou que a aritmética do prazo máximo pela",
+        "idade vive em dois sítios — CreditSimulatorService::maxTermYearsByAge (PHP) e",
+        "resources/js/lib/creditTermByAge.js (JS) — e que NADA obrigava os dois a",
+        "concordar: eram duas suites independentes a afirmar os mesmos números à mão.",
+        "Este ficheiro é o que passa a obrigar. Tests\\Unit\\CreditSimulatorServiceTest",
+        "e tests/js/creditTermByAge.test.mjs leem-no os dois; mudar a regra num lado e",
+        "não no outro parte um deles.",
+        "",
+        "As idades vão em ANOS (não em datas) de propósito: cada lado constrói a data",
+        "com o SEU relógio (o servidor em Europe/Lisbon, o browser em hora local), que",
+        "é exatamente a diferença que o teste tem de atravessar. Datas fixas tornavam",
+        "o ficheiro um teste de calendário e não da regra."
+    ],
+    "ceiling": 57,
+    "floor": 5,
+    "maxAgeAtPayoff": 75,
+    "cases": [
+        {
+            "nome": "o caso do cliente: 50 anos não pode ter 40 de prazo",
+            "ages": [50],
+            "maxTermByAge": 25,
+            "effectiveMaxTerm": 25,
+            "impossible": false
+        },
+        {
+            "nome": "sem datas legíveis o limite de idade não se aplica",
+            "ages": [],
+            "maxTermByAge": null,
+            "effectiveMaxTerm": 57,
+            "impossible": false
+        },
+        {
+            "nome": "novo de mais para a idade mandar: fica o teto do segurador",
+            "ages": [18],
+            "maxTermByAge": 57,
+            "effectiveMaxTerm": 57,
+            "impossible": false
+        },
+        {
+            "nome": "manda o proponente mais velho",
+            "ages": [40, 60],
+            "maxTermByAge": 15,
+            "effectiveMaxTerm": 15,
+            "impossible": false
+        },
+        {
+            "nome": "70 anos é a última idade que ainda dá (exatamente o piso)",
+            "ages": [70],
+            "maxTermByAge": 5,
+            "effectiveMaxTerm": 5,
+            "impossible": false
+        },
+        {
+            "nome": "71 anos: sobram 4, abaixo do piso de 5",
+            "ages": [71],
+            "maxTermByAge": 4,
+            "effectiveMaxTerm": 4,
+            "impossible": true
+        },
+        {
+            "nome": "74 anos: sobra 1",
+            "ages": [74],
+            "maxTermByAge": 1,
+            "effectiveMaxTerm": 1,
+            "impossible": true
+        },
+        {
+            "nome": "75 em ponto: não sobra nada",
+            "ages": [75],
+            "maxTermByAge": 0,
+            "effectiveMaxTerm": 0,
+            "impossible": true
+        },
+        {
+            "nome": "76 anos: o prazo corta em 0 (não há prazos negativos)",
+            "ages": [76],
+            "maxTermByAge": 0,
+            "effectiveMaxTerm": 0,
+            "impossible": true
+        }
+    ]
+}

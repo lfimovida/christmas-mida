@@ -52,13 +52,21 @@ function assertLeadCenterAfter(html, previous) {
     assert.strictEqual(titles.filter((t) => t === 'Centro de Leads').length, 1);
 }
 
+// Every profile Mida opens /leads for (MidaNavigation::LEAD_CENTRE_ROLES) must be
+// enumerated here: this is the only test that renders the card for real. Review of
+// #347 found NationalCoordinator missing, which is why hiding the card behind
+// `userRole !== 'NationalCoordinator' && …` left the whole suite green.
+// MidaLeadCentreAudienceTest asserts that every role in that constant appears here.
 const profiles = [
-    ['Consultor', 'ConsultantResponsibilities.jsx', {}, 'Ver Simulações'],
-    ['Diretor de Equipa', 'TeamDirectorResponsibilities.jsx', { user: { roles: [] } }, 'Simular'],
-    ['Diretor de Distrito Júnior', 'JuniorDistrictDirectorResponsibilities.jsx', { user: { roles: [] } }, 'Simular'],
+    ['Consultant', 'ConsultantResponsibilities.jsx', {}, 'Ver Simulações'],
+    ['TeamDirector', 'TeamDirectorResponsibilities.jsx', { user: { roles: [] } }, 'Simular'],
+    ['JuniorDistrictDirector', 'JuniorDistrictDirectorResponsibilities.jsx', { user: { roles: [] } }, 'Simular'],
     ['Área Comercial (CEO)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'CEO' }, 'Ver Simulações'],
-    ['Área Comercial (Diretor de Operações)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'OperationsDirector' }, 'Ver Simulações'],
-    ['Área Comercial (Coordenador)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'Coordinator' }, 'Ver Simulações'],
+    ['Área Comercial (OperationsDirector)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'OperationsDirector' }, 'Ver Simulações'],
+    ['Área Comercial (Coordinator)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'Coordinator' }, 'Ver Simulações'],
+    // Pages/Homepage/NationalCoordinator.jsx renders the Coordinator homepage,
+    // passing its own userRole through — so the card is decided right here.
+    ['Área Comercial (NationalCoordinator)', 'TopLevel/CommercialResponsibilities.jsx', { isOpen: true, user: { roles: [] }, userRole: 'NationalCoordinator' }, 'Ver Simulações'],
 ];
 
 const loaded = {};

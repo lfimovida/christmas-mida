@@ -221,4 +221,4 @@ for (const section of ['Resumo', 'Por Prioridade', 'Por Etapa', 'Concluídas ou 
     assert.ok(chargeTips.some(([label]) => label === `Como funciona "${section}"`), `Cobranças: section "${section}" has no ⓘ`);
 }
 
-console.log(`consultantDashboardTooltips: ok (${seguros} + ${financiamentos} Pessoal, 16 Leads, ${cobrancas} Cobranças cards covered)`);
+console.log(`  ok - consultantDashboardTooltips (${seguros} + ${financiamentos} Pessoal, 16 Leads, ${cobrancas} Cobranças cards covered)`);
