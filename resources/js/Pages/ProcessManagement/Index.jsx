@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
+import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 
 // Priority Icon Components
@@ -219,7 +220,7 @@ function CompletedCard({ Icon, label }) {
     );
 }
 
-export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], creditManagers = [], showCreditManagers = false, unassignedCount = 0, completed = {}, userRole = null, canCreateProcesso = false }) {
+export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], creditManagers = [], showCreditManagers = false, unassignedCount = 0, completed = {}, userRole = null, canCreateProcesso = false, activeFilters = {} }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
@@ -269,6 +270,15 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                         </button>
                     )}
                 </section>
+
+                {/* LF-1374 — o quadro chegado de um contador do dashboard vem
+                    estreitado às pessoas que o contador usou. Sem isto, um
+                    quadro de 4 sobre um universo de 6 lê-se como o retrato
+                    completo, e não haveria por onde desfazer o filtro. Mesmos
+                    chips das páginas de etapa e de concluídos. */}
+                <div className="mt-4">
+                    <ActiveListFilters filters={activeFilters} />
+                </div>
 
                 {/* Triage queue — first thing on the page for whoever can act on it. */}
                 {showCreditManagers && <UnassignedBanner count={unassignedCount} />}

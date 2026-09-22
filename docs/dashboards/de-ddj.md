@@ -130,6 +130,27 @@ quando foi escrito (1df4c20cc, 05/08), falsa cinco dias depois, quando o
 desse modelo já prometia que contador, filtro da lista e aviso de «pendentes de
 meses anteriores» leem todos a mesma regra.
 
+**E o mesmo em miniatura no bloco Intermediação ([[LF-1374]], corrigido).** O
+«Mais >>» do cartão «Pendentes» do crédito ia para `route("processes")` **nu**,
+enquanto os cinco irmãos do mesmo bloco passam pelo `creditLink(...)`. Na
+Equipa de um DE: cartão a **4**, quadro a **6** — os dois a mais são os
+processos do próprio diretor, que este separador exclui de propósito. No
+Pessoal da mesma pessoa: **2** contra **4**.
+
+Os comentários do componente justificavam duas coisas — mandar «Pendentes» ao
+quadro (atravessa todas as fases abertas, e nenhuma página mostra isso) e
+deixar cair o **período** (decisão de 5 de agosto). Nenhuma delas justificava
+deixar cair as **pessoas**; a exceção era sobre o destino, não sobre a
+audiência.
+
+E o defeito era mais fundo do que o link: o `ProcessManagementController::index()`
+**não recebia sequer a `Request`**, por isso o quadro não podia honrar o
+narrowing nem que o link o levasse — os `consultant_ids` só eram lidos no
+`getProposalsWithSearch()`, por onde o quadro não passa. Medido: com os
+parâmetros já no URL, o quadro continuava a responder 6. Corrigiram-se os dois
+lados, e a lista passa a mostrar o chip do filtro como as páginas de etapa e de
+concluídos já faziam.
+
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco
 tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
