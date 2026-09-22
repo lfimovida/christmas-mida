@@ -287,6 +287,37 @@ mudou, e a lição que cada um deixa:
    Um docblock que promete uma rede que não tem é o mesmo defeito que esta
    fatia anda a perseguir, vestido de forma tranquilizadora.
 
+## 8-quater. Terceira ronda (22/09) — o teste que não verificava a entrega
+
+**O fornecedor falso deitava o `$messages` fora**, e os quatro testes do prompt
+chamavam o `systemPrompt()`/`userPrompt()` **directamente**, nunca através do
+`draftClause()`. Medido pelo revisor: mutar o `draftClause()` para enviar só
+`[['role' => 'user', 'content' => $brief]]` — sem prompt de sistema, sem regras,
+sem dados do negócio e sem a cerca do L2 — deixava **os 23 testes do CPCV
+verdes**.
+
+É a pior forma deste defeito por três razões, e vale a pena tê-las escritas:
+
+1. **É a afirmação de segurança que esta fatia já dá como a mais fraca.** Se a
+   metade do fornecedor falso também não fixa nada, a afirmação fica **sem rede
+   dos dois lados**.
+2. **O fecho do L2 vive inteiro dentro dessas strings.** As notas e o PR
+   apontavam para um teste que não demonstrava que elas chegavam a sair.
+3. **O passo de aceitação de Outubro não o apanharia.** Quem lê vê o que o
+   modelo escreveu, não que as regras nunca lhe foram enviadas — por isso este
+   teste é **pré-requisito** do passo de aceitação, não seguimento dele.
+
+Correcção: o `FakeClauseProvider` guarda o `$messages` (e conta as chamadas), e
+os testes do prompt passam pelo `draftClause()` e lêem o que foi **entregue** —
+duas mensagens e só duas, a de sistema igual ao `systemPrompt()` do serviço, e
+a do utilizador com o negócio, a instrução do consultor e a cerca. Verificado a
+repor a mutação: **três vermelhos**.
+
+**Nit da mesma ronda:** o `accepted_at` não se limpa ao recusar, por isso uma
+proposta presa ao crédito e recusada lia «(aceite)» um parágrafo acima da linha
+vermelha que diz «recusada». Nos dois cartões a palavra passa a sair do estado
+(`is_live` / `status_label`), não do `accepted`.
+
 ## 9. Em aberto (não é desta fatia fechar)
 
 - **Q8 — comissões/honorários da mediação** entram no módulo? Continua sem

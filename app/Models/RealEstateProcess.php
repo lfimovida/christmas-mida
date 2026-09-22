@@ -985,11 +985,24 @@ class RealEstateProcess extends Model
      * ## Com o crédito aberto, o negócio deixa de ser derivado
      *
      * A partir do momento em que existe um processo de crédito, **o negócio é a
-     * proposta sobre a qual ele foi aberto** (`credit_offer_id`) e mais nada. A
-     * `proposals` do sector 2 tem um titular, tem uma Gestora e tem um RGPD
-     * disparado em nome daquela pessoa: o que o imobiliário chama «o negócio»
-     * não pode passar a ser outra pessoa sem isso se resolver do lado do
-     * crédito, e o `open()` é idempotente, por isso não se resolve por aqui.
+     * proposta sobre a qual ele foi aberto** (`credit_offer_id`) e mais nada.
+     *
+     * A razão não é que o módulo de crédito mande — é a **pergunta que cada
+     * consumidor faz**, e o `credit_offer_id` responde certo a todas:
+     *
+     *  - `credit.deal` pergunta «para quem é este processo de crédito?». A
+     *    resposta é um facto do outro módulo, com titular, Gestora e RGPD
+     *    disparado em nome daquela pessoa;
+     *  - `cpcv.deal` pergunta «contra que proposta foram escritas estas
+     *    cláusulas?». É uma pergunta **sobre o passado**, que continua
+     *    verdadeira independentemente do que o crédito faça a seguir —
+     *    mostrar outra proposta seria o defeito da F3 ao contrário;
+     *  - o `openCreditAnalysis` continua protegido pela idempotência do
+     *    `open()`, e não precisa desta.
+     *
+     * O `live()` responde a «esta proposta ainda está em jogo?», que **não é a
+     * pergunta que aqueles dois cartões fazem**. Sem crédito aberto, é: e aí o
+     * `live()` está lá, nos dois ramos.
      *
      * Isto é a correcção do H1 da segunda ronda, e a forma importa. A guarda
      * `assertNoOpenCreditProcess()` fecha o `acceptOffer`, mas **o negócio

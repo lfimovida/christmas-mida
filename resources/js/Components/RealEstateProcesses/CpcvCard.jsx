@@ -122,7 +122,13 @@ export default function CpcvCard({ process, canManage }) {
                         <div className="rounded-2xl bg-gray-50 px-4 py-3">
                             <p className="text-sm text-gray-800">
                                 CPCV sobre a proposta de <span className="font-bold">{cpcv.deal.buyer_name}</span> por <span className="font-bold">{cpcv.deal.amount_formatted}</span>
-                                {cpcv.deal.accepted ? " (aceite)." : " (escolhida pelo proprietário, ainda não aceite)."}
+                                {/* O `accepted` não se limpa ao recusar, por isso não pode ser
+                                    ele a escolher a palavra: uma proposta presa e recusada lia
+                                    «(aceite)» um parágrafo acima da linha vermelha que diz
+                                    «recusada». O estado manda. */}
+                                {cpcv.deal.is_live === false
+                                    ? ` (${(cpcv.deal.status_label || "").toLowerCase()}).`
+                                    : cpcv.deal.accepted ? " (aceite)." : " (escolhida pelo proprietário, ainda não aceite)."}
                             </p>
                             {/* O negócio preso ao crédito não muda por aqui — e
                                 se a proposta deixou de estar em vigor, é isso

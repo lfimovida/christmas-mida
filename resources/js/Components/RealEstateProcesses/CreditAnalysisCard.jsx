@@ -88,7 +88,11 @@ export default function CreditAnalysisCard({ process, canManage }) {
                         <div className="rounded-2xl bg-gray-50 px-4 py-3">
                             <p className="text-sm text-gray-800">
                                 Comprador: <span className="font-bold">{credit.deal.buyer_name}</span> · proposta de <span className="font-bold">{credit.deal.amount_formatted}</span>
-                                {credit.deal.accepted ? " (aceite)" : " (escolhida, ainda não aceite)"}.
+                                {/* Mesma razão do CpcvCard: o `accepted` fica onde estava
+                                    quando se recusa, por isso quem manda é o estado. */}
+                                {credit.deal.is_live === false
+                                    ? ` (${(credit.deal.status_label || "").toLowerCase()})`
+                                    : credit.deal.accepted ? " (aceite)" : " (escolhida, ainda não aceite)"}.
                             </p>
                             <p className="text-xs text-gray-500 mt-1">
                                 Na proposta ele {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined ? "não indicou" : credit.deal.wants_our_credit ? "disse que queria" : "disse que NÃO queria"} tratar do crédito connosco.
