@@ -152,14 +152,29 @@ lados, e a lista passa a mostrar o chip do filtro como as páginas de etapa e de
 concluídos já faziam.
 
 E o chip trouxe consigo a sua própria armadilha, apanhada em revisão: um filtro
-que se **afirma** tem de ser verdadeiro e reversível. O ✕ limpava só
-`consultant_ids` + `team_roots`, portanto era inerte no caminho do marcador de
-rede — a lista de chaves que estreitam e a das que se limpam eram duas, e
-cresceram em alturas diferentes; passam a ser uma só (`CREDIT_SCOPE_KEYS`). E o
-quadro estreitado largava o estreitamento ao primeiro clique, porque cada
-navegação interna era um `route(...)` nu: coluna a 4, clique, lista de 6, com o
-chip no ecrã a garantir um filtro. Treze pontos de navegação passam pelo
-`creditRoute`, e uma varredura impede que o próximo destino volte a ser nu.
+que se **afirma** tem de ser verdadeiro, reversível e sobreviver ao clique
+seguinte. As três falharam.
+
+**Reversível.** O ✕ limpava só `consultant_ids` + `team_roots`, portanto era
+inerte no caminho do marcador de rede. A causa não era faltarem chaves: eram
+**duas listas** — a que estreita e a que se limpa — crescidas em alturas
+diferentes. Passam a ser uma (`CREDIT_SCOPE_KEYS`), de onde o chip deriva as
+suas, e um teste PHP prende-lhe a terceira, que é o que o servidor lê.
+
+**Verdadeiro.** A frase do chip dizia «esta lista é mais curta do que o contador
+do dashboard» — falsa precisamente no caso que existe para cobrir. A comparação
+tem **duas** variáveis por baixo, as pessoas *e o período*, e com uma subárvore
+povoada de processos com mais de um mês a segunda inverte a primeira: medido,
+contador 2 contra quadro 3. Passa a dizer o **mecanismo** («só os consultores da
+tua estrutura, não os da rede toda»), que é verdade em qualquer combinação.
+
+**Sobrevive ao clique.** O quadro estreitado largava o estreitamento na primeira
+navegação, porque cada `route(...)` interno reconstrói o URL pelo nome da rota:
+coluna a 4, clique, lista de 6, com o chip no ecrã a garantir um filtro. O
+percurso inteiro — quadro → coluna → lista → **Voltar** → detalhe → **Voltar** —
+passa pelo `creditRoute`, e a varredura que o prende olha para o **destino**, não
+para a forma da chamada: uma navegação escrita com variável intermédia (forma que
+já existe no repo) passava pela primeira versão dela.
 
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada bloco

@@ -1402,6 +1402,23 @@ class DashboardController extends Controller
      * question: ProposalsController resolves `scope=network` through it instead
      * of trusting a role name in the query string.
      */
+    /**
+     * The roles a `scope=network&network_role=…` marker may name: the three the
+     * C's / DE's / DDJ's tabs are about.
+     *
+     * Lives here, beside readsWholeNetwork(), because this is the class both
+     * destination controllers already call "the one place that decides" — and
+     * because the list was in three places and drifting: a named constant in
+     * ProcessManagementController, an inline array in ProposalsController, and
+     * a third copy in the JS net. A fourth role would have needed three edits
+     * and only one of them would have noticed (LF-1374).
+     *
+     * Public for the same reason readsWholeNetwork() is: the lists those tabs
+     * link to have to answer the same question, and answering it from a literal
+     * of their own is how the copies started.
+     */
+    public const NETWORK_MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
     public static function readsWholeNetwork(?User $user): bool
     {
         $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');

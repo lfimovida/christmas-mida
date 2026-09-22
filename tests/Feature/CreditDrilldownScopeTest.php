@@ -386,10 +386,34 @@ class CreditDrilldownScopeTest extends TestCase
         $this->assertSame([$insurance->id], $insuranceIds, 'o lado dos seguros vê a empresa toda');
 
         // CRÉDITO — o marcador é lido, mas o âmbito do papel é a subárvore.
+        $board = $this->props($this->nc, 'processes', $network);
+
         $this->assertSame(
             0,
-            $this->boardTotal($this->props($this->nc, 'processes', $network)),
-            'se isto deixar de ser 0, o LF-100236 entrou: atualizar esta expectativa e o comentário do creditLink()'
+            $this->boardTotal($board),
+            'se isto deixar de ser 0, o LF-100236 entrou: acrescentar NationalCoordinator a '
+            . 'ProcessManagementController::SEES_EVERY_PROCESS_ROLES é a mudança que o faz, e traz '
+            . 'consigo o canViewProposalDocuments(). Atualizar esta expectativa, a etiqueta do chip '
+            . 'afirmada logo abaixo e o comentário do creditLink() no Team.jsx.'
+        );
+
+        // AS DUAS METADES NUM SÓ TESTE, de propósito.
+        //
+        // O chip da lacuna e a contagem da lacuna dependem os dois do
+        // SEES_EVERY_PROCESS_ROLES, mas por caminhos diferentes. Afirmados em
+        // testes separados, uma resolução de conflito com o `task15` que
+        // voltasse a pôr o array em linha — deixando a constante com os quatro
+        // papéis — punha só este número vermelho, enquanto o teste do chip
+        // continuava VERDE a afirmar a frase da lacuna. O chip ficava preso
+        // para sempre a dizer que a lista é só da estrutura, numa instalação em
+        // que já não é, e nada ficava vermelho por isso.
+        //
+        // Juntos, as duas metades não podem ser resolvidas em separado.
+        $this->assertSame(
+            'consultores da rede L&F',
+            $board['activeFilters']['team']['label'],
+            'enquanto a lacuna existir, o chip tem de ser o da lacuna — e quando ela fechar, '
+            . 'este assert cai ao mesmo tempo que o de cima'
         );
     }
 
@@ -423,15 +447,143 @@ class CreditDrilldownScopeTest extends TestCase
         $this->assertNotNull($filters['team'], 'o estreitamento tem de continuar visível');
         $this->assertSame('consultores da rede L&F', $filters['team']['label']);
         $this->assertSame([], $filters['team']['names'], 'não se mandam os nomes de toda a rede nas props');
+        // O que o chip tem de dizer é o MECANISMO — porquê está no teste
+        // seguinte, que é o caso em que uma comparação de tamanhos seria falsa.
         $this->assertStringContainsString(
-            'mais curta do que o contador',
+            'da tua estrutura',
             $filters['team']['note'],
-            'o chip tem de dizer que a lista é mais curta do que o contador (idioma do LF-100264)'
+            'o chip tem de dizer de que conjunto é esta lista'
+        );
+        $this->assertStringContainsString(
+            'não os da rede toda',
+            $filters['team']['note'],
+            'e de que conjunto não é — é essa a lacuna do LF-100236'
         );
         $this->assertDoesNotMatchRegularExpression(
             '/\d/',
             $filters['team']['label'],
             'uma contagem aqui seria a contagem da rede, não a do que o quadro mostra'
+        );
+    }
+
+    /**
+     * A frase do chip diz o MECANISMO, e por isso é verdade também com a
+     * subárvore povoada — que é o caso em que a anterior era falsa.
+     *
+     * A primeira frase escrita aqui foi «esta lista é mais curta do que o
+     * contador do dashboard», e é falsa exatamente no caso que ela existe para
+     * cobrir. A comparação tem DUAS variáveis por baixo: as pessoas (subárvore
+     * vs rede) E o período — o contador passa pelo applyDateRange do mês
+     * corrente, o quadro não tem filtro de data (decisão de 5 de agosto). Com
+     * processos com mais de um mês, que é o caso normal de um processo de
+     * crédito, a segunda inverte a primeira.
+     *
+     * Este teste mede as duas formas. O teste anterior usa a subárvore VAZIA,
+     * que é o único caso em que a comparação calhava ser verdadeira — pregar a
+     * frase só nessa forma era pregá-la onde ela não podia falhar.
+     */
+    public function test_the_network_chip_says_the_mechanism_so_it_holds_with_a_populated_subtree(): void
+    {
+        $mine = $this->person('Consultor do Coordenador', 'Consultant', $this->nc);
+
+        // Um do mês (que o contador conta) e dois antigos (que o contador não
+        // conta e o quadro mostra à mesma).
+        $this->creditProcess($mine);
+        foreach ([1, 2] as $i) {
+            $old = $this->creditProcess($mine);
+            $old->forceFill(['created_at' => now()->subMonths($i + 1)])->save();
+        }
+
+        // E alguém de fora da subárvore, para o «não os da rede toda» ter
+        // conteúdo.
+        $this->creditProcess($this->outsider);
+
+        $network = ['scope' => 'network', 'network_role' => 'Consultant'];
+
+        $counter = $this->props($this->nc, 'dashboard.cs')['resultados']['proposals_funding']['pendentes'];
+        $board = $this->props($this->nc, 'processes', $network);
+
+        // A MEDIÇÃO que derrubou a frase antiga: contador 2, quadro 3. A lista
+        // é MAIS LONGA do que o contador, não mais curta.
+        $this->assertSame(2, $counter, 'o contador conta a rede, no mês corrente');
+        $this->assertSame(3, $this->boardTotal($board), 'o quadro mostra a subárvore, sem limite de data');
+        $this->assertGreaterThan(
+            $counter,
+            $this->boardTotal($board),
+            'é este o caso em que dizer «mais curta do que o contador» seria mentira'
+        );
+
+        $note = $board['activeFilters']['team']['note'];
+
+        // A frase é a mesma nas duas formas, porque descreve o que a query fez
+        // em vez de prever o número que sai.
+        $this->assertStringContainsString('da tua estrutura', $note);
+        $this->assertStringContainsString('não os da rede toda', $note);
+        $this->assertStringNotContainsStringIgnoringCase(
+            'mais curta',
+            $note,
+            'uma comparação de tamanhos aqui depende do período e inverte-se sozinha'
+        );
+        $this->assertStringNotContainsStringIgnoringCase('contador', $note);
+    }
+
+    /**
+     * As chaves que estreitam do lado do servidor e as que o cliente transporta
+     * e limpa são a MESMA lista.
+     *
+     * Do lado do JS as duas já estão presas uma à outra (o `ActiveListFilters`
+     * deriva as suas do `CREDIT_SCOPE_KEYS`). A terceira — o que este
+     * controlador de facto lê — não estava presa a nada: acrescentar amanhã uma
+     * sexta chave de estreitamento em PHP deixava todos os testes JS verdes e
+     * fazia o clique seguinte deitá-la fora, que é o defeito original
+     * restaurado em silêncio.
+     *
+     * Lê-se o ficheiro JS de propósito, em vez de reescrever a lista aqui: uma
+     * quarta cópia seria mais uma coisa a divergir.
+     */
+    public function test_the_server_narrowing_keys_are_the_ones_the_client_carries(): void
+    {
+        $js = file_get_contents(base_path('resources/js/lib/creditListScope.js'));
+        $this->assertNotFalse($js);
+
+        $this->assertSame(
+            1,
+            preg_match('/export const CREDIT_SCOPE_KEYS = \\[(.*?)\\];/s', $js, $m),
+            'CREDIT_SCOPE_KEYS não encontrada em resources/js/lib/creditListScope.js'
+        );
+
+        preg_match_all('/"([^"]+)"/', $m[1], $found);
+        $carried = $found[1];
+        sort($carried);
+
+        $php = file_get_contents(base_path('app/Http/Controllers/ProcessManagementController.php'));
+        $this->assertNotFalse($php);
+
+        // Os três métodos que leem chaves de âmbito do request: os dois que
+        // estreitam e o que descreve o estreitamento no ecrã. Uma chave lida
+        // fora destes não é uma chave de âmbito.
+        $read = [];
+
+        foreach (['narrowingIds', 'networkMarkerRole', 'activeListFilters'] as $method) {
+            $start = strpos($php, "function {$method}(");
+            $this->assertNotFalse($start, "método {$method}() não encontrado");
+
+            $next = strpos($php, "\n    private function ", $start + 1);
+            $body = substr($php, $start, $next === false ? null : $next - $start);
+
+            preg_match_all("/\\\$request->(?:input|filled|query)\\('([^']+)'\\)/", $body, $keys);
+            $read = array_merge($read, $keys[1]);
+        }
+
+        $read = array_values(array_unique($read));
+        sort($read);
+
+        $this->assertSame(
+            $carried,
+            $read,
+            'o servidor estreita por uma lista de chaves e o cliente transporta outra: '
+            . 'a que sobrar de um dos lados é um filtro que o clique seguinte deita fora, '
+            . 'ou um ✕ que não limpa nada'
         );
     }
 

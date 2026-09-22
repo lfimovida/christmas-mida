@@ -51,17 +51,27 @@ class ProcessManagementController extends Controller
      *
      * Named because two places ask the same question: the scope itself, and
      * whether a network-wide narrowing can possibly be honoured in full
-     * (networkNarrowingOutrunsScope). A Coordenador Nacional is deliberately
-     * NOT here — that is LF-100236 / branch task15, where the read travels
-     * with the document guard that makes it safe.
+     * (networkNarrowingOutrunsScope). It also decides a sentence on screen —
+     * see the chip in activeListFilters().
+     *
+     * ── ADDING NationalCoordinator HERE IS NOT A ONE-LINE CHANGE ──
+     *
+     * That is LF-100236 / branch `task15`, and on that branch the very same
+     * commit that puts the role in this branch ALSO adds a `return false` for
+     * it to canViewProposalDocuments(), which is what keeps the client's
+     * documentation out of a coordinator's reach. Without that second half, a
+     * coordinator flagged `is_interno` picks up, through the generic rule, the
+     * COMPLETE dossier of ANY process in the company — identity documents,
+     * payslips, bank statements. The read and the guard that makes it safe are
+     * one change; shipping the read alone is shipping the leak.
+     *
+     * So: widening this list means bringing canViewProposalDocuments() with it,
+     * and re-checking the chip and the LF-100236 pin in
+     * CreditDrilldownScopeTest, which both read this constant through
+     * networkNarrowingOutrunsScope().
      */
     private const SEES_EVERY_PROCESS_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
 
-    /**
-     * The roles a `network_role` marker may name — the three the C's / DE's /
-     * DDJ's tabs are about. Same list as ProposalsController's.
-     */
-    private const NETWORK_MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
 
     /**
      * Stages whose value is owned exclusively by the system (set by the RGPD
@@ -2405,12 +2415,15 @@ class ProcessManagementController extends Controller
      * KNOWN GAP, deliberately not closed here (LF-100236 / branch task15): for
      * a Coordenador Nacional getFilteredProposalsQuery() is still the
      * supervisor subtree, not the company, so this narrowing intersects with a
-     * set that is already smaller than the network and the list stays shorter
-     * than the counter. Making the credit module company-wide for coordinators
-     * is a visibility change that travels with its own document guards — half
-     * of it must not ship from here. What changes today is that the parameter
-     * is READ and applied instead of dropped, and that the narrowing matches
-     * the counter's definition (consultants, not "everyone below me").
+     * set that is already smaller than the network. What changes today is that
+     * the parameter is READ and applied instead of dropped, and that the
+     * narrowing matches the counter's definition (consultants, not "everyone
+     * below me").
+     *
+     * Closing that gap means widening SEES_EVERY_PROCESS_ROLES — read its
+     * docblock first: on task15 the very same commit adds the
+     * canViewProposalDocuments() guard that keeps the client's dossier out of a
+     * coordinator's reach, and the read without that guard is a leak.
      */
     private function networkScopeIds(Request $request): ?array
     {
@@ -2439,7 +2452,7 @@ class ProcessManagementController extends Controller
         // not a plain string is simply not one of the three roles.
         $role = $request->input('network_role');
 
-        if (!is_string($role) || !in_array($role, self::NETWORK_MARKER_ROLES, true)) {
+        if (!is_string($role) || !in_array($role, \App\Http\Controllers\DashboardController::NETWORK_MARKER_ROLES, true)) {
             return null;
         }
 
@@ -2535,11 +2548,28 @@ class ProcessManagementController extends Controller
         // no atributo `title`.
         //
         // Enquanto o marcador nomear mais gente do que o âmbito do papel
-        // alcança, o chip diz o conjunto SEM contagem e diz que a lista é mais
-        // curta do que o contador — o idioma do `drilldown_limited` / LF-100264,
-        // que é o mesmo caso visto do outro lado. Quando o LF-100236 entrar,
-        // networkNarrowingOutrunsScope() passa a false sozinho e o chip volta à
-        // etiqueta contada, sem nada para apagar aqui.
+        // alcança, o chip diz o conjunto SEM contagem e diz o MECANISMO.
+        //
+        // Não a comparação. A primeira frase aqui escrita dizia «esta lista é
+        // mais curta do que o contador do dashboard» — e é falsa exatamente no
+        // caso que ela existe para cobrir. A comparação tem DUAS variáveis por
+        // baixo, não uma: as pessoas (subárvore vs rede) E o período. O
+        // contador passa pelo applyDateRange do mês corrente; este quadro não
+        // tem filtro de data, por decisão de 5 de agosto. Com uma subárvore
+        // povoada de processos com mais de um mês — o caso normal de um
+        // processo de crédito — a segunda variável inverte a primeira: medido,
+        // contador 1 contra lista 3. O próprio
+        // CreditDrilldownScopeTest::test_the_equipa_pendentes_board_shows_more_than_the_card_counted
+        // afirma quadro 5 sobre cartão 4 por este mecanismo exato.
+        //
+        // O mecanismo — «só os consultores da tua estrutura, não os da rede
+        // toda» — é verdade em qualquer combinação de período e de subárvore,
+        // porque descreve o que a query fez em vez de prever o número que sai.
+        //
+        // Quando o LF-100236 entrar, networkNarrowingOutrunsScope() passa a
+        // false sozinho e o chip volta à etiqueta contada, sem nada para apagar
+        // aqui — mas ver o pin do LF-100236, que afirma esta etiqueta para as
+        // duas metades não poderem ser resolvidas em separado.
         $networkRole = $this->networkMarkerRole($request);
         $networkTeam = null;
 
@@ -2550,8 +2580,8 @@ class ProcessManagementController extends Controller
                 $networkTeam = [
                     'label' => "{$noun} da rede L&F",
                     'names' => [],
-                    'note' => 'A tua visibilidade de processos é a tua estrutura, '
-                        . 'por isso esta lista é mais curta do que o contador do dashboard.',
+                    'note' => 'A tua visibilidade de processos é a tua estrutura: '
+                        . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
                 ];
             } else {
                 $teamIds = $this->networkScopeIds($request) ?? [];

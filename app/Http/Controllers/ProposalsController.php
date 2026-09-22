@@ -84,7 +84,7 @@ class ProposalsController extends Controller
         // not one of the three roles.
         $role = $request->input('network_role');
 
-        if (!is_string($role) || !in_array($role, ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'], true)) {
+        if (!is_string($role) || !in_array($role, \App\Http\Controllers\DashboardController::NETWORK_MARKER_ROLES, true)) {
             return null;
         }
 

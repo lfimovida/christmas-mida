@@ -26,7 +26,7 @@
 import assert from 'node:assert';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -150,30 +150,77 @@ test('uma chave de âmbito vazia não conta como estreitamento', () => {
     assert.deepStrictEqual(creditScopeParams('?consultant_ids=&scope='), {});
 });
 
-test('nenhuma navegação da área de crédito volta a ser um route() nu', () => {
-    // O helper só serve se for usado. Sem esta varredura, um destino novo
-    // escrito com `route(...)` perdia o estreitamento outra vez e nada ficava
-    // vermelho — foi assim que o menu lateral ficou com o defeito desde o #357
-    // sem ninguém dar por isso.
+test('nenhum destino de lista da área de crédito é construído com route() nu', () => {
+    // O helper só serve se for usado, e a primeira versão desta varredura não
+    // servia: lia DOIS ficheiros e casava UMA forma de chamada
+    // (`router.visit(route(...))`). O revisor moveu uma navegação para
+    // `const url = route(...); router.visit(url)` e ela passou — e essa forma
+    // JÁ existia no repo em três sítios. Uma varredura por onde uma forma da
+    // própria casa passa não é uma varredura.
     //
-    // `process.create` fica de fora de propósito: criar um processo não é uma
-    // lista, e levar-lhe um filtro não quer dizer nada.
-    const NAVIGATION = /router\.visit\(\s*route\(\s*['"](process[^'"]*|processes)['"]/g;
-    const ALLOWED = new Set(['process.create']);
+    // Por isso esta não olha para a FORMA da chamada mas para o DESTINO: seja
+    // qual for a maneira de chamar, uma rota de lista de crédito tem de ser
+    // construída pelo `creditRoute`. Atribuição a variável, ternário, template
+    // string, `window.location.href` — todas caem na mesma rede, porque todas
+    // têm de nomear a rota.
+    //
+    // E varre a PASTA, não uma lista de ficheiros: as cinco páginas de lista, o
+    // detalhe e o Criar ficaram de fora da primeira versão por estarem fora da
+    // lista, e era justamente nelas que estava o botão Voltar.
+    const LIST_DESTINATIONS = new Set([
+        'processes',
+        'process.stage',
+        'process.priority',
+        'process.completed',
+        'process.issuer',
+        'process.credit-manager',
+        'process.credit-manager.unassigned',
+        // O detalhe entra porque é a ponte: sem o estreitamento no seu URL, o
+        // Voltar lá de dentro não tem por onde o reconstruir.
+        'process.detail',
+    ]);
 
-    for (const file of [
-        'resources/js/Pages/ProcessManagement/Index.jsx',
-        'resources/js/Components/ProcessManagement/ProcessManagementSideMenu.jsx',
-    ]) {
+    // `process.create` não é uma lista — levar-lhe um filtro não quer dizer
+    // nada. Tudo o resto (`process.update-*`, `process.docs.*`, …) são mutações
+    // e nem sequer aparece nos destinos acima.
+    const CALL = /\b([A-Za-z]*[Rr]oute)\(\s*(['"])([^'"]+)\2/g;
+
+    const folders = [
+        'resources/js/Pages/ProcessManagement',
+        'resources/js/Components/ProcessManagement',
+    ];
+
+    const files = folders.flatMap((folder) =>
+        readdirSync(join(root, folder), { recursive: true })
+            .filter((name) => String(name).endsWith('.jsx'))
+            .map((name) => join(folder, String(name))));
+
+    assert.ok(files.length >= 8, `a varredura encontrou ${files.length} ficheiros: a descoberta partiu-se`);
+
+    const offenders = [];
+    let swept = 0;
+
+    for (const file of files) {
         const src = readFileSync(join(root, file), 'utf8');
-        const bare = [...src.matchAll(NAVIGATION)]
-            .map((m) => m[1])
-            .filter((name) => !ALLOWED.has(name));
 
-        assert.deepStrictEqual(
-            bare,
-            [],
-            `${file}: ${bare.join(', ')} navega com route() nu — o estreitamento do URL atual perde-se no clique`,
-        );
+        for (const [, fn, , destination] of src.matchAll(CALL)) {
+            if (!LIST_DESTINATIONS.has(destination)) continue;
+
+            swept += 1;
+
+            if (fn !== 'creditRoute') {
+                offenders.push(`${file}: ${fn}('${destination}')`);
+            }
+        }
     }
+
+    assert.deepStrictEqual(
+        offenders,
+        [],
+        `destinos de lista construídos com route() nu — o estreitamento perde-se no clique:\n  ${offenders.join('\n  ')}`,
+    );
+
+    // Piso: sem isto, um erro na descoberta ou no regex deixava a rede verde
+    // por cima de zero chamadas.
+    assert.ok(swept >= 19, `esperadas pelo menos 19 construções de destino de lista, vistas ${swept}`);
 });

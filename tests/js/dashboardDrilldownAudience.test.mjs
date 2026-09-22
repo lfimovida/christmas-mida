@@ -27,7 +27,7 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -125,38 +125,66 @@ const drilldowns = (html) => {
     return found;
 };
 
-// As formas que o «de quem» toma. As quatro primeiras enumeram as pessoas; o
-// marcador nomeia-as sem as enumerar (ver ProposalsController::networkScopeIds
-// e o seu par no ProcessManagementController).
-const ENUMERATED = ['user_id', 'user_ids', 'consultant_id', 'consultant_ids'];
+// As formas que o «de quem» toma, POR DESTINO.
+//
+// Duas famílias de páginas, dois vocabulários, e nenhuma delas lê o da outra:
+// a revisão de seguros (`proposal.review`) narra-se por `user_id` /`user_ids`;
+// a área de crédito (`processes`, `process.*`) por `consultant_id` /
+// `consultant_ids`. O marcador `scope=network` é comum às duas.
+//
+// PORQUE É POR DESTINO E NÃO UMA LISTA ÚNICA: com uma lista comum, trocar o
+// `consultant_id` do `creditLink` por `user_id` — uma palavra, e os dois
+// construtores irmãos 40 linhas acima NO MESMO FICHEIRO usam legitimamente
+// `user_id` — deixava os três separadores verdes com o quadro a abrir sem
+// estreitamento nenhum. Ou seja, o defeito F2 original inteiro, pela via do
+// erro de escrita mais plausível que existe neste ficheiro. Uma chave só nomeia
+// uma audiência se o destino a souber LER.
+const ENUMERATED_BY_DESTINATION = [
+    [/^\/__route__\/(processes|process\.)/, ['consultant_id', 'consultant_ids']],
+    [/^\/__route__\/proposal\./, ['user_id', 'user_ids']],
+];
 
-// Os únicos papéis que um marcador pode nomear — os três de que os separadores
-// C'S / DE'S / DDJ'S falam. Tem de acompanhar as listas dos dois controladores:
-// um papel que só exista aqui seria um link que esta rede aceita e que o
-// servidor não resolve.
-const MARKER_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+// Os únicos papéis que um marcador pode nomear. Lidos do
+// `DashboardController::NETWORK_MARKER_ROLES` — «o único sítio que decide», que
+// os docblocks dos dois controladores citam — e não copiados para aqui: uma
+// quarta cópia da lista era exatamente o que a revisão mandou desfazer.
+const MARKER_ROLES = (() => {
+    const php = readFileSync(join(root, 'app/Http/Controllers/DashboardController.php'), 'utf8');
+    const match = php.match(/const NETWORK_MARKER_ROLES = \[([^\]]*)\]/);
+
+    assert.ok(match, 'NETWORK_MARKER_ROLES não encontrada no DashboardController');
+
+    const roles = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+
+    assert.ok(roles.length >= 3, `esperados pelo menos 3 papéis de marcador, lidos ${roles.length}`);
+
+    return roles;
+})();
 
 /**
- * Um marcador só nomeia uma audiência se o servidor o souber resolver.
+ * Um link nomeia a sua audiência se enumerar as pessoas NUMA CHAVE QUE O
+ * DESTINO LÊ, ou se levar um marcador que o servidor saiba resolver.
  *
  * Aceitar «`scope` presente e não vazio» media a PRESENÇA DO PARÂMETRO, não a
  * propriedade: com esse predicado, um `route("processes", { scope: "equipa" })`
  * passava nos três separadores — e `scope=equipa` não é resolvido por ninguém,
  * por isso o link abria o quadro inteiro do papel, que é o defeito original.
- * Uma chave que nomeia um conjunto por marcador tem de ser validada como
- * marcador.
  */
 const namesItsAudience = (href) => {
     const params = new URLSearchParams((href.split('?')[1] ?? ''));
 
-    const enumerated = ENUMERATED.some((key) => {
+    if (params.get('scope') === 'network' && MARKER_ROLES.includes(params.get('network_role'))) {
+        return true;
+    }
+
+    const entry = ENUMERATED_BY_DESTINATION.find(([pattern]) => pattern.test(href));
+
+    assert.ok(entry, `destino desconhecido nesta rede, e por isso não verificado: ${href}`);
+
+    return entry[1].some((key) => {
         const value = params.get(key);
         return value !== null && value !== '';
     });
-
-    if (enumerated) return true;
-
-    return params.get('scope') === 'network' && MARKER_ROLES.includes(params.get('network_role'));
 };
 
 // --- fixtures ---------------------------------------------------------------
