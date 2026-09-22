@@ -166,8 +166,9 @@ test('vista Até-ao-fim: recorrentes ×12×duração + escritura uma só vez', (
 
     // A linha da escritura NÃO inclui os Multirriscos, por isso é a única das
     // três que continua a ser um número sobre o fixture cru. O rótulo é o de
-    // 09/09: "impostos incluídos" entrou para a distinguir dos custos de
-    // escritura SEM impostos, que valem ~8.500€ menos.
+    // 30/08 (`90a45a5d5`, H2 do relatório FINE): "impostos incluídos" entrou
+    // para a distinguir dos custos de escritura SEM impostos — a mesma palavra
+    // nomeava dois totais a ~8.500€ de distância.
     assert.strictEqual(total(table, 'Custos de escritura, impostos incluídos (uma vez)'), '7742,04€');
     assert.strictEqual(
         total(table, 'Custos de escritura (uma vez)'),
