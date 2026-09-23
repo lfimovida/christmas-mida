@@ -306,10 +306,13 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
         return plans;
     };
 
-    // Handle optional coverage toggle. Mutual exclusion within a category is
-    // enforced by toggleHealthOption: a coverage offered at several capital
-    // values is one category, and choosing one value clears any other already
-    // selected in it (LF-213).
+    // Handle optional coverage toggle. All the product rules live in
+    // toggleHealthOption: at most one capital per coverage (LF-213) and the
+    // Real Vida exclusion matrix — which coverages exclude each other and the
+    // Reforço de Ambulatório's dependency on Ambulatório 2.000 € (LF-100172,
+    // matriz em LF-100173 §5). This is the ONLY place those rules are applied:
+    // the selection never leaves the browser, so nothing downstream can refuse
+    // a combination Real Vida does not sell.
     const handleOptionalToggle = (coverageKey, planKey) => {
         setSelectedOptionals(prev => ({
             ...prev,

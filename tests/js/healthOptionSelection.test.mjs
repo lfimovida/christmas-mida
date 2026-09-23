@@ -34,11 +34,11 @@ s = toggleHealthOption(s, "41-10-2000");
 assert(s.has("41-10-2000") && !s.has("41-10-1000"), "same-category select is mutually exclusive");
 assert(s.size === 1, "only one value per category survives");
 
-// A value in a DIFFERENT coverage code coexists. NOTE: this asserts the CURRENT
-// per-capital rule only. It is NOT a claim that all distinct coverages may be
-// held together — cross-coverage exclusions (the RVS matrix) are out of scope
-// here and, when specified, would tighten this, not contradict the per-capital
-// exclusion above.
+// A value in a DIFFERENT coverage code coexists. Codes 10 and 11 are made up on
+// purpose: they are in no group of the RVS exclusion matrix, so this isolates
+// the per-capital rule. The matrix itself — cross-coverage exclusions, which
+// used to be out of scope here — has its own file,
+// tests/js/healthExclusionMatrix.test.mjs (LF-100172 / LF-100173 §5).
 s = toggleHealthOption(s, "41-11-500");
 assert(s.has("41-10-2000") && s.has("41-11-500"), "distinct coverage codes are independent under the per-capital rule");
 assert(s.size === 2, "two coverages, two selections");
@@ -85,22 +85,30 @@ for (const k of completoReal) {
     assert(!real.has(k), `ticking INTERNACIONAL leaves ${k} untouched`);
 }
 
-// Ticking every single-value coverage in turn keeps all of them: nothing below
-// is selected or cleared by its neighbour.
+// A LEGAL combination holds together: one Ambulatório capital, its Reforço,
+// one Estomatologia capital, and the two coverages (17, 23) that the RVS matrix
+// puts in no group at all. Nothing below is selected or cleared by its
+// neighbour. (The combinations the matrix FORBIDS live in
+// tests/js/healthExclusionMatrix.test.mjs.)
 real = new Set();
-for (const k of ["41-4-0", "41-17-0", "41-23-0", "41-36-0", "41-45-0", "41-46-0"]) {
+for (const k of ["41-17-0", "41-23-0", "41-42-2000", "41-36-0", "41-43-500"]) {
     real = toggleHealthOption(real, k);
 }
-assert(real.size === 6, "six distinct single-value coverages coexist");
+assert(real.size === 5, "five compatible coverages coexist");
+for (const k of ["41-17-0", "41-23-0", "41-42-2000", "41-36-0", "41-43-500"]) {
+    assert(real.has(k), `${k} survives the whole legal combination`);
+}
 
-// The only exclusions are the two capitals of the same coverage.
-real = toggleHealthOption(real, "41-42-1000");
-real = toggleHealthOption(real, "41-42-2000");
-assert(real.has("41-42-2000") && !real.has("41-42-1000"), "Ambulatório 2.000 replaces Ambulatório 1.000");
+// Swapping a capital replaces the other value of that SAME coverage and leaves
+// every other selection alone.
 real = toggleHealthOption(real, "41-43-250");
-real = toggleHealthOption(real, "41-43-500");
-assert(real.has("41-43-500") && !real.has("41-43-250"), "Estomatologia 500 replaces Estomatologia 250");
-assert(real.size === 8, "swapping a capital never disturbs the other coverages");
+assert(real.has("41-43-250") && !real.has("41-43-500"), "Estomatologia 250 replaces Estomatologia 500");
+assert(real.size === 5, "swapping a capital never disturbs the other coverages");
+
+// Ambulatório's two capitals, isolated from everything else.
+const amb = toggleHealthOption(new Set(["41-42-1000"]), "41-42-2000");
+assert(amb.has("41-42-2000") && !amb.has("41-42-1000"), "Ambulatório 2.000 replaces Ambulatório 1.000");
+assert(amb.size === 1, "only one Ambulatório capital survives");
 
 // A capital of "0" (Sem limite) and the plan prefix are never confused with
 // the category: "41-4-0" and "41-42-0" would be different coverages.
