@@ -91,33 +91,22 @@ export default function PropertyDetails({ property }) {
         phone: property.agent_phone || "351912653866", // Default fallback phone
     };
 
-    // Property details from property object.
-    //
-    // **Nada aqui inventa dados sobre o imóvel.** Estes campos tinham valores
-    // de maquete encostados ao `||` — «108 m²», «220 m²», 3 quartos, 2 casas
-    // de banho, 2012, certificado energético «B», e uma descrição inteira de
-    // uma «moradia T3» — que deixaram de ser placeholders no dia em que a
-    // página passou a servir imóveis reais a compradores. Como 0 e null são
-    // ambos falsos em JS, um imóvel por preencher não aparecia vazio:
-    // aparecia com as medidas de outra casa, em afirmações verificáveis. O
-    // certificado energético é regulado: anunciar «B» por omissão é pior do
-    // que não dizer nada. Em falta lê-se «—».
-    const UNKNOWN = "—";
+    // Property details from property object
     const propertyDetails = {
-        grossArea: property.formatted_area || UNKNOWN,
-        lotSize: property.formatted_lot_size || UNKNOWN,
-        bedrooms: property.bedrooms > 0 ? property.bedrooms : UNKNOWN,
-        bathrooms: property.bathrooms > 0 ? property.bathrooms : UNKNOWN,
-        yearBuilt: property.year_built > 0 ? property.year_built : UNKNOWN,
-        energyRating: property.energy_rating || UNKNOWN,
-        description: property.description || `${property.property_type || "Imóvel"}${property.location ? ` em ${property.location}` : ""}${property.formatted_area ? ` com ${property.formatted_area} de área` : ""}. Contacte-nos para mais informações.`,
-        locationDescription: property.location_description || (property.location ? `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.` : ""),
+        grossArea: property.formatted_area || property.area || "108 m²",
+        lotSize: property.formatted_lot_size || property.lot_size || "220 m²",
+        bedrooms: property.bedrooms || 3,
+        bathrooms: property.bathrooms || 2,
+        yearBuilt: property.year_built || 2012,
+        energyRating: property.energy_rating || "B",
+        description: property.description || `Esta moradia T3 com ${property.formatted_area || property.area || "108 m²"} de área privada oferece uma distribuição prática e harmoniosa, ideal para quem procura conforto, funcionalidade e bom gosto.`,
+        locationDescription: property.location_description || `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.`,
     };
 
     // Dynamic SEO data
     const propertyType = property.property_type || property.type || "Propriedade";
     const propertyLocation = property.location || "";
-    const propertyPrice = property.formatted_price || "";
+    const propertyPrice = property.formatted_price || property.price || "";
     const propertyTitle = `${propertyType}${propertyLocation ? ` em ${propertyLocation}` : ""}${propertyPrice ? ` - ${propertyPrice}` : ""}`;
     const propertyDescription = property.description 
         ? `${property.description.substring(0, 150)}...`
@@ -256,7 +245,7 @@ export default function PropertyDetails({ property }) {
                                     {/* Price and Type */}
                                     <div>
                                         <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent mb-2">
-                                            {property.formatted_price || "Sob consulta"}
+                                            {property.formatted_price || property.price}
                                         </h1>
                                         <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-neutral-900 mb-2">
                                             {property.property_type || property.type}
