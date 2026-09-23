@@ -12,6 +12,7 @@
         $items = $data['pending_items'] ?? [];
         $signingUrl = $data['signing_url'] ?? null;
         $contractUrl = $data['contract_url'] ?? null;
+        $documentsUrl = $data['documents_url'] ?? null;
     @endphp
 
     <tr>
@@ -84,6 +85,22 @@
                     <tr>
                         <td style="background-color: #E2A90C; border-radius: 30px;">
                             <a href="{{ $contractUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Ver e Enviar o Contrato</a>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- «Requisição de Documentos»: the link where the owner sends what the
+         list above names (LF-100242, 23/09/2026). --}}
+    @if($documentsUrl)
+        <tr>
+            <td align="center" style="padding: 26px 32px 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                    <tr>
+                        <td style="background-color: #E2A90C; border-radius: 30px;">
+                            <a href="{{ $documentsUrl }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Enviar Documentos</a>
                         </td>
                     </tr>
                 </table>

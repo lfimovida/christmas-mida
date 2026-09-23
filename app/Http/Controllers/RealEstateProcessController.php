@@ -10,6 +10,7 @@ use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessNote;
 use App\Models\RealEstateProcessStageHistory;
+use App\Models\RealEstatePropertyDocsRequest;
 use App\Models\RealEstateReminderLog;
 use App\Models\RealEstateRgpdConsent;
 use App\Models\Role;
@@ -856,7 +857,17 @@ class RealEstateProcessController extends Controller
                         'document' => $row['document'] ? array_replace($row['document'], [
                             'url' => route('documents.view', ['id' => $row['document']['id']]),
                         ]) : null,
+                        'received' => $row['received'] ? array_replace($row['received'], [
+                            'url' => route('documents.view', ['id' => $row['received']['id']]),
+                        ]) : null,
                     ]))->values(),
+                // The link that asks the owner for the documents (23/09/2026).
+                'property_documents_request' => ($docsRequest = RealEstatePropertyDocsRequest::activeFor($process)) ? [
+                    'sent_at_formatted' => $docsRequest->sent_at?->format('d-m-Y H:i'),
+                    'email_failed' => $docsRequest->sent_at === null,
+                    'public_url' => $docsRequest->acceptsUploads() ? $docsRequest->publicUrl() : null,
+                ] : null,
+                'property_documents_awaiting_review' => $process->propertyDocumentsAwaitingReview(),
                 'property_documents_complete' => $process->propertyDocumentsComplete(),
                 'property_documents_missing' => $process->propertyDocumentsMissingCount(),
                 // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
@@ -1011,6 +1022,12 @@ class RealEstateProcessController extends Controller
                 'description' => $validated['notes'] ?? null,
             ]);
         });
+
+        // Entering the documents stage by hand asks the owner for them, as
+        // the automatism does (RealEstateStageAutoAdvance::applyAdvance).
+        if ($new === RealEstatePropertyDocsRequest::STAGE) {
+            RealEstatePropertyDocsRequest::dispatchIfNotSent($process->fresh(), Auth::id());
+        }
 
         // Avanço manual para a frente: se os acontecimentos seguintes já
         // aconteceram, o funil continua sozinho até à paragem.
@@ -1635,6 +1652,11 @@ class RealEstateProcessController extends Controller
                     'real_estate_process_id' => $process->id,
                     'property_required_document_id' => (int) $validated['property_required_document_id'],
                     'created_by' => Auth::id(),
+                    // The consultant's own upload counts straight away; only
+                    // what the owner sends by link waits for validation.
+                    'review_status' => 'approved',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
                 ]);
 
                 // Um ficheiro por linha: o anterior sai depois de o novo entrar.
@@ -1691,6 +1713,124 @@ class RealEstateProcessController extends Controller
         // trocado seria pior que o problema. Pergunta em aberto para a L&F
         // (ver PR): um documento rejeitado faz o processo recuar?
         return redirect()->back()->with('success', 'Documento removido da checklist.');
+    }
+
+    /**
+     * «Reenviar pedido de documentos»: emails the owner the link again (same
+     * token, so a link he already has keeps working).
+     */
+    public function requestPropertyDocuments(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        if ($process->stage !== RealEstatePropertyDocsRequest::STAGE) {
+            throw ValidationException::withMessages([
+                'property_documents' => 'Os documentos só se pedem ao proprietário na etapa «' . RealEstatePropertyDocsRequest::STAGE . '».',
+            ]);
+        }
+
+        $docsRequest = RealEstatePropertyDocsRequest::dispatchForProcess($process, Auth::id());
+
+        return redirect()->back()->with(
+            $docsRequest->sent_at ? 'success' : 'error',
+            $docsRequest->sent_at
+                ? 'Pedido de documentos enviado ao proprietário.'
+                : 'O pedido não saiu. Confirma o email do proprietário e tenta de novo.'
+        );
+    }
+
+    /** The consultant accepts a document the owner sent by link. */
+    public function approvePropertyDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        $document = $process->propertyDocuments()->whereKey($documentId)->firstOrFail();
+        if ($document->review_status === 'approved') {
+            return redirect()->back();
+        }
+
+        $older = DB::transaction(function () use ($process, $document) {
+            $document->update([
+                'review_status' => 'approved',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => null,
+            ]);
+
+            // One file per row: whatever else sits on this row goes.
+            return $process->propertyDocuments()
+                ->where('property_required_document_id', $document->property_required_document_id)
+                ->whereKeyNot($document->id)
+                ->get();
+        });
+
+        foreach ($older as $previous) {
+            DocumentStorageService::deleteDocument($previous);
+        }
+
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
+        return redirect()->back()->with('success', $moved
+            ? 'Documento aceite. A checklist ficou completa e o processo avançou para «' . end($moved) . '».'
+            : 'Documento aceite.');
+    }
+
+    /** The consultant turns a document down; the owner is told why. */
+    public function rejectPropertyDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'note' => 'required|string|min:3|max:500',
+        ], [
+            'note.required' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
+            'note.min' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
+        ]);
+
+        $document = $process->propertyDocuments()
+            ->whereKey($documentId)
+            ->where('review_status', 'pending')
+            ->firstOrFail();
+
+        $document->update([
+            'review_status' => 'rejected',
+            'reviewed_at' => now(),
+            'reviewed_by' => Auth::id(),
+            'review_note' => $validated['note'],
+        ]);
+
+        $docsRequest = RealEstatePropertyDocsRequest::activeFor($process);
+        $sent = $docsRequest && filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)
+            && \App\Services\EmailNotificationService::send(
+                'real_estate_property_document_rejected',
+                [
+                    'client_name' => $process->owner_name,
+                    'client_email' => $process->owner_email,
+                    'process_number' => $process->number,
+                    'property_label' => $process->resolvedHouse()?->location,
+                    'document_title' => $document->propertyRequiredDocument?->title,
+                    'note' => $validated['note'],
+                    'upload_url' => $docsRequest->publicUrl(),
+                ],
+                $process,
+                (string) $process->owner_email
+            );
+
+        return redirect()->back()->with('success', $sent
+            ? 'Documento rejeitado. O proprietário recebeu um email com o motivo.'
+            : 'Documento rejeitado. O email ao proprietário não saiu — avisa-o por outra via.');
     }
 
     // ------------------------------------------- marketing do imóvel (LF-100242)

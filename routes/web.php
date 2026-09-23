@@ -240,6 +240,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
+    // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
+    // do Ricardo 23/09) — como o crédito faz com os documentos do cliente.
+    Route::get('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'show'])->name('public.real-estate-property-docs.show');
+    Route::post('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'upload'])->name('public.real-estate-property-docs.upload');
+
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view');
@@ -711,6 +716,9 @@ Route::middleware('auth')->group(function () {
 
         // LF-100242 — documentos do imóvel, marketing e avanço automático.
         Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->whereNumber('id')->name('upload-property-document');
+        Route::post('/{id}/documentos-imovel/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'requestPropertyDocuments'])->whereNumber('id')->name('request-property-documents');
+        Route::post('/{id}/documentos-imovel/{documentId}/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('approve-property-document');
+        Route::post('/{id}/documentos-imovel/{documentId}/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('reject-property-document');
         Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
         Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->whereNumber('id')->name('upload-house-images');
         Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');

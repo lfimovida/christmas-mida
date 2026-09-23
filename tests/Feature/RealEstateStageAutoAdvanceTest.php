@@ -56,6 +56,9 @@ class RealEstateStageAutoAdvanceTest extends TestCase
                 'real_estate_process_id' => $process->id,
                 'property_required_document_id' => $item->id,
                 'created_by' => $this->consultant->id,
+                // A consultant upload counts straight away (only the owner's
+                // wait for validation) — as the controller stores it.
+                'review_status' => 'approved',
             ]);
         }
     }

@@ -430,6 +430,13 @@ class RealEstateProcess extends Model
                 return $this->listingContractPendingSide();
             }
 
+            // Same idea inside «Requisição de Documentos»: the ball is the
+            // owner's while he still owes documents, and the consultant's when
+            // everything missing is waiting for validation.
+            if ($this->stage === RealEstatePropertyDocsRequest::STAGE) {
+                return $this->propertyDocumentsPendingSide();
+            }
+
             $auto = self::pendingSideForStage($this->stage);
             if ($auto !== null) {
                 return $auto;
@@ -622,8 +629,18 @@ class RealEstateProcess extends Model
         if ($this->rgpdSigned() && ! $this->hasListingContract() && $contractInHisHands) {
             $items[] = 'Assinar e devolver o contrato de angariação do imóvel.';
         }
-        if ($this->stage === 'Requisição de Documentos do Imóvel') {
-            $items[] = 'Entregar os documentos do imóvel pedidos pelo consultor.';
+        // By name, not «os documentos pedidos pelo consultor»: that line told
+        // the owner every day that something was missing without saying what
+        // (Ricardo, 23/09/2026).
+        if ($this->stage === RealEstatePropertyDocsRequest::STAGE) {
+            $owed = $this->propertyDocumentsOwedByOwner();
+            $missing = array_column(array_filter($owed, fn ($d) => $d['rejected_note'] === null), 'title');
+            if ($missing) {
+                $items[] = 'Enviar os documentos do imóvel em falta: ' . implode(', ', $missing) . '.';
+            }
+            foreach (array_filter($owed, fn ($d) => $d['rejected_note'] !== null) as $rejected) {
+                $items[] = 'Voltar a enviar «' . $rejected['title'] . '» — ' . $rejected['rejected_note'];
+            }
         }
         if ($this->stage === 'Propostas Recebidas') {
             $items[] = 'Analisar as propostas recebidas e dar resposta ao consultor.';
@@ -711,6 +728,17 @@ class RealEstateProcess extends Model
 
         $currentIds = $required->pluck('id')->all();
 
+        // Only APPROVED files count (LF-100242, 23/09/2026). What the owner
+        // sends by link waits for the consultant and rides along its row as
+        // `received` — visible, never counted, so a wrong file cannot close the
+        // checklist and push the process to marketing on its own.
+        [$approved, $unreviewed] = $uploads->partition(fn (Document $d) => $d->review_status === 'approved');
+        $uploads = $approved;
+        $receivedByRequiredId = [];
+        foreach ($unreviewed as $doc) {
+            $receivedByRequiredId[(int) $doc->property_required_document_id] ??= $doc;
+        }
+
         // INVARIANTE: um ficheiro preenche NO MÁXIMO uma linha.
         //
         // Não é uma coincidência da normalização — é a regra, e está imposta
@@ -746,7 +774,7 @@ class RealEstateProcess extends Model
             return array_shift($queues[$key]);
         };
 
-        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $take) {
+        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $take, $receivedByRequiredId) {
             $doc = $take($byRequiredId, (int) $item->id);
             $deliveredUnder = null;
 
@@ -757,7 +785,9 @@ class RealEstateProcess extends Model
                 }
             }
 
-            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder);
+            $received = $doc ? null : ($receivedByRequiredId[(int) $item->id] ?? null);
+
+            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder, null, $received);
         })->values();
 
         // O que sobrou nas filas dos órfãos: entregue, já não pedido. Visível e
@@ -806,7 +836,8 @@ class RealEstateProcess extends Model
         bool $appliesNow,
         ?Document $doc,
         ?string $deliveredUnder,
-        ?string $nearMatchTitle = null
+        ?string $nearMatchTitle = null,
+        ?Document $received = null
     ): array {
         return [
             'id' => $id,
@@ -826,7 +857,57 @@ class RealEstateProcess extends Model
                 'uploaded_by' => $doc->creator?->name,
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
             ] : null,
+            // What the owner sent by link and the consultant has not approved:
+            // 'pending' (to validate) or 'rejected' (with the reason he saw).
+            'received' => $received ? [
+                'id' => $received->id,
+                'name' => $received->name,
+                'status' => $received->review_status,
+                'note' => $received->review_note,
+                'uploaded_at_formatted' => $received->created_at?->format('d-m-Y H:i:s'),
+            ] : null,
         ];
+    }
+
+    /**
+     * What the owner still has to send: rows asked now, with no approved file
+     * and nothing waiting for validation — missing, or rejected (with the
+     * reason). Feeds the request email, the reminder and the pending side.
+     *
+     * @return array<int, array{id: int, title: string, is_required: bool, rejected_note: ?string}>
+     */
+    public function propertyDocumentsOwedByOwner(): array
+    {
+        return $this->propertyDocumentChecklist()
+            ->filter(fn (array $row) => $row['applies_now']
+                && $row['document'] === null
+                && ($row['received'] === null || $row['received']['status'] === 'rejected'))
+            ->map(fn (array $row) => [
+                'id' => (int) $row['id'],
+                'title' => $row['title'],
+                'is_required' => (bool) $row['is_required'],
+                'rejected_note' => $row['received'] !== null ? ($row['received']['note'] ?: 'rejeitado pelo consultor.') : null,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** Owner files waiting for the consultant to approve or reject. */
+    public function propertyDocumentsAwaitingReview(): int
+    {
+        return $this->propertyDocumentChecklist()
+            ->filter(fn (array $row) => $row['applies_now'] && ($row['received']['status'] ?? null) === 'pending')
+            ->count();
+    }
+
+    private function propertyDocumentsPendingSide(): string
+    {
+        $owesRequired = collect($this->propertyDocumentsOwedByOwner())->contains('is_required', true);
+        if ($owesRequired) {
+            return 'Proprietário';
+        }
+
+        return $this->propertyDocumentsAwaitingReview() > 0 ? 'C' : 'Proprietário';
     }
 
     /**
