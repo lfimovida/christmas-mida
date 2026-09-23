@@ -7,6 +7,7 @@ use App\Models\RvsSnapshotReceipt;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -43,9 +44,38 @@ class AtRiskAlertService
     public const REPORTS = ['cancelled', 'pending_cancellation', 'overdue'];
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, skipped?: bool}
      */
     public function notifyNewlyAtRisk(?int $syncId = null): array
+    {
+        // Duas sincronizações quase ao mesmo tempo (a página RVS e o fecho de
+        // comissões) liam o mesmo registo antes de qualquer uma o escrever e
+        // avisavam os mesmos consultores duas vezes — o insertOrIgnore evita a
+        // linha repetida, não a notificação repetida. Com o lock, a segunda
+        // não avisa ninguém: o que ela trouxe de novo fica para a próxima
+        // sincronização, porque não deixa registo. 15 min cobre o envio
+        // síncrono (QUEUE_CONNECTION=sync) de uma rede inteira.
+        $lock = Cache::lock('lf-100307:policy-risk-alerts', 900);
+
+        if (! $lock->get()) {
+            Log::warning('LF-100307: avisos de apólices em risco adiados — outra sincronização está a avisar', [
+                'rvs_sync_id' => $syncId,
+            ]);
+
+            return ['notified_users' => 0, 'policies' => 0, 'unassigned' => 0, 'failed_users' => 0, 'skipped' => true];
+        }
+
+        try {
+            return $this->notifyUnderLock($syncId);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int}
+     */
+    private function notifyUnderLock(?int $syncId): array
     {
         $atRisk = $this->atRiskPolicies();
 
@@ -77,7 +107,10 @@ class AtRiskAlertService
             try {
                 $owner->notify(new PolicyPaymentAtRiskNotification($this->payload($items)));
             } catch (\Throwable $e) {
-                // Sem registo: a próxima sincronização tenta outra vez.
+                // Sem registo: a próxima sincronização tenta outra vez. Só vale
+                // com QUEUE_CONNECTION=sync (o da plataforma): com uma fila
+                // assíncrona notify() só enfileira, nunca lança aqui, e um
+                // email falhado acaba em failed_jobs com o registo já escrito.
                 $failedUsers++;
                 Log::error('LF-100307: aviso de apólices em risco falhou', [
                     'user_id' => (int) $ownerId,
@@ -149,15 +182,18 @@ class AtRiskAlertService
 
     /**
      * Apaga o registo das apólices que saíram de todos os relatórios de risco,
-     * para que um regresso ao risco volte a avisar.
+     * para que um regresso ao risco volte a avisar — e o do consultor que
+     * deixou de ser o dono: o registo diz «o responsável ATUAL já sabe», e se
+     * a apólice lhe voltar ainda em risco ele tem de ser avisado de novo.
      *
      * @param Collection<string, array> $atRisk  indexada pelo número da apólice
      */
     private function releaseRecovered(Collection $atRisk): void
     {
         $ids = PolicyRiskAlert::query()
-            ->get(['id', 'policy_number'])
-            ->reject(fn ($a) => $atRisk->has($a->policy_number))
+            ->get(['id', 'policy_number', 'user_id'])
+            ->reject(fn ($a) => $atRisk->has($a->policy_number)
+                && (int) $atRisk[$a->policy_number]['owner_user_id'] === (int) $a->user_id)
             ->pluck('id');
 
         foreach ($ids->chunk(1000) as $chunk) {

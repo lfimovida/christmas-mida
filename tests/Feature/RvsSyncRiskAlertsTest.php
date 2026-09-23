@@ -12,6 +12,9 @@ use App\Models\PolicyStatus;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -292,5 +295,84 @@ class RvsSyncRiskAlertsTest extends TestCase
         $this->assertStringContainsString('7/100002', (string) $mail);
         $this->assertStringContainsString('Cliente Atraso Ana', (string) $mail);
         $this->assertStringContainsString(route('reminders.at-risk'), (string) $mail);
+    }
+
+    public function test_a_failed_send_leaves_no_record_and_the_next_sync_retries(): void
+    {
+        // Sem fake: a fila da plataforma é sync, por isso uma falha no envio
+        // sobe até ao notify() do serviço. Simula o servidor de email em baixo
+        // só para a Ana.
+        $down = true;
+        Event::listen(NotificationSending::class, function (NotificationSending $e) use (&$down) {
+            if ($down && $e->notifiable->is($this->ana)) {
+                throw new \RuntimeException('servidor de email em baixo');
+            }
+        });
+
+        $this->sync($this->fullSync());
+
+        // Âncora: o Bruno foi avisado e ficou registado; a Ana não ficou.
+        $this->assertCount(1, $this->bruno->fresh()->unreadNotifications);
+        $this->assertTrue(PolicyRiskAlert::where('user_id', $this->bruno->id)->exists());
+        $this->assertCount(0, $this->ana->fresh()->unreadNotifications);
+        $this->assertFalse(PolicyRiskAlert::where('user_id', $this->ana->id)->exists(), 'envio falhado não deixa registo');
+
+        $down = false;
+        $this->sync($this->fullSync());
+
+        $stored = $this->ana->fresh()->unreadNotifications;
+        $this->assertCount(1, $stored, 'a sincronização seguinte volta a tentar');
+        $this->assertSame(2, $stored[0]->data['data']['count']);
+        $this->assertCount(1, $this->bruno->fresh()->unreadNotifications, 'o Bruno não é avisado duas vezes');
+    }
+
+    public function test_an_owner_change_while_at_risk_notifies_the_new_owner_and_drops_the_old_record(): void
+    {
+        Notification::fake();
+        $this->sync($this->fullSync());
+        Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
+
+        // A 100001 (em atraso) passa da Ana para o Bruno, continuando em risco.
+        Policy::where('number', '07/100001')->update(['user_id' => $this->bruno->id]);
+        $this->sync($this->fullSync());
+
+        Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 2);
+        $last = Notification::sent($this->bruno, PolicyPaymentAtRiskNotification::class)->last();
+        $this->assertSame(['7/100001'], self::numbers($last, $this->bruno));
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+        $this->assertSame(
+            [$this->bruno->id],
+            PolicyRiskAlert::where('policy_number', '7/100001')->pluck('user_id')->all(),
+            'o registo é do dono atual, não do antigo'
+        );
+
+        // Volta para a Ana ainda em risco: ela é a responsável outra vez e é avisada.
+        Policy::where('number', '07/100001')->update(['user_id' => $this->ana->id]);
+        $this->sync($this->fullSync());
+
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 2);
+        $last = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->last();
+        $this->assertSame(['7/100001'], self::numbers($last, $this->ana));
+    }
+
+    public function test_a_sync_that_overlaps_another_notifying_sync_does_not_notify_twice(): void
+    {
+        Notification::fake();
+
+        // Outra sincronização está a meio dos avisos: tem o lock.
+        $lock = Cache::lock('lf-100307:policy-risk-alerts', 900);
+        $this->assertTrue($lock->get());
+
+        $this->sync($this->fullSync());
+        Notification::assertNothingSent();
+        $this->assertSame(0, PolicyRiskAlert::count(), 'sem registo: fica para a próxima');
+
+        $lock->release();
+        $this->sync($this->fullSync());
+
+        // Âncora: livre o lock, os mesmos dados avisam os dois consultores uma vez.
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+        Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
+        Notification::assertCount(2);
     }
 }
