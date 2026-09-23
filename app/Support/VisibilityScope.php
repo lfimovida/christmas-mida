@@ -96,8 +96,18 @@ final class VisibilityScope
         return $result;
     }
 
-    /** O âmbito que se aplica a este utilizador. */
-    public static function for(?User $user): string
+    /**
+     * O âmbito que se aplica a este utilizador.
+     *
+     * `$wideningRoles`: num ecrã com a sua própria lista de quem lê, só esses
+     * papéis alargam pela união (revisão do PR #384: um DE que também é
+     * Formador não pode ler as fichas de candidatos da rede toda, porque um
+     * Formador sozinho não lê nenhuma). Sem a lista, vale a regra geral: todo
+     * o papel fora de NARROWER_ROLES alarga.
+     *
+     * @param  list<string>|null  $wideningRoles
+     */
+    public static function for(?User $user, ?array $wideningRoles = null): string
     {
         if (! $user) {
             return self::OWN_STRUCTURE;
@@ -120,14 +130,30 @@ final class VisibilityScope
         }
 
         // Um papel acima (ou ao lado) que já vê a rede ganha — união de papéis.
-        $others = array_diff($held, $governed, self::NARROWER_ROLES);
+        $others = $wideningRoles === null
+            ? array_diff($held, $governed, self::NARROWER_ROLES)
+            : array_diff(array_intersect($held, $wideningRoles), $governed);
 
         return $others === [] ? self::OWN_STRUCTURE : self::WHOLE_NETWORK;
     }
 
-    /** Verdadeiro quando este utilizador só pode ver a própria estrutura. */
-    public static function restrictsToOwnStructure(?User $user): bool
+    /**
+     * Verdadeiro quando este utilizador só pode ver a própria estrutura.
+     *
+     * @param  list<string>|null  $wideningRoles  ver for()
+     */
+    public static function restrictsToOwnStructure(?User $user, ?array $wideningRoles = null): bool
     {
-        return self::for($user) === self::OWN_STRUCTURE;
+        return self::for($user, $wideningRoles) === self::OWN_STRUCTURE;
+    }
+
+    /**
+     * O valor da definição para UM papel governado, sem união de papéis. Para
+     * o ecrã que é desse papel (o separador Equipa do DE ou do DDJ): a rede só
+     * chega quando a definição desse papel o diz. Papel não governado: null.
+     */
+    public static function settingFor(string $role): ?string
+    {
+        return self::settings()[$role] ?? null;
     }
 }

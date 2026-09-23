@@ -214,7 +214,7 @@ class AcademyCandidatePolicy
             return false;
         }
 
-        return ! VisibilityScope::restrictsToOwnStructure($user)
+        return ! VisibilityScope::restrictsToOwnStructure($user, self::DIRECTOR_TIER)
             || $this->inDirectorScope($user, $candidate);
     }
 
@@ -232,7 +232,10 @@ class AcademyCandidatePolicy
             return;
         }
 
-        if (! VisibilityScope::restrictsToOwnStructure($user)) {
+        // Só um papel que lê candidatos sozinho alarga pela união (DIRECTOR_TIER;
+        // o CEO e a Academia já saíram acima). Formador, Gestora de Crédito &c.
+        // não leem candidatos e não podem abrir a rede a um DE (revisão #384).
+        if (! VisibilityScope::restrictsToOwnStructure($user, self::DIRECTOR_TIER)) {
             return;
         }
 

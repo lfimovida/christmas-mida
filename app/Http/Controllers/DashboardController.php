@@ -2029,7 +2029,13 @@ class DashboardController extends Controller
         // a definição de backoffice (VisibilityScope), a mesma que o
         // organograma e os candidatos leem. Por omissão: a própria equipa, que
         // é o que este separador sempre mostrou. O CEO não passa por aqui.
-        if (isset(self::WHOLE_NETWORK_TEAM_ROLE[$role]) && ! VisibilityScope::restrictsToOwnStructure($user)) {
+        //
+        // Pela definição DO PAPEL do separador, não pela união de papéis: um DE
+        // que também é Formador (ou CN) via, com a definição por omissão, a
+        // rede de consultores aqui — e o separador deixava de ser «o de antes»
+        // (revisão do PR #384).
+        if (isset(self::WHOLE_NETWORK_TEAM_ROLE[$role])
+            && VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK) {
             $networkRole = self::WHOLE_NETWORK_TEAM_ROLE[$role];
 
             return $this->renderTeamDashboard($this->networkMembers($networkRole), 'team', true, $networkRole);

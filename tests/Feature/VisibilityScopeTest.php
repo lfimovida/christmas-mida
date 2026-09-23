@@ -421,6 +421,59 @@ class VisibilityScopeTest extends TestCase
         $this->actingAs($nc)->get(route('academy.candidates.show', $c['south']->id))->assertOk();
     }
 
+    /**
+     * Revisão do PR #384 — a união de papéis só alarga com um papel que, SOZINHO,
+     * já lê candidatos. Formador (Trainer) e Gestora de Crédito não leem
+     * nenhum: um DE que também o seja não pode passar a ler as fichas (NIF, CC,
+     * morada) de toda a rede por isso.
+     */
+    public function test_candidates_a_role_without_candidate_access_does_not_widen_a_de(): void
+    {
+        $c = $this->candidates();
+
+        foreach (['Trainer', 'CreditTeamManager'] as $extra) {
+            Role::findOrCreate($extra, 'web');
+            $this->de->syncRoles(['TeamDirector', $extra]);
+            $this->de->refresh();
+
+            // Âncora: os seus três continuam lá.
+            $this->assertSame(
+                $this->candidateIds($c['own'], $c['team'], $c['legacy']),
+                $this->listedCandidateIds($this->de),
+                "DE + {$extra}"
+            );
+            $this->actingAs($this->de)->get(route('academy.candidates.show', $c['own']->id))->assertOk();
+            $this->actingAs($this->de)->get(route('academy.candidates.show', $c['south']->id))->assertForbidden();
+        }
+
+        // E um papel que lê candidatos sozinho (Diretor de Operações) alarga.
+        Role::findOrCreate('OperationsDirector', 'web');
+        $this->de->syncRoles(['TeamDirector', 'OperationsDirector']);
+        $this->de->refresh();
+        $this->assertSame($this->candidateIds(...array_values($c)), $this->listedCandidateIds($this->de));
+    }
+
+    /**
+     * Revisão do PR #384 — por omissão o separador Equipa é o de antes, também
+     * para um DE com um segundo papel: a rede só chega quando a DEFINIÇÃO do
+     * papel do separador diz `rede_inteira`, não por a união de papéis dizer
+     * «vê a rede» noutros ecrãs.
+     */
+    public function test_dashboard_team_of_a_de_with_a_second_role_is_unchanged_by_default(): void
+    {
+        Role::findOrCreate('Trainer', 'web');
+        $this->de->assignRole('Trainer');
+        $this->de->refresh();
+        $this->assertSame('TeamDirector', $this->de->getRoleNames()->first());
+
+        $own = $this->teamMemberIds($this->de);
+        $this->assertSame([$this->direct->id], $own['ids']);
+        $this->assertFalse($own['team']['network']);
+
+        $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
+        $this->assertTrue($this->teamMemberIds($this->de)['team']['network']);
+    }
+
     // ------------------------------------------------------------------
     // Definições Gerais — quem muda o valor
     // ------------------------------------------------------------------
