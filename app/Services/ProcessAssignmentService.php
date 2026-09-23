@@ -17,12 +17,26 @@ class ProcessAssignmentService
     /**
      * Default roles allowed to reassign (insurance sector)
      */
+    /**
+     * LF-1374 — the coordinator roles came OUT of this list.
+     *
+     * A coordinator follows the production of the network but does not manage
+     * a case: "só a leitura é alargada" (LF-100236). They see the proposal with
+     * the client anonymised and no documents, so reassigning it is the one
+     * write they were still offered — together with a company-wide list of
+     * every eligible user's id, name and email, shipped in the page props to
+     * fill the picker.
+     *
+     * This overturns test_coordinator_can_reassign / _national_ (updated in the
+     * same commit): the permission predates the decision of 20/09 that the
+     * coordinator's dashboard is a reading of the network. If L&F does want
+     * coordinators to reassign, it comes back as its own card and this list is
+     * where it goes.
+     */
     private const REASSIGN_ROLES = [
         'CreditManager',
         'CEO',
         'AdministrativeCoordinator',
-        'Coordinator',
-        'NationalCoordinator',
         'JuniorDistrictDirector',
         'TeamDirector',
     ];
@@ -39,12 +53,11 @@ class ProcessAssignmentService
     /**
      * Top-level roles that can assign to all eligible users (insurance sector)
      */
+    /** Who may assign to ANY eligible user — see REASSIGN_ROLES for the coordinators. */
     private const TOP_ROLES = [
         'CreditManager',
         'CEO',
         'AdministrativeCoordinator',
-        'Coordinator',
-        'NationalCoordinator',
     ];
 
     /**
@@ -239,6 +252,43 @@ class ProcessAssignmentService
         // No actor: the public form has no authenticated user, so the row is
         // authored by nobody and the card renders it as "Automático" alone.
         self::writeAutomaticGcHistory($proposal, $gc, 'submissão do formulário público do website', null);
+    }
+
+    /**
+     * LF-100248 — audit + notice when a converted website financing lead fell
+     * back to the Super Gestor(a) (see LeadController::convertToProposal). Unlike
+     * recordWebsiteGcAssignment() the process is new to her — it did not exist
+     * when the request arrived — so she gets gc_process_assigned. The CM copy is
+     * skipped: its recipients are the CreditManager role, i.e. her again.
+     */
+    public static function recordWebsiteLeadGcAssignment(Proposal $proposal, ?string $clientName = null): void
+    {
+        if (!$proposal->credit_manager_id) {
+            return;
+        }
+
+        $gc = User::find($proposal->credit_manager_id);
+        if (!$gc) {
+            return;
+        }
+
+        self::writeAutomaticGcHistory($proposal, $gc, 'lead do formulário público do website', Auth::id());
+
+        try {
+            EmailNotificationService::send('gc_process_assigned', [
+                'proposal_id'      => $proposal->id,
+                'proposal_number'  => $proposal->number,
+                'client_name'      => $clientName,
+                'gc_name'          => $gc->name,
+                'previous_gc_name' => null,
+                'assigned_by_name' => 'Atribuição automática (lead do formulário público do website)',
+                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+            ], $proposal->fresh(), null, Auth::id());
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send website-lead GC assignment notification: ' . $e->getMessage(), [
+                'proposal_id' => $proposal->id,
+            ]);
+        }
     }
 
     /**

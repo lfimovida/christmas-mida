@@ -39,9 +39,25 @@ export default function Index({
     filters,
     pool,
     can,
+    deletionLog = [],
+    micrositeUrl = null,
 }) {
     const { flash = {} } = usePage().props;
+    const [micrositeCopied, setMicrositeCopied] = useState(false);
+
+    const copyMicrosite = async () => {
+        if (!micrositeUrl) return;
+        try {
+            await navigator.clipboard.writeText(micrositeUrl);
+            setMicrositeCopied(true);
+            setTimeout(() => setMicrositeCopied(false), 2000);
+        } catch {
+            // Clipboard bloqueado (contexto não seguro): o link continua
+            // visível e clicável, por isso não há nada a recuperar aqui.
+        }
+    };
     const [view, setView] = useState(filters?.view || "board");
+    const [deletionLogOpen, setDeletionLogOpen] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [dragId, setDragId] = useState(null);
     const [search, setSearch] = useState(filters?.search || "");
@@ -128,6 +144,16 @@ export default function Index({
                         >
                             Relatório
                         </Link>
+                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                            LF-1131 para as leads do simulador, agora aqui). */}
+                        {can?.export && (
+                            <a
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Exportar CSV
+                            </a>
+                        )}
                         <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
                     </div>
                 </div>
@@ -135,6 +161,46 @@ export default function Index({
                 {flash?.success && (
                     <div className="mt-4 rounded-2xl bg-green-50 border border-green-200 text-green-800 px-4 py-2 text-sm">
                         {flash.success}
+                    </div>
+                )}
+
+                {/* O microsite do próprio utilizador: a página pública que gera
+                    leads diretamente para este cesto. Só aparece a quem tem um
+                    (papel da estrutura comercial) — micrositeUrl vem null aos
+                    restantes. */}
+                {micrositeUrl && (
+                    <div className="mt-4 rounded-2xl border border-primary/15 bg-primary-light/40 px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <p className="text-sm font-semibold text-primary">O teu microsite</p>
+                            <p className="text-xs text-gray-500">
+                                Partilha esta página — as leads que a preencherem entram direitas no teu cesto.
+                            </p>
+                            <a
+                                href={micrositeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1 inline-block max-w-full truncate text-sm text-accent hover:underline"
+                            >
+                                {micrositeUrl}
+                            </a>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <a
+                                href={micrositeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-3xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition"
+                            >
+                                Ver página
+                            </a>
+                            <button
+                                type="button"
+                                onClick={copyMicrosite}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                {micrositeCopied ? "Link copiado!" : "Copiar link"}
+                            </button>
+                        </div>
                     </div>
                 )}
 
@@ -255,7 +321,7 @@ export default function Index({
                                                         <div className="flex items-center gap-1.5">
                                                             <StatusDot status={lead.status} />
                                                             <span className="font-semibold text-sm text-gray-900 truncate">
-                                                                {lead.name}
+                                                                {lead.display_name || lead.name}
                                                             </span>
                                                         </div>
                                                         <div className="text-xs text-gray-500 truncate">
@@ -340,7 +406,7 @@ export default function Index({
                                     <tr key={lead.id} className="hover:bg-gray-50">
                                         <td className="px-4 py-3">
                                             <Link href={route("leads.show", lead.id)} className="font-semibold text-primary hover:underline">
-                                                {lead.name}
+                                                {lead.display_name || lead.name}
                                             </Link>
                                         </td>
                                         <td className="px-4 py-3 text-gray-600">{lead.phone || lead.email || "—"}</td>
@@ -365,6 +431,47 @@ export default function Index({
                                 )}
                             </tbody>
                         </table>
+                    </div>
+                )}
+
+                {/* GDPR deletion log — only for lead admins (#286 validation 17/09, A9) */}
+                {can?.delete && (
+                    <div className="mt-6 bg-white rounded-2xl border border-gray-100 p-5">
+                        <button
+                            type="button"
+                            onClick={() => setDeletionLogOpen((open) => !open)}
+                            className="w-full flex items-center justify-between text-left font-bold text-primary uppercase text-sm"
+                        >
+                            Registo de apagamentos ({deletionLog.length})
+                            <span className={`transition-transform ${deletionLogOpen ? "rotate-180" : ""}`}>▾</span>
+                        </button>
+
+                        {deletionLogOpen && (
+                            <>
+                                <p className="mt-3 text-sm text-gray-600">
+                                    Prova de que os pedidos de esquecimento foram cumpridos. O email aparece mascarado de
+                                    propósito: guardá-lo por inteiro aqui desfazia o apagamento.
+                                </p>
+                                {deletionLog.length === 0 ? (
+                                    <p className="mt-4 text-sm text-gray-500">Ainda não foi apagada nenhuma lead.</p>
+                                ) : (
+                                    <ul className="mt-4 space-y-3 max-h-72 overflow-y-auto">
+                                        {deletionLog.map((entry) => (
+                                            <li key={entry.id} className="border-l-2 border-gray-200 pl-3 text-sm">
+                                                <div className="text-gray-900">
+                                                    Lead #{entry.lead_id} — <span className="font-medium">{entry.lead_email_masked || "—"}</span>
+                                                </div>
+                                                <div className="text-xs text-gray-500">
+                                                    {entry.created_at ? new Date(entry.created_at).toLocaleString("pt-PT") : ""}
+                                                    {entry.deleted_by_name ? ` · ${entry.deleted_by_name}` : ""}
+                                                </div>
+                                                {entry.reason ? <div className="text-xs text-gray-500 italic">{entry.reason}</div> : null}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </>
+                        )}
                     </div>
                 )}
             </div>

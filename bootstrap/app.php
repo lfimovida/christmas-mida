@@ -56,6 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simular/vida-pleno',
             'publico/simular/vida-habitacao',
             'publico/simular/saude',
+            // LF-100175 — a morada já só serve o redireccionamento 308 para
+            // `publico/simular/saude`. Fica na lista porque o CSRF corre ANTES
+            // do redireccionamento: tirá-la daqui daria 419 a um separador
+            // antigo, em vez de o levar ao simulador que ficou.
             'publico/simular/saude-rvs',
             'publico/simular/acidentes-pessoais',
             'publico/simulacoes',
@@ -65,6 +69,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'simular/vida-pleno',
             'simular/vida-habitacao',
             'simular/saude',
+            // LF-100175 — idem, o par autenticado.
             'simular/saude-rvs',
             'simular/acidentes-pessoais',
 
@@ -105,6 +110,19 @@ return Application::configure(basePath: dirname(__DIR__))
     })
 
     ->withExceptions(function (Exceptions $exceptions) {
+        // LF-100235 (F1 da revisão do #348) — o RENDIMENTO nunca vai para o
+        // flash de old input. Quando a validação falha, o Laravel devolve TODO
+        // o input à sessão para o formulário se repintar; a lista de exceções
+        // trazia só as passwords. O simulador de crédito interno pede o
+        // rendimento do cliente, e um 422 (um prazo acima do limite de idade,
+        // por exemplo) escrevia-o em `session[_old_input][income_1]` — o
+        // caminho do erro é justamente o que ninguém inspeciona.
+        //
+        // Isto é a rede geral, para qualquer formulário futuro; o endpoint
+        // PÚBLICO limpa-os do pedido inteiro (CreditSimulatorController::
+        // forgetIncome), porque lá não existe sequer campo de rendimento.
+        $exceptions->dontFlash(['income_1', 'income_2']);
+
         // Only forward unhandled exceptions to Glitchtip outside of local —
         // we don't want dev-laptop errors filling the shared Discord channel.
         if (env('APP_ENV', 'production') !== 'local') {

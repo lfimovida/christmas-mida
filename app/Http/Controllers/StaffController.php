@@ -28,7 +28,7 @@ class StaffController extends Controller
      * Role hierarchy rank. Lower number = higher authority.
      * A user can only assign roles strictly below their own rank.
      */
-    private const ROLE_RANKS = [
+    public const ROLE_RANKS = [
         'SuperAdmin' => 0,
         'CEO' => 1,
         'FinancialDirector' => 2,

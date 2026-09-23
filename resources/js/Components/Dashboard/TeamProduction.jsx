@@ -66,22 +66,30 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
     // that block's heading.
     const sourceBlock = isFunding ? "Escrituras" : "Apólices";
 
-    const hint = `Reparte a produção de «${sourceBlock}» pelas pessoas do carrossel, da maior para a menor. Segue o período escolhido nesse bloco, não o da página.${
+    // Whole network (LF-1374): the rail is every holder of the role in the
+    // company, so the list ranks the whole of L&F, not a team.
+    const network = resultados?.team?.network === true;
+
+    const hint = `Reparte a produção de «${sourceBlock}» ${
+        network ? `de todos os ${memberPlural} da L&F` : "da equipa (as pessoas do carrossel)"
+    }, pessoa a pessoa, da maior para a menor. Segue o período escolhido nesse bloco, não o da página.${
         scopeAvailable
             ? ' Em "Com equipa", cada pessoa conta também com a produção da respetiva equipa.'
             : ""
     }`;
 
+    const title = `Produção por ${memberSingular}`;
+
     return (
-        <div>
+        <div data-dashboard-card={title}>
             <div className="flex items-center gap-1.5">
                 {/* Now a section title in its own right: it no longer has the
                     counter block's heading directly above it to borrow from. */}
                 <span className="text-primary font-bold text-sm sm:text-base">
-                    Produção por {memberSingular}
+                    {title}
                 </span>
                 <InfoTip
-                    label="Como é feita esta lista"
+                    label={`Como é feita "${title}"`}
                     className="text-gray-400 hover:text-accent transition-colors shrink-0"
                 >
                     {hint}

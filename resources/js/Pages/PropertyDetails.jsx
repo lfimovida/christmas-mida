@@ -308,9 +308,6 @@ export default function PropertyDetails({ property }) {
                                                         agent_id: property.agent_id,
                                                         source: 'whatsapp_contact',
                                                     })
-                                                    .then(response => {
-                                                        console.log('Lead tracked successfully:', response.data);
-                                                    })
                                                     .catch(error => {
                                                         console.error('Error tracking lead:', error);
                                                     });
