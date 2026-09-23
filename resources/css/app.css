@@ -297,3 +297,63 @@ html.lf-cookie-notice-open body {
 html.lf-cookie-notice-open .min-h-screen {
     min-height: calc(100vh - var(--lf-cookie-notice-height, 0px));
 }
+
+/* LF-100298 — o que a reserva de cima NÃO alcança: elementos `position: fixed`
+   ancorados ao fundo (o botão da Mida, os toasts, a barra «Guardar» das
+   definições, o botão do WhatsApp). São posicionados contra a JANELA, não
+   contra o documento, por isso nenhum `padding` do body lhes chega — ficavam
+   por baixo do aviso, e o aviso (z-[60]) ganhava o `elementFromPoint`.
+
+   A saída é consumirem a mesma medida: enquanto a marca está no <html>, somam
+   a altura real do aviso ao seu próprio `bottom`. Quando o aviso é dispensado
+   a marca sai e voltam ao sítio — nada de folga permanente.
+
+   Uma regra só, partilhada. Cada elemento declara a sua distância ao fundo em
+   `--lf-lift-base` (por omissão 0) em vez de uma classe `bottom-*` do Tailwind
+   ou de um `bottom` inline: com duas fontes para o `bottom`, uma delas perde
+   (o inline ganha a qualquer regra sem !important), e é a regra que tem de
+   mandar. */
+.lf-lift-above-cookies {
+    bottom: var(--lf-lift-base, 0px);
+}
+
+html.lf-cookie-notice-open .lf-lift-above-cookies {
+    bottom: calc(var(--lf-lift-base, 0px) + var(--lf-cookie-notice-height, 0px));
+}
+
+/* Painel que ocupa a altura toda da janela (a Sheet da Mida aberta): o fundo
+   dele é o compositor, onde se escreve à Mida. Com `top` e `height` fixos o
+   `bottom` é ignorado, por isso aqui encolhe-se a altura em vez de subir. */
+html.lf-cookie-notice-open .lf-fit-above-cookies {
+    height: calc(100dvh - var(--lf-cookie-notice-height, 0px));
+    max-height: calc(100dvh - var(--lf-cookie-notice-height, 0px));
+}
+
+/* Revisão do #377: encolher a Sheet não chega se o cabeçalho não encolher com
+   ela. O cabeçalho da Mida (título + avatar) mede ~219 px a 390 de largura, e
+   o aviso ~377 px (435 com «Personalizar»): a 390×600, ou a 390×700 com as
+   categorias abertas, sobra menos do que cabeçalho + compositor, e como o
+   cabeçalho não descia abaixo do seu conteúdo (min-height: auto) empurrava o
+   compositor para fora da Sheet, por baixo do aviso. Enquanto o aviso está à
+   vista o cabeçalho cede primeiro — corta-se por baixo (o avatar), o título e
+   o fecho ficam no topo. Sem aviso nada muda. */
+html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* Toasts (sonner). Não são nossos: o sonner põe `--offset-bottom` (e
+   `--mobile-offset-bottom` até 600 px) inline no <ol> e posiciona com
+   `[data-sonner-toaster][data-y-position=bottom] { bottom: var(...) }`.
+   Soma-se a altura do aviso a essas mesmas variáveis — a especificidade
+   desta regra (html + classe + 2 atributos) ganha à dele sem !important. O
+   bloco estreito repete o limiar de 600 px do próprio sonner (v2). */
+html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
+    bottom: calc(var(--offset-bottom, 24px) + var(--lf-cookie-notice-height, 0px));
+}
+
+@media (max-width: 600px) {
+    html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
+        bottom: calc(var(--mobile-offset-bottom, 16px) + var(--lf-cookie-notice-height, 0px));
+    }
+}

@@ -273,26 +273,47 @@ assert(
     planos.find((p) => p.tipo === 42).coberturasOpcionais.length === 10,
     "e o fixture continua a mandar ao ecrã as DEZ que a API devolve no Total — é o componente que tira as oito",
 );
-assert(caixas === oferecidas,
-    `continua a haver uma caixa por cobertura oferecida, incluindo a desconhecida (${oferecidas}; vi ${caixas})`);
-
-// D4. Uma cobertura da API = UMA caixa, mesmo quando são 4 linhas comerciais.
-const labels = html.match(/<label\b[^>]*>[\s\S]*?<\/label>/g) || [];
-assert(labels.length === oferecidas, `${oferecidas} linhas selecionáveis (vi ${labels.length})`);
-const labelInternacional = labels.map(plain).find((t) => t.includes("Segunda Opinião Médica Internacional"));
-assert(
-    labelInternacional &&
-        ["Acesso à Rede Ibérica", "Acesso à Rede Bem-Estar", "Programa de Acompanhamento de Doentes"].every((n) =>
-            labelInternacional.includes(n),
-        ),
-    "as quatro linhas do código 23 vivem dentro da MESMA caixa de seleção",
+// Desde o LF-100303 uma cobertura de VÁRIAS linhas comerciais tem uma caixa
+// por linha (todas a mesma opção — ver `healthCoverageLinesGrouped.test.mjs`).
+// Por isso o que se conta aqui são LINHAS oferecidas, não coberturas: no
+// fixture, o código 4 são 2 linhas e o 23 são 4, nos planos 40 e 41 (no Total
+// não estão à venda).
+const linhasOferecidas = planos.reduce(
+    (n, p) =>
+        n +
+        p.coberturasOpcionais
+            .filter((c) => !(p.tipo === 42 && INCLUIDAS_NO_TOTAL.includes(c.codigo)))
+            .reduce((m, c) => m + healthCoverageLines(p.tipo, c).linhas.length, 0),
+    0,
 );
+assert(linhasOferecidas === 29, `21 coberturas = 29 linhas comerciais oferecidas (contei ${linhasOferecidas})`);
+assert(caixas === linhasOferecidas,
+    `continua a haver uma caixa por linha oferecida, incluindo a desconhecida (${linhasOferecidas}; vi ${caixas})`);
+
+// D4. Uma cobertura da API = UMA opção, mesmo quando são 4 linhas comerciais:
+// as quatro linhas do código 23 vivem no MESMO <fieldset>, cada uma com a sua
+// caixa, e as quatro caixas têm o `id` da MESMA chave de opção (`41-23-0`).
+const labels = html.match(/<label\b[^>]*>[\s\S]*?<\/label>/g) || [];
+assert(labels.length === linhasOferecidas, `${linhasOferecidas} linhas selecionáveis (vi ${labels.length})`);
+const fieldsets = html.match(/<fieldset\b[^>]*>[\s\S]*?<\/fieldset>/g) || [];
+const grupoInternacional = fieldsets.map(plain).find((t) => t.includes("Segunda Opinião Médica Internacional"));
+assert(
+    grupoInternacional &&
+        ["Acesso à Rede Ibérica", "Acesso à Rede Bem-Estar", "Programa de Acompanhamento de Doentes"].every((n) =>
+            grupoInternacional.includes(n),
+        ),
+    "as quatro linhas do código 23 vivem dentro do MESMO grupo (fieldset)",
+);
+const fieldsetInternacional = fieldsets.find((f) => f.includes("Segunda Opinião Médica Internacional"));
+const chavesInternacional = [...fieldsetInternacional.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1].replace(/-linha-\d+$/, ""));
+assert(chavesInternacional.length === 4, `o código 23 tem 4 caixas (vi ${chavesInternacional.length})`);
+assert(new Set(chavesInternacional).size === 1, `…todas da MESMA opção (${[...new Set(chavesInternacional)].join(", ")})`);
 
 // D5. Os capitais errados desapareceram do ecrã.
-const labelMorte = labels.map(plain).find((t) => t.includes("Morte por Acidente"));
-assert(labelMorte.includes("25.000 €"), `Morte por Acidente mostra 25.000 € (linha: «${labelMorte}»)`);
-assert(!labelMorte.includes("Sem limite"), "Morte por Acidente já não diz «Sem limite»");
-assert(labelMorte.includes("Ambulatório em Caso de Acidente") && labelMorte.includes("2.500 €"),
+const grupoMorte = fieldsets.map(plain).find((t) => t.includes("Morte por Acidente"));
+assert(grupoMorte.includes("25.000 €"), `Morte por Acidente mostra 25.000 € (grupo: «${grupoMorte}»)`);
+assert(!grupoMorte.includes("Sem limite"), "Morte por Acidente já não diz «Sem limite»");
+assert(grupoMorte.includes("Ambulatório em Caso de Acidente") && grupoMorte.includes("2.500 €"),
     "…e traz a segunda linha comercial, de subscrição cumulativa");
 
 const ambulatorios = labels.map(plain).filter((t) => t.startsWith("Ambulatório Capital"));
