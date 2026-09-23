@@ -20,8 +20,20 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
     const { auth } = usePage().props;
     const isAuthenticated = !!auth?.user;
 
-    // If no type is provided, show the selection page
-    if (!type) {
+    // Os tipos que esta página sabe renderizar. LF-100175 — antes daqui saía o
+    // `'health-rvs'`, e a lista existe por causa disso: o render lá em baixo é
+    // uma fila de `type === '…' &&`, sem ramo por omissão, por isso um tipo que
+    // ninguém reconheça não dava erro nenhum — dava uma página EM BRANCO (só o
+    // rodapé, no lado público; nada, no autenticado). Retirar um tipo da lista
+    // sem isto transformava a morada antiga numa página vazia em vez de um 404,
+    // que é pior: o cliente não percebe que se enganou e nós não vemos nada nos
+    // registos. Um tipo desconhecido cai no selector, que é sempre uma página
+    // inteira e diz ao visitante o que pode fazer a seguir.
+    const KNOWN_TYPES = ['vh', 'vp', 'health', 'personal-accidents'];
+
+    // If no type is provided — or it is not one we can render — show the
+    // selection page.
+    if (!type || !KNOWN_TYPES.includes(type)) {
         // Public layout (guest)
         if (!isAuthenticated) {
             return (
