@@ -91,8 +91,20 @@ assert.strictEqual(greetingOf('Francisco Barbosa Dias'), 'Francisco D.', 'a inic
 assert.strictEqual(greetingOf('Élio Órfão'), 'Élio Ó.', 'iniciais acentuadas contam como letra');
 assert.strictEqual(greetingOf('Matos'), 'Matos', 'um só nome sai inteiro, sem ponto');
 
+// Revisão (LF-100294): fora do token não alfabético, o formato é o de main,
+// caso a caso. «Francisco B.» é o que o CEO vê hoje em prod: não muda.
+assert.strictEqual(greetingOf('Francisco Barbosa'), 'Francisco B.', 'âncora: o CEO continua «Francisco B.»');
+assert.strictEqual(greetingOf('Maria da Silva'), 'Maria S.', 'a partícula do meio não conta: inicial do último nome');
+assert.strictEqual(greetingOf('José Luís'), 'José L.', 'dois nomes próprios: o segundo abrevia-se como em main');
+assert.strictEqual(greetingOf('Mário Sá-Carneiro'), 'Mário S.', 'apelido com hífen e acento: só a inicial');
+assert.strictEqual(greetingOf('Ana  Matos'), 'Ana M.', 'dois espaços seguidos não mudam o resultado');
+assert.strictEqual(greetingOf('  Ana Matos  '), 'Ana M.', 'espaços nas pontas são ignorados');
+assert.strictEqual(greetingOf(''), '', 'nome vazio: saudação sem nome, sem rebentar');
+assert.strictEqual(greetingOf(null), '', 'nome null: saudação sem nome, sem rebentar');
+
 // O defeito: um último token numérico sai inteiro, não «abreviado».
 assert.strictEqual(greetingOf('Utilizador 20'), 'Utilizador 20',
     '«Utilizador 20» não pode sair «Utilizador 2.» — esse é o nome de outra conta');
+assert.strictEqual(greetingOf('Utilizador 7'), 'Utilizador 7', 'um dígito só também sai sem ponto');
 
 console.log('  ok - greetingName (Ana Matos → Ana M.; Utilizador 20 inteiro)');

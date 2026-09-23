@@ -153,6 +153,11 @@ for (const role of ROLES) {
 
     assert.ok(t.Equipa, `${role}: o separador «Equipa» não foi encontrado no painel`);
     assert.ok(t.Pessoal, `${role}: o separador «Pessoal» não foi encontrado no painel`);
+    // Revisão: o painel é o do papel. Sem isto, o CEO desenhado com o painel
+    // do DE (mesmos «Equipa»/«Pessoal») passava. «Carteiras» só existe no do
+    // CEO. O DE e o DDJ têm separadores iguais: trocá-los não é visível aqui.
+    assert.strictEqual(Boolean(t.Carteiras), role === 'CEO',
+        `${role}: o separador «Carteiras» é só do painel do CEO — o painel desenhado não é o do papel`);
     assert.strictEqual(t.Equipa.href, '/__route__/dashboard.team',
         `${role}: o separador «Equipa» tem de abrir dashboard.team (a estrutura), abre ${t.Equipa.href}`);
     assert.strictEqual(t.Pessoal.href, '/__route__/dashboard',
