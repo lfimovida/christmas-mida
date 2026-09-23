@@ -4,10 +4,11 @@ import DateInput from "../DateInput";
 
 // `errors` (LF-100259): { birthDay1Insurance?, birthDay2Insurance? } — a
 // mensagem de cada data sai por baixo do respectivo título.
-// `ageLimits` ({ min, max }, LF-1153): limites que o simulador PÚBLICO aplica
-// antes de chamar a seguradora, ditos debaixo da data de nascimento — como o
-// simulador de Acidentes Pessoais faz. Null no simulador do staff, que não
-// tem limites nossos (M3).
+// `ageLimits` ({ min, max }, LF-1153): limites que o servidor aplica antes de
+// chamar a seguradora, ditos debaixo da data de nascimento — como o simulador
+// de Acidentes Pessoais faz. Valem nos DOIS formulários, público e interno
+// (decisão do André, 22/09/2026): uma cotação fora dos limites de subscrição
+// não é emitível, e quem cota tem de o saber antes de a mostrar ao cliente.
 export default function InsuredPeople({ formData, onChange, errors = {}, ageLimits = null }) {
     const handleFieldChange = (fields) => {
         onChange({ ...formData, ...fields });

@@ -31,6 +31,28 @@ class VidaPlenoCapitalMinimumTest extends TestCase
 
     private const MIN = ProductLimits::VIDA_PLENO_MIN_CAPITAL;
 
+    /**
+     * O CHÃO DA SEGURADORA, transcrito de observação — não uma constante
+     * nossa, e de propósito escrito aqui como número e não como
+     * `ProductLimits::VIDA_PLENO_MIN_CAPITAL` (prender a nossa constante a ela
+     * própria não prova nada).
+     *
+     * Proveniência:
+     *  - André, 22/09/2026, quando a revisão perguntou se os 120 000 € eram
+     *    inventados: «se testares a API acontece» — ou seja, é comportamento
+     *    observável da Real Vida, que sobe sozinha o capital que vem abaixo
+     *    deste valor;
+     *  - o commit que o introduziu (183116bbb, 03/12/2025, André): «If capital
+     *    < 120000, send 120000 to API (minimum required)»;
+     *  - a sugestão que o próprio ecrã dá no erro `capital_invalid`:
+     *    «experimente valores como 120.000€, 150.000€ ou 200.000€».
+     *
+     * SE A REAL VIDA MUDAR ESTE CHÃO, é aqui que se muda — e os dois testes
+     * abaixo ficam vermelhos até a nossa constante ser reconciliada com ele.
+     * É esse o ponto: descobrir por um teste vermelho, não por um cliente.
+     */
+    private const OBSERVED_INSURER_FLOOR = 120000;
+
     /** Capital que a seguradora falsa devolve na cotação seguinte (ver os quadrantes). */
     private int $quotedCapital = self::MIN;
 
@@ -106,8 +128,9 @@ class VidaPlenoCapitalMinimumTest extends TestCase
     }
 
     /**
-     * M3 (decisão do André): o mínimo é do simulador PÚBLICO. Um GC pode
-     * precisar de outro valor — cota-se, e se a seguradora recusar é um 422.
+     * O mínimo de CAPITAL é do simulador PÚBLICO (ao contrário dos limites de
+     * idade, que valem nos dois). Um GC pode precisar de outro valor —
+     * cota-se, a seguradora ajusta se quiser, e o ajuste é dito.
      */
     public function test_the_internal_simulator_quotes_whatever_capital_the_staff_enters(): void
     {
@@ -123,6 +146,71 @@ class VidaPlenoCapitalMinimumTest extends TestCase
             ->assertJsonPath('capital_adjustment.message', 'A Real Vida ajustou o capital para o mínimo do produto: 120 000 €.');
 
         $this->assertSame(50000, $this->sentTo('sims/fulllife')['capital']);
+    }
+
+    /**
+     * O QUE A SEGURADORA FAZ com um capital abaixo do chão dela — a
+     * observação que justifica o número, encenada com uma resposta FALSA da
+     * Real Vida (a API real não se martela a partir daqui).
+     *
+     * Lê-se assim: pedimos 100 000, mandamos 100 000 (nunca mais uma subida
+     * silenciosa nossa), a seguradora responde com o capital dela, e o
+     * visitante/consultor É INFORMADO de que o capital mudou — com os dois
+     * valores. O caminho é o simulador interno porque o público recusa antes
+     * de chamar; é justamente por o interno não ter esse portão que dá para
+     * ver a seguradora a ajustar.
+     */
+    public function test_the_insurer_raises_a_capital_below_its_floor_and_we_say_so(): void
+    {
+        // A resposta é a da seguradora, com o chão DELA — não a nossa constante.
+        $this->fakeRealVida([
+            self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::OBSERVED_INSURER_FLOOR]), 200),
+        ]);
+        $staff = User::factory()->create(['can_access_insurance' => true]);
+
+        $response = $this->actingAs($staff)
+            ->postJson(route('simulate-vp'), $this->vpPayload(['capital' => 100000]));
+
+        $response->assertOk()
+            ->assertJsonPath('capital_adjustment.requested', 100000)
+            ->assertJsonPath('capital_adjustment.applied', self::OBSERVED_INSURER_FLOOR);
+        $this->assertStringContainsString(
+            '120 000 €',
+            $response->json('capital_adjustment.message'),
+            'O aviso tem de dizer o capital que ficou, senão o ajuste é tão silencioso como o bump que o LF-1154 removeu.'
+        );
+
+        // O pedido chega à seguradora TAL E QUAL: o ajuste é dela, não nosso.
+        $this->assertSame(100000, $this->sentTo('sims/fulllife')['capital']);
+    }
+
+    /**
+     * O PIN do número: a fronteira que o simulador público aplica é
+     * exactamente o chão observado da seguradora, medido pelo comportamento
+     * do endpoint — um euro abaixo é recusado, o valor exacto é aceite e
+     * segue intacto.
+     *
+     * As duas metades são precisas: só a recusa passaria com uma validação
+     * que recusasse tudo. Se alguém mexer em
+     * ProductLimits::VIDA_PLENO_MIN_CAPITAL sem mexer em
+     * self::OBSERVED_INSURER_FLOOR (ou ao contrário), uma das metades fica
+     * vermelha.
+     */
+    public function test_our_public_floor_is_the_insurers_observed_floor(): void
+    {
+        $this->fakeRealVida([
+            self::VP_QUOTE => Http::response($this->vpQuote(['capital' => self::OBSERVED_INSURER_FLOOR]), 200),
+        ]);
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => self::OBSERVED_INSURER_FLOOR - 1]))
+            ->assertStatus(422)
+            ->assertJsonPath('error_type', 'capital_invalid');
+        $this->assertRealVidaNotCalled();
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload(['capital' => self::OBSERVED_INSURER_FLOOR]))
+            ->assertOk()
+            ->assertJsonPath('capital_adjustment', null);
+        $this->assertSame(self::OBSERVED_INSURER_FLOOR, $this->sentTo('sims/fulllife')['capital']);
     }
 
     // ------------------------------------------------------------- (a)
@@ -286,17 +374,27 @@ class VidaPlenoCapitalMinimumTest extends TestCase
                 ->where('ageLimits.max', ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE));
     }
 
-    /** M3: the staff forms show no product limits — the props are not even sent. */
-    public function test_the_staff_pages_send_no_product_limits(): void
+    /**
+     * Os formulários do staff dizem a IDADE (o limite é o mesmo para toda a
+     * gente e quem cota tem de o ler antes de submeter), mas NÃO a dica do
+     * capital mínimo: esse portão é só do público — no interno quem ajusta o
+     * capital é a seguradora, e o que se mostra é o ajuste dela.
+     */
+    public function test_the_staff_pages_show_the_age_limits_but_not_the_capital_minimum(): void
     {
         $staff = User::factory()->create(['can_access_insurance' => true]);
 
         $this->actingAs($staff)->get(route('simulate.vp'))
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->missing('minCapital')->missing('ageLimits'));
+            ->assertInertia(fn ($page) => $page
+                ->missing('minCapital')
+                ->where('ageLimits.min', ProductLimits::VIDA_PLENO_MIN_AGE)
+                ->where('ageLimits.max', ProductLimits::VIDA_PLENO_MAX_AGE));
 
         $this->actingAs($staff)->get(route('simulate.personal-accidents'))
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->missing('ageLimits'));
+            ->assertInertia(fn ($page) => $page
+                ->where('ageLimits.min', ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE)
+                ->where('ageLimits.max', ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE));
     }
 }

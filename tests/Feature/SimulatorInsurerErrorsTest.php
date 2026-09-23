@@ -195,20 +195,60 @@ class SimulatorInsurerErrorsTest extends TestCase
     }
 
     /**
-     * M3 (revisão #337, decisão do André): os limites de idade só valem no
-     * simulador público. O staff cota o que introduzir — o pedido chega à
-     * seguradora e a resposta dela é a resposta.
+     * OS LIMITES DE IDADE VALEM PARA TODA A GENTE (decisão do André,
+     * 22/09/2026 — reverte o M3 da revisão, que os tinha tirado do simulador
+     * interno). A razão é a emissão: uma cotação fora dos limites de
+     * subscrição não pode ser emitida, e um consultor que a apresente só
+     * descobre o problema quando já prometeu um preço ao cliente.
+     *
+     * O teste tem as DUAS metades de propósito. Só a recusa passaria com um
+     * validador que recusasse tudo — é preciso ver o dentro-dos-limites a
+     * cotar para saber que o portão é o da idade e não um portão fechado.
      */
-    public function test_the_internal_personal_accidents_simulator_has_no_age_gate(): void
+    public function test_the_internal_personal_accidents_simulator_has_the_same_age_gate(): void
     {
         $this->fakeRealVida();
+        $staff = $this->staffUser();
 
-        $this->actingAs($this->staffUser())
-            ->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => '1900-01-01']))
+        $response = $this->actingAs($staff)
+            ->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => '1900-01-01']));
+
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error', ProductLimits::ageLimitMessage(
+                ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
+                ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
+            ));
+        $this->assertArrayHasKey('birthday', $response->json('errors'), 'O erro tem de sair debaixo do campo.');
+        $this->assertRealVidaNotCalled();
+        $this->assertSame(0, Simulation::count());
+
+        // Controlo positivo: dentro dos limites, o staff cota na mesma.
+        $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $this->paPayload())->assertOk();
+        $this->assertSame(1, Simulation::count());
+    }
+
+    /** As mesmas fronteiras do público, pelo endpoint interno (inclusivas). */
+    public function test_the_internal_personal_accidents_age_bounds_are_the_public_ones(): void
+    {
+        $this->fakeRealVida();
+        $staff = $this->staffUser();
+
+        $youngest = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE)->format('Y-m-d');
+        $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => $youngest]))
             ->assertOk();
 
-        $this->assertStringStartsWith('1900-01-01', $this->sentTo('sims/apg/quote')['birthday']);
-        $this->assertSame(1, Simulation::count());
+        $oldest = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE)->format('Y-m-d');
+        $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => $oldest]))
+            ->assertOk();
+
+        $tooYoung = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE - 1)->format('Y-m-d');
+        $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => $tooYoung]))
+            ->assertStatus(422);
+
+        $tooOld = now()->subYears(ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE + 1)->format('Y-m-d');
+        $this->actingAs($staff)->postJson(route('simulate-personal-accidents'), $this->paPayload(['birthday' => $tooOld]))
+            ->assertStatus(422);
     }
 
     /**
@@ -490,16 +530,46 @@ class SimulatorInsurerErrorsTest extends TestCase
         $this->assertNoRawInsurerText($response->getContent());
     }
 
-    /** M3: no age gate on the staff Vida Pleno simulator either — the insurer answers. */
-    public function test_the_internal_vida_pleno_simulator_has_no_age_gate(): void
+    /**
+     * O mesmo portão de idade no Vida Pleno interno (decisão do André,
+     * 22/09/2026). Com as duas metades: recusa fora dos limites, cotação
+     * dentro deles — um validador que recusasse tudo passava só na primeira.
+     */
+    public function test_the_internal_vida_pleno_simulator_has_the_same_age_gate(): void
+    {
+        $this->fakeRealVida();
+        $staff = $this->staffUser();
+
+        $response = $this->actingAs($staff)
+            ->postJson(route('simulate-vp'), $this->vpPayload(['birthDay1Insurance' => '1900-01-01T00:00:00.000Z']));
+
+        $response->assertStatus(422)
+            ->assertJsonPath('error', ProductLimits::ageLimitMessage(
+                ProductLimits::VIDA_PLENO_MIN_AGE,
+                ProductLimits::VIDA_PLENO_MAX_AGE
+            ));
+        $this->assertArrayHasKey('birthDay1Insurance', $response->json('errors'));
+        $this->assertRealVidaNotCalled();
+        $this->assertSame(0, Simulation::count());
+
+        // Controlo positivo.
+        $this->actingAs($staff)->postJson(route('simulate-vp'), $this->vpPayload())->assertOk();
+        $this->assertSame(1, Simulation::count());
+    }
+
+    /** O 2.º titular do Vida Pleno interno tem o mesmo portão. */
+    public function test_the_internal_vida_pleno_second_insured_has_the_same_age_gate(): void
     {
         $this->fakeRealVida();
 
-        $this->actingAs($this->staffUser())
-            ->postJson(route('simulate-vp'), $this->vpPayload(['birthDay1Insurance' => '1900-01-01T00:00:00.000Z']))
-            ->assertOk();
+        $response = $this->actingAs($this->staffUser())->postJson(route('simulate-vp'), $this->vpPayload([
+            'numberOfInsurances' => 2,
+            'birthDay2Insurance' => '1900-01-01T00:00:00.000Z',
+        ]));
 
-        $this->assertStringStartsWith('1900-01-01', $this->sentTo('sims/fulllife')['birthDay1Insurance']);
+        $response->assertStatus(422);
+        $this->assertArrayHasKey('birthDay2Insurance', $response->json('errors'));
+        $this->assertRealVidaNotCalled();
     }
 
     // --------------------------------------------------- Vida Habitação

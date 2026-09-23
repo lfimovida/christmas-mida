@@ -520,37 +520,27 @@ class SimulateController extends Controller
     }
 
     /**
-     * Server-side rules for the PUBLIC Acidentes Pessoais simulator (LF-1153).
-     * M3 (revisão #337): the staff simulator does not run these — staff quote
-     * what they enter and the insurer's own validation answers (422 pt-PT).
+     * Server-side rules for the Acidentes Pessoais simulator (LF-1153) —
+     * PUBLIC **and** internal.
      *
      * The APG API validates the birth date itself but answers with a code the
      * visitor cannot read — and it accepted an 11-year-old. Same pattern as the
      * health simulator (LF-100177): shape and age are checked here, before a
      * Real Vida token is spent; the enums are the QuoteRequestV2Dto's.
      *
+     * OS LIMITES DE IDADE VALEM PARA TODA A GENTE, o simulador interno
+     * incluído (decisão do André, 22/09/2026 — reverte o M3 da revisão). A
+     * razão é a emissão: uma cotação fora dos limites de subscrição NÃO é
+     * emitível, e um consultor que a apresente ao cliente só descobre o
+     * problema na emissão, quando já prometeu um preço. Barrar na simulação é
+     * barato; desfazer uma promessa não é. A FORMA (LOW-4 da revisão) era já
+     * validada nos dois lados: um POST sem `birthday`/`payment`/`version`
+     * rebentava dentro do construtor do payload e saía como 503 «seguradora
+     * indisponível» (mais um evento no GlitchTip) por um erro de input.
+     *
      * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
      */
     private function validatePersonalAccidentsRequest(Request $request)
-    {
-        return $this->validatePersonalAccidentsFields($request, withProductLimits: true);
-    }
-
-    /**
-     * LOW-4 (revisão #337) — a FORMA do pedido de Acidentes Pessoais, sem os
-     * limites do produto: é o que o simulador do STAFF valida. Sem isto, um
-     * POST sem `birthday`/`payment`/`version` rebentava dentro do construtor
-     * do payload e saía como 503 «seguradora indisponível» (mais um evento no
-     * GlitchTip) por um erro de input.
-     *
-     * NÃO é um portão de produto: nenhuma idade é recusada aqui (M3).
-     */
-    private function validatePersonalAccidentsShape(Request $request)
-    {
-        return $this->validatePersonalAccidentsFields($request, withProductLimits: false);
-    }
-
-    private function validatePersonalAccidentsFields(Request $request, bool $withProductLimits)
     {
         $data = $request->all();
 
@@ -575,42 +565,43 @@ class SimulateController extends Controller
             'quoteQuestions.array'   => 'Questionário inválido',
         ]);
 
-        // M3: os limites do produto (idade) são do simulador PÚBLICO; o do
-        // staff chega aqui por validatePersonalAccidentsShape() e não os corre.
-        if ($withProductLimits) {
-            $validator->after(function ($validator) use ($data) {
-                $this->addAgeError(
-                    $validator,
-                    'birthday',
-                    $data['birthday'] ?? null,
-                    ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
-                    ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
-                );
-            });
-        }
+        // A idade corre SEMPRE — público e interno (ver o docblock).
+        $validator->after(function ($validator) use ($data) {
+            $this->addAgeError(
+                $validator,
+                'birthday',
+                $data['birthday'] ?? null,
+                ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
+                ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
+            );
+        });
 
         return $validator->fails() ? $this->validationFailure($validator) : null;
     }
 
     /**
-     * Server-side rules for the PUBLIC Vida Pleno simulator (LF-1153 age,
-     * LF-1154 capital). Only the fields the two cards are about — the fulllife
-     * API validates the rest and its refusal now arrives as a readable 422.
+     * Server-side rules for the Vida Pleno simulator (LF-1153 age, LF-1154
+     * capital). Only the fields the two cards are about — the fulllife API
+     * validates the rest and its refusal now arrives as a readable 422.
      *
-     * The capital minimum (ProductLimits::VIDA_PLENO_MIN_CAPITAL) is a REAL
-     * product limit, established against the live API — see the constant's
-     * docblock for the evidence. What LF-1154 forbids is the way it used to be
-     * applied: getSimulationResultForVP raised anything below it to 120 000 in
-     * SILENCE and the page showed the adjusted figure as if it were the one
-     * asked for. So it is now a visible refusal — 422 with the value, on the
-     * `capital` field, plus the hint on the form — never a bump.
+     * A fronteira entre público e interno é UMA e está no argumento:
      *
-     * M3: the staff simulator does not run this. A GC may legitimately need
-     * another value; if the insurer refuses it, that is a 422 pt-PT too.
+     *  - IDADE: vale nos dois (decisão do André, 22/09/2026 — reverte o M3 da
+     *    revisão). Uma cotação fora dos limites de subscrição não é emitível,
+     *    e o erro aparecia só na emissão, caro de desfazer;
+     *  - CAPITAL MÍNIMO: só no público (`$withCapitalMinimum`). Este chão é da
+     *    SEGURADORA, não nosso — ela sobe sozinha o que vem abaixo dele (ver o
+     *    docblock de ProductLimits::VIDA_PLENO_MIN_CAPITAL). O que o LF-1154
+     *    proibiu foi a nossa subida SILENCIOSA de 100 000 → 120 000 com a
+     *    página a mostrar o ajustado como se fosse o pedido. Ao visitante
+     *    respondemos antes de gastar um token (422 no campo `capital` + dica no
+     *    formulário); ao staff deixamos a seguradora ajustar e dizemos o que
+     *    ela fez (`capital_adjustment`), que é como se observa a fronteira real
+     *    do produto sem martelar a API.
      *
      * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
      */
-    private function validateVPRequest(Request $request)
+    private function validateVPRequest(Request $request, bool $withCapitalMinimum = true)
     {
         $data = $request->all();
         $twoInsured = is_numeric($data['numberOfInsurances'] ?? null) && (int) $data['numberOfInsurances'] === 2;
@@ -619,7 +610,9 @@ class SimulateController extends Controller
             'numberOfInsurances' => ['nullable', Rule::in([1, 2])],
             'birthDay1Insurance' => ['required', 'string', 'date'],
             'birthDay2Insurance' => [Rule::requiredIf($twoInsured), 'nullable', 'string', 'date'],
-            'capital'            => ['required', 'numeric', 'min:' . ProductLimits::VIDA_PLENO_MIN_CAPITAL],
+            'capital'            => $withCapitalMinimum
+                ? ['required', 'numeric', 'min:' . ProductLimits::VIDA_PLENO_MIN_CAPITAL]
+                : ['required', 'numeric'],
         ], [
             'numberOfInsurances.in'       => 'Selecione o número de pessoas seguras',
             'birthDay1Insurance.required' => 'Introduza a data de nascimento do 1.º titular',
@@ -650,20 +643,22 @@ class SimulateController extends Controller
     }
 
     /**
-     * Vida Pleno PUBLIC page props (LF-1153 / LF-1154).
+     * Vida Pleno page props (LF-1153 / LF-1154).
      *
-     * M3: the staff form receives none of these — the limits are the public
-     * simulator's, and staff quote what they enter.
+     * A dica de idade vai aos DOIS formulários — o limite é o mesmo para toda
+     * a gente, e quem cota tem de o ler ANTES de submeter (é esse o ponto de
+     * barrar na simulação em vez de na emissão). A dica do capital mínimo é só
+     * do público: no interno não há esse portão, quem ajusta é a seguradora e
+     * o que se mostra é o ajuste que ela fez.
      */
-    private function vpLimitsProps(): array
+    private function vpLimitsProps(bool $withMinCapital): array
     {
-        return [
-            'minCapital' => ProductLimits::VIDA_PLENO_MIN_CAPITAL,
+        return ($withMinCapital ? ['minCapital' => ProductLimits::VIDA_PLENO_MIN_CAPITAL] : []) + [
             'ageLimits'  => ['min' => ProductLimits::VIDA_PLENO_MIN_AGE, 'max' => ProductLimits::VIDA_PLENO_MAX_AGE],
         ];
     }
 
-    /** Acidentes Pessoais PUBLIC page props (LF-1153; M3: the staff form shows no hints). */
+    /** Acidentes Pessoais page props (LF-1153): a dica de idade vale nos dois formulários. */
     private function personalAccidentsLimitsProps(): array
     {
         return [
@@ -1470,7 +1465,9 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ];
+            // A dica de idade também aqui: o limite é o mesmo do público (o
+            // capital mínimo não — ver vpLimitsProps).
+        ] + $this->vpLimitsProps(withMinCapital: false);
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1506,7 +1503,7 @@ class SimulateController extends Controller
         $props = [
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
-        ];
+        ] + $this->personalAccidentsLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1529,10 +1526,15 @@ class SimulateController extends Controller
             ], 400);
         }
 
-        // M3 (revisão #337, decisão do André): os limites do produto
-        // (idade, capital mínimo) só valem no simulador PÚBLICO; o staff cota
-        // o que introduzir e a validação é a da seguradora — que continua a
-        // chegar como 422 em português (simulationFailure).
+        // Os limites de IDADE valem aqui como no público (decisão do André,
+        // 22/09/2026): quem cota fora deles produz uma proposta que não pode
+        // ser emitida, e o erro só aparecia na emissão. O capital mínimo NÃO:
+        // esse chão é da seguradora, que o aplica sozinha, e o que o staff
+        // recebe é o `capital_adjustment` a dizer o que ela fez.
+        if ($validationError = $this->validateVPRequest($request, withCapitalMinimum: false)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1792,11 +1794,10 @@ class SimulateController extends Controller
     {
         Log::info("Personal Accidents Simulation Request", $this->simulationLogContext($request->all()));
 
-        // M3 (revisão #337): sem limites de idade no simulador interno — o
-        // staff cota o que introduzir; a recusa da seguradora chega como 422.
-        // A FORMA é validada na mesma (LOW-4): campos em falta são um 422, não
-        // uma avaria da seguradora.
-        if ($validationError = $this->validatePersonalAccidentsShape($request)) {
+        // Mesma validação do público — forma (LOW-4) E limites de idade
+        // (decisão do André, 22/09/2026): uma cotação fora dos limites de
+        // subscrição não é emitível, e o consultor só o descobria na emissão.
+        if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
             return $validationError;
         }
 
@@ -1990,7 +1991,7 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ] + $this->vpLimitsProps();
+        ] + $this->vpLimitsProps(withMinCapital: true);
 
         return Inertia::render('Simulate/Index', $props);
     }
