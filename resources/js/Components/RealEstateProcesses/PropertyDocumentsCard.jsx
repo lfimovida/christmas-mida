@@ -248,7 +248,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
                                 {/* Received from the owner, not yet counted: a wrong
                                     file must not close the checklist on its own. */}
-                                {item.received?.status === "pending" && (
+                                {item.received?.status === "pending" && item.received?.submitted && (
                                     <div className="mt-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
                                         <p className="text-xs font-bold text-amber-900">Recebido do proprietário — por validar</p>
                                         <p className="text-[11px] text-amber-800 mt-0.5 break-all">{item.received.name} · enviado em {item.received.uploaded_at_formatted}</p>

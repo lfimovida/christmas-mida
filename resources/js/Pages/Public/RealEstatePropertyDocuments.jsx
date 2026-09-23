@@ -4,6 +4,7 @@ import SeoHead from "@/Components/SeoHead";
 
 const STATE_META = {
     missing: { label: "Em falta", className: "bg-[#E6E6E6] text-black" },
+    draft: { label: "Carregado — por submeter", className: "bg-sky-100 text-sky-900" },
     waiting: { label: "Enviado — a aguardar validação", className: "bg-amber-100 text-amber-900" },
     rejected: { label: "Rejeitado — envia outro", className: "bg-red-100 text-red-800" },
     accepted: { label: "Aceite", className: "bg-green-100 text-green-800" },
@@ -18,15 +19,30 @@ const STATE_META = {
  * all at once (a certidão takes days), and every file he sends is kept. What
  * he sends waits for the consultant; only an accepted file is closed here.
  */
-export default function RealEstatePropertyDocuments({ state, token, clientName, propertyLabel, consultantName, documents = [], acceptedFormats }) {
+export default function RealEstatePropertyDocuments({ state, token, clientName, propertyLabel, consultantName, documents = [], draftCount = 0, missingRequired = 0, lastSubmittedAt = null, acceptedFormats }) {
     const { errors = {}, flash = {} } = usePage().props;
     const [busyId, setBusyId] = useState(null);
     const [progress, setProgress] = useState(null);
+    const [showConfirm, setShowConfirm] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+
+    // «Submeter documentos», as in credit: uploads stay drafts until then, and
+    // submitting with required documents still missing asks first.
+    const postSubmit = () => {
+        setSubmitting(true);
+        router.post(route("public.real-estate-property-docs.submit", { token }), {}, {
+            preserveScroll: true,
+            onFinish: () => { setSubmitting(false); setShowConfirm(false); },
+        });
+    };
+    const requestSubmit = () => (missingRequired > 0 ? setShowConfirm(true) : postSubmit());
 
     const accepted = (acceptedFormats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",");
     const done = documents.filter((d) => d.state === "accepted").length;
 
-    const upload = (doc, file) => {
+    const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : ""; } catch { return iso; } };
+
+    const upload = (doc, file, input) => {
         if (!file) return;
         setBusyId(doc.id);
         router.post(
@@ -36,7 +52,13 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                 forceFormData: true,
                 preserveScroll: true,
                 onProgress: (p) => setProgress(p?.percentage ?? null),
-                onFinish: () => { setBusyId(null); setProgress(null); },
+                onFinish: () => {
+                    setBusyId(null);
+                    setProgress(null);
+                    // As in credit: clear the input, or picking the same file
+                    // again fires no change event and nothing happens.
+                    if (input) input.value = "";
+                },
             }
         );
     };
@@ -53,14 +75,32 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                         <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{clientName ? `, ${clientName}` : ""}!</h2>
                         <p className="mt-4 leading-relaxed text-neutral-700">
                             Para podermos promover o teu imóvel{propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}</span>)</> : ""} precisamos dos documentos abaixo.
-                            Envia-os um a um, em PDF ou numa fotografia legível — não precisas de ter tudo de uma vez.
+                            Carrega-os um a um, em PDF ou numa fotografia legível, e no fim carrega em «Submeter documentos» — não precisas de ter tudo de uma vez.
                             {consultantName ? <> O teu consultor, <span className="font-bold text-black">{consultantName}</span>, confirma cada um.</> : " O teu consultor confirma cada um."}
                         </p>
 
                         <p className="mt-6 text-sm font-bold text-black">{done} de {documents.length} {documents.length === 1 ? "documento aceite" : "documentos aceites"}</p>
 
                         {flash?.success && <p className="mt-3 rounded-xl bg-green-50 px-4 py-2.5 text-sm text-green-800">{flash.success}</p>}
-                        {errors.file && <p className="mt-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file}</p>}
+                        {(errors.file || errors.submit) && <p className="mt-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file || errors.submit}</p>}
+                        {/* After a submission, as the credit page does: what was
+                            sent and when, and that the rest can follow later. */}
+                        {draftCount === 0 && lastSubmittedAt && (
+                            <div className="mt-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                                <p className="font-bold">Recebido — o teu consultor já pode começar a validar</p>
+                                <p className="mt-1">
+                                    Enviaste os documentos em <strong>{formatDate(lastSubmittedAt)}</strong>.{" "}
+                                    {missingRequired > 0
+                                        ? <>Ainda podes <strong>carregar os restantes</strong> abaixo e submetê-los quando quiseres.</>
+                                        : "Já entregaste tudo. Se precisares, ainda podes substituir um documento enquanto o teu consultor não o aceitar."}
+                                </p>
+                            </div>
+                        )}
+                        {draftCount > 0 && (
+                            <p className="mt-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900">
+                                Carregaste {draftCount === 1 ? "1 documento" : `${draftCount} documentos`} que ainda <strong>não {draftCount === 1 ? "foi enviado" : "foram enviados"}</strong> ao teu consultor. Carrega em <strong>«Submeter documentos»</strong>, em baixo, para os enviares.
+                            </p>
+                        )}
 
                         <ul className="mt-4 space-y-3">
                             {documents.map((doc) => {
@@ -83,14 +123,14 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                             </div>
                                             {canUpload && (
                                                 <div className="flex-shrink-0">
-                                                    <input id={`doc-${doc.id}`} type="file" accept={accepted} className="hidden" onChange={(e) => upload(doc, e.target.files?.[0] || null)} />
+                                                    <input id={`doc-${doc.id}`} type="file" accept={accepted} className="hidden" onChange={(e) => upload(doc, e.target.files?.[0] || null, e.target)} />
                                                     <label
                                                         htmlFor={`doc-${doc.id}`}
                                                         className={`inline-flex cursor-pointer items-center rounded-full px-5 py-2.5 text-sm font-bold text-black ${doc.state === "missing" || doc.state === "rejected" ? "bg-[#E2A90C] hover:bg-[#c9970b]" : "bg-[#E6E6E6] hover:bg-[#d9d9d9]"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
                                                     >
                                                         {busyId === doc.id
                                                             ? (progress !== null ? `A enviar… ${Math.round(progress)}%` : "A enviar…")
-                                                            : doc.state === "waiting" ? "Substituir" : doc.state === "rejected" ? "Enviar outro" : "Enviar"}
+                                                            : doc.state === "waiting" || doc.state === "draft" ? "Substituir" : doc.state === "rejected" ? "Enviar outro" : "Carregar"}
                                                     </label>
                                                 </div>
                                             )}
@@ -100,7 +140,39 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                             })}
                         </ul>
 
-                        <p className="mt-6 text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo enquanto o teu consultor não o aceitar.</p>
+                        <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <p className="text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo enquanto o teu consultor não o aceitar.</p>
+                            <button
+                                type="button"
+                                onClick={requestSubmit}
+                                disabled={draftCount === 0 || submitting || busyId !== null}
+                                className="flex-shrink-0 rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                {submitting ? "A submeter…" : draftCount > 0 ? `Submeter documentos (${draftCount})` : "Submeter documentos"}
+                            </button>
+                        </div>
+
+                        {showConfirm && (
+                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
+                                <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8" onClick={(e) => e.stopPropagation()}>
+                                    <h3 className="mb-2 text-center text-lg font-bold text-black">
+                                        Ainda {missingRequired === 1 ? "falta 1 documento" : `faltam ${missingRequired} documentos`}
+                                    </h3>
+                                    <p className="text-center text-sm leading-relaxed text-gray-700">
+                                        Vais submeter <strong>{draftCount === 1 ? "1 documento" : `${draftCount} documentos`}</strong>. O teu consultor pode começar a validá-{draftCount === 1 ? "lo" : "los"} já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
+                                    </p>
+                                    <p className="mt-2 text-center text-sm text-gray-700">Queres submeter assim?</p>
+                                    <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                                        <button type="button" onClick={() => setShowConfirm(false)} className="flex-1 rounded-full bg-gray-100 px-5 py-3 text-sm font-bold text-gray-800 hover:bg-gray-200">
+                                            Continuar a carregar
+                                        </button>
+                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-[#E2A90C] px-5 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                            {submitting ? "A submeter…" : "Submeter assim mesmo"}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </>
                 )}
 

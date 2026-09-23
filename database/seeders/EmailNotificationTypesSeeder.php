@@ -1083,6 +1083,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'real_estate_property_documents_submitted',
+                'name' => 'Imobiliário — Proprietário Submeteu Documentos (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável quando o proprietário submete documentos do imóvel para validação.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_signed',
                 'name' => 'Imobiliário — RGPD Assinado (Notificação ao Consultor)',
                 'description' => 'Avisa o consultor responsável pelo processo de imobiliário quando o proprietário assina (ou recusa) o RGPD.',

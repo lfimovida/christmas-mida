@@ -1657,6 +1657,7 @@ class RealEstateProcessController extends Controller
                     'review_status' => 'approved',
                     'reviewed_at' => now(),
                     'reviewed_by' => Auth::id(),
+                    'submitted_at' => now(),
                 ]);
 
                 // Um ficheiro por linha: o anterior sai depois de o novo entrar.
@@ -1752,7 +1753,8 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $document = $process->propertyDocuments()->whereKey($documentId)->firstOrFail();
+        // Only what the owner SUBMITTED can be reviewed: a draft is still his.
+        $document = $process->propertyDocuments()->whereKey($documentId)->whereNotNull('submitted_at')->firstOrFail();
         if ($document->review_status === 'approved') {
             return redirect()->back();
         }
@@ -1802,6 +1804,7 @@ class RealEstateProcessController extends Controller
         $document = $process->propertyDocuments()
             ->whereKey($documentId)
             ->where('review_status', 'pending')
+            ->whereNotNull('submitted_at')
             ->firstOrFail();
 
         $document->update([

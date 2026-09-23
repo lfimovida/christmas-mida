@@ -296,6 +296,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Novo teste de avaliação disponível${data.quiz_title ? `: ${data.quiz_title}` : ''}`;
             case 'schedule_created':
                 return `Novo agendamento na Academia${data.schedule_title ? `: ${data.schedule_title}` : ''}`;
+            case 'real_estate_property_documents_submitted': {
+                const n = (data.submitted || []).length;
+                const docs = n === 1 ? '1 documento' : `${n} documentos`;
+                return `O proprietário enviou ${docs} para validar — Processo ${data.process_number || ''}`;
+            }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             default: {
@@ -342,6 +347,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 // Stay on notifications page or go to homepage
                 router.visit(route('homepage'));
                 break;
+
+            case 'real_estate_property_documents_submitted': {
+                const processId = notification.data?.related_model_id;
+                router.visit(processId ? route('real-estate.process.detail', { id: processId }) : route('homepage'));
+                break;
+            }
 
             case 'recruitment_form_submitted': {
                 const candidateId = data.candidate_id || notification.data?.related_model_id;

@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstatePropertyDocsRequest;
 use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -39,13 +40,24 @@ class RealEstatePropertyDocsController extends Controller
 
         // A closed link shows nothing about the owner or the property: it may
         // be in the wrong inbox, and the matter is settled either way.
+        $rows = $open ? $this->rowsFor($process) : [];
+
         return Inertia::render('Public/RealEstatePropertyDocuments', [
             'state' => $open ? 'open' : 'closed',
             'token' => $docsRequest->token,
             'clientName' => $open ? $process->owner_name : null,
             'propertyLabel' => $open ? $process->resolvedHouse()?->location : null,
             'consultantName' => $open ? $process->responsibleConsultant()?->name : null,
-            'documents' => $open ? $this->rowsFor($process) : [],
+            'documents' => $rows,
+            'draftCount' => count(array_filter($rows, fn ($r) => $r['state'] === 'draft')),
+            // When the owner last pressed «Submeter» — the credit page's
+            // «Enviámos os teus documentos em …» banner.
+            'lastSubmittedAt' => $open && ($last = $process->propertyDocuments()->whereNull('created_by')->max('submitted_at'))
+                ? \Illuminate\Support\Carbon::parse($last)->toIso8601String()
+                : null,
+            // Required rows that are neither accepted nor on their way — what
+            // the «Ainda faltam…» confirmation counts.
+            'missingRequired' => count(array_filter($rows, fn ($r) => $r['isRequired'] && in_array($r['state'], ['missing', 'rejected'], true))),
             'acceptedFormats' => self::UPLOAD_MIMES,
         ]);
     }
@@ -110,6 +122,9 @@ class RealEstatePropertyDocsController extends Controller
                     'property_required_document_id' => $rowId,
                     'created_by' => null, // the owner, who has no account
                     'review_status' => 'pending',
+                    // A draft until he presses «Submeter documentos» — the
+                    // consultant does not see it before that (as in credit).
+                    'submitted_at' => null,
                 ]);
 
                 return $process->propertyDocuments()
@@ -134,7 +149,63 @@ class RealEstatePropertyDocsController extends Controller
 
         return redirect()
             ->route('public.real-estate-property-docs.show', ['token' => $token])
-            ->with('success', 'Documento enviado. O teu consultor vai confirmá-lo.');
+            ->with('success', 'Documento carregado. Quando tiveres os que queres enviar, carrega em «Submeter documentos».');
+    }
+
+    /**
+     * «Submeter documentos»: publishes the owner's drafts for validation and
+     * tells the consultant once — credit's submitForReview, for the property.
+     * Partial submissions are fine: a certidão can take days, and the
+     * consultant can start on what arrived.
+     */
+    public function submit(string $token)
+    {
+        $docsRequest = RealEstatePropertyDocsRequest::with('process')
+            ->where('token', $token)
+            ->firstOrFail();
+
+        if (! $docsRequest->acceptsUploads()) {
+            abort(404);
+        }
+
+        $process = $docsRequest->process;
+        $drafts = $process->propertyDocuments()
+            ->whereNull('created_by')
+            ->whereNull('submitted_at')
+            ->where('review_status', 'pending')
+            ->with('propertyRequiredDocument')
+            ->get();
+
+        if ($drafts->isEmpty()) {
+            return redirect()
+                ->route('public.real-estate-property-docs.show', ['token' => $token])
+                ->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
+        }
+
+        Document::whereKey($drafts->modelKeys())->update(['submitted_at' => now()]);
+
+        $process = $process->fresh();
+        try {
+            EmailNotificationService::send('real_estate_property_documents_submitted', [
+                'client_name' => $process->owner_name,
+                'process_number' => $process->number,
+                'property_label' => $process->resolvedHouse()?->location,
+                'submitted' => $drafts->map(fn (Document $d) => $d->propertyRequiredDocument?->title ?? $d->name)->values()->all(),
+                'still_missing' => array_column(array_filter(
+                    $process->propertyDocumentsOwedByOwner(),
+                    fn ($d) => $d['is_required']
+                ), 'title'),
+                'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
+            ], $process);
+        } catch (\Throwable $e) {
+            // The submission stands even if the notice fails: the detail page
+            // shows what is waiting.
+            Log::warning('real_estate_property_documents_submitted não enviado', ['process_id' => $process->id, 'error' => $e->getMessage()]);
+        }
+
+        return redirect()
+            ->route('public.real-estate-property-docs.show', ['token' => $token])
+            ->with('success', 'Documentos submetidos. O teu consultor foi avisado e vai confirmá-los.');
     }
 
     /** The checklist as the owner sees it: title, whether required, state. */
@@ -149,6 +220,7 @@ class RealEstatePropertyDocsController extends Controller
                 'isRequired' => (bool) $row['is_required'],
                 'state' => match (true) {
                     $row['document'] !== null => 'accepted',
+                    ($row['received']['status'] ?? null) === 'pending' && ! ($row['received']['submitted'] ?? false) => 'draft',
                     ($row['received']['status'] ?? null) === 'pending' => 'waiting',
                     ($row['received']['status'] ?? null) === 'rejected' => 'rejected',
                     default => 'missing',

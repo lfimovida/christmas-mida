@@ -237,6 +237,9 @@ class BrandedEmailTemplatesTest extends TestCase
             'rgpd-consent-confirmed' => ['emails.notifications.real-estate-rgpd-consent-confirmed', $data],
             'rgpd-signed' => ['emails.notifications.real-estate-rgpd-signed', $data],
             'listing-contract-request' => ['emails.notifications.real-estate-listing-contract-request', $data],
+            'property-documents-request' => ['emails.notifications.real-estate-property-documents-request', $data],
+            'property-document-rejected' => ['emails.notifications.real-estate-property-document-rejected', $data],
+            'property-documents-submitted' => ['emails.notifications.real-estate-property-documents-submitted', $data],
         ];
     }
 
