@@ -16,11 +16,17 @@ import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
-export default function SimulatorPersonalAccidents({ isPublic = false }) {
+// `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
+// the same bounds the server enforces before calling Real Vida (LF-1153).
+export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
+    // LF-1153 — the server's pt-PT reason (a 422: age outside the product's
+    // limits, or a field the insurer refused) stays on the page inside the
+    // results-slot panel; the toast alone disappears before it is read.
+    const [simulationErrorMessage, setSimulationErrorMessage] = useState(null);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
 
@@ -36,6 +42,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     // is a content swap, not a theme swap. No full-page Loader overlay while
     // the slot is loading: the skeleton IS the loading indicator.
     const resultsSlotProps = { variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" };
+    // Skeleton and error panel get the SAME props (same footprint); the
+    // skeleton ignores `message`, the error panel shows it (LF-1153).
+    const slotProps = { ...resultsSlotProps, message: simulationErrorMessage || undefined };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -304,6 +313,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
+        setSimulationErrorMessage(null);
         setSimulationFailed(false);
         setLoading(true);
 
@@ -342,10 +352,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             if (!response.ok || !result.success) {
                 setLoading(false);
                 setSimulationFailed(true);
-                const errorMessage = result.error || `Error: ${response.statusText}`;
+                // LF-1153 — `error` is always a pt-PT sentence now (422: ours or the
+                // insurer's, translated; otherwise the generic "seguradora indisponível").
+                const errorMessage = result.error || 'Não foi possível obter a simulação. Tente novamente dentro de instantes.';
+                setSimulationErrorMessage(errorMessage);
                 handleToast({
                     type: 'error',
-                    message: 'Erro na simulação',
+                    message: response.status === 422 ? 'Verifique os dados' : 'Erro na simulação',
                     description: errorMessage
                 });
                 return;
@@ -374,10 +387,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             setLoading(false);
             setSimulationFailed(true);
             console.error("Simulation error:", error);
+            setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
             handleToast({
                 type: 'error',
                 message: 'Erro ao enviar simulação',
-                description: error.message
+                description: 'Não foi possível contactar a seguradora. Tente novamente.'
             });
         }
 
@@ -431,6 +445,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             required
                                             noUppercase={true}
                                         />
+                                        {ageLimits && (
+                                            <small className="text-gray-500 text-xs mt-1 block">
+                                                Idade entre {ageLimits.min} e {ageLimits.max} anos
+                                            </small>
+                                        )}
                                     </div>
                                     <div>
                                         <SelectInput
@@ -573,8 +592,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                     </form>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
@@ -720,7 +739,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     setResultData(null);
                                     // Restore original URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/simular/acidentes-pessoais');
+                                        window.history.pushState({}, '', '/publico/simular/acidentes-pessoais');
                                     }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}

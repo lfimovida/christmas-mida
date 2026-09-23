@@ -58,7 +58,7 @@ class PublicSimulatorNifOptionalTest extends TestCase
         return array_merge([
             'numberOfInsurances' => 1,
             'birthDay1Insurance' => '1978-04-17',
-            'capital'            => 100000,
+            'capital'            => 150000,
             'deadLine'           => 30,
             'email'              => 'sem.nif@example.invalid',
             'phone'              => '912345678',
