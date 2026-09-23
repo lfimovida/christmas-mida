@@ -53,6 +53,10 @@ const HELPERS = new Set([
     // `renderPage.mjs` dá HTML estático e não consegue responder a «os props
     // mudaram E o componente NÃO foi remontado?».
     'reactHarness.mjs',
+    // LF-100296 — a página de fixture do teste de layout do aviso de cookies
+    // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
+    // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
+    'fixtures/cookieNoticePage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';
