@@ -18,7 +18,7 @@ import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
@@ -33,6 +33,9 @@ export default function SimulatorVP({
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público e com uma simulação gravada.
+    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     // LF-1154 — set when the insurer answered with a capital other than the
     // one requested; rendered above the result (CapitalAdjustmentNotice).
     const [capitalAdjustment, setCapitalAdjustment] = useState(null);
@@ -943,6 +946,7 @@ export default function SimulatorVP({
                             resultData={resultData}
                             paymentOptions={paymentOptions}
                             onPrint={handlePrint}
+                            contact={contact}
                             onNewSimulation={() => {
                                 setIsResult(false);
                                 setResultData(null);
@@ -957,9 +961,7 @@ export default function SimulatorVP({
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

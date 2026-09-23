@@ -15,7 +15,7 @@ import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
@@ -27,6 +27,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público e com uma simulação gravada.
+    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
     // LF-1153 — the server's pt-PT reason stays on the page (results-slot
@@ -686,6 +689,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         paymentCode={paymentSplitting || formData.parcel || ""}
                         capitalAdjustment={capitalAdjustment}
                         onPrint={handlePrint}
+                        contact={contact}
                         onNewSimulation={() => {
                             setIsResult(false);
                             setResultData(null);
@@ -698,9 +702,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

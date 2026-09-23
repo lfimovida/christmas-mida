@@ -2,7 +2,7 @@ import React from "react";
 import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import { toggleHealthOption, splitHealthOptionals } from "@/lib/healthOptionSelection";
 import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
 import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
@@ -183,6 +183,8 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 };
 
 export default function SimulatorHealthResult({ data, simulationToken, isPublic = false, onNewSimulation }) {
+    // LF-100310 — modal temporizado + botão «Quero ser contactado», só no público.
+    const contact = useContactPreference(isPublic ? simulationToken : null);
     // Map API plan types to display names
     const planTypeMap = {
         40: 'SIMPLES',
@@ -472,6 +474,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                 )}
 
                 <div className="w-full pb-8 text-center uppercase px-4">
+                    <ContactRequestButton contact={contact} />
                     <Button
                         onClick={() => {
                             window.print();
@@ -493,7 +496,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                     </Button>
                 </div>
             </section>
-            {isPublic && <ContactPreferenceModal simulationToken={simulationToken} />}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

@@ -11,7 +11,7 @@ import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
@@ -21,6 +21,9 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público e com uma simulação gravada.
+    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
     // LF-1153 — the server's pt-PT reason (a 422: age outside the product's
@@ -725,6 +728,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                            <ContactRequestButton contact={contact} />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
@@ -752,9 +756,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }
