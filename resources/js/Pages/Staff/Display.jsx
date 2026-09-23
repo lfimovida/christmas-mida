@@ -3,9 +3,8 @@ import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import { useState } from "react";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function Display({
     auth,
@@ -31,6 +30,7 @@ export default function Display({
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
+    const canRegisterStaff = usePage().props?.canRegisterStaff === true;
     
     const memberCategories = [
         {
@@ -135,7 +135,8 @@ export default function Display({
                         optionSelectCallback={setSelectedCategoryIndex}
                     />
 
-                    {hasStaffManagementAccess(auth.user) && (
+                    {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
+                    {canRegisterStaff && (
                         <Link href={route("staff.create")}>
                             <button className="inline-flex items-center bg-primary rounded-lg px-4 py-2 uppercase font-semibold text-white">
                                 Criar user
