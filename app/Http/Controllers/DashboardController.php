@@ -1452,23 +1452,18 @@ class DashboardController extends Controller
         // 6 policies this month while the district sold 22, and the district was
         // nowhere on screen.
         //
-        // LF-1391: which mode the tab OPENS in now depends on the viewer —
-        // see defaultTeamScope(). For a DE / DDJ the Equipa tab is the
-        // hierarchy, so it opens counting it; everyone else keeps "Individual".
-        // Team.jsx writes `team_scope=personal` explicitly when the switch is
-        // turned off, so the default never overrides a deliberate choice.
-        $teamScope = (request()->get('team_scope') ?? $this->defaultTeamScope()) === 'team';
-
-        // LF-1374 — never on a network tab. There the rail already holds EVERY
-        // holder of the role, so "Com equipa" cannot add another consultant to
-        // a consultants tab: it can only pull in people of OTHER roles who
-        // happen to hang below one of them. On dev that is literally true —
-        // the single DDJ reports to a consultant, so one click moved "todos os
-        // consultores da L&F" from 907 active policies to 969 and the C's and
-        // DDJ's tabs stopped being disjoint. The toggle is hidden below
-        // ($scopeAvailable) and ignored here, so a hand-typed team_scope=team
-        // cannot bring it back.
-        $teamScope = $teamScope && !$network;
+        // O separador Equipa mostra SEMPRE a estrutura: cada pessoa do carrossel
+        // conta a produção dela MAIS a de quem está abaixo dela. O interruptor
+        // "Individual / Com equipa" foi retirado — o âmbito individual do
+        // próprio utilizador vive no separador Pessoal. Continua a poder-se
+        // focar numa só pessoa clicando-a no carrossel.
+        //
+        // SÓ o separador Equipa (`team()`, que chama com $networkRole === null).
+        // Os separadores de estrutura C's/DE's/DDJ's passam um $networkRole e
+        // mantêm-se em âmbito individual: aí o carrossel já traz todos os
+        // detentores do papel e somar a subárvore de cada um só puxaria pessoas
+        // de OUTROS papéis, quebrando a disjunção entre os separadores (LF-1374).
+        $teamScope = $networkRole === null;
 
         $roots = $selectedMember ? [$selectedMember] : $memberIds;
 
