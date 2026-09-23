@@ -359,6 +359,11 @@ class ProposalsController extends Controller
             abort(404);
         }
 
+        // LF-100272 — definida antes do `if`: o ramo Trainee salta o bloco onde
+        // era atribuída e o payload (selectedUserIds, teamFilter) lê-a no fim.
+        // Sem isto o Formando via o cartão «Rever Propostas» e levava um 500.
+        $effectiveUserIds = null;
+
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {
             $proposalsQuery = Proposal::query()

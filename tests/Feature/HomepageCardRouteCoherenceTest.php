@@ -26,7 +26,7 @@ use Tests\TestCase;
  * TODOS os papéis do RolesSeeder × TODAS as entradas de `routeAccess` (lidas da
  * resposta, não de uma lista neste ficheiro) e faz-se o GET da rota do cartão
  * com esse papel:
- *   • true  → a rota não pode dar 403 nem 404;
+ *   • true  → a rota tem de abrir (2xx) — nem 403/404, nem 500;
  *   • false → a rota tem de recusar (404) — senão o cartão está a esconder-se
  *             de quem podia entrar, e as duas pontas voltaram a divergir.
  * Um cartão novo com guarda entra no percurso ao ganhar a sua entrada em
@@ -110,7 +110,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
                 $status = $this->visit($user, self::ROUTE_FOR[$card])->status();
                 if ($drawn) {
                     $offered++;
-                    if (in_array($status, [403, 404], true)) {
+                    // Tem de ABRIR: 2xx. Um 500 também é um cartão que mente
+                    // (foi o caso do Formando, com $effectiveUserIds por definir).
+                    if ($status < 200 || $status >= 300) {
                         $divergences[] = "{$role}: cartão {$card} desenhado, rota devolve {$status}";
                     }
                 } else {
@@ -164,6 +166,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
             'Coordenador Nacional' => ['NationalCoordinator'],
             'Coordenador' => ['Coordinator'],
             'Consultor' => ['Consultant'],
+            'Formando' => ['Trainee'],
         ];
     }
 
@@ -189,14 +192,11 @@ class HomepageCardRouteCoherenceTest extends TestCase
 
     public function test_access_rule_roles_are_exactly_the_roles_the_route_serves(): void
     {
-        // Não é uma segunda lista: cada papel de ROLES tem de passar a porta de
-        // facto (a rota não o recusa). «Passar a porta» e não «200»: em main o
-        // Formando passa a porta e rebenta a seguir com 500 ($effectiveUserIds
-        // por definir no ramo Trainee) — defeito à parte, registado fora deste
-        // card; não é recusa de papel.
+        // Não é uma segunda lista: cada papel de ROLES tem de abrir a página de
+        // facto — incluindo o Formando, a quem o ramo Trainee dava 500.
         foreach (ReviewProposalsAccess::ROLES as $role) {
             $status = $this->visit($this->userWithRole($role), 'proposal.review')->status();
-            $this->assertNotContains($status, [403, 404], "{$role} está em ROLES mas a rota recusa-o ({$status})");
+            $this->assertSame(200, $status, "{$role} está em ROLES mas a rota não abre ({$status})");
         }
         $this->assertContains('CEO', ReviewProposalsAccess::ROLES);
     }
