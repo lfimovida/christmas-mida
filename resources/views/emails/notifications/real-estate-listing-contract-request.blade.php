@@ -77,7 +77,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 24px 28px;">
-                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Sem o contrato assinado não podemos promover o teu imóvel — o processo fica <strong>parado à tua espera</strong>. Se alguma condição não corresponder ao que combinaste, fala com o teu consultor antes de assinar. Depois de o enviares, ele confirma-o e damos seguimento.</p>
+                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Sem o contrato assinado não podemos promover o teu imóvel — o processo fica <strong>parado à tua espera</strong>. Se alguma condição não corresponder ao que combinaste, fala com o teu consultor antes de assinar. Depois de o enviares, o teu consultor confirma-o e damos seguimento.</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
                     </td>
                 </tr>

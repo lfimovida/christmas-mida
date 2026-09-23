@@ -1071,7 +1071,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'real_estate_owner_reminder',
                 'name' => 'Imobiliário — Lembrete Diário ao Proprietário',
-                'description' => 'Lembrete automático diário ao proprietário enquanto a pendência do processo estiver do lado dele (RGPD, contrato de angariação, documentos, propostas). Também usado pelo disparo manual «Dispara o email agora».',
+                'description' => 'Lembrete automático diário ao proprietário enquanto a pendência do processo estiver do seu lado (RGPD, contrato de angariação, documentos, propostas). Também usado pelo disparo manual «Dispara o email agora».',
                 'category' => 'real_estate',
                 'is_active' => true,
                 'default_setting' => [

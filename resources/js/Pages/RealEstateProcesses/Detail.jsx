@@ -305,7 +305,7 @@ function OwnerCard({ process, permissions, constants }) {
                                 ? `Contrato de Angariação ${contract.type_label?.toLowerCase()} registado em ${contract.registered_at_formatted} por ${contract.registered_by || "—"}${contract.starts_at ? ` · início ${contract.starts_at.split("-").reverse().join("-")}` : ""}${contract.ends_at ? ` · fim ${contract.ends_at.split("-").reverse().join("-")}` : ""}${contract.commission_pct !== null && contract.commission_pct !== undefined ? ` · comissão ${formatPercent(contract.commission_pct)}` : ""}`
                                 : rgpdSigned
                                     ? "Contrato de Angariação pendente — regista as condições e carrega o contrato preparado, ou o PDF assinado se o tens em papel"
-                                    : "Contrato de Angariação — pede-se ao proprietário depois de ele assinar o RGPD"}
+                                    : "Contrato de Angariação — pede-se depois de o proprietário assinar o RGPD"}
                             action={contract.document ? "Ver PDF" : null}
                             href={contract.document?.url}
                         />
@@ -328,7 +328,7 @@ function OwnerCard({ process, permissions, constants }) {
                         {contract.request?.awaiting && (
                             <div className="mt-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
                                 <p className="text-sm font-bold text-amber-900">Contrato recebido do proprietário — por validar</p>
-                                <p className="mt-1 text-xs text-amber-800">Enviado por ele em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
+                                <p className="mt-1 text-xs text-amber-800">Enviado pelo proprietário em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
                                     {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
                                     {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
@@ -339,7 +339,7 @@ function OwnerCard({ process, permissions, constants }) {
                             <p className="mt-2 ml-10 text-[11px] text-gray-500">
                                 {contract.request.email_failed
                                     ? "O pedido do contrato não chegou a sair — confirma o email do proprietário e pede outra vez."
-                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera que ele envie o contrato assinado.`}
+                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera do contrato assinado.`}
                             </p>
                         )}
 
@@ -376,7 +376,7 @@ function OwnerCard({ process, permissions, constants }) {
                                     {contractErrors.file && <p className="text-xs text-red-600 mt-1">{contractErrors.file}</p>}
                                     {contractErrors.contract_request && <p className="text-xs text-red-600 mt-1">{contractErrors.contract_request}</p>}
                                     <p className="mt-2 text-[11px] text-gray-500">{rgpdSigned
-                                        ? "Ou pede-o ao proprietário por link: ele recebe um email, descarrega o contrato preparado, assina e devolve. Tu validas antes de contar."
+                                        ? "Ou pede-o ao proprietário por link: recebe um email, descarrega o contrato preparado, assina e devolve. Tu validas antes de contar."
                                         : "O pedido por link fica disponível depois de o proprietário assinar o RGPD."}</p>
                                 </div>
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
