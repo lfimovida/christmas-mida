@@ -127,9 +127,10 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         <InputReadOnly title="Data de Início" value={formatDate(policy.start_date)} />
                         <InputReadOnly title="Data de Cancelamento" value={formatDate(policy.cancel_date)} />
                         <InputReadOnly title="Estado de Pagamento" value={policy.current_payment_status || "—"} />
-                        {/* LF-100239 — o contacto do cliente só aparece enquanto a
-                            apólice está em dívida; o servidor manda `null` assim que
-                            fica regularizada, para não servir de atalho a
+                        {/* LF-100239 / LF-100307 — o contacto do cliente só aparece
+                            quando há razão para ligar (atraso, em anulação, recibo
+                            anulado, apólice anulada); o servidor manda `null` nos
+                            outros casos, para não servir de atalho a
                             transferências de mediação/carteira. */}
                         {clientContact && (
                             <InputReadOnly title="Contacto do Cliente" value={clientContact} />
