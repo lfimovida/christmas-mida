@@ -285,7 +285,7 @@ export default function Favorites({ houses: initialHouses }) {
                     </div>
                 </main>
 
-                <GuestFooter />
+                <GuestFooter variant="real-estate" />
             </div>
         </>
     );

@@ -1,4 +1,8 @@
 @extends('emails.layouts.gold-email')
+{{-- Real-estate footer and contacts, not the credit ones. --}}
+@php
+    $emailBrand = 'real_estate';
+@endphp
 
 @section('title', 'Lembrete do teu processo de imobiliário')
 @section('preheader', 'O processo do teu imóvel aguarda a tua ação.')

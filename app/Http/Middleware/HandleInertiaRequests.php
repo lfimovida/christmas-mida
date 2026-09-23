@@ -123,6 +123,9 @@ class HandleInertiaRequests extends Middleware
             // this card exists to prevent. It is a static array with no query
             // behind it, so there is nothing to defer.
             'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            // The real-estate counterpart: the footer variant of the public
+            // real-estate pages reads its contacts and disclosure from here.
+            'realEstateMediator' => \App\Support\RealEstateMediator::all(),
         ];
     }
 }
