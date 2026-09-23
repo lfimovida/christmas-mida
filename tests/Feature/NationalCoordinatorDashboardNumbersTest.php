@@ -969,13 +969,19 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $this->assertFalse($swept['team']['scope_available']);
         $this->assertSame('personal', $swept['team']['scope']);
 
-        // A branch tab keeps the toggle: that is where it means something.
+        // LF-100305: o interruptor "Individual / Com equipa" saiu no #367 e os
+        // separadores de estrutura ficam SEMPRE individuais, também num
+        // separador de ramo. Um team_scope=team antigo é ignorado: o C1 conta
+        // só por ele, e o DDJ pendurado debaixo dele fica no separador dos DDJ's.
         $regional = $this->user('Coordenador Regional', 'Coordinator');
         $this->c1->forceFill(['supervisor_id' => $regional->id])->save();
 
-        $branch = $this->props($this->tab($regional, 'dashboard.cs', ['team_scope' => 'team']))['resultados'];
-        $this->assertTrue($branch['team']['scope_available']);
-        $this->assertSame('team', $branch['team']['scope']);
+        foreach ([[], ['team_scope' => 'team']] as $query) {
+            $branch = $this->props($this->tab($regional, 'dashboard.cs', $query))['resultados'];
+            $this->assertSame('personal', $branch['team']['scope']);
+            // Âncora positiva: o C1 está no âmbito; o DDJ abaixo dele não.
+            $this->assertSame([$this->c1->id], array_values($branch['team']['scope_ids']));
+        }
     }
 
     /**
