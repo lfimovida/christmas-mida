@@ -14,7 +14,7 @@
 // lado: uma caixa por linha; marcar qualquer uma marca o grupo todo. A ligação
 // fica VISÍVEL (marcam-se juntas) em vez de implícita (a caixa que falta).
 //
-// O QUE ESTE FICHEIRO PROVA — e porque são precisas as quatro partes:
+// O QUE ESTE FICHEIRO PROVA — e porque são precisas as cinco partes:
 //   A. Uma cobertura de N linhas rende N caixas, TODAS com o `id` da MESMA
 //      chave de opção, cada uma com o seu <label for>, dentro de um <fieldset>
 //      cuja <legend> diz que marcar uma marca todas.
@@ -23,6 +23,8 @@
 //   C. O prémio soma a cobertura UMA vez — N caixas visíveis não são N
 //      coberturas pagas.
 //   D. Uma cobertura de UMA linha continua a ter uma caixa, com o `id` de sempre.
+//   E. A matriz de exclusões atua sobre o grupo: marcar Consultas (46) desmarca
+//      as DUAS caixas do código 4, e a linha 2 do código 4 desmarca Consultas.
 //
 // CONTROLO POSITIVO: uma implementação que desenhasse uma caixa por linha mas
 // com estado INDEPENDENTE por linha passava em A e em D. É B (só uma ficava
@@ -219,6 +221,33 @@ assert(
     `…e continua a somar o seu prémio, com os dois grupos ainda marcados (${preco()} €, esperado ${(ambos + PREMIO_ESTOMATOLOGIA / 12).toFixed(2)})`,
 );
 assert(marcadas(doGrupo(4)) === 2 && marcadas(doGrupo(23)) === 4, "…sem mexer nos grupos");
+
+// ===========================================================================
+console.log("\n-- E. a matriz de exclusões atua sobre o GRUPO --");
+// No Completo o código 4 está no mesmo grupo de exclusão que o Ambulatório
+// Consultas (46): marcar um desmarca o outro. Com N caixas, a exclusão tem de
+// apagar as N — uma caixa que ficasse marcada depois de a cobertura sair do
+// preço era um cliente a julgar que a tem.
+// ===========================================================================
+const PREMIO_CONSULTAS = 157.66;
+const consultas = () => caixas(raiz).find((c) => c.props.id === "cobertura-41-46-0");
+assert(Boolean(consultas()), "o Ambulatório Consultas (46) tem a sua caixa");
+assert(marcadas(doGrupo(4)) === 2, "à partida (âncora) as 2 caixas do código 4 estão marcadas");
+const antesDaExclusao = preco();
+
+carregar(consultas());
+assert(consultas().props.checked === true, "marcar Consultas marca-a");
+assert(marcadas(doGrupo(4)) === 0, `…e desmarca AS DUAS caixas do código 4 (vi ${marcadas(doGrupo(4))} marcadas)`);
+assert(marcadas(doGrupo(23)) === 4, "…sem tocar no Internacional, que não está no grupo");
+assert(
+    Math.abs(preco() - (antesDaExclusao + (PREMIO_CONSULTAS - PREMIO_MORTE) / 12)) < 0.005,
+    `…e o preço troca a Morte por Acidente pelas Consultas (${preco()} €)`,
+);
+
+carregar(doGrupo(4)[1]); // a linha 2 — a que não tinha caixa antes
+assert(marcadas(doGrupo(4)) === 2, `carregar na linha 2 do código 4 marca as 2 (vi ${marcadas(doGrupo(4))})`);
+assert(consultas().props.checked === false, "…e desmarca as Consultas pela mesma regra");
+assert(Math.abs(preco() - antesDaExclusao) < 0.005, `…e o preço volta ao de antes (${preco()} €)`);
 
 if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed`);
