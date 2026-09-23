@@ -669,8 +669,8 @@ class SimulateController extends Controller
     /**
      * Server-side rules for the health simulator (LF-100177).
      *
-     * These mirror the rules `SimulatorHealth.jsx` / `SimulatorHealthRVS.jsx`
-     * already enforce in the browser — the Real Vida API itself validates
+     * These mirror the rules `SimulatorHealth.jsx`
+     * already enforces in the browser — the Real Vida API itself validates
      * nothing (it quoted a 70-year-old policyholder and two spouses during the
      * LF-100173 review), so without this any direct POST got a quote the
      * commercial table does not allow.
@@ -2024,29 +2024,6 @@ class SimulateController extends Controller
         return Inertia::render('Simulate/Index', $props);
     }
 
-    public function healthRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'familyRelationships' => FamilyRelationship::all()
-        ];
-
-        return Inertia::render('Simulate/Index', $props);
-    }
-
-    public function healthPublicRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'isPublic' => true,
-            'familyRelationships' => FamilyRelationship::all()
-        ];
-
-        return Inertia::render('Simulate/Index', $props);
-    }
-
     public function personalAccidentsPublic()
     {
         $props = [
@@ -2210,90 +2187,6 @@ class SimulateController extends Controller
             ], 200);
         } catch (\Throwable $e) {
             return $this->simulationFailure($e, 'Health Public Simulation Error');
-        }
-    }
-
-    public function simulateHealthRVS(Request $request)
-    {
-        Log::info("Health RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation('health', $request->all(), $result, false);
-
-            $response = is_array($result) ? $result : ['data' => $result];
-            $response['simulation_id'] = $simulation ? $simulation->id : null;
-
-            return response()->json($response, 200);
-        } catch (\Throwable $e) {
-            return $this->simulationFailure($e, 'Health RVS Simulation Error');
-        }
-    }
-
-    public function simulateHealthPublicRVS(Request $request)
-    {
-        Log::info("Health Public RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation(
-                'health',
-                $request->all(),
-                $result,
-                true,
-                $request->input('email'),
-                $request->input('phone'),
-                $request->boolean('marketing_consent')
-            );
-
-            return response()->json([
-                'success' => true,
-                'data' => $result,
-                'simulation_token' => $simulation ? $simulation->public_token : null,
-                'simulation_id' => $simulation ? $simulation->id : null,
-            ], 200);
-        } catch (\Throwable $e) {
-            return $this->simulationFailure($e, 'Health Public RVS Simulation Error');
         }
     }
 

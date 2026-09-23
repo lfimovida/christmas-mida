@@ -304,10 +304,10 @@ assert(!ambulatorios.some((t) => t.includes("Sem limite")), "nenhum Ambulatório
 // ===========================================================================
 // O código 19 é a única entrada deduzida (ver o catálogo). A bandeira existe
 // para quem reabrir o ficheiro depois de a Real Vida responder à pergunta 5 do
-// LF-100173 §8 — não para quem está a comprar: estas cinco linhas já estão
-// publicadas hoje, com estes nomes, na `/publico/simular/saude-rvs` que este
-// ecrã substitui, por isso um «(a confirmar)» ao lado delas assustava sobre uma
-// coisa que está no site há meses.
+// LF-100173 §8 — não para quem está a comprar: estas cinco linhas estiveram
+// publicadas, com estes nomes, na `/publico/simular/saude-rvs` que este ecrã
+// substituiu (retirada pelo LF-100175), por isso um «(a confirmar)» ao lado
+// delas assustava sobre uma coisa que esteve no site meses.
 //
 // Este bloco existe para o silêncio ser DELIBERADO e não acidental: a bandeira
 // continua posta (e vermelho se alguém a apagar sem resposta da seguradora) e o

@@ -146,9 +146,6 @@ class InsuranceSimulatorLeadTest extends TestCase
             'Saúde' => ['simulate-health-public', 'health', [
                 'birthDate' => '1980-05-01', 'policyHolderAge' => 46, 'amount' => 25000,
             ]],
-            'Saúde RVS' => ['simulate-health-rvs-public', 'health', [
-                'birthDate' => '1980-05-01', 'policyHolderAge' => 46, 'amount' => 25000,
-            ]],
             'Acidentes Pessoais' => ['simulate-personal-accidents-public', 'personal-accidents', [
                 'birthday' => '1980-05-01', 'professionCode' => 42, 'payment' => 65, 'version' => 29,
             ]],

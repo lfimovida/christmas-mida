@@ -90,12 +90,11 @@ class PublicSimulatorNifOptionalTest extends TestCase
         ], $overrides);
     }
 
-    /** Os cinco simuladores públicos de seguros: rota → payload mínimo válido. */
+    /** Os quatro simuladores públicos de seguros: rota → payload mínimo válido. */
     private function publicSimulators(): array
     {
         return [
             'simulate-health-public'             => $this->healthPayload(),
-            'simulate-health-rvs-public'         => $this->healthPayload(),
             'simulate-vp-public'                 => $this->vpPayload(),
             'simulate-vh-public'                 => $this->vhPayload(),
             'simulate-personal-accidents-public' => $this->personalAccidentsPayload(),
