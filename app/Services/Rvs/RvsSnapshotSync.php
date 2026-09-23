@@ -3,6 +3,7 @@
 namespace App\Services\Rvs;
 
 use App\Models\RvsSync;
+use App\Services\Reminders\AtRiskAlertService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -30,6 +31,7 @@ class RvsSnapshotSync
     public function __construct(
         private readonly RvsFileDetector $detector,
         private readonly RvsSnapshotImporter $importer,
+        private readonly AtRiskAlertService $alerts,
     ) {
     }
 
@@ -42,7 +44,7 @@ class RvsSnapshotSync
      * @return array{
      *   imported: array<int,array{label: string, receipts: int, policies: int}>,
      *   unknown: string[], superseded: string[], unmatched: string[],
-     *   receipts: int, policies: int, sync: RvsSync|null
+     *   receipts: int, policies: int, sync: RvsSync|null, risk_alerts: array|null
      * }
      */
     public function fromUploadedFiles(array $files, string $origin, ?int $userId): array
@@ -83,6 +85,7 @@ class RvsSnapshotSync
                 return [
                     'imported' => [], 'unknown' => $unknown, 'superseded' => $superseded,
                     'unmatched' => [], 'receipts' => 0, 'policies' => 0, 'sync' => null,
+                    'risk_alerts' => null,
                 ];
             }
 
@@ -123,6 +126,17 @@ class RvsSnapshotSync
 
                 return $sync;
             });
+
+            // LF-100307: depois do commit, nunca dentro da transação — um aviso
+            // não pode desfazer uma sincronização, e uma sincronização desfeita
+            // não pode ter avisado ninguém. Melhor esforço: uma falha aqui
+            // deixa o snapshot novo e fica no log.
+            try {
+                $riskAlerts = $this->alerts->notifyNewlyAtRisk($sync->id);
+            } catch (\Throwable $e) {
+                $riskAlerts = null;
+                \Illuminate\Support\Facades\Log::error('LF-100307: avisos de apólices em risco falharam: ' . $e->getMessage());
+            }
         } finally {
             foreach ($tempPaths as $stored) {
                 Storage::delete($stored);
@@ -137,6 +151,7 @@ class RvsSnapshotSync
             'receipts'   => $receipts,
             'policies'   => count($allPolicies),
             'sync'       => $sync,
+            'risk_alerts' => $riskAlerts,
         ];
     }
 
