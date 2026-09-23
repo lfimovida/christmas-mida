@@ -226,7 +226,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                 <div className={`${fieldRowClass} sm:grid-cols-2`}>
                     <div className={fieldClass}>
                         <label htmlFor="income_1" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                            Rendimento mensal (1.º tomador) (€)
+                            Rendimento mensal (1.º credor) (€)
                         </label>
                         <input
                             type="number"
@@ -247,7 +247,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     </div>
                     <div className={fieldClass}>
                         <label htmlFor="income_2" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                            Rendimento mensal (2.º tomador) (€)
+                            Rendimento mensal (2.º credor) (€)
                         </label>
                         <input
                             type="number"
