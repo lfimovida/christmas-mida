@@ -31,8 +31,13 @@
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>
-        <env name="DB_CONNECTION" value="mysql" force="true"/>
-        <env name="DB_DATABASE" value="test_lf_seguros" force="true"/>
+        <!-- Defaults only: no force="true", so a worktree or CI job can point
+             DB_DATABASE at its own database via .env.testing or the environment.
+             Tests::guardTestingDatabase() is what keeps a run off the application
+             database; forcing a single name here would instead make concurrent runs
+             share one database and drop each other's schema. -->
+        <env name="DB_CONNECTION" value="mysql"/>
+        <env name="DB_DATABASE" value="test_lf_seguros"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
