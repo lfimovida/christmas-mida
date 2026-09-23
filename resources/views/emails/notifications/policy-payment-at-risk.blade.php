@@ -1,18 +1,38 @@
 @extends('emails.layouts.gold-email')
 
-@section('title', 'Apólice em Risco')
-@section('preheader', 'Uma apólice da sua carteira tem pagamentos pendentes e está em risco de cancelamento.')
+{{--
+    LF-100307 — uma mensagem por consultor por sincronização RVS, com a lista
+    das apólices que entraram em risco nessa sincronização ($data['policies']).
+    Sem contactos do cliente: só o nome do tomador que a Real Vida escreve.
+--}}
+@php
+    $policies = $data['policies'] ?? [[
+        'policy_number' => $data['policy_number'] ?? null,
+        'holder_name'   => $data['holder_name'] ?? null,
+        'report_label'  => $data['status_label'] ?? null,
+        'days_overdue'  => $data['days_overdue'] ?? 0,
+        'amount'        => null,
+    ]];
+    $count = count($policies);
+    $intro = $count === 1
+        ? 'Uma apólice da sua carteira entrou em risco de cancelamento na última sincronização com a Real Vida.'
+        : "{$count} apólices da sua carteira entraram em risco de cancelamento na última sincronização com a Real Vida.";
+    $link = !empty($data['url']) ? url($data['url']) : route('reminders.at-risk');
+@endphp
+
+@section('title', 'Apólices em Risco')
+@section('preheader', $intro)
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
             <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Apólices</span></p>
-            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Apólice em Risco de Cancelamento</p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">{{ $count === 1 ? 'Apólice em Risco de Cancelamento' : 'Apólices em Risco de Cancelamento' }}</p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Em Risco</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $count === 1 ? 'Em Risco' : $count . ' em risco' }}</span>
                     </td>
                 </tr>
             </table>
@@ -25,35 +45,46 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
-                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Uma apólice da sua carteira tem pagamentos pendentes e está em risco de cancelamento.</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">{{ $intro }}</p>
                     </td>
                 </tr>
             </table>
         </td>
     </tr>
 
-    {{-- ============ DETALHES ============ --}}
+    {{-- ============ LISTA ============ --}}
+    @foreach($policies as $p)
     <tr>
-        <td style="padding: 18px 32px 0;">
+        <td style="padding: 12px 32px 0;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #D0342C; border-radius: 12px;">
                 <tr>
-                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                        <strong>Apólice:</strong> {{ $data['policy_number'] ?? 'N/A' }}<br>
-                        @if(!empty($data['holder_name']))
-                        <strong>Cliente:</strong> {{ $data['holder_name'] }}<br>
+                    <td style="padding: 12px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <strong>Apólice:</strong> {{ $p['policy_number'] ?? 'N/A' }}<br>
+                        @if(!empty($p['holder_name']))
+                        <strong>Cliente:</strong> {{ $p['holder_name'] }}<br>
                         @endif
-                        @if(!empty($data['status_label']))
-                        <strong>Situação:</strong> {{ $data['status_label'] }}<br>
+                        @if(!empty($p['report_label']))
+                        <strong>Situação:</strong> {{ $p['report_label'] }}<br>
                         @endif
-                        @if(($data['days_overdue'] ?? 0) > 0)
-                        <strong>Dias em atraso:</strong> {{ $data['days_overdue'] }}<br>
+                        @if(($p['days_overdue'] ?? 0) > 0)
+                        <strong>Dias em atraso:</strong> {{ $p['days_overdue'] }}<br>
                         @endif
-                        @if(!empty($data['due_date']))
-                        <strong>Vencimento:</strong> {{ $data['due_date'] }}
+                        @if(($p['amount'] ?? null) !== null)
+                        <strong>Valor:</strong> {{ number_format((float) $p['amount'], 2, ',', '.') }} €
                         @endif
                     </td>
                 </tr>
             </table>
+        </td>
+    </tr>
+    @endforeach
+
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 24px 32px 0;">
+            <a href="{{ $link }}" style="background-color: #000000; color: #FFFFFF; padding: 12px 30px; text-decoration: none; border-radius: 25px; font-weight: bold; display: inline-block;">
+                {{ $count === 1 ? 'Ver a apólice' : 'Ver as apólices em risco' }}
+            </a>
         </td>
     </tr>
 
