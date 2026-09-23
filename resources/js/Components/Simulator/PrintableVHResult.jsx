@@ -1,5 +1,6 @@
 import React from "react";
 import { Button } from "@headlessui/react";
+import { ContactRequestButton } from "./ContactPreferenceModal";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
 import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
 
@@ -56,6 +57,8 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
         // bloco para sair também na impressão.
         capitalAdjustment = null,
         onNewSimulation,
+        // LF-100310 — o pedido de contacto (só o simulador público o passa).
+        contact = null,
     } = props;
 
     const annualPremium = parseFloat((resultData && resultData.premioTotalAnual) || 0);
@@ -371,6 +374,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             </section>
 
             <div className="mt-4 pb-8 md:pb-12 text-center px-4 print:hidden">
+                <ContactRequestButton contact={contact} />
                 <Button
                     type="button"
                     // Sem o evento do clique: o react-to-print trata o 1.º

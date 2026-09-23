@@ -3,7 +3,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import DateInput from "../DateInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
@@ -11,7 +11,7 @@ import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
@@ -36,6 +36,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): the result here is a white card with a small h2
     // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
     // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap
@@ -725,6 +730,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                            <ContactRequestButton contact={contact} />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
@@ -752,9 +758,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

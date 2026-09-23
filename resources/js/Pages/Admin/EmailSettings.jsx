@@ -629,7 +629,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                 {/* Fixed Save Button at Bottom */}
                 {hasChanges && (
-                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+                    <div className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
                         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                             <div>
                                 <p className="text-sm font-medium text-gray-700">
