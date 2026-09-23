@@ -9,7 +9,7 @@ import SeoHead from "@/Components/SeoHead";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
-import { areaLabel, lotSizeLabel, priceLabel } from "@/lib/propertyDisplay";
+import { areaLabel, lotSizeLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 
 export default function PropertyDetails({ property }) {
     // Load favorites from localStorage
@@ -107,15 +107,14 @@ export default function PropertyDetails({ property }) {
     const propertyDetails = {
         grossArea: areaLabel(property),
         lotSize: lotSizeLabel(property),
-        // Estes dois NÃO desaparecem a 0, ao contrário da área: 0 m² é
-        // fisicamente impossível e só pode ser «por preencher», mas 0 quartos
-        // é um valor verdadeiro — é o que um terreno tem. O que estava errado
-        // era o literal: `|| 3` transformava esse 0 num «3 quartos» falso.
-        // Mostrar ou esconder o «0 quartos» é a conversa da LF-100243, e o
-        // índice público mostra-o; aqui fica igual, para as duas superfícies
-        // não divergirem à conta desta correcção.
-        bedrooms: property.bedrooms ?? 0,
-        bathrooms: property.bathrooms ?? 0,
+        // LF-100301 — estes dois seguem agora a regra da área, e pela mesma
+        // razão. O `?? 0` que aqui estava era ramo morto (a coluna é NOT NULL,
+        // nunca chega `null`) e o que sobrava era um «0» desenhado pelo mesmo
+        // `<span>`, com o mesmo estilo, na mesma posição que um «3»: um
+        // apartamento por preencher anunciava «0 quartos» como facto. A
+        // decisão e o seu custo estão em `lib/propertyDisplay.js`.
+        bedrooms: roomCountLabel(property.bedrooms),
+        bathrooms: roomCountLabel(property.bathrooms),
         // Estes dois não são desenhados hoje por nenhum sítio da página. Ficam
         // honestos na mesma: o «B» por omissão era um certificado energético
         // — que é regulado — afirmado sobre um imóvel que não o tem.
@@ -288,14 +287,19 @@ export default function PropertyDetails({ property }) {
                                                     <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
                                                 </div>
                                             )}
-                                            <div className="flex items-center gap-2">
-                                                <BedIcon className="w-6 h-6 text-neutral-700" />
-                                                <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
-                                            </div>
-                                            <div className="flex items-center gap-2">
-                                                <ShowerIcon className="w-6 h-6 text-neutral-700" />
-                                                <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
-                                            </div>
+                                            {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                            {propertyDetails.bedrooms && (
+                                                <div className="flex items-center gap-2">
+                                                    <BedIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
+                                                </div>
+                                            )}
+                                            {propertyDetails.bathrooms && (
+                                                <div className="flex items-center gap-2">
+                                                    <ShowerIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
@@ -380,14 +384,19 @@ export default function PropertyDetails({ property }) {
                                                         <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
                                                     </div>
                                                 )}
-                                                <div className="flex items-center gap-2">
-                                                    <BedIcon className="w-6 h-6 text-neutral-700" />
-                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <ShowerIcon className="w-6 h-6 text-neutral-700" />
-                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
-                                                </div>
+                                                {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                                {propertyDetails.bedrooms && (
+                                                    <div className="flex items-center gap-2">
+                                                        <BedIcon className="w-6 h-6 text-neutral-700" />
+                                                        <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
+                                                    </div>
+                                                )}
+                                                {propertyDetails.bathrooms && (
+                                                    <div className="flex items-center gap-2">
+                                                        <ShowerIcon className="w-6 h-6 text-neutral-700" />
+                                                        <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             {/* Description Text */}

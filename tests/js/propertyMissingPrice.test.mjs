@@ -279,10 +279,15 @@ function statBesideIcon(html, iconWidth) {
 /** Um terreno como o consultor o grava: sem descrição, sem quartos, sem nada. */
 const emptyPlot = { ...unpriced, bedrooms: 0, bathrooms: 0, description: null };
 
-test('ficha: um terreno com 0 quartos não é anunciado com 3', () => {
+// A asserção era `=== 0`: provava que o literal `|| 3` tinha morrido, mas
+// aceitava o «0 quartos» que a LF-100301 veio dizer ser ele próprio uma
+// afirmação falsa. Agora a estatística desaparece, e o `null` do
+// `statBesideIcon` é a forma de o dizer sem aceitar o 0 de volta. O caso de
+// fundo — «não é anunciado com 3» — continua coberto, e mais apertado.
+test('ficha: um terreno com 0 quartos não é anunciado com 3 nem com 0', () => {
     const html = renderPage(PropertyDetails, { property: emptyPlot });
-    assert.strictEqual(statBesideIcon(html, '20.077'), 0, 'inventou quartos');
-    assert.strictEqual(statBesideIcon(html, '19.767'), 0, 'inventou casas de banho');
+    assert.strictEqual(statBesideIcon(html, '20.077'), null, 'desenhou uma estatística de quartos');
+    assert.strictEqual(statBesideIcon(html, '19.767'), null, 'desenhou uma estatística de casas de banho');
 });
 
 test('ficha (controlo positivo): os quartos reais continuam a aparecer', () => {

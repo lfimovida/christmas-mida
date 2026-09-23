@@ -65,3 +65,53 @@ export function areaLabel(property) {
 export function lotSizeLabel(property) {
     return property?.formatted_lot_size || null;
 }
+
+// ---------------------------------------------------------------------------
+// Quartos e casas de banho — LF-100301.
+//
+// A LF-100295 corrigiu o preço e a área e deixou estes dois de fora de
+// propósito, com o argumento de que «0 quartos» é VERDADE num terreno. O
+// argumento não se sustenta, por duas medições:
+//
+// • `bedrooms` e `bathrooms` são `int NOT NULL` validados com
+//   `required|integer|min:0` — **exactamente a forma do `price`**. Logo o `0`
+//   que lá está quer dizer «ninguém preencheu», tal como no preço, e a base de
+//   dados não consegue distinguir isso de um imóvel que genuinamente não tem
+//   nenhum. O `?? 0` que ficou na ficha era ramo morto: só apanha `null`, e
+//   esta coluna nunca o pode conter.
+//
+// • O terreno é uma coincidência de um tipo de imóvel, não uma propriedade do
+//   desenho. Um APARTAMENTO com os quartos por preencher anuncia «0 quartos» a
+//   um comprador — e o estado a zero e o estado preenchido são desenhados pelo
+//   mesmo elemento, com o mesmo estilo, na mesma posição: nada na apresentação
+//   os distingue. É uma afirmação de facto, não um espaço por preencher.
+//
+// PORQUE NÃO POR TIPO DE IMÓVEL: esconder só nos terrenos resolveria o caso
+// onde a afirmação é verdadeira e deixaria em pé aquele onde é falsa; e
+// `property_type` é texto livre nesta base (o filtro do backoffice constrói as
+// opções a partir dos dados), por isso a regra seria comparação de strings
+// contra uma coluna sem restrição.
+//
+// O CUSTO, dito em vez de escondido: um imóvel com genuinamente 0 casas de
+// banho deixa de o poder anunciar. Mas a base de dados nunca soube exprimir
+// esse facto — não se perde nada que fosse exprimível. Distingui-lo a sério é
+// uma coluna anulável, mudança de esquema, não de apresentação.
+//
+// (`formatRoomCount` em `lib/realEstateProcess.js` faz a mesma leitura do 0 e
+// devolve «—»: ali é uma ficha de processo, onde a lacuna tem uma célula para
+// ocupar. Aqui é uma linha de ícones, onde um facto que não se tem está
+// ausente — a mesma escolha que a área, pela mesma razão.)
+
+/**
+ * O número de divisões, ou `null` quando não há — e `null` quer dizer **não
+ * renderizar a estatística**, não «renderizar vazio»: um ícone de cama ao lado
+ * de nada é tão afirmativo como um «0».
+ *
+ * @param {number|string|null|undefined} value
+ * @returns {string|null}
+ */
+export function roomCountLabel(value) {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return String(n);
+}
