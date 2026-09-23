@@ -78,10 +78,20 @@ export function processCountLabel(n) {
     return `${n} ${n === 1 ? "Processo" : "Processos"}`;
 }
 
-/** 240000 → "240.000€" (como House::formatted_price). */
+/**
+ * 240000 → "240.000€"; sem preço → "—".
+ *
+ * **Zero conta como «não há»**, pela mesma razão que já leva
+ * `RealEstateFlyer::formatPrice()` a devolver null: `houses.price` é NOT NULL
+ * e a validação aceita `min:0`, por isso 0 é a única forma que a ausência tem
+ * de ser guardada — não há um «zero genuíno» de que isto se distinga. O ramo
+ * do null que aqui estava nunca chegava a correr num imóvel real, e um terreno
+ * por orçamentar saía com **«0€» como preço em destaque no cartão do
+ * processo**.
+ */
 export function formatPrice(value) {
-    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
     const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
     return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
 }
 
@@ -117,10 +127,36 @@ export function formatEuros(value, fallback = "—") {
     return `${n < 0 ? "−" : ""}${grouped},${dec}\u00a0€`;
 }
 
-/** 108 → "108 m²". */
-export function formatArea(value) {
+/**
+ * Commission as pt-PT reads it: "5.00" → "5%", 5.5 → "5,5%", "4.25" → "4,25%".
+ * The value arrives as the decimal column's string ("5.00"), so printing it
+ * raw showed the owner «5.00%» — a dot and two trailing zeros.
+ */
+export function formatPercent(value) {
     if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
-    return `${Math.round(Number(value))} m²`;
+    const n = Math.round(Number(value) * 100) / 100;
+    return `${String(n).replace(".", ",")}%`;
+}
+
+/** 108 → "108 m²", ou "—" quando não há área. Mesma razão do preço. */
+export function formatArea(value) {
+    const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
+    return `${n} m²`;
+}
+
+/**
+ * Quartos / casas de banho: 3 → "3", sem valor → "—".
+ *
+ * `bedrooms` e `bathrooms` também são NOT NULL e o controlador escreve 0
+ * quando o campo vem vazio, por isso o `?? "—"` que estava no cartão era o
+ * mesmo ramo morto do preço: mostrava «0» como se fosse um facto sobre a casa
+ * em vez de uma lacuna nos dados.
+ */
+export function formatRoomCount(value) {
+    const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
+    return String(n);
 }
 
 /** ISO → "14/02/2026". */
@@ -165,4 +201,29 @@ export function stageOptionState(stage, { constants, canEdit, canClose, gateBloc
         return { enabled: false, reason: gateBlockReason };
     }
     return { enabled: true, reason: null };
+}
+
+/**
+ * O processo já chegou (ou passou) a esta etapa?
+ *
+ * Serve a divulgação progressiva do detalhe: os blocos de uma etapa nascem
+ * recolhidos enquanto o processo não lá chegar, e abrem-se sozinhos quando
+ * chega. Nada fica escondido — o título continua visível e um clique abre —
+ * porque ver o caminho todo é como quem é novo aprende o funil, e adiantar
+ * trabalho (documentos, por exemplo) continua a ser legítimo.
+ *
+ * `stages` vem do servidor (RealEstateProcess::STAGES): a ordem é a do modelo,
+ * não uma cópia aqui, senão acrescentar uma etapa partia isto em silêncio.
+ * Uma etapa terminal («Recusado», «Expirado») não está na lista — devolve
+ * false, e nesse caso o processo está fechado e não há nada a adiantar.
+ */
+export function hasReachedStage(currentStage, targetStage, stages = []) {
+    const current = stages.indexOf(currentStage);
+    const target = stages.indexOf(targetStage);
+
+    if (current === -1 || target === -1) {
+        return false;
+    }
+
+    return current >= target;
 }

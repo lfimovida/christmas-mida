@@ -7,6 +7,7 @@ use App\Models\HouseImage;
 use App\Models\RealEstateProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -70,6 +71,12 @@ class RealEstateAdvertisingTest extends TestCase
         $this->app['auth']->guard()->logout();
         $this->app['auth']->forgetGuards();
         $this->flushSession();
+
+        // O próprio remédio tem de se provar. Um `asAnonymous()` que não
+        // limpasse a sessão deixaria estes testes a passar exactamente como
+        // passavam antes de ele existir — e o defeito que eles guardam é,
+        // literalmente, «uma asserção que parece ser sobre um anónimo e não é».
+        $this->assertFalse(\Illuminate\Support\Facades\Auth::check(), 'asAnonymous() não desautenticou.');
     }
 
     private function advertisedProcess(): RealEstateProcess
@@ -136,6 +143,11 @@ class RealEstateAdvertisingTest extends TestCase
         $this->moveStage($process, 'Anúncio do Imóvel');
 
         $this->assertTrue($process->house->fresh()->isPubliclyAdvertised());
+
+        // **Como anónimo.** Sem isto, o pedido ia com a sessão do Gestor(a) do
+        // `moveStage` e o teste passava a dizer que um gestor autenticado vê o
+        // site — que é exactamente a fuga que ele devia apanhar.
+        $this->asAnonymous();
         $this->get('/imobiliario/' . $process->house_id)->assertOk();
     }
 
@@ -152,6 +164,7 @@ class RealEstateAdvertisingTest extends TestCase
                 $process->house->fresh()->isPubliclyAdvertised(),
                 "O imóvel devia ter saído do site em «{$stage}»."
             );
+            $this->asAnonymous();
             $this->get('/imobiliario/' . $process->house_id)->assertNotFound();
         }
     }
@@ -187,8 +200,9 @@ class RealEstateAdvertisingTest extends TestCase
     public function test_the_reason_names_the_stage_when_the_process_never_reached_the_advertising_stage(): void
     {
         $consultant = $this->userWithRole('RealEstateAgent');
+        // Imóvel ACTIVO: a única causa é a etapa, e é essa que tem de ser dita.
         $process = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
-        $process->house->update(['is_active' => false]);
+        $process->house->update(['is_active' => true]);
 
         $reason = $process->house->fresh()->notAdvertisedReason();
 
@@ -203,6 +217,290 @@ class RealEstateAdvertisingTest extends TestCase
         $this->moveStage($process, 'CPCV');
 
         $this->assertStringContainsString('ficou reservado', $process->house->fresh()->notAdvertisedReason());
+    }
+
+    /**
+     * A LISTAGEM pública, vista por um anónimo.
+     *
+     * A ficha do imóvel já estava coberta; a listagem não estava, e é a página
+     * por onde toda a gente entra.
+     */
+    public function test_the_public_listing_shows_advertised_properties_and_hides_the_rest_to_an_anonymous_visitor(): void
+    {
+        $advertised = $this->advertisedProcess();
+
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $hidden = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
+        $hidden->house->update(['is_active' => true]);
+
+        $this->asAnonymous();
+        $response = $this->get('/imobiliario')->assertOk();
+
+        // Por id: o payload do site público não leva o `title`, e uma asserção
+        // sobre um campo que não existe passa sempre pelo lado errado.
+        $ids = collect($response->viewData('page')['props']['houses'])->pluck('id');
+        $this->assertContains($advertised->house_id, $ids);
+        $this->assertNotContains($hidden->house_id, $ids);
+    }
+
+    /**
+     * E nenhum `src` que o site público entrega aponta para o disco público —
+     * a prova, do lado do HTML, de que a LF-1421 não voltou por aqui.
+     */
+    public function test_the_public_listing_never_hands_out_a_storage_url(): void
+    {
+        $process = $this->advertisedProcess();
+        $this->photoFor($process->house);
+
+        $this->asAnonymous();
+        $props = $this->get('/imobiliario')->assertOk()->viewData('page')['props'];
+
+        $images = collect($props['houses'])->pluck('images')->flatten();
+        $this->assertNotEmpty($images);
+        foreach ($images as $src) {
+            $this->assertStringNotContainsString('/storage/', $src);
+        }
+    }
+
+    // ------------------------------------------- o motivo é o que se aplica
+
+    /**
+     * O motivo tem de sair do processo que DECIDIU, não do último criado.
+     *
+     * Imóvel com dois processos — o #1 a anunciar, o #2 em «Novo» — e
+     * `is_active = false`. A causa é o veto da Gestão de Imóveis; dizer «o
+     * processo ainda não chegou à etapa de anúncio» seria verdade sobre o #2 e
+     * causa de nada.
+     */
+    public function test_the_reason_comes_from_the_deciding_process_not_the_latest(): void
+    {
+        $advertised = $this->advertisedProcess();
+        $house = $advertised->house;
+
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $this->makeProcess($consultant, ['house_id' => $house->id, 'stage' => 'Novo']);
+        $house->update(['is_active' => false]);
+
+        $reason = $house->fresh()->notAdvertisedReason();
+
+        $this->assertStringContainsString('desativado na Gestão de Imóveis', $reason);
+        $this->assertStringNotContainsString('ainda não chegou à etapa', $reason);
+    }
+
+    /** Quando as duas causas se aplicam, a frase diz as duas. */
+    public function test_two_causes_are_both_named(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant, ['stage' => 'Marketing do Imóvel']);
+        $process->house->update(['is_active' => false]);
+
+        $reason = $process->house->fresh()->notAdvertisedReason();
+
+        $this->assertStringContainsString('ainda não chegou à etapa', $reason);
+        $this->assertStringContainsString('desativado na Gestão de Imóveis', $reason);
+    }
+
+    // --------------------- o cartão fala DESTE processo, não só do imóvel
+
+    /**
+     * Um processo escriturado não diz «publicado» só porque outro processo do
+     * mesmo imóvel o mantém no site.
+     */
+    public function test_a_closed_process_does_not_claim_to_be_publishing_the_property(): void
+    {
+        $advertised = $this->advertisedProcess();
+        $house = $advertised->house;
+
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $closed = $this->makeProcess($consultant, ['house_id' => $house->id]);
+        $this->signRgpd($closed);
+        $this->registerContract($closed);
+        $this->moveStage($closed, 'Escriturado');
+
+        $manager = $this->userWithRole('RealEstateManager');
+        $ad = $this->actingAs($manager)
+            ->get(route('real-estate.process.detail', ['id' => $closed->id]))
+            ->viewData('page')['props']['process']['advertising'];
+
+        // O imóvel está no site (o outro processo põe-no lá)…
+        $this->assertTrue($ad['published']);
+        // …mas NÃO por este, e é esta a chave que o cartão lê.
+        $this->assertFalse($ad['published_by_this_process']);
+        $this->assertSame($advertised->number, $ad['published_by_other_process']['number']);
+        $this->assertNull($ad['since_formatted']);
+        $this->assertSame('vendido', $ad['exit_reason']);
+    }
+
+    // ------------------------------------- o imóvel apagado não «mudou»
+
+    public function test_a_deleted_property_is_named_as_deleted_not_as_missing(): void
+    {
+        $process = $this->advertisedProcess();
+        $process->house->delete();
+
+        $manager = $this->userWithRole('RealEstateManager');
+        $ad = $this->actingAs($manager)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+
+        $this->assertTrue($ad['property_missing']);
+        $this->assertStringContainsString('foi apagado', $ad['blocked_reason']);
+        $this->assertFalse($ad['published']);
+    }
+
+    // ------------------------------- a migração sabe o que não conseguiu
+
+    /**
+     * A forma absoluta de `image_path` é reconhecida.
+     *
+     * `Storage::url()` devolve um URL absoluto quando o disco por omissão é o
+     * `public`. A primeira versão da migração só procurava `/storage/%` e uma
+     * linha assim ficava pública **e sem log**.
+     */
+    public function test_the_legacy_path_parser_understands_both_shapes(): void
+    {
+        $this->assertSame('houses/2/a.jpg', HouseImage::relativePathFromLegacy('/storage/houses/2/a.jpg'));
+        $this->assertSame('houses/2/a.jpg', HouseImage::relativePathFromLegacy('https://lf.example/storage/houses/2/a.jpg'));
+        $this->assertSame('houses/2/a.jpg', HouseImage::relativePathFromLegacy('http://127.0.0.1:8899/storage/houses/2/a.jpg'));
+        // Imagem estática do repositório: não é ficheiro nosso em disco.
+        $this->assertNull(HouseImage::relativePathFromLegacy('img/house/house-1.png'));
+        $this->assertNull(HouseImage::relativePathFromLegacy(null));
+        $this->assertNull(HouseImage::relativePathFromLegacy('/storage/'));
+    }
+
+    /** A auditoria vê uma linha por migrar em qualquer das duas formas. */
+    public function test_the_audit_sees_a_row_left_behind_in_either_shape(): void
+    {
+        $house = $this->makeHouse();
+
+        $this->assertTrue(HouseImage::publicDiskAudit()['clean']);
+
+        foreach (['/storage/houses/9/a.jpg', 'https://lf.example/storage/houses/9/b.jpg'] as $i => $legacy) {
+            HouseImage::create(['house_id' => $house->id, 'image_path' => $legacy, 'order' => $i]);
+        }
+
+        $audit = HouseImage::publicDiskAudit();
+        $this->assertFalse($audit['clean']);
+        $this->assertSame(2, $audit['rows_left']);
+    }
+
+    /** E vê um ficheiro esquecido no disco público, mesmo com a linha certa. */
+    public function test_the_audit_sees_a_file_left_behind_on_the_public_disk(): void
+    {
+        $house = $this->makeHouse();
+        $this->photoFor($house);
+        $this->assertTrue(HouseImage::publicDiskAudit()['clean']);
+
+        // O caso do `delete()` que falha em silêncio: a linha diz «private» e
+        // o original fica público.
+        Storage::disk('public')->put('houses/' . $house->id . '/esquecida.jpg', 'x');
+
+        $audit = HouseImage::publicDiskAudit();
+        $this->assertFalse($audit['clean']);
+        $this->assertSame(1, $audit['files_left']);
+    }
+
+    /** A migração das fotografias, carregada do ficheiro para lhe correr o `down()`. */
+    private function photoMigration(): object
+    {
+        return require database_path('migrations/2026_09_22_100000_move_house_images_off_the_public_disk.php');
+    }
+
+    /**
+     * **Reverter não pode republicar.** Era o buraco: o `down()` estava escrito
+     * para «devolver o estado anterior», e para uma fotografia carregada depois
+     * da migração não há estado anterior — o que fazia era publicá-la. Um
+     * `migrate:rollback` (deploy falhado) convertia a correcção na fuga.
+     */
+    public function test_rolling_back_refuses_while_there_are_photos_that_were_never_public(): void
+    {
+        $house = $this->makeHouse();
+        $image = $this->photoFor($house);
+
+        try {
+            $this->photoMigration()->down();
+            $this->fail('O down() devia ter-se recusado a correr.');
+        } catch (\RuntimeException $e) {
+            // O que a mensagem tem de fazer: oferecer o caminho NÃO destrutivo,
+            // com o comando por extenso, e dizer explicitamente para não apagar
+            // fotografias. Quem lê isto está a meio de uma reversão de
+            // emergência e vai fazer o que a mensagem disser.
+            $this->assertStringContainsString('LF1421_ROLLBACK_KEEP_PRIVATE=1 php artisan migrate:rollback', $e->getMessage());
+            $this->assertStringContainsString('Não apagues fotografias', $e->getMessage());
+            $this->assertStringContainsString('Nada foi alterado.', $e->getMessage());
+        }
+
+        // E não mexeu em nada: o ficheiro continua privado.
+        $this->assertTrue(Storage::disk('private')->exists($image->stored_path));
+        $this->assertFalse(Storage::disk('public')->exists($image->stored_path));
+    }
+
+    /**
+     * E a saída que a mensagem oferece **existe mesmo**.
+     *
+     * Uma mensagem de erro que aconselha sem dar o comando é como não a ter:
+     * quem a lê sob pressão inventa o seu próprio remédio, e o remédio óbvio
+     * aqui seria apagar fotografias. Com o sinalizador, o esquema é revertido
+     * e **nenhum ficheiro é movido** — a apresentação parte, que é reversível;
+     * publicar não seria.
+     */
+    public function test_the_escape_the_message_offers_reverts_without_publishing_anything(): void
+    {
+        $house = $this->makeHouse();
+        $image = $this->photoFor($house);
+        $path = $image->stored_path;
+
+        $_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE'] = '1';
+
+        try {
+            $this->photoMigration()->down();
+        } finally {
+            unset($_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE']);
+        }
+
+        // Reverteu (as colunas foram-se)…
+        $this->assertFalse(Schema::hasColumn('house_images', 'stored_path'));
+        // …e não publicou nada: os bytes continuam no disco privado.
+        $this->assertTrue(Storage::disk('private')->exists($path));
+        $this->assertFalse(Storage::disk('public')->exists($path));
+    }
+
+    /**
+     * Com apenas linhas herdadas, o `down()` reverte **exactamente** o que o
+     * `up()` moveu — que é o que uma reversão honesta é.
+     */
+    public function test_rolling_back_restores_only_what_was_public_before(): void
+    {
+        $house = $this->makeHouse();
+        $legacy = 'houses/' . $house->id . '/legado.jpg';
+        Storage::disk('private')->put($legacy, 'bytes-antigos');
+
+        // Uma linha como o up() a deixa: veio do disco público (image_path
+        // preenchido) e foi movida para o privado.
+        HouseImage::create([
+            'house_id' => $house->id,
+            'image_path' => '/storage/' . $legacy,
+            'stored_path' => $legacy,
+            'disk' => 'private',
+            'order' => 0,
+        ]);
+
+        $this->photoMigration()->down();
+
+        $this->assertTrue(Storage::disk('public')->exists($legacy));
+        $this->assertFalse(Storage::disk('private')->exists($legacy));
+        $this->assertSame('bytes-antigos', Storage::disk('public')->get($legacy));
+    }
+
+    /** O comando de auditoria falha quando sobra alguma coisa. */
+    public function test_the_audit_command_fails_when_something_is_still_public(): void
+    {
+        $this->artisan('imoveis:auditar-fotografias')->assertSuccessful();
+
+        $house = $this->makeHouse();
+        HouseImage::create(['house_id' => $house->id, 'image_path' => '/storage/houses/9/a.jpg', 'order' => 0]);
+
+        $this->artisan('imoveis:auditar-fotografias')->assertFailed();
     }
 
     /** Um imóvel sem processo mantém a regra antiga: só o `is_active`. */
@@ -252,6 +550,7 @@ class RealEstateAdvertisingTest extends TestCase
         $process->house->update(['is_active' => false]);
         $image = $this->photoFor($process->house);
 
+        $this->asAnonymous();
         $this->get(route('house-images.show', ['id' => $image->id]))->assertNotFound();
     }
 
@@ -321,7 +620,10 @@ class RealEstateAdvertisingTest extends TestCase
         $this->assertTrue($ad['published']);
         $this->assertNotNull($ad['public_url']);
         $this->assertNotNull($ad['since_formatted']);
-        // O link tem de abrir mesmo — o «Ver» sem destino da F3 não se repete.
+        // O link tem de abrir mesmo, **e a um anónimo** — é um link para o site
+        // público. O «Ver» sem destino da F3 não se repete, e um «Ver» que só
+        // funcionasse com sessão seria o mesmo defeito noutra roupa.
+        $this->asAnonymous();
         $this->get($ad['public_url'])->assertOk();
     }
 

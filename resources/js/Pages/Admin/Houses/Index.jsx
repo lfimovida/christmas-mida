@@ -7,6 +7,7 @@ import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
+import { roomCountLabel } from "@/lib/propertyDisplay";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents }) {
     const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
@@ -315,9 +316,27 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                         <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
                                                             <span>{house.property_type}</span>
-                                                            <span className="font-bold text-primary">{house.formatted_price}</span>
-                                                            <span>{house.bedrooms} quartos</span>
-                                                            <span>{house.bathrooms} casas de banho</span>
+                                                            {/* Sem preço o acessor devolve null (LF-100295): sem isto
+                                                                a célula ficava em branco, indistinguível de um preço
+                                                                que não carregou. Aqui a audiência é interna, por isso
+                                                                a palavra é a do resto do backoffice («Não definido»,
+                                                                em âmbar) e não o «Sob consulta» do site público. */}
+                                                            {house.formatted_price
+                                                                ? <span className="font-bold text-primary">{house.formatted_price}</span>
+                                                                : <span className="italic text-amber-600">Preço não definido</span>}
+                                                            {/* LF-100301 — o mesmo 0 do preço: `bedrooms`/`bathrooms` são
+                                                                NOT NULL e o controlador escreve 0 quando o campo vem vazio,
+                                                                por isso «0 quartos» diz «por preencher» e não «não tem».
+                                                                Nas páginas públicas a estatística desaparece; aqui NÃO — a
+                                                                audiência é interna e quem gere imóveis precisa de VER a
+                                                                lacuna para a fechar, que é a mesma razão pela qual o preço
+                                                                em falta diz «Não definido» em âmbar em vez de sumir. */}
+                                                            {roomCountLabel(house.bedrooms)
+                                                                ? <span>{roomCountLabel(house.bedrooms)} quartos</span>
+                                                                : <span className="italic text-amber-600">Quartos não definidos</span>}
+                                                            {roomCountLabel(house.bathrooms)
+                                                                ? <span>{roomCountLabel(house.bathrooms)} casas de banho</span>
+                                                                : <span className="italic text-amber-600">Casas de banho não definidas</span>}
                                                         </div>
                                                         <div className="flex flex-wrap gap-4 text-xs text-gray-500">
                                                             {house.agent_name && (

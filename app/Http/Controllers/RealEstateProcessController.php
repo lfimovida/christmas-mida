@@ -769,9 +769,24 @@ class RealEstateProcessController extends Controller
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
             ] : null,
             'complete' => $process->hasListingContract(),
+            // The prepared contract the owner downloads and signs.
+            'draft' => ($draft = $process->listingContractDraftDocument) ? [
+                'id' => $draft->id,
+                'name' => $draft->name,
+                'url' => route('documents.view', ['id' => $draft->id]),
+            ] : null,
             // O pedido por link, quando existe. `awaiting` é o que o detalhe
             // destaca: chegou ficheiro do proprietário e ninguém o validou.
             'request' => $this->contractRequestPayload($process),
+            // What is still missing for the link request to go out — shown only
+            // when there is something to act on: RGPD signed, contract not yet
+            // registered and no request already out. Before the signature it
+            // stays null, so the page does not talk about the contract early.
+            'request_block_reason' => $process->rgpdSigned()
+                && ! $process->hasListingContract()
+                && ! RealEstateListingContractRequest::activeFor($process)
+                    ? RealEstateListingContractRequest::blockReason($process)
+                    : null,
         ];
     }
 
@@ -807,11 +822,15 @@ class RealEstateProcessController extends Controller
         $process = $this->scopedQuery()
             ->with([
                 'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
-                'listingContractDocument.creator', 'listingContractRegistrar',
+                'listingContractDocument.creator', 'listingContractDraftDocument', 'listingContractRegistrar',
                 'marketingTextAuthor', 'marketingDocuments.creator',
                 // LF-100243 — anúncio, campanhas (com as leads do Centro de
                 // Leads) e flyers.
-                'campaigns.creator', 'campaigns.leads', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                // `campaigns.leads` de propósito NÃO vai aqui: as leads são
+                // lidas com o escopo de visibilidade do Centro de Leads dentro
+                // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
+                // depois era a maneira de a regra se perder numa refactorização.
+                'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
                 // LF-100244 — propostas, CPCV e a ligação ao crédito.
                 'offers.registrar', 'offerLinks.creator',
                 'cpcv.signedDocument', 'cpcv.signedRegistrar', 'cpcv.author',
@@ -906,11 +925,14 @@ class RealEstateProcessController extends Controller
                 // registo manual e os flyers.
                 'advertising' => $this->advertisingPayload($process),
                 'campaigns' => $this->campaignsPayload($process),
+                // Cada bloco diz por palavras suas porque é que está fechado.
+                'campaigns_locked_reason' => $this->gateLockedReason($process, 'As campanhas deste imóvel só abrem'),
                 'flyers' => $this->flyersPayload($process),
                 // LF-100244 — propostas de compra, CPCV e análise de crédito.
                 'offers' => $this->offersPayload($process),
                 'cpcv' => $this->cpcvPayload($process),
                 'credit' => $this->creditPayload($process),
+                'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -1286,89 +1308,49 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate([
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
-            // Obrigatório enquanto não houver PDF no processo; depois é substituição.
-            'file' => ($process->listing_contract_document_id ? 'nullable' : 'required') . '|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
-        ], [
-            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
-            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
-            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
-            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
-            'file.required' => 'Carrega o PDF do contrato de angariação assinado.',
+        $validated = $request->validate(self::contractTermRules() + [
+            // Both optional. The signed PDF used to be required while there was
+            // no contract, which made it impossible to save the terms and the
+            // prepared contract alone — the link route was blocked at the door.
+            'file' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+            'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+        ], self::contractTermMessages() + [
             'file.mimes' => 'O contrato de angariação tem de ser um ficheiro PDF.',
             'file.max' => 'O ficheiro não pode exceder 16MB.',
+            'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
+            'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
 
-        // O ficheiro é escrito ANTES da transacção — o disco não faz rollback —
-        // e apagado se a gravação falhar, para não ficar um PDF órfão com dados
-        // do proprietário no disco privado.
-        $file = $request->file('file');
-        $path = $file ? DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/contract') : null;
+        $signed = $request->file('file');
+        $old = $this->storeContractFiles($process, $validated, $signed, $request->file('draft'));
 
-        try {
-            $old = DB::transaction(function () use ($file, $path, $process, $validated) {
-                $old = null;
-                if ($file) {
-                    // Só real_estate_process_id, NUNCA house_id: com house_id o
-                    // contrato entrava no ramo dos documentos do imóvel
-                    // (DocumentsController, Admin\HouseController::edit) e ficava
-                    // legível/apagável por qualquer agente imobiliário (H1).
-                    $document = Document::create([
-                        'name' => $file->getClientOriginalName(),
-                        'path' => $path,
-                        'size' => $file->getSize(),
-                        'url' => '',
-                        'is_public' => false,
-                        'is_sensitive' => true,
-                        'document_type' => 'listing_contract',
-                        'real_estate_process_id' => $process->id,
-                        'created_by' => Auth::id(),
-                    ]);
-
-                    $old = $process->listingContractDocument;
-                    $process->listing_contract_document_id = $document->id;
-                }
-
-                $process->listing_contract_type = $validated['listing_contract_type'];
-                $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
-                $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
-                $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
-                $process->listing_contract_registered_by = Auth::id();
-                $process->listing_contract_registered_at = now();
-                $process->save();
-
-                return $old;
-            });
-        } catch (\Throwable $e) {
-            if ($path) {
-                DocumentStorageService::deleteFile($path);
+        foreach ($old as $document) {
+            if (! DocumentStorageService::deleteDocument($document)) {
+                Log::warning('Documento de contrato anterior não apagado', [
+                    'process_id' => $process->id,
+                    'document_id' => $document->id,
+                    'path' => $document->path,
+                ]);
             }
-            throw $e;
         }
 
-        // O anterior sai do disco e da tabela depois de o novo estar gravado:
-        // só há um contrato válido. Os discos estão a 'throw' => false, por
-        // isso o resultado é verificado — um apagar falhado fica registado em
-        // vez de deixar um PDF sem linha.
-        if ($old && ! DocumentStorageService::deleteDocument($old)) {
-            Log::warning('Contrato de angariação anterior não apagado', [
-                'process_id' => $process->id,
-                'document_id' => $old->id,
-                'path' => $old->path,
-            ]);
-        }
-
-        // LF-100242 — com o RGPD assinado, o contrato registado fecha o portão
-        // e o processo segue sozinho para a requisição de documentos.
+        // With the RGPD signed, a registered contract opens the gate and the
+        // process moves on by itself.
         $moved = RealEstateStageAutoAdvance::evaluate($process);
 
-        return redirect()->back()->with('success', $moved
-            ? 'Contrato de angariação registado. O processo avançou para «' . end($moved) . '».'
-            : 'Contrato de angariação registado.');
+        // And if what the consultant just saved was the last missing piece for
+        // the link request — terms, prepared contract — it goes out now,
+        // without a second click.
+        $dispatched = RealEstateListingContractRequest::dispatchIfReady($process->fresh(), Auth::id());
+
+        $message = match (true) {
+            (bool) $moved => 'Contrato de angariação registado. O processo avançou para «' . end($moved) . '».',
+            $signed !== null => 'Contrato de angariação registado.',
+            $dispatched && $dispatched->sent_at => 'Condições guardadas. O pedido do contrato foi enviado ao proprietário.',
+            default => 'Condições do contrato guardadas.',
+        };
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**
@@ -1376,10 +1358,10 @@ class RealEstateProcessController extends Controller
      * (Ricardo, 22/09/2026 — as duas coisas que o proprietário tem de nos
      * devolver passam a chegar-lhe da mesma maneira).
      *
-     * As condições vêm neste mesmo pedido e ficam gravadas ANTES do email: a
-     * página que ele vai abrir mostra-lhas, e mandá-lo assinar um contrato cujo
-     * tipo e comissão ainda não existem na base seria mostrar-lhe uma página
-     * vazia. O upload pelo consultor não desaparece — é a via do papel.
+     * The terms and the prepared contract travel with this same request, so the
+     * consultant never has to press «Guardar» and then «Pedir» in the right
+     * order. What must be true for it to go out lives in one place:
+     * RealEstateListingContractRequest::blockReason().
      */
     public function sendListingContractLink(Request $request, $id)
     {
@@ -1389,31 +1371,30 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate([
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
-        ], [
-            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto) antes de o pedir ao proprietário.',
-            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
-            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
-            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+        $validated = $request->validate(self::contractTermRules() + [
+            'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
+        ], self::contractTermMessages() + [
+            'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
+            'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
 
-        // Sem email não há link que chegue a lado nenhum: dizê-lo aqui poupa ao
-        // consultor descobrir pelo silêncio que o pedido nunca saiu.
-        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+        // Checked before anything is written: no point saving a prepared
+        // contract for an owner who has not consented yet.
+        if (! $process->rgpdSigned()) {
             throw ValidationException::withMessages([
-                'owner_email' => 'O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de pedir o contrato.',
+                'contract_request' => RealEstateListingContractRequest::blockReason($process),
             ]);
         }
 
-        $process->listing_contract_type = $validated['listing_contract_type'];
-        $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
-        $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
-        $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
-        $process->save();
+        $old = $this->storeContractFiles($process, $validated, null, $request->file('draft'));
+        foreach ($old as $document) {
+            DocumentStorageService::deleteDocument($document);
+        }
+
+        $process->refresh();
+        if ($reason = RealEstateListingContractRequest::blockReason($process)) {
+            throw ValidationException::withMessages(['contract_request' => $reason]);
+        }
 
         $contractRequest = RealEstateListingContractRequest::dispatchForProcess($process, Auth::id());
 
@@ -1423,6 +1404,100 @@ class RealEstateProcessController extends Controller
                 ? 'Pedido do contrato de angariação enviado ao proprietário.'
                 : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
         );
+    }
+
+    /** The contract terms — shared by the paper route and the link route. */
+    private static function contractTermRules(): array
+    {
+        return [
+            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => 'nullable|date',
+            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+        ];
+    }
+
+    private static function contractTermMessages(): array
+    {
+        return [
+            'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
+            'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
+            'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
+            'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
+        ];
+    }
+
+    /**
+     * Saves the terms and whichever contract files came in, and returns the
+     * documents they replaced so the caller deletes them once the new ones are
+     * committed.
+     *
+     * Files are written to disk BEFORE the transaction (the disk does not roll
+     * back) and removed if the write fails, so no orphan PDF with the owner's
+     * data is left on the private disk.
+     *
+     * The signed contract is what registers the contract: only it writes
+     * registered_by/_at. Saving terms alone used to stamp «registado em X por
+     * Y» onto a contract that did not exist.
+     *
+     * @return array<int, Document>
+     */
+    private function storeContractFiles(RealEstateProcess $process, array $validated, $signed, $draft): array
+    {
+        $dir = 'real-estate-processes/' . $process->id . '/contract';
+        $signedPath = $signed ? DocumentStorageService::storePersonalFile($signed, $dir) : null;
+        $draftPath = $draft ? DocumentStorageService::storePersonalFile($draft, $dir) : null;
+
+        try {
+            return DB::transaction(function () use ($process, $validated, $signed, $draft, $signedPath, $draftPath) {
+                $old = [];
+
+                // Never house_id, only real_estate_process_id: with house_id
+                // the file would fall into the property-documents branch
+                // (DocumentsController, Admin\HouseController::edit) and be
+                // readable by any real-estate agent (H1 of #298).
+                $make = fn ($file, $path, $type) => Document::create([
+                    'name' => $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => '',
+                    'is_public' => false,
+                    'is_sensitive' => true,
+                    'document_type' => $type,
+                    'real_estate_process_id' => $process->id,
+                    'created_by' => Auth::id(),
+                ]);
+
+                if ($signed) {
+                    if ($previous = $process->listingContractDocument) {
+                        $old[] = $previous;
+                    }
+                    $process->listing_contract_document_id = $make($signed, $signedPath, 'listing_contract')->id;
+                    $process->listing_contract_registered_by = Auth::id();
+                    $process->listing_contract_registered_at = now();
+                }
+
+                if ($draft) {
+                    if ($previous = $process->listingContractDraftDocument) {
+                        $old[] = $previous;
+                    }
+                    $process->listing_contract_draft_document_id = $make($draft, $draftPath, 'listing_contract_draft')->id;
+                }
+
+                $process->listing_contract_type = $validated['listing_contract_type'];
+                $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
+                $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
+                $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
+                $process->save();
+
+                return $old;
+            });
+        } catch (\Throwable $e) {
+            foreach (array_filter([$signedPath, $draftPath]) as $path) {
+                DocumentStorageService::deleteFile($path);
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -1685,7 +1760,9 @@ class RealEstateProcessController extends Controller
             // (decisão de 06/09). Sem backend, de propósito.
             'drone_available' => false,
             // M3 — o marketing só abre depois do RGPD e do contrato. Null = aberto.
-            'locked_reason' => $process->gateBlockReason(),
+            // A frase é a DO MARKETING (ver gateLockedReason), não a do cartão
+            // de etapa: a regra é a mesma, a prosa não se empresta.
+            'locked_reason' => $this->gateLockedReason($process, 'O marketing deste imóvel só abre'),
             // LF-1421 — as fotografias estão à vista de toda a gente? É a
             // mesma pergunta que o site e a rota das fotografias fazem, para a
             // frase do cartão não poder discordar delas.
@@ -1715,7 +1792,7 @@ class RealEstateProcessController extends Controller
     {
         if ($reason = $process->gateBlockReason()) {
             throw ValidationException::withMessages([
-                'marketing' => $reason . ' O marketing do imóvel abre quando essas duas coisas estiverem tratadas.',
+                'marketing' => $reason . ' O marketing do imóvel abre a seguir.',
             ]);
         }
     }
@@ -1923,23 +2000,78 @@ class RealEstateProcessController extends Controller
      * `public_url` só existe quando o imóvel está mesmo publicado — um «Ver no
      * site» que abrisse um 404 seria o «Ver» sem destino da F3 outra vez.
      */
+    /**
+     * Porque é que ESTE bloco está fechado, nas palavras dele.
+     *
+     * Todos derivam do mesmo portão — é por isso que passam a estar abertos no
+     * mesmo instante, e é isso que se deve reutilizar. O que não se reutiliza é
+     * a frase escrita para outra pergunta: o cartão de etapa fala de avançar no
+     * funil, e colar essa frase ao cartão de campanhas dava duas metades sobre
+     * assuntos diferentes, gramaticais, que ninguém escreveu juntas.
+     *
+     * A causa entra **ligada** («… : falta X»), não justaposta, e a moldura —
+     * a parte antes dos dois pontos — não depende de qual das condições do
+     * portão falhou: a regra das campanhas não muda quando o processo avança,
+     * por isso a frase sobre as campanhas também não deve mudar de assunto.
+     *
+     * @param string $lead o sujeito e o verbo, já concordados
+     *                     («As campanhas deste imóvel só abrem»)
+     */
+    private function gateLockedReason(RealEstateProcess $process, string $lead): ?string
+    {
+        $missing = $process->gateMissingItem();
+
+        if ($missing === null) {
+            return null;
+        }
+
+        // «a L&F ter autorização» e não «o proprietário autorizar»: a causa
+        // que se encaixa a seguir já nomeia o proprietário, e as duas juntas
+        // davam a mesma palavra duas vezes na mesma frase.
+        return $lead . ' depois de a L&F ter autorização para anunciar o imóvel: falta ' . $missing . '.';
+    }
+
     private function advertisingPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();
-        $published = $house ? $house->isPubliclyAdvertised() : false;
+        $state = $house
+            ? $house->publicationState()
+            : ['published' => false, 'reason' => null, 'advertising_process' => null];
+
+        $published = $state['published'];
+        $thisOne = $process->advertises();
+
+        // O imóvel está no site por causa de OUTRO processo deste imóvel.
+        //
+        // Acontece a sério: assim que um processo deixa de estar activo, o
+        // imóvel volta a poder ser ligado a um processo novo (re-angariação),
+        // e passam a existir dois. Antes, o cartão lia só o estado do IMÓVEL e
+        // mostrava a faixa verde «O imóvel está publicado no site público» com
+        // link, aberta a partir de um processo **escriturado**. Verdade sobre o
+        // imóvel, e falsa sobre o processo que se estava a ver.
+        $otherProcess = null;
+        if ($published && ! $thisOne && $state['advertising_process']) {
+            $other = $state['advertising_process'];
+            $otherProcess = ['number' => $other->number, 'stage' => $other->stage];
+        }
 
         return [
             'advertising_stage' => RealEstateProcess::ADVERTISING_STAGE,
             'advertised_stages' => RealEstateProcess::ADVERTISED_STAGES,
             'exit_reasons' => RealEstateProcess::ADVERTISING_EXIT_REASONS,
-            // A etapa manda publicar?
-            'stage_advertises' => $process->advertises(),
-            // E o imóvel está mesmo no site? (a Gestão de Imóveis pode vetar)
+            // A etapa DESTE processo manda publicar?
+            'stage_advertises' => $thisOne,
+            // O imóvel está no site (por este processo ou por outro)?
             'published' => $published,
-            'blocked_reason' => $house
-                ? $house->notAdvertisedReason()
-                : 'O processo não tem imóvel associado, por isso não há nada para publicar.',
-            'since_formatted' => $published ? $process->advertisingStartedAt()?->format('d-m-Y H:i') : null,
+            // É ESTE processo que o lá põe. É esta a chave que o cartão lê
+            // antes de dizer «publicado».
+            'published_by_this_process' => $published && $thisOne,
+            'published_by_other_process' => $otherProcess,
+            'property_missing' => $process->propertyMissing(),
+            'blocked_reason' => $this->propertyReason($process) ?? $state['reason'],
+            'since_formatted' => ($published && $thisOne)
+                ? $process->advertisingStartedAt()?->format('d-m-Y H:i')
+                : null,
             'public_url' => $published && $house ? route('property-details', ['id' => $house->id]) : null,
             'photo_count' => $house ? $house->images->count() : 0,
             'has_listing_text' => (bool) $process->marketing_listing_text,
@@ -1948,15 +2080,55 @@ class RealEstateProcessController extends Controller
         ];
     }
 
+    /**
+     * «Não há imóvel» tem duas causas e elas não são a mesma coisa: o processo
+     * nunca teve imóvel, ou tinha e ele foi apagado. Dizer a segunda com a
+     * frase da primeira é afirmar um passado que não aconteceu.
+     */
+    private function propertyReason(RealEstateProcess $process): ?string
+    {
+        if ($process->propertyMissing()) {
+            return 'O imóvel deste processo foi apagado na Gestão de Imóveis, '
+                . 'por isso não há nada publicado nem nada para publicar.';
+        }
+
+        if (! $process->house_id) {
+            return 'O processo não tem imóvel associado, por isso não há nada para publicar.';
+        }
+
+        return null;
+    }
+
     // ================================================ campanhas (LF-100243)
 
     /** `leads.capture_channel` das leads registadas a partir de uma campanha. */
     public const CAMPAIGN_LEAD_CHANNEL = 'campanha_imobiliario';
 
+    /**
+     * Quantas leads desta campanha é que QUEM ESTÁ A OLHAR vê no Centro de
+     * Leads — a única contagem que o módulo mostra.
+     *
+     * Uma função só, usada pelo cartão e pela frase do apagar: era assim que
+     * as duas deixavam de poder discordar.
+     */
+    private function visibleLeadCount(RealEstateCampaign $campaign): int
+    {
+        return $campaign->leads()->visibleTo(Auth::user())->count();
+    }
+
     private function campaignsPayload(RealEstateProcess $process): array
     {
-        return $process->campaigns->map(function (RealEstateCampaign $c) {
-            $leads = $c->leads;
+        // A MESMA regra de visibilidade do Centro de Leads (Lead::visibleTo).
+        // Sem isto o cartão mostrava leads que o Centro de Leads esconde ao
+        // mesmo utilizador — medido: Gestor(a) de Imobiliário via 1 aqui e 0
+        // lá. Dois ecrãs a discordar sobre o que um papel pode ver é como se
+        // contorna uma regra de visibilidade sem ninguém dar por isso, e é
+        // também o que fazia o «Analisar leads» levar de uma lista com gente
+        // para uma faixa a dizer «(0)».
+        $scopeIds = Lead::visibleScopeIds(Auth::user());
+
+        return $process->campaigns->map(function (RealEstateCampaign $c) use ($scopeIds) {
+            $leads = $c->leads()->visibleToScopeIds($scopeIds)->get();
 
             return [
                 'id' => $c->id,
@@ -2031,13 +2203,26 @@ class RealEstateProcessController extends Controller
         $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
         // Apagar a campanha NUNCA apaga leads (nullOnDelete): uma lead é uma
         // pessoa que pediu contacto e não desaparece porque o registo da
-        // campanha foi corrigido. A frase conta é o que aconteceu de facto.
-        $leads = $campaign->leads()->count();
+        // campanha foi corrigido.
+        //
+        // A contagem é a MESMA que o cartão mostrou — `visibleLeadCount()`, com
+        // o escopo do Centro de Leads. A caixa de confirmação do browser usa o
+        // `leads_count` do payload, que já era escopado desde o M4, e esta
+        // frase contava sem escopo: a mesma frase, duas aritméticas. Medido
+        // com um Gestor(a) de Imobiliário, a caixa não dizia nada sobre leads e
+        // o flash a seguir dizia «A lead que tinha fica no Centro de Leads».
+        //
+        // Escopado e não o total, porque é o número que quem está a ler pode
+        // verificar: mandá-lo procurar uma lead que o Centro de Leads lhe
+        // esconde seria um beco sem saída, e é a regra do M4 outra vez.
+        $leads = $this->visibleLeadCount($campaign);
         $campaign->delete();
 
-        return redirect()->back()->with('success', $leads > 0
-            ? 'Campanha removida. As ' . $leads . ' leads que tinha ficam no Centro de Leads, sem campanha associada.'
-            : 'Campanha removida.');
+        return redirect()->back()->with('success', 'Campanha removida.' . match (true) {
+            $leads === 0 => '',
+            $leads === 1 => ' A lead que tinha fica no Centro de Leads, sem campanha associada.',
+            default => ' As ' . $leads . ' leads que tinha ficam no Centro de Leads, sem campanha associada.',
+        });
     }
 
     private function validateCampaign(Request $request): array
@@ -2074,6 +2259,12 @@ class RealEstateProcessController extends Controller
         if (! $this->canEdit($process, 'marketing')) {
             abort(403, 'Não tens permissão para registar leads neste processo.');
         }
+
+        // Registar uma lead é uma ESCRITA no marketing do imóvel, e segue o
+        // mesmo portão que registar a campanha: sem RGPD e contrato não se
+        // trabalha o anúncio deste imóvel. (Apagar continua isento, como no
+        // resto do cartão — tirar do ar tem de funcionar sempre.)
+        $this->assertMarketingUnlocked($process);
 
         $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
 
@@ -2119,8 +2310,9 @@ class RealEstateProcessController extends Controller
     private function flyersPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
 
-        return $process->flyers->map(function (RealEstateFlyer $f) use ($process, $house) {
+        return $process->flyers->map(function (RealEstateFlyer $f) use ($process, $house, $missing) {
             $hero = $f->heroImage;
 
             return [
@@ -2142,6 +2334,9 @@ class RealEstateProcessController extends Controller
                 // O que mudou no imóvel desde que este flyer foi gravado.
                 // Vazio = está de acordo. Nunca se AFIRMA que está.
                 'changes' => $f->changesSinceSnapshot($house),
+                // E «não há imóvel» não é «mudou tudo»: o ecrã diz que o
+                // imóvel foi apagado, em vez de listar sete campos a «—».
+                'property_missing' => $missing,
                 'created_by' => $f->creator?->name,
                 'updated_by' => $f->editor?->name,
                 'updated_at_formatted' => $f->updated_at?->format('d-m-Y H:i'),
@@ -2290,6 +2485,7 @@ class RealEstateProcessController extends Controller
                     ? 'ok'
                     : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
                 'changes' => $flyer->changesSinceSnapshot($house),
+                'property_missing' => $process->propertyMissing(),
             ],
             'photos' => $house ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->url])->values() : [],
             'process' => ['id' => $process->id, 'number' => $process->number],

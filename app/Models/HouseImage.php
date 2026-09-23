@@ -111,6 +111,84 @@ class HouseImage extends Model
         ]);
     }
 
+    // ------------------------------------------------ LF-1421: auditoria
+
+    /**
+     * O caminho relativo de armazenamento que um `image_path` herdado nomeia,
+     * ou null quando não nomeia ficheiro nenhum no nosso disco.
+     *
+     * **Duas formas, não uma.** `Storage::url()` devolve `/storage/…` quando o
+     * disco por omissão é outro, mas devolve um **URL absoluto**
+     * (`https://host/storage/…`) quando o disco por omissão é o `public` — que
+     * é configuração perfeitamente normal. A primeira versão da migração
+     * procurava só `LIKE '/storage/%'`, e uma linha na forma absoluta ficava
+     * **em silêncio** com o ficheiro no disco público e o URL a apontar para
+     * lá: a fuga sobrevivia à correcção sem uma linha de log.
+     *
+     * Caminhos estáticos do repositório (`img/house/house-1.png`) devolvem
+     * null: não são ficheiros nossos em disco, são imagens versionadas.
+     */
+    public static function relativePathFromLegacy(?string $imagePath): ?string
+    {
+        if (! $imagePath) {
+            return null;
+        }
+
+        $marker = '/storage/';
+        $at = strpos($imagePath, $marker);
+
+        if ($at === false) {
+            return null;
+        }
+
+        $relative = ltrim(substr($imagePath, $at + strlen($marker)), '/');
+
+        return $relative !== '' ? $relative : null;
+    }
+
+    /**
+     * A migração mediu-se a si própria? — a ÚNICA definição de «está feito».
+     *
+     * A migração da LF-1421 é uma correcção de privacidade, e uma correcção de
+     * privacidade que não consegue dizer o que **falhou** é como não a ter: a
+     * primeira versão só registava o que tinha tentado mover, por isso uma
+     * linha que nem chegasse a ser escolhida não aparecia em lado nenhum.
+     *
+     * Chamada no fim do `up()` (que escreve o resultado no log) e pelo comando
+     * `imoveis:auditar-fotografias`, que se pode correr depois de um deploy.
+     *
+     * @return array{rows_left: int, files_left: int, clean: bool, examples: array<int, string>}
+     */
+    public static function publicDiskAudit(): array
+    {
+        $rowsLeft = [];
+
+        self::query()
+            ->whereNull('stored_path')
+            ->whereNotNull('image_path')
+            ->orderBy('id')
+            ->chunk(500, function ($rows) use (&$rowsLeft) {
+                foreach ($rows as $row) {
+                    if (self::relativePathFromLegacy($row->image_path) !== null) {
+                        $rowsLeft[] = $row->id . ' => ' . $row->image_path;
+                    }
+                }
+            });
+
+        // Ficheiros que ficaram para trás no disco público, mesmo que a linha
+        // já aponte para o privado (um `delete()` falhado não levanta excepção).
+        $filesLeft = Storage::disk('public')->exists('houses')
+            ? Storage::disk('public')->allFiles('houses')
+            : [];
+
+        return [
+            'rows_left' => count($rowsLeft),
+            'files_left' => count($filesLeft),
+            'clean' => $rowsLeft === [] && $filesLeft === [],
+            'examples' => array_slice(array_merge($rowsLeft, $filesLeft), 0, 20),
+        ];
+    }
+
     /** Apaga o ficheiro (onde quer que esteja) e a linha. */
     public function deleteWithFile(): void
     {

@@ -105,6 +105,57 @@ class RealEstateFlyerTest extends TestCase
         $this->assertSame($first->id, $this->createFlyer($process)->hero_house_image_id);
     }
 
+    /**
+     * Um terreno não leva «Quartos 0 / Casas de banho 0».
+     *
+     * Não ter quartos não é uma característica do imóvel, é a ausência de uma —
+     * e impressa num flyer lê-se como defeito a quem o recebe.
+     */
+    public function test_a_plot_does_not_advertise_zero_bedrooms(): void
+    {
+        $process = $this->openProcess();
+        $process->house->update([
+            'property_type' => 'Terreno', 'bedrooms' => 0, 'bathrooms' => 0, 'area' => 1200,
+        ]);
+
+        $labels = array_column($this->createFlyer($process->fresh())->fields['specs'], 'label');
+
+        $this->assertNotContains('Quartos', $labels);
+        $this->assertNotContains('Casas de banho', $labels);
+        // …e o que o terreno tem continua lá.
+        $this->assertContains('Tipologia', $labels);
+        $this->assertContains('Área bruta', $labels);
+    }
+
+    /**
+     * Um imóvel sem preço não sai com «0 €» em destaque.
+     *
+     * É o mesmo defeito dos quartos, uma casa mais visível: `houses.price` é
+     * NOT NULL, por isso o `?? 'Sob consulta'` encostado ao `formatPrice()`
+     * era código morto e um terreno por orçamentar ia para o papel com «0 €»
+     * como preço de destaque, para as mãos de um comprador.
+     */
+    public function test_a_property_with_no_price_says_sob_consulta_instead_of_zero(): void
+    {
+        $process = $this->openProcess();
+        $process->house->update(['price' => 0, 'area' => 0]);
+
+        $fields = $this->createFlyer($process->fresh())->fields;
+
+        $this->assertSame('Sob consulta', $fields['price_label']);
+        $this->assertStringNotContainsString('0 €', $fields['price_label']);
+        // E a área a zero também não vira uma característica.
+        $this->assertNotContains('Área bruta', array_column($fields['specs'], 'label'));
+    }
+
+    /** O controlo positivo: com preço, o preço aparece. */
+    public function test_a_property_with_a_price_still_shows_it(): void
+    {
+        $process = $this->openProcess();
+
+        $this->assertSame('240.000 €', $this->createFlyer($process)->fields['price_label']);
+    }
+
     public function test_three_templates_and_no_more(): void
     {
         $process = $this->openProcess();
@@ -124,6 +175,22 @@ class RealEstateFlyerTest extends TestCase
         $this->actingAs($process->assignee)
             ->post(route('real-estate.process.store-flyer', ['id' => $process->id]), ['template' => 'classico'])
             ->assertSessionHasErrors('template');
+    }
+
+    /**
+     * A descrição de cada modelo é o que o consultor lê para o escolher, por
+     * isso não pode prometer o que o desenho não faz: a do Minimal dizia «tira
+     * de fotografias» e o flyer tem uma só — a que o consultor escolheu.
+     */
+    public function test_no_template_description_promises_a_photo_strip(): void
+    {
+        foreach (RealEstateFlyer::TEMPLATE_DESCRIPTIONS as $template => $description) {
+            $this->assertStringNotContainsString(
+                'tira de fotografias',
+                mb_strtolower($description),
+                "O modelo «{$template}» promete uma tira de fotografias; o flyer leva uma fotografia só."
+            );
+        }
     }
 
     // --------------------------------------------------- edição do criativo
@@ -302,6 +369,48 @@ class RealEstateFlyerTest extends TestCase
             ->viewData('page')['props']['process']['flyers'][0];
 
         $this->assertSame('none_chosen', $payload['hero_status']);
+    }
+
+    /**
+     * Apagar o imóvel NÃO faz o flyer afirmar que tudo mudou.
+     *
+     * `snapshotOf(null)` devolve tudo a null, e comparar contra isso produzia
+     * sete linhas do género «Preço: 240.000 € → —». O preço não mudou: o
+     * imóvel deixou de existir. É a mesma família de defeitos ao contrário —
+     * uma afirmação concreta sobre um estado que não existe.
+     */
+    public function test_deleting_the_property_does_not_make_the_flyer_claim_everything_changed(): void
+    {
+        $process = $this->openProcess();
+        $flyer = $this->createFlyer($process);
+        $this->assertSame([], $flyer->changesSinceSnapshot($process->house));
+
+        $process->house->delete();
+
+        $payload = $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['flyers'][0];
+
+        $this->assertTrue($payload['property_missing']);
+        $this->assertSame([], $payload['changes']);
+        // E o flyer continua lá, com o criativo que tinha.
+        $this->assertDatabaseHas('real_estate_flyers', ['id' => $flyer->id]);
+    }
+
+    /** O mesmo na página de impressão. */
+    public function test_the_print_page_says_the_property_was_deleted_instead_of_listing_changes(): void
+    {
+        $process = $this->openProcess();
+        $flyer = $this->createFlyer($process);
+        $process->house->delete();
+
+        $props = $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->get(route('real-estate.process.print-flyer', ['id' => $process->id, 'flyerId' => $flyer->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertTrue($props['flyer']['property_missing']);
+        $this->assertSame([], $props['flyer']['changes']);
     }
 
     // --------------------------------------------------- impressão e acessos

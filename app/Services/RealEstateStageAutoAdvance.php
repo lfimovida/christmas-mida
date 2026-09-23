@@ -18,16 +18,21 @@ use Illuminate\Support\Facades\DB;
  * uma etapa; o funil para em «Marketing do Imóvel», que é onde é mesmo precisa
  * uma pessoa (fotografias, texto do anúncio, drone).
  *
- *   Novo                                → Angariação do Imóvel
+ *   Novo                                → Consentimento RGPD
  *       acontecimento: o pedido de RGPD saiu para o proprietário. É o que o
  *       consultor tinha a fazer em «Novo»; a partir daí a bola é do
- *       proprietário, que é exactamente o que distingue as duas etapas no
- *       modelo (STAGE_TO_PENDING_SIDE: C → Proprietário).
+ *       proprietário (STAGE_TO_PENDING_SIDE: C → Proprietário).
+ *
+ *   Consentimento RGPD                  → Angariação do Imóvel
+ *       acontecimento: o proprietário assinou. A etapa existe para separar
+ *       «à espera da assinatura» de «assinou, falta o contrato»: as duas
+ *       esperam pelo proprietário, mas chateiam-se de maneira diferente, e
+ *       um contador de funil que as juntasse não dizia o que fazer a seguir.
  *
  *   Angariação do Imóvel                → Requisição de Documentos do Imóvel
- *       acontecimento: RGPD assinado E contrato de angariação registado — o
- *       mesmo portão (GATE_STAGE) que já travava o avanço manual. O processo
- *       passa a pedir os documentos sem ninguém carregar num botão.
+ *       acontecimento: contrato de angariação registado. O portão (GATE_STAGE)
+ *       continua a exigir OS DOIS — RGPD e contrato — porque alguém pode saltar
+ *       etapas à mão e chegar aqui sem ter passado pela de cima.
  *
  *   Requisição de Documentos do Imóvel  → Marketing do Imóvel
  *       acontecimento: a checklist de documentos do imóvel está completa
@@ -118,7 +123,11 @@ class RealEstateStageAutoAdvance
 
         return match ($current) {
             'Novo' => self::rgpdIsLive($process)
-                ? ['Angariação do Imóvel', 'Pedido de consentimento RGPD enviado ao proprietário.']
+                ? ['Consentimento RGPD', 'Pedido de consentimento RGPD enviado ao proprietário.']
+                : null,
+
+            'Consentimento RGPD' => $process->rgpdSigned()
+                ? ['Angariação do Imóvel', 'Consentimento RGPD assinado pelo proprietário.']
                 : null,
 
             'Angariação do Imóvel' => $process->gateBlockReason() === null
@@ -183,11 +192,15 @@ class RealEstateStageAutoAdvance
         return match ($process->stage) {
             'Novo' => self::rgpdIsLive($process)
                 ? null
-                : 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Angariação do Imóvel».',
+                : 'Assim que o pedido de RGPD for enviado ao proprietário, o processo avança sozinho para «Consentimento RGPD».',
+
+            'Consentimento RGPD' => $process->rgpdSigned()
+                ? null
+                : 'Assim que o proprietário assinar o consentimento, o processo avança sozinho para «Angariação do Imóvel».',
 
             'Angariação do Imóvel' => $process->gateBlockReason() === null
                 ? null
-                : 'Assim que o proprietário assinar o RGPD e o contrato de angariação estiver registado, o processo avança sozinho para «Requisição de Documentos do Imóvel».',
+                : 'Assim que o contrato de angariação estiver registado, o processo avança sozinho para «Requisição de Documentos do Imóvel».',
 
             'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
                 ? null

@@ -247,6 +247,7 @@ Route::group(['prefix' => 'publico'], function () {
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
     Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->name('public.real-estate-listing-contract.upload');
+    Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // ---------------------------------------------- Imobiliário F5 (LF-100244)
 

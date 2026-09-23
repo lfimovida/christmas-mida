@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, FaGlobe, FaLock } from "react-icons/fa";
+import { hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
  * «Anúncio do Imóvel» — a publicação no site público (LF-100243).
@@ -16,8 +17,30 @@ import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, Fa
  */
 export default function AdvertisingCard({ process, constants }) {
     const ad = process.advertising || {};
-    const [collapsed, setCollapsed] = useState(false);
-    const published = !!ad.published;
+    // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
+    // que este bloco pertence — e abre-se sozinho quando lá chegar. É o padrão
+    // que os cartões de documentos e de marketing já seguem; sem isto, estes
+    // três seriam os únicos sempre abertos num processo em «Novo».
+    // Recolhido, não escondido: o título fica, por isso o caminho todo é
+    // visível, e um clique abre-o mais cedo a quem quiser adiantar-se.
+    //
+    // O nome da etapa vem do servidor (`constants.advertisingStage`), como o
+    // resto do vocabulário deste módulo: uma cópia escrita à mão aqui era mais
+    // uma lista a poder divergir da do modelo.
+    const reached = hasReachedStage(process.stage, constants.advertisingStage, constants.stages || []);
+    const [collapsed, setCollapsed] = useState(!reached);
+    // As acções desta página não a remontam, por isso o estado inicial acima
+    // não é recalculado quando o processo avança. Isto abre o bloco no momento
+    // em que a etapa é atingida. Só abre, nunca fecha: não desfaz o que o
+    // consultor escolheu à mão.
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
+    // O que interessa ao cartão é se **este** processo põe o imóvel no site —
+    // não se o imóvel lá está. Um imóvel pode estar publicado por outro
+    // processo do mesmo imóvel (re-angariação), e a faixa verde «publicado»
+    // aberta a partir de um processo escriturado era verdade sobre o imóvel e
+    // mentira sobre o processo que se estava a ver.
+    const mine = !!ad.published_by_this_process;
+    const byOther = ad.published_by_other_process;
 
     // Agrupado pela palavra da Margarida, não etapa a etapa: «reservado
     // («CPCV»), reservado («Processo em Análise de Crédito»), …» repetia a
@@ -41,29 +64,42 @@ export default function AdvertisingCard({ process, constants }) {
                     {/* ---------------------------------------- estado actual */}
                     <div
                         className={`rounded-2xl px-4 py-4 border-l-8 ${
-                            published ? "bg-green-50 border-green-500" : "bg-gray-50 border-gray-300"
+                            mine ? "bg-green-50 border-green-500" : byOther ? "bg-amber-50 border-accent" : "bg-gray-50 border-gray-300"
                         }`}
                     >
-                        <p className={`font-bold flex items-start gap-2 ${published ? "text-green-800" : "text-gray-700"}`}>
-                            {published ? <FaGlobe className="w-4 h-4 mt-1 flex-shrink-0" /> : <FaEyeSlash className="w-4 h-4 mt-1 flex-shrink-0" />}
+                        <p className={`font-bold flex items-start gap-2 ${mine ? "text-green-800" : byOther ? "text-amber-900" : "text-gray-700"}`}>
+                            {mine ? <FaGlobe className="w-4 h-4 mt-1 flex-shrink-0" /> : <FaEyeSlash className="w-4 h-4 mt-1 flex-shrink-0" />}
                             <span>
-                                {published
-                                    ? "O imóvel está publicado no site público."
-                                    : "O imóvel não está no site público."}
+                                {mine
+                                    ? "O imóvel está publicado no site público por este processo."
+                                    : byOther
+                                      ? "Este processo já não anuncia o imóvel."
+                                      : "O imóvel não está no site público."}
                             </span>
                         </p>
 
-                        {published && ad.since_formatted && (
+                        {mine && ad.since_formatted && (
                             <p className="text-sm text-green-900 mt-1.5 ml-6">
                                 Desde {ad.since_formatted}, quando o processo entrou em «{ad.advertising_stage}».
                             </p>
                         )}
 
-                        {!published && ad.blocked_reason && (
+                        {byOther && (
+                            <p className="text-sm text-amber-900 mt-1.5 ml-6">
+                                {ad.exit_reason ? `Ficou ${ad.exit_reason} («${process.stage}»). ` : ""}
+                                O imóvel continua no site público por causa de outro processo deste imóvel —
+                                o <strong>N° {byOther.number}</strong>, em «{byOther.stage}».
+                            </p>
+                        )}
+
+                        {!mine && !byOther && ad.blocked_reason && (
                             <p className="text-sm text-gray-600 mt-1.5 ml-6">{ad.blocked_reason}</p>
                         )}
 
-                        {published && ad.public_url && (
+                        {/* O link só existe quando o imóvel está mesmo no site —
+                            seja por este processo, seja por outro. Um «Ver» que
+                            desse 404 era o defeito da F3 outra vez. */}
+                        {ad.public_url && (
                             <a
                                 href={ad.public_url}
                                 target="_blank"
@@ -79,7 +115,7 @@ export default function AdvertisingCard({ process, constants }) {
                     {/* Publicado sem fotografias é um anúncio vazio a sério —
                         e quem está a olhar não tem como saber sem descer ao
                         cartão de marketing. */}
-                    {published && ad.photo_count === 0 && (
+                    {mine && ad.photo_count === 0 && (
                         <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
@@ -88,7 +124,7 @@ export default function AdvertisingCard({ process, constants }) {
                             </span>
                         </p>
                     )}
-                    {published && !ad.has_listing_text && (
+                    {mine && !ad.has_listing_text && (
                         <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>O anúncio está no ar sem texto. O texto escreve-se no cartão «Marketing do Imóvel».</span>

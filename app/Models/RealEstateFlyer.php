@@ -52,7 +52,14 @@ class RealEstateFlyer extends Model
     public const TEMPLATE_DESCRIPTIONS = [
         'classico' => 'Fotografia em cima, faixa de preço e grelha de características.',
         'moderno' => 'Fotografia a toda a página com o texto por cima.',
-        'minimal' => 'Fundo branco, tipografia grande, tira de fotografias em baixo.',
+        // «Tira de fotografias» era uma promessa que o desenho não cumpre: o
+        // flyer tem UMA fotografia, a que o consultor escolheu. E é assim de
+        // propósito — puxar as outras do imóvel faria o criativo mudar sozinho
+        // quando alguém acrescentasse uma fotografia, sem ninguém o gravar, e
+        // era precisamente isso que a comparação com a fotografia dos dados
+        // existe para impedir. O que se corrige é a frase, que é o que o
+        // consultor lê para escolher o modelo.
+        'minimal' => 'Fundo branco, tipografia grande, fotografia em baixo.',
     ];
 
     /** Os campos editáveis do criativo, pela ordem em que aparecem no ecrã. */
@@ -106,16 +113,25 @@ class RealEstateFlyer extends Model
 
     // ------------------------------------------------------ preenchimento
 
-    /** «250.000 €», ou null. */
+    /**
+     * «250.000 €», ou null quando não há preço.
+     *
+     * **Zero conta como «não há».** `houses.price` é NOT NULL, por isso o ramo
+     * do null nunca chegava a correr num imóvel real e o `?? 'Sob consulta'`
+     * que lhe estava encostado era código morto: um terreno por orçamentar
+     * saía com **«0 €» como preço de destaque num flyer impresso**, entregue
+     * a um comprador. Nesta base 0 é a única forma que a ausência tem de ser
+     * guardada — não há um «zero genuíno» de que isto se distinga.
+     */
     public static function formatPrice($price): ?string
     {
-        return $price === null ? null : number_format((float) $price, 0, ',', '.') . ' €';
+        return ((float) $price) > 0 ? number_format((float) $price, 0, ',', '.') . ' €' : null;
     }
 
-    /** «120 m²», ou null. */
+    /** «120 m²», ou null quando não há área. Mesma razão do preço. */
     public static function formatArea($area): ?string
     {
-        return $area === null ? null : number_format((float) $area, 0, ',', '.') . ' m²';
+        return ((float) $area) > 0 ? number_format((float) $area, 0, ',', '.') . ' m²' : null;
     }
 
     /**
@@ -164,6 +180,17 @@ class RealEstateFlyer extends Model
      */
     public function changesSinceSnapshot(?House $house): array
     {
+        // **Sem imóvel não há comparação.** `snapshotOf(null)` devolve tudo a
+        // null, e comparar contra isso produzia sete linhas a afirmar
+        // «Preço: 240.000 € → —», «Área: 108 m² → —». O preço não mudou: o
+        // imóvel foi apagado. Quem lê o resultado desta função precisa de
+        // perguntar antes se há imóvel (`property_missing` no payload) — é a
+        // mesma família de defeitos ao contrário, uma afirmação concreta sobre
+        // um estado que não existe.
+        if (! $house) {
+            return [];
+        }
+
         $now = self::snapshotOf($house);
         $then = $this->source_snapshot ?: [];
         $changes = [];
@@ -230,10 +257,20 @@ class RealEstateFlyer extends Model
         if (($area = self::formatArea($house?->area)) !== null) {
             $specs[] = ['label' => 'Área bruta', 'value' => $area];
         }
-        if ($house?->bedrooms !== null) {
+        // `> 0` e não `!== null`. E a razão é mais forte do que «zero é feio»:
+        // `houses.bedrooms` e `houses.bathrooms` são **NOT NULL**, por isso o
+        // `!== null` que aqui estava era inalcançável e nunca suprimiu nada.
+        // Nesta base **0 é a única forma que a ausência tem de ser guardada**;
+        // não existe um «zero genuíno» de que a distinguir.
+        //
+        // O caso do T0 fica bem — perde «Quartos», mantém «Casas de banho», e a
+        // Tipologia já diz T0. O custo real é um T2 com 0 casas de banho, que
+        // deixa de mostrar a lacuna nos dados — e esse aviso pertence ao ecrã
+        // do imóvel, não ao flyer de marketing.
+        if (($house?->bedrooms ?? 0) > 0) {
             $specs[] = ['label' => 'Quartos', 'value' => (string) $house->bedrooms];
         }
-        if ($house?->bathrooms !== null) {
+        if (($house?->bathrooms ?? 0) > 0) {
             $specs[] = ['label' => 'Casas de banho', 'value' => (string) $house->bathrooms];
         }
         if ($house?->energy_rating) {

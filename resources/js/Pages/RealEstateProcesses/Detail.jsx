@@ -15,7 +15,7 @@ import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
-import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState } from "@/lib/realEstateProcess";
+import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -40,15 +40,25 @@ function ContactCard({ title, person, emptyText }) {
     );
 }
 
-/** Faixa de estado do topo (XD 49/50): amarela enquanto falta algo, verde com tudo assinado. */
+/**
+ * Faixa de estado do topo (XD 49/50): amarela enquanto falta algo, verde com
+ * tudo assinado.
+ *
+ * **Uma coisa de cada vez.** O RGPD e o contrato são acontecimentos em
+ * sequência, não um par: o contrato só passa a estar pendente depois de o
+ * proprietário consentir — é o consentimento que nos autoriza a tratar-lhe os
+ * dados, e mandar-lhe um contrato é tratá-los. Por isso não existe o estado
+ * «os dois pendentes»: anunciá-lo era dar como em falta uma coisa que ninguém
+ * tinha pedido e sobre a qual não havia nada a fazer.
+ */
 function StatusBand({ rgpd, contract, ownerName }) {
     const rgpdOk = rgpd?.status === "signed";
     const contractOk = !!contract?.complete;
     const ok = rgpdOk && contractOk;
-    const title = ok ? "RGPD e Contrato de Angariação assinados" : !rgpdOk && !contractOk ? "RGPD e Contrato de Angariação pendentes" : !rgpdOk ? "RGPD pendente" : "Contrato de Angariação pendente";
+    const title = ok ? "RGPD e Contrato de Angariação assinados" : !rgpdOk ? "RGPD pendente" : "Contrato de Angariação pendente";
     const text = ok
         ? <>O <span className="font-bold underline">Proprietário do Imóvel</span> ({ownerName}) já assinou o consentimento e o contrato de angariação.</>
-        : <>O <span className="font-bold underline">Proprietário do Imóvel</span> ({ownerName}) ainda não {!rgpdOk && !contractOk ? "assinou o consentimento nem o contrato de angariação" : !rgpdOk ? "assinou o consentimento RGPD" : "tem o contrato de angariação registado"}.</>;
+        : <>O <span className="font-bold underline">Proprietário do Imóvel</span> ({ownerName}) ainda não {!rgpdOk ? "assinou o consentimento RGPD" : "tem o contrato de angariação registado"}.</>;
 
     return (
         <div className={`rounded-2xl border-l-8 px-5 py-4 ${ok ? "bg-green-50 border-green-600" : "bg-yellow-50 border-accent"}`}>
@@ -152,12 +162,29 @@ function OwnerCard({ process, permissions, constants }) {
     const [saving, setSaving] = useState(false);
     const [sendingRgpd, setSendingRgpd] = useState(false);
     const [proofOpen, setProofOpen] = useState(false);
-    const [contractOpen, setContractOpen] = useState(!contract.complete);
+    // The contract is the business of «Angariação do Imóvel»: it is asked for
+    // after the owner consents. Before that the form starts closed — still one
+    // click away, for whoever has the whole thing on paper already.
+    const contractIsCurrent = !contract.complete && hasReachedStage(process.stage, "Angariação do Imóvel", constants.stages);
+    const rgpdSigned = rgpd.status === "signed";
+    const [contractOpen, setContractOpen] = useState(contractIsCurrent);
+    // Same reason as the property-documents and marketing blocks: the page is
+    // not remounted when the owner's signature moves the process on, so open
+    // the form at that moment. Open only, never close.
+    useEffect(() => { if (contractIsCurrent) setContractOpen(true); }, [contractIsCurrent]);
     const [contractForm, setContractForm] = useState({ listing_contract_type: contract.type || "exclusivo", listing_contract_starts_at: contract.starts_at || "", listing_contract_ends_at: contract.ends_at || "", listing_commission_pct: contract.commission_pct ?? "" });
     const [contractFile, setContractFile] = useState(null);
+    const [draftFile, setDraftFile] = useState(null);
     const [contractSaving, setContractSaving] = useState(false);
     const [contractErrors, setContractErrors] = useState({});
     const fileRef = useRef(null);
+    const draftRef = useRef(null);
+    const clearFiles = () => {
+        setContractFile(null);
+        setDraftFile(null);
+        if (fileRef.current) fileRef.current.value = "";
+        if (draftRef.current) draftRef.current.value = "";
+    };
     const [collapsed, setCollapsed] = useState(false);
 
     useEffect(() => { setForm({ owner_name: owner.name, owner_nif: owner.nif, owner_phone: owner.phone, owner_email: owner.email }); }, [owner.name, owner.nif, owner.phone, owner.email]);
@@ -188,23 +215,26 @@ function OwnerCard({ process, permissions, constants }) {
         setContractErrors({});
         const payload = { ...contractForm };
         if (contractFile) payload.file = contractFile;
+        if (draftFile) payload.draft = draftFile;
         router.post(route("real-estate.process.save-contract", { id: process.id }), payload, {
             preserveScroll: true, forceFormData: true,
-            onSuccess: (page) => { setContractFile(null); if (fileRef.current) fileRef.current.value = ""; setContractOpen(false); toastFlash(page, "Contrato de angariação registado."); },
+            onSuccess: (page) => { clearFiles(); setContractOpen(false); toastFlash(page, "Condições do contrato guardadas."); },
             onError: (errors) => { setContractErrors(errors || {}); toastErrors(errors, "Não foi possível registar o contrato."); },
             onFinish: () => setContractSaving(false),
         });
     };
 
-    // Pede o contrato ao proprietário por link. Manda as MESMAS condições que o
-    // «Guardar contrato», e sem ficheiro: são elas que a página pública lhe
-    // mostra, por isso têm de estar gravadas antes de o email sair.
+    // Asks the owner for the contract by link. Sends the same terms as
+    // «Guardar» AND the prepared contract in one go, so the consultant never
+    // has to save first and ask second, in the right order.
     const requestContract = () => {
         setContractSaving(true);
         setContractErrors({});
-        router.post(route("real-estate.process.request-contract", { id: process.id }), { ...contractForm }, {
-            preserveScroll: true,
-            onSuccess: (page) => { setContractOpen(false); toastFlash(page, "Pedido do contrato enviado ao proprietário."); },
+        const payload = { ...contractForm };
+        if (draftFile) payload.draft = draftFile;
+        router.post(route("real-estate.process.request-contract", { id: process.id }), payload, {
+            preserveScroll: true, forceFormData: true,
+            onSuccess: (page) => { clearFiles(); setContractOpen(false); toastFlash(page, "Pedido do contrato enviado ao proprietário."); },
             onError: (errors) => { setContractErrors(errors || {}); toastErrors(errors, "Não foi possível pedir o contrato."); },
             onFinish: () => setContractSaving(false),
         });
@@ -275,12 +305,24 @@ function OwnerCard({ process, permissions, constants }) {
                         <StatusBar
                             ok={contract.complete}
                             text={contract.complete
-                                ? `Contrato de Angariação ${contract.type_label?.toLowerCase()} registado em ${contract.registered_at_formatted} por ${contract.registered_by || "—"}${contract.starts_at ? ` · início ${contract.starts_at.split("-").reverse().join("-")}` : ""}${contract.ends_at ? ` · fim ${contract.ends_at.split("-").reverse().join("-")}` : ""}${contract.commission_pct !== null && contract.commission_pct !== undefined ? ` · comissão ${contract.commission_pct}%` : ""}`
-                                : "Contrato de Angariação pendente — regista o tipo e carrega o PDF assinado"}
+                                ? `Contrato de Angariação ${contract.type_label?.toLowerCase()} registado em ${contract.registered_at_formatted} por ${contract.registered_by || "—"}${contract.starts_at ? ` · início ${contract.starts_at.split("-").reverse().join("-")}` : ""}${contract.ends_at ? ` · fim ${contract.ends_at.split("-").reverse().join("-")}` : ""}${contract.commission_pct !== null && contract.commission_pct !== undefined ? ` · comissão ${formatPercent(contract.commission_pct)}` : ""}`
+                                : rgpdSigned
+                                    ? "Contrato de Angariação pendente — regista as condições e carrega o contrato preparado, ou o PDF assinado se o tens em papel"
+                                    : "Contrato de Angariação — pede-se depois de o proprietário assinar o RGPD"}
                             action={contract.document ? "Ver PDF" : null}
                             href={contract.document?.url}
                         />
                         {contract.document && <p className="mt-1 ml-10 text-[11px] text-gray-500">{contract.document.name} · carregado por {contract.document.uploaded_by || "—"} em {contract.document.uploaded_at_formatted}</p>}
+                        {contract.draft && !contract.complete && (
+                            <p className="mt-1 ml-10 text-[11px] text-gray-500">Contrato preparado para o proprietário: <a href={contract.draft.url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{contract.draft.name}</a></p>
+                        )}
+                        {/* What is still missing for the link request to go out.
+                            Only after the RGPD is signed — before that the
+                            contract is not pending yet, and saying so was the
+                            bug this section was rewritten for. */}
+                        {contract.request_block_reason && (
+                            <p className="mt-2 ml-10 text-[11px] font-semibold text-amber-800">Para o pedido do contrato sair: {contract.request_block_reason}</p>
+                        )}
 
                         {/* O pedido por link. Duas faixas distintas de propósito:
                             um ficheiro RECEBIDO ainda não é o contrato, e uma
@@ -289,7 +331,7 @@ function OwnerCard({ process, permissions, constants }) {
                         {contract.request?.awaiting && (
                             <div className="mt-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
                                 <p className="text-sm font-bold text-amber-900">Contrato recebido do proprietário — por validar</p>
-                                <p className="mt-1 text-xs text-amber-800">Enviado por ele em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
+                                <p className="mt-1 text-xs text-amber-800">Enviado pelo proprietário em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
                                     {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
                                     {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
@@ -300,7 +342,7 @@ function OwnerCard({ process, permissions, constants }) {
                             <p className="mt-2 ml-10 text-[11px] text-gray-500">
                                 {contract.request.email_failed
                                     ? "O pedido do contrato não chegou a sair — confirma o email do proprietário e pede outra vez."
-                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera que ele envie o contrato assinado.`}
+                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera do contrato assinado.`}
                             </p>
                         )}
 
@@ -326,16 +368,24 @@ function OwnerCard({ process, permissions, constants }) {
                                     {contractErrors.listing_contract_ends_at && <p className="text-xs text-red-600 mt-1">{contractErrors.listing_contract_ends_at}</p>}
                                 </div>
                                 <div className="md:col-span-2">
+                                    <label className="block text-sm font-bold text-black mb-1">Contrato preparado {contract.draft ? "(opcional — substitui o atual)" : ""}</label>
+                                    <p className="text-[11px] text-gray-500 mb-2">É o documento que o proprietário vai descarregar, assinar e devolver pelo link.</p>
+                                    <input ref={draftRef} type="file" accept="application/pdf" onChange={(e) => setDraftFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
+                                    {contractErrors.draft && <p className="text-xs text-red-600 mt-1">{contractErrors.draft}</p>}
+                                </div>
+                                <div className="md:col-span-2">
                                     <label className="block text-sm font-bold text-black mb-1">PDF do contrato assinado {contract.document ? "(opcional — substitui o atual)" : "— se já o tens em papel"}</label>
                                     <input ref={fileRef} type="file" accept="application/pdf" onChange={(e) => setContractFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
                                     {contractErrors.file && <p className="text-xs text-red-600 mt-1">{contractErrors.file}</p>}
-                                    {contractErrors.owner_email && <p className="text-xs text-red-600 mt-1">{contractErrors.owner_email}</p>}
-                                    <p className="mt-2 text-[11px] text-gray-500">Ou pede-o ao proprietário por link, como o RGPD: ele recebe um email, vê estas condições e envia-nos o contrato assinado. Tu validas antes de contar.</p>
+                                    {contractErrors.contract_request && <p className="text-xs text-red-600 mt-1">{contractErrors.contract_request}</p>}
+                                    <p className="mt-2 text-[11px] text-gray-500">{rgpdSigned
+                                        ? "Ou pede-o ao proprietário por link: recebe um email, descarrega o contrato preparado, assina e devolve. Tu validas antes de contar."
+                                        : "O pedido por link fica disponível depois de o proprietário assinar o RGPD."}</p>
                                 </div>
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => setContractOpen(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button>
-                                    <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>
-                                    <button type="submit" disabled={contractSaving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />Guardar contrato</>}</button>
+                                    {rgpdSigned && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
+                                    <button type="submit" disabled={contractSaving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />Guardar</>}</button>
                                 </div>
                             </form>
                         )}
@@ -676,7 +726,14 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         onError: (e) => toastErrors(e, "Não foi possível alterar a prioridade."),
     });
 
-    const pendingSide = process.pending_side_manual ? process.pending_side : (constants.stagePendingSideMap?.[selectedStage] ?? process.pending_side);
+    // The per-stage map is only a PREVIEW, for when a different stage is picked
+    // in the stage card and not saved yet. For the current stage the server's
+    // value is the truth: inside «Angariação do Imóvel» the side depends on the
+    // contract request, which no per-stage map can know — measured, the card
+    // said «Proprietário» while the server computed «C».
+    const pendingSide = process.pending_side_manual || selectedStage === process.stage
+        ? process.pending_side
+        : (constants.stagePendingSideMap?.[selectedStage] ?? process.pending_side);
     const isCompletedStage = (constants.completedStages || []).includes(process.stage);
     const sideProps = {
         stages: sideMenu.stages, completed: sideMenu.completed, consultants: sideMenu.consultants, showConsultants: sideMenu.showConsultants,
@@ -732,8 +789,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
 
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
                         <HouseCard process={process} permissions={permissions} />
-                        <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} />
-                        <MarketingCard process={process} canManage={permissions.canManageMarketing} />
+                        <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
+                        <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
                         {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
                         <AdvertisingCard process={process} constants={constants} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />

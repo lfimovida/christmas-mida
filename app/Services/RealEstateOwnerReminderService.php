@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
 use App\Models\User;
@@ -37,6 +38,13 @@ class RealEstateOwnerReminderService
             'consultant_phone' => $consultant?->phone_number,
             // O link só vai quando ainda há um pedido pendente por assinar.
             'signing_url' => ($consent && $consent->isPending()) ? $consent->publicUrl() : null,
+            // The contract link, when a request is open and the owner still has
+            // to send the signed document. Without it the reminder said «devolver
+            // o contrato» and gave him nowhere to do it.
+            'contract_url' => ($contractRequest = RealEstateListingContractRequest::activeFor($process))
+                && $contractRequest->document_id === null
+                    ? $contractRequest->publicUrl()
+                    : null,
         ];
     }
 

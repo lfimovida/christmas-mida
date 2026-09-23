@@ -67,19 +67,46 @@ class House extends Model
     }
     
     // Accessors
+    //
+    // Os três seguem a MESMA regra, e seguem-na porque a tabela não lhes deixa
+    // outra: `price` e `area` são NOT NULL e a validação de um imóvel aceita
+    // `min:0` (RealEstateProcessController), por isso **0 é a única forma que a
+    // ausência tem de ser guardada** — um terreno por orçamentar é gravado
+    // exactamente assim. Não há zero genuíno de que o distinguir: um imóvel à
+    // venda por zero euros, ou com zero metros quadrados, não é um caso de
+    // negócio.
+    //
+    // Devolvem `null`, não uma frase: o modelo diz que **não há valor**, e é a
+    // página que decide o que escrever no lugar dele (as públicas escrevem
+    // «Sob consulta» no preço e escondem a estatística da área — ver
+    // resources/js/lib/propertyDisplay.js). Quem consome tem de tratar o null:
+    // cair para a coluna crua (`formatted_price || price`) traz o 0 de volta,
+    // agora sem o € (LF-100295).
+    //
+    // O `lot_size` já tinha guarda, mas só contra o null: `lot_size` é lançado
+    // para `decimal:2`, ou seja a string "0.00", e "0.00" é **verdadeira** em
+    // PHP (só "" e "0" são falsas). Com 0 no lote saía «0 m²» na ficha pública
+    // como os outros dois. Daí o `> 0` explícito nos três.
+
     public function getFormattedPriceAttribute()
     {
-        return number_format($this->price, 0, ',', '.') . '€';
+        return (float) $this->price > 0
+            ? number_format($this->price, 0, ',', '.') . '€'
+            : null;
     }
     
     public function getFormattedAreaAttribute()
     {
-        return number_format($this->area, 0, ',', '.') . ' m²';
+        return (float) $this->area > 0
+            ? number_format($this->area, 0, ',', '.') . ' m²'
+            : null;
     }
     
     public function getFormattedLotSizeAttribute()
     {
-        return $this->lot_size ? number_format($this->lot_size, 0, ',', '.') . ' m²' : null;
+        return (float) $this->lot_size > 0
+            ? number_format($this->lot_size, 0, ',', '.') . ' m²'
+            : null;
     }
     
     // Scopes
@@ -136,28 +163,80 @@ class House extends Model
      */
     public function isPubliclyAdvertised(): bool
     {
-        if (! $this->is_active) {
-            return false;
-        }
+        return $this->publicationState()['published'];
+    }
 
+    /**
+     * A decisão E a razão, calculadas **de uma vez**.
+     *
+     * Estavam separadas, e a razão consultava outro processo que não o que
+     * tinha decidido: um imóvel com o processo #1 em «Anúncio do Imóvel», o #2
+     * em «Novo» e `is_active = false` ficava fora do site pelo veto da Gestão
+     * de Imóveis e dizia «o processo ainda não chegou à etapa de anúncio» —
+     * verdade sobre o #2, e não a causa de coisa nenhuma. Era a família de
+     * defeitos desta fatia a reaparecer dentro do método que diz evitá-la.
+     *
+     * Agora há uma travessia só. `advertising_process` é o processo que MANDA
+     * anunciar (quando existe); `reason` nomeia **todas** as causas que se
+     * aplicam, e quando são duas di-lo, em vez de escolher uma.
+     *
+     * @return array{published: bool, reason: ?string, advertising_process: ?RealEstateProcess, latest_process: ?RealEstateProcess}
+     */
+    public function publicationState(): array
+    {
         $processes = $this->relationLoaded('realEstateProcesses')
             ? $this->realEstateProcesses
-            : $this->realEstateProcesses()->get(['id', 'stage']);
+            : $this->realEstateProcesses()->get(['id', 'number', 'stage', 'house_id']);
 
-        if ($processes->isEmpty()) {
-            return true;
+        $advertising = $processes->first(fn (RealEstateProcess $p) => $p->advertises());
+        $latest = $processes->sortByDesc('id')->first();
+
+        // Sem processo, a Gestão de Imóveis continua dona do imóvel: só o
+        // `is_active` manda, como sempre mandou.
+        $stageAllows = $processes->isEmpty() || $advertising !== null;
+        $published = (bool) $this->is_active && $stageAllows;
+
+        $causes = [];
+
+        if (! $stageAllows) {
+            $exit = $latest?->advertisingExitReason();
+            $causes[] = $exit
+                ? 'o processo ficou ' . $exit . ' («' . $latest->stage . '»)'
+                : 'o processo ainda não chegou à etapa «' . RealEstateProcess::ADVERTISING_STAGE . '»';
         }
 
-        return $processes->contains(fn (RealEstateProcess $p) => $p->advertises());
+        if (! $this->is_active) {
+            // Quando há um processo a mandar anunciar, nomeia-se: o veto é a
+            // causa, e quem lê precisa de saber que o processo está do lado
+            // certo e o interruptor é que não.
+            $causes[] = $advertising
+                ? 'o imóvel está desativado na Gestão de Imóveis, apesar de o processo estar em «' . $advertising->stage . '»'
+                : 'o imóvel está desativado na Gestão de Imóveis';
+        }
+
+        // A razão é só a CAUSA, sem moldura a repetir o sujeito: o ecrã já disse
+        // «O imóvel não está no site público» por cima, e «O imóvel não aparece
+        // no site público porque o imóvel está desativado…» dizia-o duas vezes
+        // na mesma linha.
+        $reason = $causes ? implode(' e ', $causes) . '.' : null;
+
+        return [
+            'published' => $published,
+            'reason' => $reason === null
+                ? null
+                : mb_strtoupper(mb_substr($reason, 0, 1)) . mb_substr($reason, 1),
+            'advertising_process' => $advertising,
+            'latest_process' => $latest,
+        ];
     }
 
     /**
      * A mesma regra em SQL, para as listagens do site público.
      *
-     * Espelha `isPubliclyAdvertised()` linha a linha. São duas expressões da
-     * mesma regra (uma por linha, outra em conjunto) e podiam divergir — por
-     * isso há um teste que percorre todos os estados possíveis e exige que as
-     * duas concordem sobre cada imóvel, em vez de confiar na leitura.
+     * Espelha `publicationState()` linha a linha. São duas expressões da mesma
+     * regra (uma por linha, outra em conjunto) e podiam divergir — por isso há
+     * um teste que percorre todos os estados possíveis e exige que as duas
+     * concordem sobre cada imóvel, em vez de confiar na leitura.
      */
     public function scopePubliclyAdvertised($query)
     {
@@ -171,39 +250,11 @@ class House extends Model
     }
 
     /**
-     * Porque é que o imóvel NÃO está no site — a frase que o ecrã do processo
-     * mostra. Null quando está publicado.
-     *
-     * Derivada do mesmo sítio que a decisão, para não poder contradizê-la.
+     * Porque é que o imóvel NÃO está no site — a frase que o ecrã mostra.
+     * Null quando está publicado. Sai da mesma travessia que a decisão.
      */
     public function notAdvertisedReason(): ?string
     {
-        if ($this->isPubliclyAdvertised()) {
-            return null;
-        }
-
-        $process = $this->realEstateProcesses()->orderByDesc('id')->first();
-
-        // Sem processo, só pode ser o interruptor.
-        if (! $process) {
-            return 'O imóvel está desativado na Gestão de Imóveis, por isso não aparece no site público.';
-        }
-
-        // A ordem importa, e é deliberada: **o motivo que se dá tem de ser o
-        // motivo que se aplica**. Um imóvel desativado E ainda longe da etapa
-        // de anúncio não está fora do site «apesar de estar anunciado» — nunca
-        // chegou lá. Dizê-lo ao contrário era uma frase verdadeira sobre um
-        // estado que não existe, que é o defeito que esta fatia não repete.
-        if (! $process->advertises()) {
-            $exit = $process->advertisingExitReason();
-
-            return $exit
-                ? 'O imóvel saiu do site público: o processo ficou ' . $exit . ' («' . $process->stage . '»).'
-                : 'O processo ainda não chegou à etapa «' . RealEstateProcess::ADVERTISING_STAGE . '».';
-        }
-
-        // A etapa manda publicar e mesmo assim não está no site: só sobra o veto.
-        return 'O processo está em «' . $process->stage . '», mas o imóvel está desativado na '
-            . 'Gestão de Imóveis, por isso não aparece no site público.';
+        return $this->publicationState()['reason'];
     }
 }

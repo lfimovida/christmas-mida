@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessStageHistory;
 use App\Services\RealEstateStageAutoAdvance;
+use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateRgpdConsent;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
@@ -146,6 +147,24 @@ class RealEstateRgpdConsentController extends Controller
                 ], $process, $consent->client_email);
             } catch (\Throwable $e) {
                 Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+            }
+
+            // The consent is what lets us ask for the contract, so this is the
+            // moment it can go out — after the confirmation above, so the owner
+            // reads the two emails in the order things happened. Only when the
+            // consultant has already registered the terms and the prepared
+            // contract; otherwise the detail page tells him what is missing and
+            // it goes out when he completes it. Outside the transaction: a
+            // failed dispatch must never undo the owner's signature.
+            if ($process) {
+                try {
+                    RealEstateListingContractRequest::dispatchIfReady($process->fresh());
+                } catch (\Throwable $e) {
+                    Log::warning('Pedido automático do contrato falhou depois da assinatura RGPD', [
+                        'process_id' => $process->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
 
             $this->notifyConsultant($process, $consent, false);

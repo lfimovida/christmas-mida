@@ -7,6 +7,8 @@ use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Services\DocumentStorageService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -36,7 +38,7 @@ class RealEstateListingContractController extends Controller
 
     public function show(string $token): Response
     {
-        $contractRequest = RealEstateListingContractRequest::with(['process.house', 'document'])
+        $contractRequest = RealEstateListingContractRequest::with(['process.house', 'process.listingContractDraftDocument', 'document'])
             ->where('token', $token)
             ->firstOrFail();
 
@@ -66,10 +68,60 @@ class RealEstateListingContractController extends Controller
                 'startsAt' => $process?->listing_contract_starts_at?->toIso8601String(),
                 'endsAt' => $process?->listing_contract_ends_at?->toIso8601String(),
             ],
+            // Whether there is a prepared contract to download. A request made
+            // before prepared contracts existed must not show a button that
+            // leads to a 404.
+            'hasDocument' => $state !== 'expired' && $process?->listingContractDraftDocument !== null,
             'uploadedAt' => $contractRequest->uploaded_at?->toIso8601String(),
             'uploadedName' => $contractRequest->document?->name,
             'acceptedFormats' => self::UPLOAD_MIMES,
         ]);
+    }
+
+    /**
+     * The prepared contract, for the owner to download, sign and send back.
+     *
+     * Served by the token and nothing else — the owner has no account. The
+     * same care as DocumentsController::view: only the allow-listed types are
+     * served inline, everything else as an attachment, always with nosniff
+     * and no caching. A closed link (validated, or superseded by a newer
+     * request) serves nothing: the owner who wants his copy asks the
+     * consultant, and keeping the door open would be surface for a case the
+     * paper route already covers.
+     */
+    public function document(string $token)
+    {
+        $contractRequest = RealEstateListingContractRequest::with('process.listingContractDraftDocument')
+            ->where('token', $token)
+            ->firstOrFail();
+
+        $draft = $contractRequest->process?->listingContractDraftDocument;
+
+        if (! $contractRequest->isOpen() || ! $draft) {
+            abort(404);
+        }
+
+        $filePath = DocumentStorageService::absolutePath($draft);
+        if (! $filePath) {
+            abort(404);
+        }
+
+        $name = $draft->presentationFilename();
+
+        // setPrivate() and not just the header: BinaryFileResponse marks
+        // itself public by default and that wins over a Cache-Control passed
+        // in — measured, the header came out as «public». no-store already
+        // stops caching, but a document with the owner's data is private.
+        return response()->file($filePath, [
+            'Content-Type' => DocumentStorageService::mimeFor($draft),
+            'Content-Disposition' => HeaderUtils::makeDisposition(
+                DocumentStorageService::isInlineSafe($draft->path) ? HeaderUtils::DISPOSITION_INLINE : HeaderUtils::DISPOSITION_ATTACHMENT,
+                $name,
+                str_replace('%', '', Str::ascii($name))
+            ),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+        ])->setPrivate();
     }
 
     /**

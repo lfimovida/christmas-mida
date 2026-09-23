@@ -271,6 +271,76 @@ class Lead extends Model
         return $this->belongsTo(RealEstateCampaign::class, 'real_estate_campaign_id');
     }
 
+    // ------------------------------------------------------- visibilidade
+
+    /** Papéis que veem todas as leads da empresa, independentemente do dono. */
+    public const COMPANY_WIDE_ROLES = [
+        'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator',
+        'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager',
+    ];
+
+    /** Papéis que só veem as suas próprias leads. */
+    public const OWN_ONLY_ROLES = ['Consultant', 'Trainee', 'RealEstateAgent'];
+
+    /**
+     * Os ids de utilizador cujas leads este utilizador pode ver. `null` = sem
+     * limite (toda a empresa).
+     *
+     * **Vive aqui e não no LeadController desde a LF-100243**, porque deixou de
+     * haver um ecrã só a fazer esta pergunta: o cartão de campanhas do processo
+     * de imobiliário mostra as leads de uma campanha, e estava a mostrá-las
+     * sem filtro nenhum. Medido: um Gestor(a) de Imobiliário via 1 lead no
+     * cartão e 0 no Centro de Leads, para a mesma campanha. Dois ecrãs a
+     * discordar sobre o que um papel pode ver é como se contorna uma regra de
+     * visibilidade sem ninguém dar por isso.
+     */
+    public static function visibleScopeIds(?User $user): ?array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        $role = $user->getRoleNames()->first() ?? '';
+
+        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+            return null;
+        }
+
+        if (in_array($role, self::OWN_ONLY_ROLES, true)) {
+            return [$user->id];
+        }
+
+        return $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
+    }
+
+    /**
+     * O escopo de visibilidade das leads, em query.
+     *
+     * Além das suas e das da sua estrutura, toda a gente vê as leads que estão
+     * no Centro de Leads da L&F por distribuir e as que não pertencem a
+     * ninguém (garantia do Ricardo, 26/08: uma lead sem dono é visível a
+     * todos, senão as capturas do site público não chegavam a quem as trabalha).
+     */
+    public function scopeVisibleTo($query, ?User $user)
+    {
+        return $query->visibleToScopeIds(self::visibleScopeIds($user));
+    }
+
+    /** O mesmo filtro a partir dos ids já calculados (evita recalcular). */
+    public function scopeVisibleToScopeIds($query, ?array $scopeIds)
+    {
+        if ($scopeIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($scopeIds) {
+            $q->whereIn('owner_id', $scopeIds)
+                ->orWhereIn('assigned_consultant_id', $scopeIds)
+                ->orWhere(fn ($p) => $p->availableInPool())
+                ->orWhere(fn ($p) => $p->unowned());
+        });
+    }
+
     public function activities()
     {
         // Desempate pelo id: uma reabertura escreve várias entradas no mesmo

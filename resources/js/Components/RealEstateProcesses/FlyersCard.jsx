@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaImage, FaPlus, FaPrint, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { hasReachedStage } from "@/lib/realEstateProcess";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
 
 const toastErrors = (errors, fallback) =>
@@ -30,13 +31,35 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
     const textFields = constants.flyerTextFields || {};
     const fieldMax = constants.flyerFieldMax || {};
     const maxSpecs = constants.flyerMaxSpecs || 6;
-    const locked = !!process.marketing?.locked_reason;
+    // A razão é a DOS FLYERS, vinda do servidor já escrita — ver a nota
+    // equivalente no CampaignsCard.
+    const lockedReason = process.flyers_locked_reason;
+    const locked = !!lockedReason;
     const canWrite = canManage && !locked;
 
-    const [collapsed, setCollapsed] = useState(false);
+    // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
+    // que este bloco pertence — e abre-se sozinho quando lá chegar. É o padrão
+    // que os cartões de documentos e de marketing já seguem; sem isto, estes
+    // três seriam os únicos sempre abertos num processo em «Novo».
+    // Recolhido, não escondido: o título fica, por isso o caminho todo é
+    // visível, e um clique abre-o mais cedo a quem quiser adiantar-se.
+    //
+    // O nome da etapa vem do servidor (`constants.advertisingStage`), como o
+    // resto do vocabulário deste módulo: uma cópia escrita à mão aqui era mais
+    // uma lista a poder divergir da do modelo.
+    const reached = hasReachedStage(process.stage, constants.advertisingStage, constants.stages || []);
+    const [collapsed, setCollapsed] = useState(!reached);
+    // As acções desta página não a remontam, por isso o estado inicial acima
+    // não é recalculado quando o processo avança. Isto abre o bloco no momento
+    // em que a etapa é atingida. Só abre, nunca fecha: não desfaz o que o
+    // consultor escolheu à mão.
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [editingId, setEditingId] = useState(null);
     const [draft, setDraft] = useState(null);
     const [busy, setBusy] = useState(false);
+    // O flyer corta o que não cabe na folha A4, em silêncio. A
+    // pré-visualização mede-se e diz-nos; aqui só se mostra o recado.
+    const [clipped, setClipped] = useState(false);
 
     const editing = flyers.find((f) => f.id === editingId) || null;
 
@@ -125,7 +148,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                     {locked && (
                         <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-                            <span>{process.marketing.locked_reason} Os flyers abrem quando isso estiver tratado.</span>
+                            <span>{lockedReason}</span>
                         </p>
                     )}
 
@@ -189,9 +212,23 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                 </p>
                                             )}
 
+                                            {/* O imóvel foi apagado. NÃO se listam sete campos
+                                                a «—» como se o preço tivesse mudado: o preço não
+                                                mudou, o imóvel deixou de existir. */}
+                                            {f.property_missing && (
+                                                <p className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5 flex items-start gap-2">
+                                                    <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                                    <span>
+                                                        O imóvel deste processo foi apagado na Gestão de Imóveis, por
+                                                        isso não há com que comparar este flyer. O criativo que está
+                                                        gravado continua aqui e continua imprimível.
+                                                    </span>
+                                                </p>
+                                            )}
+
                                             {/* O imóvel mudou desde que este flyer foi gravado.
                                                 Comparação, não promessa. */}
-                                            {f.changes?.length > 0 && (
+                                            {!f.property_missing && f.changes?.length > 0 && (
                                                 <div className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5">
                                                     <p className="font-bold flex items-start gap-2">
                                                         <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
@@ -324,7 +361,22 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
 
                                             <div className="order-1 lg:order-2">
                                                 <p className="text-xs font-bold text-gray-600 mb-2">Pré-visualização</p>
-                                                <FlyerPreview flyer={livePreview} className="rounded-xl border border-gray-200 max-w-[22rem] mx-auto lg:mx-0" />
+                                                <FlyerPreview
+                                                    flyer={livePreview}
+                                                    onOverflow={setClipped}
+                                                    className="rounded-xl border border-gray-200 max-w-[22rem] mx-auto lg:mx-0"
+                                                />
+                                                {clipped && (
+                                                    <p className="mt-2 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5 flex items-start gap-2">
+                                                        <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                                        <span>
+                                                            <strong className="block">Não cabe na folha.</strong>
+                                                            O que está a mais é cortado ao imprimir — normalmente o fim
+                                                            do criativo, incluindo a linha de contacto. Encurta o texto,
+                                                            tira uma característica ou escolhe outro modelo.
+                                                        </span>
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
                                     )}
