@@ -27,7 +27,7 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [] }) {
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -127,6 +127,13 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         <InputReadOnly title="Data de Início" value={formatDate(policy.start_date)} />
                         <InputReadOnly title="Data de Cancelamento" value={formatDate(policy.cancel_date)} />
                         <InputReadOnly title="Estado de Pagamento" value={policy.current_payment_status || "—"} />
+                        {/* LF-100239 — o contacto do cliente só aparece enquanto a
+                            apólice está em dívida; o servidor manda `null` assim que
+                            fica regularizada, para não servir de atalho a
+                            transferências de mediação/carteira. */}
+                        {clientContact && (
+                            <InputReadOnly title="Contacto do Cliente" value={clientContact} />
+                        )}
                     </div>
                 </div>
 
