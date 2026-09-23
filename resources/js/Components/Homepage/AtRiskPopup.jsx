@@ -6,8 +6,11 @@ import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 // pagamento. Cinco níveis de gravidade, cada um com o seu design/mensagem:
 //   1 atraso inicial · 2 ≥11 dias · 3 ≥21 dias · 4 2º mês (com ref. MB) · 5 cancelada
 // Aparece na homepage (só para perfis com carteira própria — o backend decide).
-// Mostra uma apólice de cada vez; ao "Fechar" passa à seguinte e a fechada não
-// reaparece no mesmo dia (localStorage).
+// UM só pop-up (LF-100311): destaque quando há uma apólice, lista deslizante
+// quando há várias — antes eram modais empilhados, um por apólice, e o consultor
+// fechava N. Cada linha fecha-se sozinha («Fechar») ou abre a apólice; «Fechar
+// tudo» fecha as que faltam. O que se fecha não reaparece no mesmo dia
+// (localStorage, por apólice).
 
 const eur = (v) => {
     if (v === null || v === undefined || v === '') return '—';
@@ -96,6 +99,34 @@ function MbBox({ amount, entity, reference }) {
     );
 }
 
+// Uma linha da lista: o mesmo conteúdo do pop-up de uma apólice, compacto.
+function PolicyRow({ policy, onClose }) {
+    const cfg = levelConfig(policy);
+    return (
+        <li
+            data-testid="at-risk-row"
+            className="rounded-2xl bg-white/15 px-4 py-4 text-center"
+            style={{ boxShadow: 'inset 6px 0 0 0 rgba(0,0,0,0.12)' }}
+        >
+            <span
+                className="inline-block rounded-full px-3 py-1 text-xs font-black text-white"
+                style={{ background: cfg.gradient }}
+            >
+                {cfg.title}
+            </span>
+            <PopupClientDetails number={policy.number} name={policy.name} phone={policy.phone} />
+            <p className="mt-2 text-xs sm:text-sm opacity-95">{cfg.body}</p>
+            {cfg.mb && <MbBox amount={policy.amount} entity={policy.entity} reference={policy.reference} />}
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button type="button" onClick={onClose} className="bg-black text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-black/80 transition-colors">
+                    Fechar
+                </button>
+                <ProcessLink url={policy.process_url} onOpen={onClose} className="px-5 py-2 text-sm" />
+            </div>
+        </li>
+    );
+}
+
 export default function AtRiskPopup() {
     const { atRiskPolicies = [] } = usePage().props;
 
@@ -108,44 +139,79 @@ export default function AtRiskPopup() {
         try { return new Set(JSON.parse(localStorage.getItem(todayKey) || '[]')); } catch { return new Set(); }
     });
 
-    const idOf = (p, i) => String(p.number || i);
-    const pending = (atRiskPolicies || []).filter((p, i) => !dismissed.has(idOf(p, i)));
-    const current = pending[0];
+    const all = atRiskPolicies || [];
+    const idOf = (p) => String(p.number || all.indexOf(p));
+    const pending = all.filter((p) => !dismissed.has(idOf(p)));
 
-    if (!current) return null;
+    if (!pending.length) return null;
 
-    const cfg = levelConfig(current);
-
-    const close = () => {
-        const id = idOf(current, atRiskPolicies.indexOf(current));
+    const dismiss = (policies) => {
         const next = new Set(dismissed);
-        next.add(id);
+        policies.forEach((p) => next.add(idOf(p)));
         setDismissed(next);
         try { localStorage.setItem(todayKey, JSON.stringify([...next])); } catch { /* noop */ }
     };
 
+    // Uma só: o pop-up de sempre, em destaque.
+    if (pending.length === 1) {
+        const current = pending[0];
+        const cfg = levelConfig(current);
+        const close = () => dismiss([current]);
+
+        return (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
+                <div
+                    className="relative w-full max-w-xl rounded-[36px] px-8 sm:px-12 py-12 text-center text-white shadow-2xl"
+                    style={{ background: cfg.gradient }}
+                >
+                    <h2 className="text-4xl sm:text-5xl font-black leading-tight">{cfg.title}</h2>
+
+                    <PopupClientDetails number={current.number} name={current.name} phone={current.phone} />
+
+                    <p className="mt-4 text-sm sm:text-base max-w-md mx-auto opacity-95">
+                        {cfg.body}
+                    </p>
+
+                    {cfg.mb && <MbBox amount={current.amount} entity={current.entity} reference={current.reference} />}
+
+                    <div className="mt-8 flex flex-wrap justify-center gap-3">
+                        <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
+                            Fechar
+                        </button>
+                        {/* Opens this policy, not the whole at-risk list (LF-100240). */}
+                        <ProcessLink url={current.process_url} onOpen={close} className="px-8 py-3" />
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    // Várias: uma lista num só pop-up, com a cor da pior (o servidor ordena do
+    // pior para o menos grave).
+    const header = levelConfig(pending[0]);
+
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
             <div
-                className="relative w-full max-w-xl rounded-[36px] px-8 sm:px-12 py-12 text-center text-white shadow-2xl"
-                style={{ background: cfg.gradient }}
+                className="relative flex max-h-[92vh] w-full max-w-xl flex-col rounded-[36px] px-5 sm:px-10 py-8 sm:py-10 text-center text-white shadow-2xl"
+                style={{ background: header.gradient }}
             >
-                <h2 className="text-4xl sm:text-5xl font-black leading-tight">{cfg.title}</h2>
-
-                <PopupClientDetails number={current.number} name={current.name} phone={current.phone} />
-
-                <p className="mt-4 text-sm sm:text-base max-w-md mx-auto opacity-95">
-                    {cfg.body}
+                <p className="text-base sm:text-lg font-semibold">{pending.length} apólices</p>
+                <h2 className="mt-1 text-3xl sm:text-4xl font-black leading-tight">Clientes em risco</h2>
+                <p className="mt-2 text-sm opacity-95 max-w-md mx-auto">
+                    Apólices da sua carteira com atraso de pagamento, em anulação ou canceladas.
                 </p>
 
-                {cfg.mb && <MbBox amount={current.amount} entity={current.entity} reference={current.reference} />}
+                <ul className="mt-5 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+                    {pending.map((p) => (
+                        <PolicyRow key={idOf(p)} policy={p} onClose={() => dismiss([p])} />
+                    ))}
+                </ul>
 
-                <div className="mt-8 flex flex-wrap justify-center gap-3">
-                    <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
-                        Fechar
+                <div className="mt-5 flex justify-center">
+                    <button type="button" onClick={() => dismiss(pending)} className="bg-black text-white px-10 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
+                        Fechar tudo
                     </button>
-                    {/* Opens this policy, not the whole at-risk list (LF-100240). */}
-                    <ProcessLink url={current.process_url} onOpen={close} className="px-8 py-3" />
                 </div>
             </div>
         </div>
