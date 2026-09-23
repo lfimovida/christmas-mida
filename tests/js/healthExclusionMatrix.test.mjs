@@ -303,7 +303,10 @@ const html = renderPage(SimulatorHealthResult, {
         })),
     },
 });
-const idsNoEcra = new Set([...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1]));
+// As chaves da matriz são OPÇÕES. Uma cobertura de várias linhas comerciais
+// (4, 23) tem uma caixa por linha desde o LF-100303 — `cobertura-40-4-0-linha-1`,
+// `-linha-2` — todas a mesma opção; o sufixo da linha cai antes de comparar.
+const idsNoEcra = new Set([...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1].replace(/-linha-\d+$/, "")));
 const esperadasNoEcra = OPCIONAIS[40].length + OPCIONAIS[41].length + OPCIONAIS[42].length; // 7 + 10 + 3
 assert(
     idsNoEcra.size === esperadasNoEcra,

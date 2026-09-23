@@ -11,7 +11,7 @@ import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function SelectCreator({ auth, users, currentUser }) {
     const [searchQuery, setSearchQuery] = useState("");
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, setError } = useForm({
         creator_id: null, // Coordinator must select someone else, not themselves
     });
 
@@ -34,19 +34,17 @@ export default function SelectCreator({ auth, users, currentUser }) {
 
     const submit = (e) => {
         e.preventDefault();
-        if (!data.creator_id || data.creator_id === null) {
-            console.log('No creator selected, data:', data);
+        if (!data.creator_id) {
+            // Antes só havia um console.log e o clique não fazia nada à vista.
+            // O InputError do formulário já mostra «Selecione uma pessoa».
+            setError("creator_id", "Selecione uma pessoa");
             return;
         }
-        console.log('Submitting with creator_id:', data.creator_id, typeof data.creator_id);
         // useForm automatically sends data as-is
         // Controller handles redirect, so we don't need manual redirect here
         post(route("proposal.select-creator-post"), {
             onError: (errors) => {
                 console.error('Error submitting creator selection:', errors);
-            },
-            onSuccess: (page) => {
-                console.log('Successfully submitted creator selection');
             },
         });
     };
