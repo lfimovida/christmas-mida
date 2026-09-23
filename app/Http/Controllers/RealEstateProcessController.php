@@ -2505,7 +2505,7 @@ class RealEstateProcessController extends Controller
     private function offersPayload(RealEstateProcess $process): array
     {
         $house = $process->resolvedHouse();
-        $asking = $house?->price !== null ? (float) $house->price : null;
+        $asking = $house?->askingPrice();
         $choice = $process->activeOfferChoiceRequest();
         $chosenId = $choice?->chosen_offer_id;
         $sentIds = array_map('intval', array_column((array) ($choice?->offers_snapshot ?: []), 'id'));
@@ -2616,7 +2616,7 @@ class RealEstateProcessController extends Controller
 
         $process->offers()->create($validated + [
             'source' => RealEstateOffer::SOURCE_CONSULTANT,
-            'asking_price_snapshot' => $house?->price,
+            'asking_price_snapshot' => $house?->askingPrice(),
             'received_at' => $validated['received_at'] ?? now(),
             'registered_at' => now(),
             'registered_by' => Auth::id(),

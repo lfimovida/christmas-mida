@@ -88,8 +88,9 @@ class RealEstateOfferChoiceController extends Controller
             'propertyLabel' => $house?->location,
             'propertyCity' => $house?->city,
             'sentAt' => $request->sent_at?->toIso8601String(),
-            'askingPrice' => $request->asking_price_snapshot !== null ? (float) $request->asking_price_snapshot : null,
-            'askingPriceNow' => $house?->price !== null ? (float) $house->price : null,
+            // 0 = sem preço (regra da F4): snapshots antigos ainda podem ter 0.
+            'askingPrice' => (float) $request->asking_price_snapshot > 0 ? (float) $request->asking_price_snapshot : null,
+            'askingPriceNow' => $house?->askingPrice(),
             'offers' => $this->offerRows($request),
             'chosenOfferId' => $request->chosen_offer_id,
             'chosenAt' => $request->chosen_at?->toIso8601String(),

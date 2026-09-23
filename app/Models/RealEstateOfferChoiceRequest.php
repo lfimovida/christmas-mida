@@ -165,7 +165,7 @@ class RealEstateOfferChoiceRequest extends Model
             'real_estate_process_id' => $process->id,
             'consultant_id' => $consultantId ?? $process->assigned_user_id ?? $process->creator_id,
             'offers_snapshot' => $offers->map(fn (RealEstateOffer $o) => self::snapshotOffer($o))->values()->all(),
-            'asking_price_snapshot' => $house?->price,
+            'asking_price_snapshot' => $house?->askingPrice(),
             'sent_at' => now(),
         ]);
 

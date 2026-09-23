@@ -252,6 +252,36 @@ class RealEstateOfferTest extends TestCase
         $this->assertNull($payload['items'][0]['difference_formatted']);
     }
 
+    /**
+     * O caso real sem preço: a casa existe com preço 0 (a F4 guarda assim a
+     * ausência). O cartão do consultor dizia «Preço pedido: 0,00 €» e, se o
+     * preço aparecesse depois, «O preço pedido era 0,00 €». Controlo com um
+     * preço de 4 dígitos para o agrupamento do number_format (1 500,00 €).
+     */
+    public function test_a_house_priced_at_zero_has_no_asking_price_on_the_consultant_card(): void
+    {
+        $this->process->house->update(['price' => 1500]);
+        $payload = $this->offersPayload();
+        $this->assertEquals(1500, $payload['asking_price']);
+        $this->assertSame('1 500,00 €', $payload['asking_price_formatted']);
+
+        $this->process->house->update(['price' => 0]);
+        // A proposta entra com o snapshot que a fixture tira da casa: 0.
+        $this->makeRegisteredOffer($this->process->fresh());
+
+        $payload = $this->offersPayload();
+        $this->assertCount(1, $payload['items']);
+        $this->assertNull($payload['asking_price']);
+        $this->assertNull($payload['asking_price_formatted']);
+        $this->assertNull($payload['items'][0]['difference']);
+
+        // Aparece um preço: de «sem preço» não se diz «era 0,00 €».
+        $this->process->house->update(['price' => 250000]);
+        $payload = $this->offersPayload();
+        $this->assertSame('250 000,00 €', $payload['asking_price_formatted']);
+        $this->assertNull($payload['items'][0]['asking_price_change']);
+    }
+
     // ------------------------------------------------ registo descarregável
 
     public function test_the_register_lists_registered_offers_and_never_the_ones_still_awaiting(): void

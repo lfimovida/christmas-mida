@@ -90,9 +90,29 @@ export function processCountLabel(n) {
  * processo**.
  */
 export function formatPrice(value) {
+    if (!hasPrice(value)) return "—";
     const n = Math.round(Number(value));
-    if (!(n > 0)) return "—";
     return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
+}
+
+/**
+ * O imóvel tem preço? A regra do `formatPrice` acima (0 = não há), num sítio
+ * só, para os ecrãs de propostas da F5 (LF-100244) não a reescreverem cada um
+ * à sua maneira. null, "", "0.00" e lixo → false.
+ */
+export function hasPrice(value) {
+    return Math.round(Number(value)) > 0;
+}
+
+/**
+ * O preço pedido no formato do `formatEuros` ("250 000,00 €"), ou `fallback`
+ * quando o imóvel não tem preço — **incluindo o 0**. O `formatEuros` sozinho
+ * escreve «0,00 €», e foi assim que a proposta pública, a página de escolha do
+ * proprietário e o cartão do consultor mostravam «Preço pedido: 0,00 €» de uma
+ * casa que o site anuncia como «Sob consulta».
+ */
+export function formatAskingPrice(value, fallback = "—") {
+    return hasPrice(value) ? formatEuros(value, fallback) : fallback;
 }
 
 /**

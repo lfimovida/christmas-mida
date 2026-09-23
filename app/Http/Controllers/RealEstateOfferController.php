@@ -61,8 +61,9 @@ class RealEstateOfferController extends Controller
                 'bedrooms' => $house->bedrooms,
                 'bathrooms' => $house->bathrooms,
                 'area' => $house->area !== null ? (float) $house->area : null,
-                // O preço pedido é o que o site já mostra a toda a gente.
-                'asking_price' => $house->price !== null ? (float) $house->price : null,
+                // O preço pedido é o que o site já mostra a toda a gente — e
+                // quando o site mostra «Sob consulta» (preço 0), aqui vai null.
+                'asking_price' => $house->askingPrice(),
             ],
         ]);
     }
@@ -114,7 +115,7 @@ class RealEstateOfferController extends Controller
             'amount' => $validated['amount'],
             // O preço pedido NO MOMENTO: é contra este que o comprador fez a
             // proposta, e é o que permite dizer depois «o preço mudou».
-            'asking_price_snapshot' => $house?->price,
+            'asking_price_snapshot' => $house?->askingPrice(),
             'wants_our_credit' => (bool) $validated['wants_our_credit'],
             'message' => $validated['message'] ?? null,
             'received_at' => now(),

@@ -175,7 +175,8 @@ class RealEstateOffer extends Model
      */
     public function askingPriceChange(?float $askingPrice): ?array
     {
-        if ($this->asking_price_snapshot === null || $askingPrice === null) {
+        // 0 é «sem preço» (regra da F4), não um preço de que se mudou.
+        if (! ((float) $this->asking_price_snapshot > 0) || ! ($askingPrice > 0)) {
             return null;
         }
 

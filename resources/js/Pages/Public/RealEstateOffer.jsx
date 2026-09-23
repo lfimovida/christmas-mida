@@ -1,6 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { formatAskingPrice } from "@/lib/realEstateProcess";
 
 /**
  * Página pública onde o COMPRADOR envia uma proposta de compra — LF-100244.
@@ -10,8 +10,6 @@ import { formatEuros } from "@/lib/realEstateProcess";
  * pessoa o pode abrir. Por isso aqui não há nome de proprietário, nem número
  * de processo, nem nada que não esteja já público no site.
  */
-const eur = (v) => formatEuros(v, null);
-
 export default function RealEstateOffer({ state, justSent, token, property }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         buyer_name: "",
@@ -29,6 +27,10 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
             onSuccess: () => reset(),
         });
     };
+
+    // null quando a casa não tem preço (0 = «Sob consulta» no site): a linha
+    // «Preço pedido» desaparece, como a área e os quartos a 0.
+    const askingLabel = property ? formatAskingPrice(property.asking_price, null) : null;
 
     const specs = property
         ? [
@@ -72,10 +74,10 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
 
                         {property && (
                             <div className="mt-8 overflow-hidden rounded-xl">
-                                {property.asking_price !== null && property.asking_price !== undefined && (
+                                {askingLabel && (
                                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white bg-[#E6E6E6] px-5 py-3">
                                         <span className="text-sm font-bold text-black">Preço pedido</span>
-                                        <span className="text-sm font-bold text-neutral-700">{eur(property.asking_price)}</span>
+                                        <span className="text-sm font-bold text-neutral-700">{askingLabel}</span>
                                     </div>
                                 )}
                                 {specs.map(({ label, value }) => (

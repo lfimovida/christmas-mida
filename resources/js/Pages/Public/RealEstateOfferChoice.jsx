@@ -1,7 +1,7 @@
 import { useForm } from "@inertiajs/react";
 import { useState } from "react";
 import SeoHead from "@/Components/SeoHead";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { formatAskingPrice, formatEuros, hasPrice } from "@/lib/realEstateProcess";
 
 /**
  * A página onde o PROPRIETÁRIO escolhe entre as propostas — LF-100244.
@@ -32,7 +32,7 @@ export default function RealEstateOfferChoice({
     };
 
     const difference = (amount) => {
-        if (askingPrice === null || askingPrice === undefined || askingPrice <= 0) return null;
+        if (!hasPrice(askingPrice)) return null;
         const diff = amount - askingPrice;
         const pct = (diff / askingPrice) * 100;
         return { diff, pct };
@@ -40,9 +40,10 @@ export default function RealEstateOfferChoice({
 
     // O preço pedido mudou desde que a lista saiu? Dizê-lo é mais honesto do
     // que mostrar diferenças contra um número que já não é o de hoje.
-    const priceMoved = askingPrice !== null && askingPriceNow !== null
-        && askingPrice !== undefined && askingPriceNow !== undefined
+    // 0 = sem preço (regra da F4): de «sem preço» para um preço não se diz «era 0,00 €».
+    const priceMoved = hasPrice(askingPrice) && hasPrice(askingPriceNow)
         && Math.abs(askingPrice - askingPriceNow) > 0.005;
+    const askingLabel = formatAskingPrice(askingPrice, null);
 
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
@@ -83,9 +84,9 @@ export default function RealEstateOfferChoice({
                                 : <>Estas são as propostas de compra que recebemos{propertyLabel ? <> para <span className="font-bold text-black">{propertyLabel}{propertyCity ? `, ${propertyCity}` : ""}</span></> : ""}{sentAt ? `, tal como te foram enviadas em ${dt(sentAt)}` : ""}. Escolhe a que preferes.</>}
                         </p>
 
-                        {askingPrice !== null && askingPrice !== undefined && (
+                        {askingLabel && (
                             <p className="mt-4 text-sm text-neutral-600">
-                                Preço pedido: <span className="font-bold text-black">{eur(askingPrice)}</span>. As diferenças abaixo são face a este valor.
+                                Preço pedido: <span className="font-bold text-black">{askingLabel}</span>. As diferenças abaixo são face a este valor.
                             </p>
                         )}
 

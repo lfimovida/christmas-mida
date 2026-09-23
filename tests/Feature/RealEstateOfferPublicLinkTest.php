@@ -86,6 +86,36 @@ class RealEstateOfferPublicLinkTest extends TestCase
         $this->assertStringNotContainsString((string) $this->process->number, $encoded);
     }
 
+    /**
+     * «0 = sem preço» (regra da F4): o site mostra «Sob consulta» para uma casa
+     * com preço 0, e a página da proposta dizia «Preço pedido: 0,00 €». Agora
+     * o preço sai null (a página esconde a linha) e o snapshot da proposta
+     * também — não se guarda um «era 0» contra o qual comparar depois.
+     */
+    public function test_a_house_without_a_price_sends_no_asking_price_to_the_buyer(): void
+    {
+        $url = route('public.real-estate-offer.show', ['token' => $this->link->token]);
+
+        // Controlo: com preço, o valor chega.
+        $this->assertEquals(240000, $this->get($url)->viewData('page')['props']['property']['asking_price']);
+
+        $this->process->house->update(['price' => 0]);
+
+        $property = $this->get($url)->viewData('page')['props']['property'];
+        $this->assertSame('Vila Real', $property['city'], 'a ficha continua a sair');
+        $this->assertArrayHasKey('asking_price', $property);
+        $this->assertNull($property['asking_price']);
+
+        $this->post(route('public.real-estate-offer.store', ['token' => $this->link->token]), [
+            'buyer_name' => 'Ana Compradora',
+            'buyer_email' => 'ana@example.test',
+            'amount' => 228000,
+            'wants_our_credit' => true,
+        ])->assertRedirect();
+
+        $this->assertNull(RealEstateOffer::firstOrFail()->asking_price_snapshot);
+    }
+
     /** A regra desta fatia, no seu ponto mais exposto. */
     public function test_an_offer_sent_by_the_public_link_arrives_received_and_not_registered(): void
     {

@@ -158,6 +158,24 @@ class RealEstateOfferChoiceTest extends TestCase
         $this->assertEquals(210000, $props['askingPriceNow']);
     }
 
+    /** «0 = sem preço» (regra da F4): a página do proprietário não diz «Preço pedido: 0,00 €». */
+    public function test_a_house_without_a_price_sends_no_asking_price_to_the_owner(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $this->process->house->update(['price' => 0]);
+        // Enviada já sem preço: o snapshot fica null, e um 0 antigo lê-se como null.
+        $request = $this->sendChoice([$offer]);
+        $this->assertNull($request->fresh()->asking_price_snapshot);
+        $request->forceFill(['asking_price_snapshot' => 0])->save();
+
+        $props = $this->get(route('public.real-estate-offer-choice.show', ['token' => $request->token]))
+            ->viewData('page')['props'];
+
+        $this->assertCount(1, $props['offers']);
+        $this->assertNull($props['askingPrice']);
+        $this->assertNull($props['askingPriceNow']);
+    }
+
     /** O proprietário não precisa dos dados pessoais de quem não ganhou. */
     public function test_the_owner_page_never_carries_buyer_contacts_or_internal_notes(): void
     {

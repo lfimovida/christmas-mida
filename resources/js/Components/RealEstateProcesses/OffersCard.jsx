@@ -2,7 +2,7 @@ import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaDownload, FaExclamationTriangle, FaLink, FaPaperPlane, FaPlus, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { formatAskingPrice, formatEuros, hasPrice } from "@/lib/realEstateProcess";
 
 /**
  * «Propostas Recebidas» — LF-100244 (ecrã 53 do XD).
@@ -125,9 +125,10 @@ export default function OffersCard({ process, canManage }) {
 
             {!collapsed && (
                 <div className="space-y-5">
-                    {offers.asking_price_formatted ? (
+                    {/* 0 = sem preço (regra da F4): cai no aviso de baixo, nunca «0,00 €». */}
+                    {formatAskingPrice(offers.asking_price, null) ? (
                         <p className="text-sm text-gray-600">
-                            Preço pedido: <span className="font-bold text-black">{offers.asking_price_formatted}</span>. As diferenças abaixo são face a este valor, calculadas agora.
+                            Preço pedido: <span className="font-bold text-black">{formatAskingPrice(offers.asking_price, null)}</span>. As diferenças abaixo são face a este valor, calculadas agora.
                         </p>
                     ) : (
                         <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
@@ -284,7 +285,7 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
 
                     {/* O snapshot contra o presente — nunca se afirma uma
                         diferença sobre um preço que já mudou sem o dizer. */}
-                    {offer.asking_price_change && (
+                    {offer.asking_price_change && hasPrice(offer.asking_price_change.before) && hasPrice(offer.asking_price_change.after) && (
                         <p className="text-xs text-amber-800 mt-1 flex items-start gap-1.5">
                             <FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
                             O preço pedido era {eur(offer.asking_price_change.before)} quando esta proposta chegou e está agora em {eur(offer.asking_price_change.after)}.

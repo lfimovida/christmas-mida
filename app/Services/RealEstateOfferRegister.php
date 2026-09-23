@@ -60,7 +60,7 @@ class RealEstateOfferRegister
     {
         $offers = self::offersFor($process);
         $house = $process->resolvedHouse();
-        $asking = $house?->price !== null ? (float) $house->price : null;
+        $asking = $house?->askingPrice();
         $chosenId = $process->activeOfferChoiceRequest()?->chosen_offer_id;
 
         $isStaff = $audience === self::AUDIENCE_STAFF;
@@ -127,7 +127,8 @@ class RealEstateOfferRegister
     {
         $process = $request->process;
         $snapshot = (array) ($request->offers_snapshot ?: []);
-        $asking = $request->asking_price_snapshot !== null ? (float) $request->asking_price_snapshot : null;
+        // 0 = sem preço (regra da F4): célula vazia, não «0,00».
+        $asking = (float) $request->asking_price_snapshot > 0 ? (float) $request->asking_price_snapshot : null;
 
         $live = RealEstateOffer::whereIn('id', array_column($snapshot, 'id'))->get()->keyBy('id');
 

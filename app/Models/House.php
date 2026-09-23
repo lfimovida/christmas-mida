@@ -88,6 +88,17 @@ class House extends Model
     // PHP (só "" e "0" são falsas). Com 0 no lote saía «0 m²» na ficha pública
     // como os outros dois. Daí o `> 0` explícito nos três.
 
+    /**
+     * O preço pedido como número, ou `null` quando o imóvel não tem preço —
+     * a mesma regra `> 0` dos accessors abaixo, para os ecrãs de propostas
+     * (LF-100244) não mostrarem «Preço pedido: 0,00 €» de uma casa que o site
+     * anuncia como «Sob consulta». Quem consome recebe null e esconde a linha.
+     */
+    public function askingPrice(): ?float
+    {
+        return (float) $this->price > 0 ? (float) $this->price : null;
+    }
+
     public function getFormattedPriceAttribute()
     {
         return (float) $this->price > 0
