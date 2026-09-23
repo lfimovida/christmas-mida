@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Services\Reminders;
+
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * LF-100307 — quando é que o contacto do cliente pode chegar a quem gere carteira.
+ *
+ * Regra do Francisco Barbosa (23/09/2026), que é regra e não sugestão:
+ *
+ *   «os contactos das pessoas só podem aparecer nas apólices em anulação,
+ *   recibos anulados (fica para sempre), e apólices com atraso de pagamento.
+ *   Nunca deve aparecer o contacto em apólices com recibos em cobrança sem
+ *   recibos cobrados. Também deve aparecer no aniversário.»
+ *
+ * Porquê: um consultor com o contacto de um cliente em dia pode levá-lo consigo
+ * (transferência de mediação/carteira). O contacto só se mostra quando há uma
+ * razão operacional para ligar.
+ *
+ * Uma apólice tem razão para ligar quando QUALQUER uma destas fontes o diz:
+ *   1. o snapshot RVS tem um recibo dela num dos relatórios REASON_REPORTS
+ *      (atraso / em anulação / recibo anulado);
+ *   2. a plataforma tem um recibo dela (policy_payments) num desses estados — é
+ *      esta fonte que faz o «recibo anulado fica para sempre»: o snapshot é
+ *      substituído a cada sincronização, o recibo em policy_payments não;
+ *   3. a apólice está anulada na plataforma (cancel_date preenchida).
+ *
+ * «Em cobrança» e «cobrado» não são razão. O aniversário é razão por si
+ * (BirthdayReminderService / pop-up), por isso não passa por aqui.
+ *
+ * Quem vê tudo (CEO, Diretora Financeira, Coordenadora Administrativa) continua
+ * a ver o contacto sempre; os Coordenadores nunca o veem (a mesma anonimização
+ * que ProposalsController::anonymisesClientData aplica ao resto do cliente).
+ */
+class ClientContactVisibility
+{
+    /**
+     * Relatórios RVS — e estados de policy_payments, que usam os mesmos nomes —
+     * que dão razão para ligar ao cliente.
+     */
+    public const REASON_REPORTS = ['overdue', 'pending_cancellation', 'cancelled'];
+
+    /** Papéis que já veem a empresa toda e não perdem o contacto. */
+    public const FULL_ACCESS_ROLES = ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'];
+
+    /** Papéis que nunca veem o cliente (mesma lista de anonymisesClientData). */
+    public const NEVER_ROLES = ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'];
+
+    /** @var array<int,true> */
+    private array $policyIds = [];
+
+    /** @var array<string,true> */
+    private array $policyNumbers = [];
+
+    /** O que o papel do utilizador decide antes de olhar para a apólice. */
+    public static function roleVerdict(?User $viewer): ?bool
+    {
+        if (! $viewer) {
+            return null;
+        }
+        if ($viewer->hasAnyRole(self::NEVER_ROLES)) {
+            return false;
+        }
+        if ($viewer->hasAnyRole(self::FULL_ACCESS_ROLES)) {
+            return true;
+        }
+
+        return null;
+    }
+
+    /**
+     * Carrega, de uma vez, que apólices do lote têm razão para ligar.
+     *
+     * @param iterable<int|null>    $policyIds
+     * @param iterable<string|null> $policyNumbers
+     */
+    public static function for(iterable $policyIds, iterable $policyNumbers): self
+    {
+        $v = new self();
+
+        $ids = collect($policyIds)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        $numbers = collect($policyNumbers)->map(fn ($n) => trim((string) $n))->filter()->unique()->values();
+
+        // Os números da plataforma para os ids dados, e vice-versa, para que as
+        // três fontes se cruzem seja qual for a chave que a linha trouxer.
+        if ($ids->isNotEmpty() || $numbers->isNotEmpty()) {
+            $policies = DB::table('policies')
+                ->where(fn ($q) => $q
+                    ->when($ids->isNotEmpty(), fn ($w) => $w->orWhereIn('id', $ids->all()))
+                    ->when($numbers->isNotEmpty(), fn ($w) => $w->orWhereIn('number', $numbers->all())))
+                ->get(['id', 'number', 'cancel_date']);
+
+            $ids = $ids->merge($policies->pluck('id'))->map(fn ($id) => (int) $id)->unique()->values();
+            $numbers = $numbers->merge($policies->pluck('number'))->map(fn ($n) => trim((string) $n))->filter()->unique()->values();
+
+            // 3. Apólice anulada na plataforma.
+            foreach ($policies as $p) {
+                if ($p->cancel_date !== null) {
+                    $v->mark((int) $p->id, $p->number);
+                }
+            }
+
+            // 2. Recibo da plataforma em atraso / em anulação / anulado.
+            if ($ids->isNotEmpty()) {
+                DB::table('policy_payments')
+                    ->join('policies', 'policies.id', '=', 'policy_payments.policy_id')
+                    ->whereIn('policy_payments.policy_id', $ids->all())
+                    ->whereIn('policy_payments.payment_status', self::REASON_REPORTS)
+                    ->distinct()
+                    ->get(['policies.id', 'policies.number'])
+                    ->each(fn ($r) => $v->mark((int) $r->id, $r->number));
+            }
+
+            // 1. Recibo no snapshot RVS num dos relatórios com razão.
+            DB::table('rvs_snapshot_receipts')
+                ->whereIn('report', self::REASON_REPORTS)
+                ->where(fn ($q) => $q
+                    ->when($ids->isNotEmpty(), fn ($w) => $w->orWhereIn('policy_id', $ids->all()))
+                    ->when($numbers->isNotEmpty(), fn ($w) => $w->orWhereIn('policy_number', $numbers->all())))
+                ->distinct()
+                ->get(['policy_id', 'policy_number'])
+                ->each(fn ($r) => $v->mark($r->policy_id ? (int) $r->policy_id : null, $r->policy_number));
+        }
+
+        return $v;
+    }
+
+    /** Há razão operacional para ligar ao cliente desta apólice? */
+    public function hasReason(?int $policyId, ?string $policyNumber, ?string $report = null): bool
+    {
+        if ($report !== null && in_array($report, self::REASON_REPORTS, true)) {
+            return true;
+        }
+
+        return ($policyId && isset($this->policyIds[$policyId]))
+            || (trim((string) $policyNumber) !== '' && isset($this->policyNumbers[trim((string) $policyNumber)]));
+    }
+
+    /** O predicado completo: papel primeiro, razão depois. */
+    public function allows(?User $viewer, ?int $policyId, ?string $policyNumber, ?string $report = null): bool
+    {
+        return self::roleVerdict($viewer) ?? $this->hasReason($policyId, $policyNumber, $report);
+    }
+
+    private function mark(?int $policyId, ?string $policyNumber): void
+    {
+        if ($policyId) {
+            $this->policyIds[$policyId] = true;
+        }
+        $number = trim((string) $policyNumber);
+        if ($number !== '') {
+            $this->policyNumbers[$number] = true;
+        }
+    }
+}

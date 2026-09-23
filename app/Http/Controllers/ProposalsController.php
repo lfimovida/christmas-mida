@@ -2647,22 +2647,22 @@ class ProposalsController extends Controller
             $policyPayload = self::withoutClientIdentity($policyPayload);
         }
 
-        // LF-100239 — o contacto telefónico do cliente aparece nos Detalhes da
-        // Apólice APENAS enquanto a apólice está em dívida (current_payment_status
-        // em AT_RISK_STATUSES: recibos em cobrança ou em atraso). Assim que fica
-        // regularizada («all_paid»), o contacto deixa de vir no payload — para
-        // não servir de atalho a transferências de mediação/carteira. Um
-        // Coordenador nunca o vê (mesma anonimização do resto da página). Sem
-        // ficha in-app com telefone, mostra «Sem contacto registado».
+        // LF-100239 / LF-100307 — o contacto do cliente aparece nos Detalhes da
+        // Apólice só quando há razão para ligar: atraso de pagamento, em
+        // anulação, recibo anulado (fica para sempre) ou apólice anulada. Em
+        // cobrança ou em dia não aparece — para não servir de atalho a
+        // transferências de mediação/carteira. A regra é a mesma das listas
+        // (ClientContactVisibility): CEO/DF/Coordenadora Administrativa veem
+        // sempre, um Coordenador nunca. Sem ficha in-app com telefone, mostra
+        // «Sem contacto registado».
         $clientContact = null;
-        $atRisk = in_array(
-            $policy->current_payment_status,
-            \App\Services\Reminders\AtRiskPolicyService::AT_RISK_STATUSES,
-            true
-        );
-        if ($atRisk && ! $isCoordinator) {
-            $phone = \App\Services\Reminders\ClientContactResolver::for([$policy->nif], [$policy->id])
-                ->contact($policy->nif, $policy->id, null)['phone'];
+        $showsContact = \App\Services\Reminders\ClientContactVisibility::for([$policy->id], [$policy->number])
+            ->allows($user, $policy->id, $policy->number);
+        if ($showsContact && ! $isCoordinator) {
+            // A coluna é taxpayer_number: `$policy->nif` não existe e vinha
+            // sempre null, pelo que o NIF nunca era usado na procura.
+            $phone = \App\Services\Reminders\ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
+                ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
             $clientContact = $phone ?: 'Sem contacto registado';
         }
 
@@ -2671,7 +2671,7 @@ class ProposalsController extends Controller
             'userRole' => $user_role,
             'isCoordinator' => $isCoordinator,
             'numberHistory' => $numberHistory,
-            // null quando a apólice não está em dívida (ou para Coordenadores):
+            // null quando não há razão para ligar (ou para Coordenadores):
             // o campo nem aparece na página.
             'clientContact' => $clientContact,
         ]);
