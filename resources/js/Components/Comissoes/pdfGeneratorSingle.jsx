@@ -462,12 +462,8 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfUrl, setPdfUrl] = useState(null);
 
-  // Debug: Log the policyData to see what we're receiving
-  console.log('InvoicePdfGeneratorSingle - policyData:', policyData);
-
   // Verificação se os dados existem
   if (!policyData) {
-    console.log('InvoicePdfGeneratorSingle - No policyData provided');
     return (
       <div className="p-6 text-center">
         <p className="text-red-500">Dados da comissão não encontrados.</p>
@@ -484,8 +480,6 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
 
   // Função para visualizar PDF
   const handlePreviewPdf = async () => {
-    console.log('handlePreviewPdf called with policyData:', policyData);
-
     if (pdfUrl) {
       window.open(pdfUrl, '_blank');
       return;
@@ -493,12 +487,8 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
 
     setIsGenerating(true);
     try {
-      console.log('Starting PDF generation...');
-
       // Usar LogoLF como padrão, mas se logoUrl estiver definido, usar logoUrl
       const blob = await pdf(<SingleCommissionDocument commission={policyData} logoUrl="/img/logo.png" />).toBlob();
-
-      console.log('PDF generated successfully, blob size:', blob.size);
 
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
@@ -513,11 +503,6 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       });
     } catch (error) {
       console.error('Erro ao gerar a fatura:', error);
-      console.error('Error details:', {
-        message: error.message,
-        stack: error.stack,
-        policyData: policyData
-      });
 
       handleToast({
         message: 'Erro ao gerar a fatura',
@@ -533,12 +518,8 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
-      console.log('Iniciando download do PDF...', { policyData });
-
       // Se já temos o blob do PDF, use-o. Caso contrário, gere um novo.
       const blob = pdfBlob || await pdf(<SingleCommissionDocument commission={policyData} logoUrl="/img/logo.png" />).toBlob();
-
-      console.log('PDF gerado com sucesso', { blobSize: blob.size });
 
       if (!pdfBlob) {
         setPdfBlob(blob);
@@ -547,7 +528,6 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       }
 
       const filename = getFilename();
-      console.log('Nome do arquivo:', filename);
 
       // Baixar o arquivo usando FileSaver ou método nativo
       try {
@@ -572,11 +552,6 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       });
     } catch (error) {
       console.error('Erro ao baixar a fatura:', error);
-      console.error('Detalhes do erro:', {
-        message: error.message,
-        stack: error.stack,
-        policyData: policyData
-      });
 
       handleToast({
         message: 'Erro ao baixar a fatura',
