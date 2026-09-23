@@ -78,7 +78,19 @@ class PublicPropertyMissingPriceTest extends TestCase
      */
     public function test_zero_lot_size_has_no_formatted_lot_size(): void
     {
-        $this->assertNull($this->unpriced()->formatted_lot_size);
+        $house = $this->unpriced();
+
+        // A PREMISSA, ASSERIDA e não só escrita em comentário. A correcção
+        // inteira existe porque um idioma que PARECIA uma guarda não era uma;
+        // um comentário a explicar isso sofre da mesma doença — lê-se bem e
+        // não verifica nada. Se o cast deixar de devolver a string, ou se o
+        // PHP mudar o que é verdadeiro, falha aqui em vez de este teste passar
+        // a dizer outra coisa em silêncio.
+        $this->assertSame('0.00', $house->lot_size, 'o cast decimal:2 deixou de devolver a string');
+        $this->assertTrue((bool) $house->lot_size, '"0.00" deixou de ser verdadeira em PHP');
+        $this->assertFalse((float) $house->lot_size > 0, 'o `> 0` deixou de distinguir o zero');
+
+        $this->assertNull($house->formatted_lot_size);
     }
 
     public function test_a_null_lot_size_has_no_formatted_lot_size(): void
