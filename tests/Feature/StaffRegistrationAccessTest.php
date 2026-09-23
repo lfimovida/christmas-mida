@@ -183,6 +183,51 @@ class StaffRegistrationAccessTest extends TestCase
         $this->actingAs($user)->get(route('staff.create'))->assertOk();
     }
 
+    public function test_access_is_the_union_even_when_the_first_role_cannot_register(): void
+    {
+        // O caso DE+CEO acima passa também com `getRoleNames()->first()`,
+        // porque o CEO vem primeiro na ordem das ids. Aqui o PRIMEIRO papel
+        // (Diretor de Marketing) não regista e o segundo (Coordenadora
+        // Administrativa) regista: só a união de papéis deixa passar.
+        $user = $this->userWithRole('MarketingDirector');
+        $user->assignRole('AdministrativeCoordinator');
+        $user->refresh();
+
+        // Pré-condição: sem ela o teste não distingue união de «primeiro papel».
+        $this->assertSame('MarketingDirector', $user->getRoleNames()->first());
+        $this->assertNotContains('MarketingDirector', StaffManagementAccess::REGISTER_ROLES);
+
+        $this->assertTrue($this->sharedCanRegister($user));
+        $this->actingAs($user)->get(route('staff.create'))->assertOk();
+    }
+
+    // ── A edição que fica a DE/DDJ não promove acima do próprio papel ──
+
+    public function test_ddj_changes_a_subordinate_only_to_a_role_below_its_own(): void
+    {
+        $ddj = $this->userWithRole('JuniorDistrictDirector');
+        $roleId = fn (string $name) => (string) Role::where('name', $name)->value('id');
+
+        // Âncora: abaixo do DDJ (Diretor de Equipa) passa.
+        $promoted = User::factory()->create(['supervisor_id' => $ddj->id]);
+        $promoted->assignRole('Consultant');
+        $this->actingAs($ddj)
+            ->put(route('staff.update', $promoted->id), ['role' => $roleId('TeamDirector')])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(['TeamDirector'], $promoted->fresh()->getRoleNames()->all());
+
+        // O próprio papel e acima: recusado, o subordinado fica Consultor.
+        foreach (['JuniorDistrictDirector', 'Coordinator', 'CEO'] as $target) {
+            $sub = User::factory()->create(['supervisor_id' => $ddj->id]);
+            $sub->assignRole('Consultant');
+
+            $this->actingAs($ddj)
+                ->put(route('staff.update', $sub->id), ['role' => $roleId($target)])
+                ->assertSessionHasErrors('role');
+            $this->assertSame(['Consultant'], $sub->fresh()->getRoleNames()->all(), "DDJ promoveu um subordinado a {$target}");
+        }
+    }
+
     public function test_registration_roles_exclude_team_and_district_directors(): void
     {
         $this->assertContains('CEO', StaffManagementAccess::REGISTER_ROLES);
