@@ -1,0 +1,133 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\GeneralSetting;
+use App\Models\User;
+
+/**
+ * LF-100309 / LF-1398 — até onde um papel da hierarquia vê a rede.
+ *
+ * Regra de produto (Francisco Barbosa, 23/09/2026): «No organograma o DE só deve
+ * ter acesso à sua equipa e ao seu superior. Por agora.» O André alargou-a ao
+ * DDJ e ao recrutamento (cada um só vê os SEUS candidatos) e, por causa do
+ * «por agora», pediu que fosse uma DEFINIÇÃO de backoffice e não código fixo:
+ * alargar a visão de um papel não pode precisar de um PR.
+ *
+ * UMA definição, lida SÓ por esta classe: `visibility_scope_by_role` em
+ * Definições Gerais, um mapa papel → âmbito. Os três ecrãs que a aplicam leem
+ * daqui e de mais lado nenhum — o organograma (OrganogramaController), o
+ * separador Equipa do dashboard do DE/DDJ (DashboardController::team) e a lista
+ * e ficha de candidatos (AcademyCandidatePolicy / AcademyCandidatesController).
+ * Se um dia o valor mudar, muda nos três ao mesmo tempo.
+ *
+ * Âmbitos:
+ *   - `propria_estrutura` — a equipa própria (subárvore por `supervisor_id`) e,
+ *     no organograma, o superior direto. É o valor por omissão.
+ *   - `rede_inteira`      — a rede toda, como antes desta definição existir.
+ *
+ * Só governa os papéis de ROLES. Para qualquer outro papel a resposta é
+ * `rede_inteira`, o que quer dizer «esta definição não restringe nada»: cada
+ * ecrã continua a aplicar as regras próprias que já tinha para esse papel.
+ *
+ * Utilizadores com vários papéis: vale a UNIÃO (como em todo o lado com
+ * hasAnyRole). Só fica restrito quem tem um papel governado a
+ * `propria_estrutura` E nenhum outro papel que veja mais — os de NARROWER_ROLES
+ * (consultor, formando…) não alargam nada, qualquer outro papel alarga.
+ */
+final class VisibilityScope
+{
+    public const OWN_STRUCTURE = 'propria_estrutura';
+
+    public const WHOLE_NETWORK = 'rede_inteira';
+
+    public const SETTING_KEY = 'visibility_scope_by_role';
+
+    /** Papéis que esta definição governa, com a etiqueta do ecrã de definições. */
+    public const ROLES = [
+        'TeamDirector' => 'Diretor de Equipa',
+        'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
+    ];
+
+    /** Valor por omissão (e quando a linha da definição não existe ou está corrompida). */
+    public const DEFAULTS = [
+        'TeamDirector' => self::OWN_STRUCTURE,
+        'JuniorDistrictDirector' => self::OWN_STRUCTURE,
+    ];
+
+    public const VALUES = [
+        self::OWN_STRUCTURE => 'Equipa própria e superior direto',
+        self::WHOLE_NETWORK => 'Rede inteira',
+    ];
+
+    /**
+     * Papéis que, somados a um papel governado, não dão mais visão do que ele —
+     * ficam abaixo na hierarquia. Qualquer papel fora desta lista e fora de
+     * ROLES (CEO, Coordenador Nacional, Diretor de Operações…) vê mais, e a
+     * união dá-lhe a rede inteira.
+     */
+    public const NARROWER_ROLES = ['Consultant', 'Trainee', 'RealEstateAgent', 'Inactive'];
+
+    /**
+     * O mapa completo papel → âmbito, com os valores por omissão por baixo do
+     * que estiver gravado. Um valor desconhecido na BD cai no valor por omissão
+     * (o restrito), nunca na rede inteira.
+     *
+     * @return array<string, string>
+     */
+    public static function settings(): array
+    {
+        $stored = GeneralSetting::getValue(self::SETTING_KEY);
+
+        if (is_string($stored)) {
+            $stored = json_decode($stored, true);
+        }
+
+        $stored = is_array($stored) ? $stored : [];
+        $result = self::DEFAULTS;
+
+        foreach (array_keys(self::ROLES) as $role) {
+            $value = $stored[$role] ?? null;
+            if (is_string($value) && array_key_exists($value, self::VALUES)) {
+                $result[$role] = $value;
+            }
+        }
+
+        return $result;
+    }
+
+    /** O âmbito que se aplica a este utilizador. */
+    public static function for(?User $user): string
+    {
+        if (! $user) {
+            return self::OWN_STRUCTURE;
+        }
+
+        $held = $user->getRoleNames()->all();
+        $governed = array_values(array_intersect($held, array_keys(self::ROLES)));
+
+        // Papel que a definição não governa: nada a restringir aqui.
+        if ($governed === []) {
+            return self::WHOLE_NETWORK;
+        }
+
+        $settings = self::settings();
+
+        foreach ($governed as $role) {
+            if ($settings[$role] === self::WHOLE_NETWORK) {
+                return self::WHOLE_NETWORK;
+            }
+        }
+
+        // Um papel acima (ou ao lado) que já vê a rede ganha — união de papéis.
+        $others = array_diff($held, $governed, self::NARROWER_ROLES);
+
+        return $others === [] ? self::OWN_STRUCTURE : self::WHOLE_NETWORK;
+    }
+
+    /** Verdadeiro quando este utilizador só pode ver a própria estrutura. */
+    public static function restrictsToOwnStructure(?User $user): bool
+    {
+        return self::for($user) === self::OWN_STRUCTURE;
+    }
+}
