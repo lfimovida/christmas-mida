@@ -39,7 +39,9 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             <LeadCenterCard />
             {<OrganizationalChartCard />}
             <EmitProposalsCard />
-            {<RecruitmentCard />}
+            {/* LF-1398: lista de candidatos + adicionar para CEO, Diretor de
+                Operações e Coordenadores (Nacional inclusive). */}
+            {<RecruitmentCard user={user} />}
             <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
             <NationalRankingCard />

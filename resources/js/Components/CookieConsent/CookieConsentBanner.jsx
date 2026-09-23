@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ACCEPT_ALL,
     CONSENT_OPEN_EVENT,
@@ -20,6 +20,29 @@ const DECISION_BUTTON =
 /** Tertiary action ("Personalizar" / "Guardar preferências") — deliberately quieter than both decisions. */
 const TERTIARY_BUTTON =
     'rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10';
+
+/**
+ * LF-100296 — the notice is `fixed`, so it occupies no space in the flow and
+ * simply lands on top of whatever is at the bottom of the page. On a short
+ * public page that is the page's own action: on the buyer's proposal page the
+ * «Enviar proposta» button sits at the bottom of a `min-h-screen` container,
+ * `elementFromPoint` on it returned the notice, and the click did nothing —
+ * no POST, no error. Scrolling was no way out either, because on a tall
+ * window the document is exactly the height of the window and there is no
+ * scroll at all.
+ *
+ * While the notice is on screen it therefore publishes its REAL height (it
+ * changes with the width, as the text wraps, and when "Personalizar" opens)
+ * into a custom property and marks the <html>. `resources/css/app.css` is
+ * what acts on it: it reserves that strip at the bottom of the page and
+ * shrinks the `min-h-screen` containers by the same amount. Both marks are
+ * removed the moment a choice is recorded, so no page keeps a dead band at
+ * the bottom — and nothing is reserved where the notice never renders, which
+ * matters because it is mounted globally (app.jsx) and also shows to a
+ * logged-in user who has never answered.
+ */
+const NOTICE_OPEN_CLASS = 'lf-cookie-notice-open';
+const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
 
 /**
  * The non-essential categories, in the order and wording of the published
@@ -61,6 +84,7 @@ export default function CookieConsentBanner() {
     const [visible, setVisible] = useState(false);
     const [showDetails, setShowDetails] = useState(false);
     const [preferences, setPreferences] = useState(DENY_ALL);
+    const panelRef = useRef(null);
 
     useEffect(() => {
         // Deliberately after mount: reading document.cookie during render would
@@ -81,6 +105,60 @@ export default function CookieConsentBanner() {
         return () => window.removeEventListener(CONSENT_OPEN_EVENT, reopen);
     }, []);
 
+    // Keeps the reserved strip equal to what is actually rendered — see
+    // NOTICE_OPEN_CLASS above for why the strip has to exist at all.
+    useEffect(() => {
+        const root = document.documentElement;
+
+        const clear = () => {
+            root.classList.remove(NOTICE_OPEN_CLASS);
+            root.style.removeProperty(NOTICE_HEIGHT_VAR);
+        };
+
+        if (!visible) {
+            clear();
+            return undefined;
+        }
+
+        const publish = () => {
+            const panel = panelRef.current;
+
+            if (!panel) {
+                return;
+            }
+
+            root.style.setProperty(
+                NOTICE_HEIGHT_VAR,
+                `${Math.ceil(panel.getBoundingClientRect().height)}px`,
+            );
+            root.classList.add(NOTICE_OPEN_CLASS);
+        };
+
+        publish();
+
+        // The height is not a constant: the text wraps differently with the
+        // width, and "Personalizar" adds the category list. Measure, never
+        // assume — a hard-coded strip is wrong on the very first line wrap.
+        const observer =
+            typeof ResizeObserver === 'undefined'
+                ? null
+                : new ResizeObserver(publish);
+
+        if (observer && panelRef.current) {
+            observer.observe(panelRef.current);
+        }
+
+        // Fallback for browsers without ResizeObserver, where a width change
+        // is the common reason the height moves.
+        window.addEventListener('resize', publish);
+
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', publish);
+            clear();
+        };
+    }, [visible]);
+
     const decide = useCallback((choice) => {
         saveConsent(choice);
         setVisible(false);
@@ -97,6 +175,7 @@ export default function CookieConsentBanner() {
 
     return (
         <div
+            ref={panelRef}
             role="dialog"
             aria-modal="false"
             aria-labelledby="cookie-consent-title"

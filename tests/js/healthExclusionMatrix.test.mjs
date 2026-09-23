@@ -1,0 +1,269 @@
+// LF-100172 / LF-100173 §5 — a matriz de exclusões da Real Vida.
+//
+// A seleção de opcionais NUNCA sai do browser: é estado React local que soma
+// linhas `premioTotal` para mostrar um preço, sem pedido nenhum. Nada a jusante
+// pode recusar uma combinação impossível. Na validação em browser o ecrã
+// segurou «Estomatologia 500 €» E «Dentinet» ao mesmo tempo e mostrou 41,01 € —
+// uma apólice que a Real Vida não vende. Estas asserções são a única defesa.
+//
+// A matriz foi transcrita a 02/09/2026 do código do simulador da própria Real
+// Vida (o site deles publica um build de desenvolvimento) e está em
+// ProjectsTasks/lf-seguros/LF-100173.md §5. Falta a CONFIRMAÇÃO ESCRITA deles
+// (§8, pergunta 2).
+//
+//   node tests/js/healthExclusionMatrix.test.mjs
+
+import {
+    toggleHealthOption,
+    optionCategory,
+    healthExclusionGroups,
+    healthDependencies,
+} from "../../resources/js/lib/healthOptionSelection.js";
+import { loadComponent, renderPage } from "./renderPage.mjs";
+
+let failures = 0;
+function assert(cond, msg) {
+    if (!cond) {
+        console.error("  FAIL:", msg);
+        failures++;
+    } else {
+        console.log("  ok:", msg);
+    }
+}
+const sorted = (set) => Array.from(set).sort();
+const pick = (...keys) => keys.reduce((s, k) => toggleHealthOption(s, k), new Set());
+
+// As opcionais REAIS de cada plano, do inventário de respostas da API
+// (LF-100173 §2.1). O Simples não oferece 17 nem 36; o Total devolve as mesmas
+// 10 do Completo.
+const OPCIONAIS = {
+    40: ["40-4-0", "40-23-0", "40-42-0", "40-46-0", "40-43-250", "40-43-500", "40-45-0"],
+    41: ["41-4-0", "41-23-0", "41-17-0", "41-36-0", "41-42-1000", "41-42-2000", "41-46-0", "41-43-250", "41-43-500", "41-45-0"],
+    42: ["42-4-0", "42-23-0", "42-17-0", "42-36-0", "42-42-1000", "42-42-2000", "42-46-0", "42-43-250", "42-43-500", "42-45-0"],
+};
+
+// ---------------------------------------------------------------------------
+console.log("\n# A matriz corresponde ao que está no cartão");
+// ---------------------------------------------------------------------------
+assert(
+    JSON.stringify(healthExclusionGroups[40]) ===
+        JSON.stringify([["40-42-0", "40-46-0", "40-4-0"], ["40-45-0", "40-43-250", "40-43-500"]]),
+    "Simples (40): [42, 46, 4] e [45, 43_250, 43_500]",
+);
+assert(
+    JSON.stringify(healthExclusionGroups[41]) ===
+        JSON.stringify([["41-42-1000", "41-42-2000", "41-46-0", "41-4-0"], ["41-45-0", "41-43-250", "41-43-500"]]),
+    "Completo (41): [42_1000, 42_2000, 46, 4] e [45, 43_250, 43_500]",
+);
+assert(
+    JSON.stringify(healthExclusionGroups[42]) === JSON.stringify([["42-45-0", "42-43-250", "42-43-500"]]),
+    "Total (42): só [45, 43_250, 43_500]",
+);
+assert(
+    JSON.stringify(healthDependencies) === JSON.stringify({ "41-36-0": ["41-42-2000"] }),
+    "uma só dependência: 36 exige 42_2000, no Completo",
+);
+// Toda a chave escrita na matriz tem de ser uma opcional que a API devolve
+// nesse plano — senão a regra está escrita para uma linha que ninguém vê.
+for (const [plano, grupos] of Object.entries(healthExclusionGroups)) {
+    for (const grupo of grupos) {
+        for (const chave of grupo) {
+            assert(OPCIONAIS[plano].includes(chave), `${chave} é uma opcional real do plano ${plano}`);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+console.log("\n# CONTROLO POSITIVO — combinações legais continuam a poder ser marcadas");
+// Sem isto, uma função que limpasse TUDO passaria em todos os testes de exclusão.
+// ---------------------------------------------------------------------------
+const legal40 = pick("40-23-0", "40-42-0", "40-43-500");
+assert(sorted(legal40).join(",") === "40-23-0,40-42-0,40-43-500", "Simples: Internacional + Ambulatório + Estomatologia 500 coexistem");
+
+const legal41 = pick("41-17-0", "41-23-0", "41-42-2000", "41-36-0", "41-45-0");
+assert(legal41.size === 5, `Completo: as cinco coberturas compatíveis coexistem (vi ${sorted(legal41).join(",")})`);
+
+const legal42 = pick("42-4-0", "42-23-0", "42-17-0", "42-36-0", "42-42-2000", "42-46-0", "42-43-250");
+assert(legal42.size === 7, `Total: sete coberturas coexistem (vi ${sorted(legal42).join(",")})`);
+
+// Varredura: para cada plano, QUALQUER par que a matriz não proíba tem de
+// coexistir. (36 fica de fora — arrasta uma dependência e tem secção própria.)
+let paresLegais = 0;
+let paresIlegais = 0;
+for (const [plano, chaves] of Object.entries(OPCIONAIS)) {
+    const grupos = healthExclusionGroups[plano] || [];
+    const sweep = chaves.filter((k) => !healthDependencies[k]);
+    for (let i = 0; i < sweep.length; i++) {
+        for (let j = i + 1; j < sweep.length; j++) {
+            const [a, b] = [sweep[i], sweep[j]];
+            const mesmaCategoria = optionCategory(a) === optionCategory(b);
+            const mesmoGrupo = grupos.some((g) => g.includes(a) && g.includes(b));
+            const s = pick(a, b);
+            if (mesmaCategoria || mesmoGrupo) {
+                paresIlegais++;
+                if (!(s.size === 1 && s.has(b))) {
+                    assert(false, `${a} + ${b} devia ser exclusivo (deu ${sorted(s).join(",")})`);
+                }
+            } else {
+                paresLegais++;
+                if (!(s.size === 2 && s.has(a) && s.has(b))) {
+                    assert(false, `${a} + ${b} devia coexistir (deu ${sorted(s).join(",")})`);
+                }
+            }
+        }
+    }
+}
+assert(paresLegais > 0 && paresIlegais > 0, `varredura de pares: ${paresLegais} legais e ${paresIlegais} exclusivos, nos três planos`);
+assert(true, `os ${paresLegais} pares legais coexistem e os ${paresIlegais} exclusivos limpam-se`);
+
+// ---------------------------------------------------------------------------
+console.log("\n# Grupo Ambulatório / Consultas / Morte por Acidente");
+// «A cobertura de Ambulatório em Caso de Acidente não pode ser subscrita em
+// simultâneo com a cobertura de Ambulatório»; «Ambulatório Consultas —
+// disponível apenas na Rede».
+// ---------------------------------------------------------------------------
+// Simples: o Ambulatório tem um só capital, e a API manda capital 0.
+assert(sorted(pick("40-42-0", "40-46-0")).join(",") === "40-46-0", "Simples: Consultas limpa Ambulatório");
+assert(sorted(pick("40-46-0", "40-4-0")).join(",") === "40-4-0", "Simples: Morte por Acidente limpa Consultas");
+assert(sorted(pick("40-4-0", "40-42-0")).join(",") === "40-42-0", "Simples: Ambulatório limpa Morte por Acidente");
+
+// Completo: os DOIS capitais de Ambulatório estão dentro do mesmo grupo.
+assert(sorted(pick("41-42-1000", "41-46-0")).join(",") === "41-46-0", "Completo: Consultas limpa Ambulatório 1.000");
+assert(sorted(pick("41-42-2000", "41-46-0")).join(",") === "41-46-0", "Completo: Consultas limpa Ambulatório 2.000");
+assert(sorted(pick("41-4-0", "41-42-2000")).join(",") === "41-42-2000", "Completo: Ambulatório 2.000 limpa Morte por Acidente");
+assert(sorted(pick("41-46-0", "41-4-0")).join(",") === "41-4-0", "Completo: Morte por Acidente limpa Consultas");
+
+// É POR PLANO: o grupo do Simples usa 42-0, o do Completo 42-1000/42-2000. Uma
+// regra global escrita com as chaves do Completo não apanharia o Simples.
+assert(
+    sorted(pick("40-42-0", "41-46-0")).join(",") === "40-42-0,41-46-0",
+    "planos diferentes não se limpam um ao outro",
+);
+
+// Total: a matriz deles NÃO tem este grupo no Total (ver a nota aberta no fim
+// de healthOptionSelection.js). Fica assim, por escrito, para não passar
+// despercebido a quem ler os testes.
+assert(
+    pick("42-42-2000", "42-46-0").size === 2,
+    "ABERTO — no Total, Ambulatório 2.000 e Consultas ainda coexistem (a matriz da RVS não cobre o Total; LF-100173 §8 pergunta 4)",
+);
+
+// ---------------------------------------------------------------------------
+console.log("\n# Grupo Dentinet / Estomatologia — o bug reportado");
+// ---------------------------------------------------------------------------
+for (const plano of [40, 41, 42]) {
+    const s = pick(`${plano}-43-500`, `${plano}-45-0`);
+    assert(
+        s.size === 1 && s.has(`${plano}-45-0`),
+        `plano ${plano}: Dentinet limpa Estomatologia 500 (a combinação de 41,01 € deixa de existir)`,
+    );
+    const t = pick(`${plano}-45-0`, `${plano}-43-250`);
+    assert(t.size === 1 && t.has(`${plano}-43-250`), `plano ${plano}: Estomatologia 250 limpa Dentinet`);
+    const u = pick(`${plano}-43-250`, `${plano}-43-500`);
+    assert(u.size === 1 && u.has(`${plano}-43-500`), `plano ${plano}: os dois capitais de Estomatologia continuam exclusivos`);
+}
+
+// ---------------------------------------------------------------------------
+console.log("\n# Dependência 36 → 42_2000 (Reforço de Ambulatório por Doenças Graves)");
+// «O Reforço de capital de Ambulatório por Doenças Graves apenas disponível na
+// opção 2 000 € Ambulatório – Capital».
+// ---------------------------------------------------------------------------
+assert(
+    sorted(pick("41-36-0")).join(",") === "41-36-0,41-42-2000",
+    "marcar o Reforço marca automaticamente Ambulatório 2.000",
+);
+assert(
+    sorted(pick("41-42-1000", "41-36-0")).join(",") === "41-36-0,41-42-2000",
+    "marcar o Reforço troca Ambulatório 1.000 por 2.000",
+);
+assert(
+    sorted(toggleHealthOption(pick("41-36-0"), "41-42-2000")).join(",") === "",
+    "desmarcar Ambulatório 2.000 desmarca o Reforço",
+);
+assert(
+    sorted(toggleHealthOption(pick("41-36-0"), "41-36-0")).join(",") === "41-42-2000",
+    "desmarcar o Reforço deixa Ambulatório 2.000 — a dependência só puxa num sentido",
+);
+assert(
+    sorted(toggleHealthOption(pick("41-36-0"), "41-42-1000")).join(",") === "41-42-1000",
+    "trocar para Ambulatório 1.000 (mesma categoria) faz cair o Reforço",
+);
+assert(
+    sorted(toggleHealthOption(pick("41-36-0"), "41-46-0")).join(",") === "41-46-0",
+    "escolher Consultas limpa Ambulatório 2.000 pelo grupo — e o Reforço cai com ele",
+);
+assert(
+    sorted(toggleHealthOption(pick("41-17-0", "41-23-0", "41-36-0"), "41-4-0")).join(",") === "41-17-0,41-23-0,41-4-0",
+    "a queda do Reforço não arrasta coberturas sem relação com ele",
+);
+// O Reforço do Total não tem dependência na matriz deles — registado, não inventado.
+assert(
+    sorted(pick("42-36-0")).join(",") === "42-36-0",
+    "ABERTO — no Total o Reforço marca-se sozinho (a matriz da RVS não o cobre aí)",
+);
+
+// ---------------------------------------------------------------------------
+console.log("\n# Sem exclusão para 17 e 23; e a pureza da função");
+// ---------------------------------------------------------------------------
+for (const livre of ["41-17-0", "41-23-0"]) {
+    for (const outra of OPCIONAIS[41]) {
+        if (outra === livre || healthDependencies[outra]) continue;
+        const s = pick(outra, livre);
+        assert(s.size === 2, `${livre} coexiste com ${outra} (a matriz não os exclui)`);
+    }
+}
+const entrada = new Set(["41-45-0"]);
+const saida = toggleHealthOption(entrada, "41-43-500");
+assert(entrada.size === 1 && entrada.has("41-45-0"), "o conjunto de entrada não é mutado");
+assert(saida !== entrada, "devolve um conjunto novo");
+
+// ---------------------------------------------------------------------------
+console.log("\n# As chaves da matriz são as que o ecrã produz de facto");
+// Uma matriz correta escrita com chaves de outro formato não protege nada. Isto
+// renderiza o componente real com a resposta da API e confronta os `id` das
+// caixas de seleção com as chaves da matriz.
+// ---------------------------------------------------------------------------
+const codigos = { 4: ["MORTE POR ACIDENTE", 0], 23: ["INTERNACIONAL", 0], 17: ["CMP SAUDE 1", 0], 36: ["CMP SAUDE 2", 0], 46: ["CONSULTAS", 0], 45: ["DENTINET", 0] };
+const opcionaisDaApi = (tipo) =>
+    OPCIONAIS[tipo].map((chave) => {
+        const [, codigo, capital] = chave.split("-");
+        return {
+            codigo: Number(codigo),
+            capital: Number(capital),
+            descricao: codigos[codigo] ? codigos[codigo][0] : codigo === "42" ? "AMBULATORIO" : "ESTOMATOLOGIA",
+            premioTotal: 100,
+        };
+    });
+const SimulatorHealthResult = await loadComponent("Components/Simulator/SimulatorHealthResult.jsx");
+const html = renderPage(SimulatorHealthResult, {
+    data: {
+        numberOfPeople: 1,
+        opcoesPlano: [40, 41, 42].map((tipo) => ({
+            tipo,
+            premioTotal: 400,
+            coberturasObrigatorias: [{ codigo: 0, descricao: "COBERTURA PRINCIPAL", capital: 20000, premioTotal: 145 }],
+            coberturasOpcionais: opcionaisDaApi(tipo),
+        })),
+    },
+});
+const idsNoEcra = new Set([...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1]));
+assert(idsNoEcra.size === 27, `o ecrã renderiza as 27 opcionais dos três planos (vi ${idsNoEcra.size})`);
+for (const [plano, grupos] of Object.entries(healthExclusionGroups)) {
+    for (const grupo of grupos) {
+        for (const chave of grupo) {
+            assert(idsNoEcra.has(chave), `a regra escrita para ${chave} (plano ${plano}) aponta para uma caixa que existe no ecrã`);
+        }
+    }
+}
+for (const [dependente, exigidas] of Object.entries(healthDependencies)) {
+    assert(idsNoEcra.has(dependente), `o dependente ${dependente} existe no ecrã`);
+    for (const exigida of exigidas) {
+        assert(idsNoEcra.has(exigida), `a dependência ${exigida} existe no ecrã`);
+    }
+}
+
+if (failures > 0) {
+    console.error(`\n${failures} assertion(s) failed`);
+    process.exit(1);
+}
+console.log("\nAll RVS exclusion-matrix assertions passed.");

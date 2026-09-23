@@ -165,6 +165,150 @@ return [
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
         ],
 
+        // Diário da República: official daily RSS/PDF feeds, filtered through
+        // an explicit LF relevance policy before any document is downloaded.
+        'dre' => [
+            'feeds' => [
+                [
+                    'key' => 'series_i',
+                    'url' => env('MIDA_DRE_SERIES_I_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie1.xml'),
+                    'series' => 'I',
+                    'part' => null,
+                ],
+                [
+                    'key' => 'series_ii_e',
+                    'url' => env('MIDA_DRE_SERIES_II_E_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml'),
+                    'series' => 'II',
+                    'part' => 'E',
+                ],
+            ],
+            'pdftotext_bin' => trim((string) env('MIDA_DRE_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_pdf_bytes' => (int) env('MIDA_DRE_MAX_PDF_BYTES', 15 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_DRE_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_DRE_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_DRE_TOP_K', 5),
+            'min_score' => (float) env('MIDA_DRE_MIN_SCORE', 0.25),
+            // These are LF defaults, intentionally isolated from the parser and
+            // sync pipeline so they can later be replaced per company.
+            'relevance' => [
+                'series_i' => [
+                    'allowed_document_types' => [
+                        'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                    ],
+                    // The RSS concatenates issuer and summary without a field
+                    // separator. Only exact, known prefixes are extracted.
+                    'origin_institutions' => [
+                        'Presidência do Conselho de Ministros',
+                        'Assembleia da República',
+                        'Finanças',
+                    ],
+                    'topics' => [
+                        'insurance' => [
+                            'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
+                            'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',
+                            'mediador de seguros', 'resseguro', 'fundos de pensões',
+                            'seguro obrigatório', 'seguros obrigatórios', 'seguro de vida',
+                            'seguro de responsabilidade civil',
+                        ],
+                        'credit' => [
+                            'intermediação de crédito', 'intermediário de crédito',
+                            'intermediários de crédito', 'crédito aos consumidores',
+                            'contratos de crédito', 'crédito à habitação', 'crédito hipotecário',
+                        ],
+                        'banking_finance' => [
+                            'instituições de crédito', 'cliente bancário', 'clientes bancários',
+                            'serviços de pagamento', 'contas de pagamento', 'depósitos bancários',
+                        ],
+                        'real_estate' => [
+                            'mediação imobiliária', 'mediador imobiliário', 'atividade imobiliária',
+                            'angariação imobiliária',
+                        ],
+                        'consumer_protection' => [
+                            'proteção do consumidor', 'defesa do consumidor',
+                            'livro de reclamações', 'resolução alternativa de litígios de consumo',
+                        ],
+                        'aml_cft' => [
+                            'branqueamento de capitais', 'financiamento do terrorismo',
+                        ],
+                        'data_protection' => [
+                            'regulamento geral sobre a proteção de dados', 'proteção de dados pessoais',
+                            'tratamento de dados pessoais', 'rgpd',
+                        ],
+                    ],
+                ],
+                'series_ii_e' => [
+                    'institutions' => [
+                        'Autoridade de Supervisão de Seguros e Fundos de Pensões' => [
+                            'category' => 'asf_regulatory_act',
+                            'allowed_document_types' => ['Norma Regulamentar', 'Declaração de Retificação'],
+                            'required_terms' => ['norma regulamentar'],
+                            'excluded_terms' => [],
+                        ],
+                        'Banco de Portugal' => [
+                            'category' => 'bdp_regulatory_act',
+                            'allowed_document_types' => ['Aviso', 'Declaração de Retificação'],
+                            'required_terms' => [
+                                'regulamenta', 'regime jurídico', 'regime aplicável', 'requisitos',
+                                'intermediação de crédito', 'intermediários de crédito',
+                                'crédito aos consumidores', 'crédito à habitação', 'cliente bancário',
+                                'clientes bancários', 'serviços de pagamento', 'deveres de informação',
+                                'branqueamento de capitais', 'financiamento do terrorismo',
+                                'altera o aviso do banco de portugal',
+                                'procede à alteração do aviso do banco de portugal',
+                                'retifica o aviso do banco de portugal',
+                            ],
+                            'excluded_terms' => [
+                                'entrada em circulação', 'moeda corrente comemorativa',
+                                'moeda de coleção', 'procedimento concursal', 'período experimental',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+
+        // Official regulatory sources added after the DRE pilot. Discovery is
+        // source-specific; extraction, idempotent persistence and search are shared.
+        'external' => [
+            'pdftotext_bin' => trim((string) env('MIDA_EXTERNAL_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_listing_bytes' => (int) env('MIDA_EXTERNAL_MAX_LISTING_BYTES', 4 * 1024 * 1024),
+            'max_pdf_bytes' => (int) env('MIDA_EXTERNAL_MAX_PDF_BYTES', 20 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_EXTERNAL_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_EXTERNAL_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_EXTERNAL_TOP_K', 5),
+            'min_score' => (float) env('MIDA_EXTERNAL_MIN_SCORE', 0.25),
+            // BLOCKED, verified 2026-09-21: every path on www.asf.com.pt, robots.txt
+            // and sitemap.xml included, answers HTTP 200 with an F5/Shape ("TSPD")
+            // JavaScript bot-defense interstitial. ASF documents an RSS service,
+            // but no server-to-server endpoint usable by this backend is currently
+            // configured. We do not work around the shield; these URLs remain ready
+            // for allowlisting or another officially authorised channel.
+            'asf' => [
+                'listing_urls' => [
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/regime-comportamental',
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/distribui%C3%A7%C3%A3o-de-seguros-e-resseguros',
+                    'https://www.asf.com.pt/constitui%C3%A7%C3%A3o-e-funcionamento-dos-fundos-de-pens%C3%B5es-e-entidades-de-fundos-de-pens%C3%B5es',
+                ],
+            ],
+            // BLOCKED, verified 2026-09-21: www.bportugal.pt and
+            // clientebancario.bportugal.pt answer HTTP 403 with a Cloudflare managed
+            // challenge (Cf-Mitigated: challenge) on the pages needed for discovery.
+            // BPstat is out of scope by product decision. Same rule as ASF: the shield
+            // is not bypassed; an official feed/API/manifest can be configured later.
+            'bdp' => [
+                'listing_url' => 'https://www.bportugal.pt/publicacoes',
+            ],
+            // The only one of the three reachable server-to-server: official HTML
+            // listings linking straight to the PDFs under /impic/assets/.
+            'impic' => [
+                'listing_urls' => [
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/circulares-informativas',
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/orientacoes-genericas',
+                ],
+            ],
+        ],
+
         'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),
         'temperature' => (float) env('MIDA_TEMPERATURE', 0.4),
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).

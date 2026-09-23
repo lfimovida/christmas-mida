@@ -203,11 +203,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
             const response = await window.axios.get(url);
 
             const result = response.data;
-            console.log("Questions response:", result);
 
             if (result.success) {
                 const questionsData = result.data || [];
-                console.log("Questions received:", questionsData.length, "questions");
                 setQuestions(questionsData);
 
                 // Note: Empty array is valid - some professions may not have questions
