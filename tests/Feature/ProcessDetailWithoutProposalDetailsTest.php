@@ -44,7 +44,7 @@ class ProcessDetailWithoutProposalDetailsTest extends TestCase
     }
 
     /** Processo de crédito sem linha em funding_proposals (nem titulares). */
-    private function makeBareCreditProcess(User $creator, ?User $creditManager = null): Proposal
+    private function fundingPendingStatus(): ProposalStatus
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (!$status) {
@@ -55,6 +55,13 @@ class ProcessDetailWithoutProposalDetailsTest extends TestCase
                 'business_sector_id' => 2,
             ])->save();
         }
+
+        return $status;
+    }
+
+    private function makeBareCreditProcess(User $creator, ?User $creditManager = null): Proposal
+    {
+        $status = $this->fundingPendingStatus();
 
         return Proposal::create([
             'business_sector_id' => 2,
@@ -97,6 +104,44 @@ class ProcessDetailWithoutProposalDetailsTest extends TestCase
 
         $props = json_decode(json_encode($response->viewData('page')['props']), true);
         $this->assertSame([], $props['proposal']['fundingProposal']['accountHolders']);
+    }
+
+    /**
+     * O caminho exacto do cliente a 23/09: os processos de crédito do
+     * QaAccountsSeeder (LF-100274) nascem com `number` QA-C-…, na etapa «Novo»,
+     * atribuídos ao próprio criador e SEM linha em funding_proposals. O CEO
+     * abre-os a partir da lista da etapa (?from=stage&filter=Novo) e tem de
+     * ver a página, com titulares vazios — não o 500 do log.
+     */
+    public function test_the_ceo_opens_a_qa_seeded_credit_process_from_the_stage_list(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $consultant = $this->userWithRole('Consultant');
+        $status = $this->fundingPendingStatus();
+
+        $proposal = Proposal::create([
+            'number'             => 'QA-C-' . $consultant->id . '-4',
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $consultant->id,
+            'assigned_id'        => $consultant->id,
+            'stage'              => 'Novo',
+            'process_notes'      => 'Processo sintético criado por QaAccountsSeeder (LF-100274).',
+        ])->fresh();
+
+        $this->assertNull($proposal->proposalDetails, 'precondição: sem linha em funding_proposals');
+
+        $response = $this->actingAs($ceo)->get(
+            route('process.detail', ['processId' => $proposal->number, 'from' => 'stage', 'filter' => 'Novo'])
+        );
+        $response->assertOk();
+
+        $props = json_decode(json_encode($response->viewData('page')['props']), true);
+        $this->assertSame($proposal->number, $props['proposal']['number']);
+        $this->assertSame('Novo', $props['proposal']['stage']);
+        $this->assertSame([], $props['proposal']['fundingProposal']['accountHolders']);
+        $this->assertNull($props['proposal']['fundingProposal']['id']);
+        $this->assertSame([], $props['proposal']['rgpdConsentsByHolder']);
     }
 
     public function test_updating_a_holder_on_a_process_without_funding_proposal_is_a_404_not_a_500(): void
