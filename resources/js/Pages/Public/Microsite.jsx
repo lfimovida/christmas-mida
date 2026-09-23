@@ -1,4 +1,4 @@
-import { useForm, usePage } from "@inertiajs/react";
+import { Link, useForm, usePage } from "@inertiajs/react";
 import { useRef } from "react";
 
 import ApplicationLogo from "@/Components/ApplicationLogo";
@@ -40,17 +40,14 @@ const PRODUCTS = [
     },
 ];
 
-// Company WhatsApp (same number used across the public site) — deliberately
-// NOT the agent's personal number.
-const WHATSAPP_URL = "https://wa.me/351912653866";
-
 /**
  * Leads Fase 2 (LF-100053) — public per-agent microsite ("Rebranding -
  * Microsite" Adobe XD). Mobile-first: these pages are shared on social media
- * and WhatsApp. Clicking a product card pre-selects the interest and scrolls
- * to the contact form; submissions become CRM leads owned by the agent.
+ * and WhatsApp. A product card with a public simulator opens it for this
+ * agent (LF-100313); the others pre-select the interest and scroll to the
+ * contact form. Both paths become CRM leads owned by the agent.
  */
-export default function Microsite({ agent }) {
+export default function Microsite({ agent, simulatorUrls = {} }) {
     const { flash } = usePage().props;
     const formRef = useRef(null);
 
@@ -170,7 +167,11 @@ export default function Microsite({ agent }) {
 
                         {/* WhatsApp CTA bubble (XD "DESCOMPLIQUE!") */}
                         <a
-                            href={WHATSAPP_URL}
+                            // LF-100313 — o WhatsApp do dono da página (o
+                            // telefone do perfil); o servidor já o manda só em
+                            // dígitos e cai no número da empresa quando o
+                            // perfil não tem um.
+                            href={`https://wa.me/${agent.whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[85%] hover:shadow-xl transition-shadow"
@@ -191,17 +192,29 @@ export default function Microsite({ agent }) {
                     </div>
                 </section>
 
-                {/* Product cards — click pre-selects the interest on the form */}
+                {/* Product cards — LF-100313: um produto com simulador
+                    público abre-o com ?consultor={slug} (a lead fica no cesto
+                    deste consultor); os restantes pré-seleccionam o interesse
+                    no formulário, como antes. */}
                 <section className="px-4 sm:px-6 md:px-8 lg:px-12 mt-12 sm:mt-14">
                     <div className="max-w-6xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
                         {PRODUCTS.map(({ key, label, Icon, highlight }) => {
-                            const selected = form.data.product === key;
+                            const simulatorUrl = simulatorUrls[key];
+                            // Um cartão que leva ao simulador não selecciona nada
+                            // no formulário, por isso não acende com ele.
+                            const selected = !simulatorUrl && form.data.product === key;
+                            const Card = simulatorUrl ? Link : "button";
+                            const cardProps = simulatorUrl
+                                ? { href: simulatorUrl }
+                                : {
+                                      type: "button",
+                                      onClick: () => pickProduct(key),
+                                      "aria-pressed": selected,
+                                  };
                             return (
-                                <button
-                                    type="button"
+                                <Card
                                     key={key}
-                                    onClick={() => pickProduct(key)}
-                                    aria-pressed={selected}
+                                    {...cardProps}
                                     className={`flex flex-col items-center justify-center gap-3 rounded-lg px-3 py-6 sm:py-8 text-center transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent ${
                                         highlight || selected
                                             ? "bg-accent text-white shadow-md"
@@ -218,7 +231,7 @@ export default function Microsite({ agent }) {
                                     <span className="text-xs sm:text-sm font-semibold leading-snug">
                                         {label}
                                     </span>
-                                </button>
+                                </Card>
                             );
                         })}
                     </div>
