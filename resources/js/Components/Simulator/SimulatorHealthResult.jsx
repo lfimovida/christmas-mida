@@ -183,10 +183,19 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                 key={i}
                                 className="flex justify-between items-center gap-2 border-b-2 p-2 border-primary"
                             >
-                                <span className="font-light flex-1 min-w-0 break-words">
+                                <span className="font-light flex-1 break-words">
                                     {item.l}
                                 </span>
-                                <span className="font-bold whitespace-nowrap flex-shrink-0">{item.r}</span>
+                                {/* LF-100318. O valor pode quebrar linha (alinhado à
+                                    direita); o nome (sem `min-w-0`) nunca fica mais estreito
+                                    do que a sua palavra mais comprida. Com o
+                                    valor `whitespace-nowrap flex-shrink-0`, «8 consultas,
+                                    2 exames e 2 análises por ano» media mais do que a linha
+                                    inteira e o nome ficava com 0 px (letras empilhadas,
+                                    scroll horizontal) — a 375 px e também em ecrã largo,
+                                    onde o cartão é uma de três colunas. Os valores curtos
+                                    («50.000 €») continuam numa linha só. */}
+                                <span className="font-bold text-right">{item.r}</span>
                             </div>
                         );
                     })}
@@ -461,7 +470,19 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                     Seguro de saúde para <b>{data?.numberOfPeople || 1} {data?.numberOfPeople === 1 ? 'pessoa' : 'pessoas'}</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
-                    <div className="grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 font-bold">
+                    {/* Três colunas só a partir de `xl`, 1280 px (LF-100318). Com
+                        `md`, a 768 px cada linha de cobertura ficava com ~160 px
+                        úteis e a 1024 px com ~200: ao lado de «Hospitalização» ou
+                        «Ambulatório» não cabia o valor, e «50.000 €» partia-se em
+                        duas linhas (medido em tests/js/healthTotalCabeEmTelemovel).
+                        Abaixo de 1280 px os cartões empilham-se, como no telemóvel.
+                        Medido na revisão do PR #379: com `lg` (1024 px) quatro
+                        quantias partem-se («100.000 €» fica «100.000» / «€»); com
+                        o valor em `text-sm` continua uma partida a 1024; com um
+                        espaço não separável antes do «€» o valor deixa de partir
+                        mas sai da linha. Três colunas limpas só a partir de
+                        ~1088 px. */}
+                    <div className="grid mb-4 grid-cols-1 xl:grid-cols-3 gap-2 xl:gap-1 font-bold">
                         {processedPlans.simples && (
                             <CardResult
                                 name="Simples"
