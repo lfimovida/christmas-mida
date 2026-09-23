@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
-    groupByMonth, monthLabel, formatPrice, formatArea, matchesProcessQuery, stageOptionState, processCountLabel, hasReachedStage, formatPercent,
+    groupByMonth, monthLabel, formatPrice, formatArea, formatRoomCount, matchesProcessQuery, stageOptionState, processCountLabel, hasReachedStage, formatPercent,
 } from '../../resources/js/lib/realEstateProcess.js';
 
 test('groupByMonth agrupa por mês, mais recente primeiro, e nunca perde processos sem data', () => {
@@ -36,8 +36,32 @@ test('monthLabel e processCountLabel em pt-PT', () => {
 test('formatPrice e formatArea seguem o formato do imóvel', () => {
     assert.strictEqual(formatPrice(240000), '240.000€');
     assert.strictEqual(formatPrice('1234567.89'), '1.234.568€');
-    assert.strictEqual(formatPrice(null), '—');
     assert.strictEqual(formatArea(108), '108 m²');
+    assert.strictEqual(formatArea('107.6'), '108 m²');
+    assert.strictEqual(formatRoomCount(3), '3');
+});
+
+// O controlo positivo acima é metade deste teste: sem ele, funções que
+// devolvessem sempre «—» passavam nas asserções de baixo.
+test('zero é ausência, não um facto sobre o imóvel', () => {
+    // O caso que o browser apanhou: um imóvel por orçamentar mostrava «0€»
+    // como preço em destaque no cartão do processo. `price`, `area`,
+    // `bedrooms` e `bathrooms` são NOT NULL e a validação aceita `min:0`, por
+    // isso 0 é a única forma que a ausência tem de ser guardada aqui.
+    assert.strictEqual(formatPrice(0), '—');
+    assert.strictEqual(formatPrice('0'), '—');
+    assert.strictEqual(formatArea(0), '—');
+    assert.strictEqual(formatArea('0'), '—');
+    assert.strictEqual(formatRoomCount(0), '—');
+
+    // Estes ramos são inalcançáveis vindos da base de dados — ficam porque os
+    // mesmos helpers também recebem `form.price` do ecrã de edição, onde um
+    // campo vazio chega como '' antes de o utilizador escrever.
+    assert.strictEqual(formatPrice(null), '—');
+    assert.strictEqual(formatPrice(''), '—');
+    assert.strictEqual(formatPrice(undefined), '—');
+    assert.strictEqual(formatArea(''), '—');
+    assert.strictEqual(formatRoomCount(null), '—');
 });
 
 test('matchesProcessQuery pesquisa nome, número, email e morada (ignorando espaços no número)', () => {
