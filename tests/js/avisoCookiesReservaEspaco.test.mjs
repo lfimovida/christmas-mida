@@ -142,10 +142,10 @@ if (!browser) {
 }
 
 /** Mede o botão e o aviso depois de a página assentar, opcionalmente no fundo. */
-async function medir(viewportHeight, alturaConteudo, { scrollToBottom }) {
+async function medir(viewportHeight, alturaConteudo, { scrollToBottom, largura = 1280 }) {
     // Página nova a cada altura: sem cookie de consentimento, como um
     // visitante de primeira vez, e sem estado arrastado da medição anterior.
-    const page = await browser.newPage({ viewport: { width: 1280, height: viewportHeight } });
+    const page = await browser.newPage({ viewport: { width: largura, height: viewportHeight } });
     await page.goto(`${urlBase}?h=${alturaConteudo}`, { waitUntil: 'load' });
     await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
 
@@ -170,6 +170,7 @@ async function medir(viewportHeight, alturaConteudo, { scrollToBottom }) {
             botaoFundo: Math.round(b.bottom),
             avisoTopo: Math.round(a.top),
             avisoAltura: Math.round(a.height),
+            avisoAlturaExacta: a.height,
             alturaDocumento: document.scrollingElement.scrollHeight,
             scrollMaximo: document.scrollingElement.scrollHeight - window.innerHeight,
             scrollAtual: document.scrollingElement.scrollTop,
@@ -181,6 +182,22 @@ async function medir(viewportHeight, alturaConteudo, { scrollToBottom }) {
     });
 
     return { page, medida };
+}
+
+/**
+ * A faixa reservada tem de valer a altura REAL do aviso. Compara-se com
+ * tolerância de 1 px de propósito: a altura verdadeira é fraccionária e o
+ * componente arredonda para CIMA (`Math.ceil`), porque reservar de menos volta
+ * a tapar e reservar 1 px a mais não se vê.
+ */
+function faixaCobreOAviso(medida) {
+    const faixa = Number.parseFloat(medida.paddingDoBody);
+
+    return (
+        Number.isFinite(faixa) &&
+        faixa >= medida.avisoAlturaExacta - 0.01 &&
+        faixa <= medida.avisoAlturaExacta + 1
+    );
 }
 
 let passed = 0;
@@ -227,10 +244,10 @@ for (const forma of FORMAS) {
                     );
                 }
 
-                assert.strictEqual(
-                    medida.paddingDoBody,
-                    `${medida.avisoAltura}px`,
-                    'a faixa reservada tem de ser a altura REAL do aviso, não um valor fixo',
+                assert.ok(
+                    faixaCobreOAviso(medida),
+                    `a faixa reservada (${medida.paddingDoBody}) tem de ser a altura REAL do ` +
+                        `aviso (${medida.avisoAlturaExacta}), não um valor fixo`,
                 );
                 assert.ok(medida.marcaNoHtml, 'o <html> está marcado enquanto o aviso está à vista');
 
@@ -270,18 +287,44 @@ await test('a faixa acompanha a altura real quando o aviso cresce («Personaliza
 
         return {
             avisoAltura: Math.round(aviso.getBoundingClientRect().height),
+            avisoAlturaExacta: aviso.getBoundingClientRect().height,
             paddingDoBody: getComputedStyle(document.body).paddingBottom,
         };
     });
 
     assert.ok(depois.avisoAltura > medida.avisoAltura, 'o aviso cresce mesmo ao abrir as categorias');
-    assert.strictEqual(
-        depois.paddingDoBody,
-        `${depois.avisoAltura}px`,
-        'a faixa tem de crescer com ele — é por isto que a altura é medida e não escrita à mão',
+    assert.ok(
+        faixaCobreOAviso(depois),
+        `a faixa (${depois.paddingDoBody}) tem de crescer com ele (${depois.avisoAlturaExacta}) — ` +
+            'é por isto que a altura é medida e não escrita à mão',
     );
 
     await page.close();
+});
+
+await test('num ecrã estreito a faixa é a altura DESSE ecrã, não a do ecrã largo', async () => {
+    // O texto do aviso quebra em mais linhas quando o ecrã estreita, por isso
+    // a altura não é uma constante — uma faixa de 200 px escritos à mão fica
+    // errada logo na primeira quebra. Aqui compara-se o mesmo aviso em dois
+    // ecrãs e exige-se que a faixa siga cada um.
+    const largo = await medir(844, 260, { scrollToBottom: false, largura: 1280 });
+    const estreito = await medir(844, 260, { scrollToBottom: false, largura: 390 });
+
+    console.log(
+        `     largo: aviso ${largo.medida.avisoAltura} px / faixa ${largo.medida.paddingDoBody}; ` +
+            `estreito: aviso ${estreito.medida.avisoAltura} px / faixa ${estreito.medida.paddingDoBody}`,
+    );
+
+    assert.notStrictEqual(
+        estreito.medida.avisoAltura,
+        largo.medida.avisoAltura,
+        'os dois ecrãs têm de dar alturas diferentes, senão este teste não prova nada',
+    );
+    assert.ok(faixaCobreOAviso(estreito.medida), 'a faixa segue o ecrã estreito');
+    assert.ok(faixaCobreOAviso(largo.medida), 'a faixa segue o ecrã largo');
+
+    await largo.page.close();
+    await estreito.page.close();
 });
 
 await browser.close();
