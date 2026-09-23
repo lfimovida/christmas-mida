@@ -67,19 +67,48 @@ class House extends Model
     }
     
     // Accessors
-    public function getFormattedPriceAttribute()
+
+    /**
+     * «240.000€», ou null quando não há preço.
+     *
+     * **Zero conta como «não há»**, pela mesma razão que já leva
+     * `RealEstateFlyer::formatPrice()` a devolver null: `price` e `area` são
+     * NOT NULL e a validação aceita `min:0`, por isso 0 é a única forma que a
+     * ausência tem de ser guardada nesta base — não há um «zero genuíno» de
+     * que isto se distinga. Sem o guarda, um terreno por orçamentar era
+     * anunciado **ao público** com «0€» no título da página do imóvel e na
+     * lista de /imobiliario. O mesmo defeito do flyer impresso, e a chegar ao
+     * mesmo sítio: às mãos de um comprador.
+     *
+     * **O guarda é `> 0`, e não o `?:` que o lot_size usava.** As três colunas
+     * têm cast `decimal:2`, por isso o valor chega como a string «0.00» — que
+     * em PHP é *verdadeira*. O teste de veracidade só apanhava o null, o que
+     * fazia o lot_size parecer protegido sem o estar; um terreno com lot_size
+     * 0 imprimia «0 m²» tal como os outros dois. Os três passam agora pelo
+     * mesmo guarda, para que ninguém tenha de perguntar porque é que um
+     * protege e dois não.
+     */
+    public function getFormattedPriceAttribute(): ?string
     {
-        return number_format($this->price, 0, ',', '.') . '€';
+        return ((float) $this->price) > 0
+            ? number_format((float) $this->price, 0, ',', '.') . '€'
+            : null;
     }
-    
-    public function getFormattedAreaAttribute()
+
+    /** «108 m²», ou null quando não há área. Mesma razão do preço. */
+    public function getFormattedAreaAttribute(): ?string
     {
-        return number_format($this->area, 0, ',', '.') . ' m²';
+        return ((float) $this->area) > 0
+            ? number_format((float) $this->area, 0, ',', '.') . ' m²'
+            : null;
     }
-    
-    public function getFormattedLotSizeAttribute()
+
+    /** «220 m²», ou null quando não há terreno. Mesma razão do preço. */
+    public function getFormattedLotSizeAttribute(): ?string
     {
-        return $this->lot_size ? number_format($this->lot_size, 0, ',', '.') . ' m²' : null;
+        return ((float) $this->lot_size) > 0
+            ? number_format((float) $this->lot_size, 0, ',', '.') . ' m²'
+            : null;
     }
     
     // Scopes

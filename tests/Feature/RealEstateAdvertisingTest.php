@@ -675,4 +675,96 @@ class RealEstateAdvertisingTest extends TestCase
 
         $this->assertNull($process->fresh()->advertisingStartedAt());
     }
+
+    // ------------------------------- zero não é um preço (LF-100243)
+
+    /**
+     * Um imóvel por orçamentar não é anunciado ao público a «0€».
+     *
+     * É o mesmo defeito que o flyer impresso tinha, a sair pela porta mais
+     * larga: aqui o «0€» ia para o título da página e para a lista de
+     * /imobiliario, à vista de qualquer visitante anónimo. `price` e `area`
+     * são NOT NULL e a validação aceita `min:0`, por isso 0 é a única forma
+     * que a ausência tem de ser guardada — não há um «zero genuíno» que este
+     * teste esteja a esconder.
+     */
+    public function test_a_property_without_a_price_is_not_advertised_at_zero_euros(): void
+    {
+        $process = $this->advertisedProcess();
+        $process->house->update(['price' => 0, 'area' => 0, 'lot_size' => 0]);
+        $house = $process->house->fresh();
+
+        $this->assertNull($house->formatted_price);
+        $this->assertNull($house->formatted_area);
+        $this->assertNull($house->formatted_lot_size);
+
+        $this->asAnonymous();
+        $property = $this->get(route('property-details', ['id' => $house->id]))
+            ->assertOk()
+            ->viewData('page')['props']['property'];
+
+        $this->assertNull($property['formatted_price'], 'A página do imóvel serviu um preço.');
+        $this->assertNull($property['formatted_area']);
+        $this->assertNotSame('0€', $property['formatted_price']);
+        $this->assertNotSame('0 m²', $property['formatted_area']);
+
+        // E a lista pública, que é o outro sítio onde o «0€» aparecia.
+        $this->asAnonymous();
+        $listed = collect($this->get(route('real-estate'))->assertOk()
+            ->viewData('page')['props']['houses'])->firstWhere('id', $house->id);
+
+        $this->assertNotNull($listed, 'O imóvel devia continuar anunciado — só sem preço.');
+        $this->assertNull($listed['formatted_price']);
+        $this->assertNull($listed['formatted_area']);
+    }
+
+    /**
+     * O controlo positivo. Sem ele, acessores que devolvessem sempre null
+     * passavam no teste de cima — a mesma armadilha do teste que isto
+     * substitui, mudada de sítio.
+     */
+    public function test_a_real_price_and_area_still_reach_the_public_formatted(): void
+    {
+        $process = $this->advertisedProcess();
+        $process->house->update(['price' => 240000, 'area' => 108, 'lot_size' => 220]);
+        $house = $process->house->fresh();
+
+        $this->assertSame('240.000€', $house->formatted_price);
+        $this->assertSame('108 m²', $house->formatted_area);
+        $this->assertSame('220 m²', $house->formatted_lot_size);
+
+        $this->asAnonymous();
+        $property = $this->get(route('property-details', ['id' => $house->id]))
+            ->assertOk()
+            ->viewData('page')['props']['property'];
+
+        $this->assertSame('240.000€', $property['formatted_price']);
+        $this->assertSame('108 m²', $property['formatted_area']);
+    }
+
+    /**
+     * **O guarda tem de ser `> 0`, e não um teste de veracidade.**
+     *
+     * `price`, `area` e `lot_size` têm cast `decimal:2`, por isso o valor
+     * chega como a string «0.00» — e «0.00» é *verdadeiro* em PHP. Um
+     * `$this->price ? … : null` compila, lê-se como um guarda, e deixa passar
+     * o «0€» na mesma. Era exactamente isso que estava no `lot_size`: parecia
+     * o membro protegido dos três e só apanhava o null.
+     *
+     * Este teste falha se alguém «simplificar» os três acessores para o
+     * idioma mais curto.
+     */
+    public function test_the_zero_guard_survives_the_decimal_cast(): void
+    {
+        $house = $this->makeHouse(['price' => 0, 'area' => 0, 'lot_size' => 0])->fresh();
+
+        // A premissa, explícita: se isto deixar de ser verdade, o teste de
+        // veracidade volta a bastar e este teste perde o sentido.
+        $this->assertTrue((bool) $house->price, 'A string «0.00» deixou de ser verdadeira em PHP.');
+        $this->assertSame('0.00', (string) $house->price);
+
+        $this->assertNull($house->formatted_price);
+        $this->assertNull($house->formatted_area);
+        $this->assertNull($house->formatted_lot_size);
+    }
 }

@@ -315,7 +315,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                         <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
                                                             <span>{house.property_type}</span>
-                                                            <span className="font-bold text-primary">{house.formatted_price}</span>
+                                                            <span className="font-bold text-primary">{house.formatted_price || "—"}</span>
                                                             <span>{house.bedrooms} quartos</span>
                                                             <span>{house.bathrooms} casas de banho</span>
                                                         </div>

@@ -1001,7 +1001,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                                                 <div className="flex-1">
                                                                     <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                                        {property.formatted_price || property.price}
+                                                                        {property.formatted_price || "Sob consulta"}
                                                                     </h3>
                                                                     <p className="text-neutral-900 text-sm sm:text-base">
                                                                         {property.location}
@@ -1042,7 +1042,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                     <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
                                                                         <div className="flex items-center gap-1.5 sm:gap-2">
                                                                             <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.formatted_area || property.area}</span>
+                                                                            <span>{property.formatted_area || "—"}</span>
                                                                         </div>
                                                                         <div className="flex items-center gap-1.5 sm:gap-2">
                                                                             <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1069,7 +1069,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
                                                                     <div className="flex items-center gap-1.5 sm:gap-2">
                                                                         <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.formatted_area || property.area}</span>
+                                                                        <span>{property.formatted_area || "—"}</span>
                                                                     </div>
                                                                     <div className="flex items-center gap-1.5 sm:gap-2">
                                                                         <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1192,7 +1192,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                             <div className="flex-1">
                                                 <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                    {property.formatted_price || property.price}
+                                                    {property.formatted_price || "Sob consulta"}
                                                 </h3>
                                                 <p className="text-neutral-900 text-sm sm:text-base">
                                                     {property.location}
@@ -1233,7 +1233,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
+                                                    <span>{property.formatted_area || "—"}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1260,7 +1260,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
+                                                    <span>{property.formatted_area || "—"}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
