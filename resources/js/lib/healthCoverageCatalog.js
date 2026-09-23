@@ -44,20 +44,18 @@
  *
  * A validação em browser de 23/09 viu os códigos 4, 17, 36 e 42 na lista de
  * OBRIGATÓRIAS do Total em `opcoesPlanoAgregado[0].opcoesPlano[tipo=42]` — o
- * ramo do AGREGADO. No `opcoesPlano` de topo, que é o único que este ecrã lê
- * (`SimulatorHealthResult.jsx` só conhece `data.opcoesPlano`), o Total vinha
- * com obrigatórias `{0, 19, 22}` e as dez opcionais todas, incluindo o código
- * 42 com capital 1000 e 2000. Ou seja: na forma que o componente consome hoje,
- * o capital do Ambulatório VEM DA API e ganha à tabela.
+ * ramo do AGREGADO — e como OPCIONAIS no `opcoesPlano` de topo, que é o único
+ * que este ecrã lê. A mesma resposta, a dizer as duas coisas.
  *
- * Qual das formas chega a um cliente não se determina a partir de staging —
- * precisa da repetição com as credenciais de DEV, e é a mesma pergunta 4 do
- * LF-100173 §8. Por isso o catálogo dá o NOME e o CAPITAL de um código NUM
- * PLANO, seja qual for a lista em que a API o mande, e os capitais do Total
- * aqui escritos são os da coluna «incluídas» da tabela comercial, que é a mesma
- * posição. Se um dia for preciso distinguir «opcional aqui» de «já incluído
- * aqui», a entrada já está dividida por plano e chega acrescentar-lhe um campo
- * — mas isso é aquela pergunta 4 e NÃO se decide neste cartão.
+ * ISSO JÁ NÃO PRECISA DE SER DECIDIDO AQUI, e é o que fechou a pergunta 4 do
+ * LF-100173 §8: em qualquer das duas leituras o cliente do Total NÃO compra
+ * essas coberturas, porque já as tem. Quem decide se um código é vendável num
+ * plano é o `healthIncludedCoverages` em `healthOptionSelection.js` — uma
+ * regra de SELEÇÃO, que é onde vivem as outras. Este catálogo continua a fazer
+ * só o que sempre fez: dar o NOME e o CAPITAL de um código NUM PLANO, venha ele
+ * na lista que vier. Os capitais do Total aqui escritos são os da coluna
+ * «incluídas» da tabela comercial — e é agora essa a posição em que o ecrã os
+ * mostra.
  */
 
 /** 40 Simples · 41 Completo · 42 Total — os `tipo` que a API devolve. */
@@ -155,12 +153,15 @@ export const HEALTH_COVERAGE_CATALOG = {
         // No Simples vem 0 e o capital real, que a página estática traz, é
         // 1.000 € — era um dos dois «Sem limite» errados do cartão.
         //
-        // Os 3.000 € do Total são LATENTES, não é o que se vê hoje: na resposta
-        // que este ecrã consome (`opcoesPlano` de topo) o código 42 vem com
-        // capital 1000/2000 e é esse que ganha. Ficam aqui para a outra forma da
-        // resposta — o Total com o 42 entre as obrigatórias e capital 0, que é
-        // como o ramo do agregado o mandou a 23/09. São o valor da coluna
-        // «incluídas» da tabela comercial, que é essa posição.
+        // Os 3.000 € do Total DEIXARAM DE SER LATENTES a 23/09/2026. Escreveram-se
+        // aqui à espera de uma forma de resposta que o ecrã nunca recebia (o
+        // Total com o 42 entre as obrigatórias e capital 0); o que fechou o
+        // LF-100173 §8 pergunta 4 foi perceber que a forma da resposta é
+        // indiferente — o Total inclui o Ambulatório, venha ele em que lista
+        // vier. O `splitHealthOptionals` passa as incluídas com `capital: 0`
+        // exatamente para que o `usaCapitalDaApi` não ganhe com os 1.000/2.000 €
+        // da COMPRA e esta linha diga o que o cliente tem de facto. É o valor da
+        // coluna «incluídas» da tabela comercial, que é essa posição.
         detalhes: [''],
         porPlano: { 40: ['1.000 €'], 42: ['3.000 €'] },
     },
