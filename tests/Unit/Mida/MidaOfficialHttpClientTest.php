@@ -94,6 +94,28 @@ class MidaOfficialHttpClientTest extends TestCase
         );
     }
 
+    /**
+     * The +URL in a crawler's User-Agent is how a site operator reaches whoever is
+     * fetching their pages. It was pointing at lfseguros.pt, a domain L&F does not own
+     * — this repo already records that mistake elsewhere (a #209 contact address on the
+     * same non-existent domain). An unreachable contact address on an automated fetcher
+     * against state and regulator sites is worse than none: it looks like an answer.
+     */
+    public function test_requests_identify_themselves_with_a_contactable_address(): void
+    {
+        Http::fake(['https://www.impic.pt/lista' => Http::response('<html><body>ok</body></html>', 200)]);
+
+        (new MidaOfficialHttpClient)->getHtml('https://www.impic.pt/lista', ['www.impic.pt']);
+
+        Http::assertSent(function ($request) {
+            $agent = $request->header('User-Agent')[0] ?? '';
+
+            return str_contains($agent, 'LF-Mida')
+                && str_contains($agent, 'lfimovida.pt')
+                && ! str_contains($agent, 'lfseguros.pt');
+        });
+    }
+
     public function test_a_transient_server_error_is_retried_but_a_client_error_is_not(): void
     {
         Http::fake([

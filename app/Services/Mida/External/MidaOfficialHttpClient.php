@@ -123,7 +123,7 @@ class MidaOfficialHttpClient
             $response = Http::withOptions($options)
                 ->withHeaders([
                     'Accept' => $accept.',text/html;q=0.8,*/*;q=0.5',
-                    'User-Agent' => 'LF-Mida/1.0 (+https://lfseguros.pt)',
+                    'User-Agent' => 'LF-Mida/1.0 (+https://lfimovida.pt)',
                 ])
                 ->connectTimeout((int) config('services.mida.external.connect_timeout_seconds', 10))
                 ->timeout((int) config('services.mida.external.timeout_seconds', 30))
