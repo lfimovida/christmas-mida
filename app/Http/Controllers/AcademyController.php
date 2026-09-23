@@ -88,6 +88,28 @@ class AcademyController extends Controller
             ->limit(5)
             ->get();
 
+        // LF-262 — recent Formulário de Acompanhamento records on the dashboard.
+        // These records are scoped away from commercial superiors on the
+        // dedicated pages (PostTrainingFollowupController), so the dashboard
+        // widget must only be populated for the admin roles that manage them —
+        // otherwise the coordinators allowed onto this dashboard would see call
+        // records they are denied elsewhere.
+        $canManageAcompanhamentos = $user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
+        $recentAcompanhamentos = $canManageAcompanhamentos
+            ? \App\Models\PostTrainingFormSubmission::with(['user', 'filledBy'])
+                ->orderByDesc('created_at')
+                ->limit(5)
+                ->get()
+                ->map(fn ($s) => [
+                    'id' => $s->id,
+                    'atendeu' => $s->atendeu,
+                    'status' => $s->status,
+                    'user_name' => $s->user?->name,
+                    'filled_by' => $s->filledBy?->name,
+                    'created_at' => $s->created_at?->toISOString(),
+                ])
+            : collect();
+
         return Inertia::render('Academy/Dashboard', [
             'stats' => $stats,
             'recentCandidates' => $recentCandidates,
@@ -96,6 +118,8 @@ class AcademyController extends Controller
             'activeFormations' => $activeFormations,
             'upcomingSchedule' => $upcomingSchedule,
             'recentTrainees' => $recentTrainees,
+            'recentAcompanhamentos' => $recentAcompanhamentos,
+            'canManageAcompanhamentos' => $canManageAcompanhamentos,
         ]);
     }
 

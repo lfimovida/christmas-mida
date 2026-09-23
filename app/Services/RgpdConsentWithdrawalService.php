@@ -38,7 +38,11 @@ class RgpdConsentWithdrawalService
      * person, and so survive the RGPD purge. Shared by both sweeps so the two
      * cannot drift apart.
      */
-    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
+    // 'attempted_type_key', 'audience' and 'attempts' are the structure of a
+    // client email that did not go out (LF-1133); the relay's 'error' text is
+    // dropped with the rest because it usually quotes the address.
+    // 'holder_id' is the titular's row id — a structural link, not a name.
+    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed', 'attempted_type_key', 'audience', 'attempts', 'holder_id'];
 
     /**
      * Returns one of the RESULT_* constants describing the outcome.
@@ -319,6 +323,11 @@ class RgpdConsentWithdrawalService
         // client paperwork on disk after a withdrawal. They carry no row to
         // flag, so the whole directory goes.
         \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
+
+        // Mesma lacuna, mesmo remédio (LF-1146): a simulação de seguro que a GC
+        // carregou para o relatório vive no disco privado, fora da tabela
+        // `documents`, e traz o nome e os números do cliente.
+        \App\Http\Controllers\ProcessManagementController::purgeClientReportInsurance($proposal);
 
         // Rows that already ran (or were cancelled before) keep their audit
         // skeleton — status, when — but not their text: the note is whatever

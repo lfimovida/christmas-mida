@@ -252,6 +252,16 @@ class ProposalRgpdConsent extends Model
                 'proposal_id' => $proposal->id,
                 'holder_id'   => $holder->id,
             ]);
+            // LF-1133: o estado 'email_invalid' do titular já o diz no cartão;
+            // isto põe a mesma falha no histórico do processo, ao lado das
+            // outras, para que "Emails enviados" nunca minta por omissão.
+            ProposalEmailLog::recordClientFailure(
+                $proposal,
+                'rgpd_consent_request',
+                $holder->email,
+                $holder->name,
+                \App\Models\ProposalEmailLog::invalidAddressReason($holder->email)
+            );
 
             return $consent->fresh();
         }

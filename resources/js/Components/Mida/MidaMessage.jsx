@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { opensInNewTab } from "@/lib/midaLinks";
 
 /**
  * A single Mida chat bubble. User turns render as plain text; assistant turns
@@ -7,9 +8,20 @@ import remarkGfm from "remark-gfm";
  * answer in markdown.
  */
 const markdownComponents = {
-    a: ({ node, ...props }) => (
-        <a {...props} className="text-accent underline underline-offset-2" />
-    ),
+    a: ({ node, ...props }) => {
+        // Only links that leave the app open isolated. Mida also emits internal links
+        // (e.g. /processos/detalhe/123); sending those to a new tab would drop the user
+        // out of Inertia into a full page load.
+        const external = opensInNewTab(props.href);
+
+        return (
+            <a
+                {...props}
+                {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                className="text-accent underline underline-offset-2"
+            />
+        );
+    },
     table: ({ node, ...props }) => (
         <div className="overflow-x-auto my-2">
             <table {...props} className="w-full text-xs border-collapse" />

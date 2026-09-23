@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\CreditSimulatorController;
-use App\Models\CreditSimulationLead;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\User;
 use App\Notifications\MarketingConsentConfirmationNotification;
@@ -83,8 +83,8 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         //
         // The underlying fragility is the service's, not this test's: a public
         // submission should not log an error because a role was renamed. That
-        // is [[LF-100169]] — the same trap CreditSimulationLeadController
-        // documents in assignableUsers(), where it uses whereHas instead.
+        // is [[LF-100169]] — the same trap LeadController::assignableUsers()
+        // avoids by using whereHas instead.
         foreach (['CEO', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -117,15 +117,29 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         });
     }
 
+    /**
+     * LF-100171 — o fluxo público em dois passos: a simulação (só inputs, sem
+     * lead) e o passo opcional de contacto, que é o que grava a lead. O payload
+     * leva as duas metades; cada rota valida a sua e ignora a outra. Devolve a
+     * resposta do passo de contacto, que é onde a lead (e o consentimento)
+     * nascem.
+     */
+    private function submitPublic(array $payload)
+    {
+        $this->post(route('credit-simulator.public.store'), $payload);
+
+        return $this->post(route('credit-simulator.public.contact'), $payload + ['request_call' => true]);
+    }
+
     public function test_an_opt_in_is_written_to_the_canonical_register(): void
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => true,
         ]))->assertRedirect(route('credit-simulator.public.results'));
 
-        $lead = CreditSimulationLead::firstOrFail();
+        $lead = Lead::firstOrFail();
         $row = DB::table('marketing_consents')->first();
 
         $this->assertNotNull($row, 'o consentimento não chegou ao registo canónico');
@@ -137,7 +151,8 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         // A prova: a redação GRAVADA é a redação MOSTRADA.
         $this->assertSame(CreditSimulatorController::MARKETING_CONSENT_TEXT, $row->consent_text);
         $this->assertNotNull($row->ip_address);
-        $this->assertSame(CreditSimulationLead::class, $row->consentable_type);
+        // LF-1137 — o morph aponta para a Lead do Centro de Leads.
+        $this->assertSame(Lead::class, $row->consentable_type);
         $this->assertSame($lead->id, (int) $row->consentable_id);
     }
 
@@ -145,7 +160,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => false,
         ]))->assertRedirect(route('credit-simulator.public.results'));
 
@@ -159,15 +174,19 @@ class CreditSimulatorMarketingConsentTest extends TestCase
 
     public function test_the_stored_wording_is_the_one_the_page_renders(): void
     {
-        $this->get(route('credit-simulator.public'))
+        // LF-100171 — a caixa de marketing vive agora na página de RESULTADOS
+        // (passo opcional de contacto), não no formulário da simulação.
+        $this->mockInsurer();
+        $this->post(route('credit-simulator.public.store'), $this->payload());
+
+        $this->get(route('credit-simulator.public.results'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('Public/SimularCredito')
+                ->component('Public/SimularCreditoResultados')
                 ->where('marketingConsentText', CreditSimulatorController::MARKETING_CONSENT_TEXT)
             );
 
-        $this->mockInsurer();
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         $this->assertSame(
             CreditSimulatorController::MARKETING_CONSENT_TEXT,
@@ -191,14 +210,14 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $this->mockInsurer();
 
         for ($i = 0; $i < 5; $i++) {
-            $this->post(route('credit-simulator.public.store'), $this->payload([
+            $this->submitPublic($this->payload([
                 'marketing_consent' => true,
                 // O que muda entre submissões é a simulação, não a pessoa.
                 'term_years' => 25 + $i,
             ]))->assertRedirect(route('credit-simulator.public.results'));
         }
 
-        $this->assertSame(1, CreditSimulationLead::count(), 'o dedupe do lead deixou de funcionar');
+        $this->assertSame(1, Lead::count(), 'o dedupe do lead deixou de funcionar');
         $this->assertSame(1, DB::table('marketing_consents')->count());
     }
 
@@ -211,10 +230,10 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => false]));
 
-        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(1, Lead::count());
 
         $rows = DB::table('marketing_consents')->orderBy('id')->get();
         $this->assertCount(2, $rows);
@@ -237,7 +256,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         $row = DB::table('marketing_consents')->first();
 
@@ -265,7 +284,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         Notification::fake();
         Log::spy();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         Log::shouldNotHaveReceived('warning');
         Log::shouldNotHaveReceived('error');
@@ -283,7 +302,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
 
         Notification::fake();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         Notification::assertSentOnDemand(
             MarketingConsentConfirmationNotification::class,
@@ -303,7 +322,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
 
         Notification::fake();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+        $this->submitPublic($this->payload(['marketing_consent' => false]));
 
         $row = DB::table('marketing_consents')->first();
 
@@ -329,7 +348,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         $this->assertSame('simulator', DB::table('marketing_consents')->value('source'));
         $this->assertSame(
@@ -348,7 +367,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
         $stored = DB::table('marketing_consents')->value('consent_text');
 
@@ -367,10 +386,10 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         Notification::fake();
 
         for ($i = 0; $i < 3; $i++) {
-            $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+            $this->submitPublic($this->payload(['marketing_consent' => true]));
         }
 
-        $this->assertSame(1, CreditSimulationLead::count(), 'a dedupe do lead não pode ter mudado');
+        $this->assertSame(1, Lead::count(), 'a dedupe do lead não pode ter mudado');
         $this->assertSame(1, MarketingConsent::count(), 'a mesma resposta não é um novo consentimento');
     }
 
@@ -384,10 +403,10 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $this->mockInsurer();
         Notification::fake();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
-        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->submitPublic($this->payload(['marketing_consent' => false]));
+        $this->submitPublic($this->payload(['marketing_consent' => true]));
 
-        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(1, Lead::count());
         $this->assertSame(2, MarketingConsent::count());
 
         $latest = MarketingConsent::latest('id')->firstOrFail();

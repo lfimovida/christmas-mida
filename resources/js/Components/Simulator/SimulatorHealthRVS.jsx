@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import Checkbox from "@/Components/Checkbox";
 import NifInput from "@/Components/NifInput";
+import PublicNifInput from "@/Components/Simulator/PublicNifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
@@ -11,15 +11,30 @@ import HouseholdInput from "./HouseholdInput";
 import InputError from "../InputError";
 import SimulatorHealthResultRVS from "./SimulatorHealthResultRVS";
 import Loader from "../Loader";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
-import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
+import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 
 export default function SimulatorHealthRVS({ familyRelationships, isPublic = false }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    const [simulationFailed, setSimulationFailed] = useState(false);
+
+    // LF-100172 — results slot. While the API runs the slot holds a skeleton of
+    // the result's size and the page scrolls ONCE to its top (on the click);
+    // the cards then swap into the same place, so nothing moves afterwards.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
     const [householdSelected, setHouseholdSelected] = useState(false);
     const [hasPolicyholder, setHasPolicyholder] = useState(false);
     const [householdInputs, setHouseholdInputs] = useState([{ id: 0 }]);
@@ -36,10 +51,31 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
         setNextId((prev) => prev + 1);
     };
 
-    const handleRemove = (idToRemove) => {
-        setHouseholdInputs((prev) =>
-            prev.filter((item) => item.id !== idToRemove)
-        );
+    // LF-1152 — «−» tira a linha do ESTADO e não só do ecrã: antes o
+    // `formData.houseHolders[index]` ficava e seguia no pedido (422 sobre um
+    // cônjuge que o visitante já não via). As linhas são indexadas por
+    // posição (HouseholdInput chama onChange(index, …)), por isso remove-se
+    // por índice nas duas listas — o filtro antigo por `id` nem sequer batia
+    // com o índice que o botão passava depois de um remover+adicionar.
+    const handleRemove = (index) => {
+        setHouseholdInputs((prev) => prev.filter((_, i) => i !== index));
+        setFormData((prev) => ({
+            ...prev,
+            houseHolders: householdWithoutRow(prev.houseHolders, index),
+        }));
+    };
+
+    // LF-1152 — marcar/desmarcar «Adicione o seu agregado familiar». Desmarcar
+    // esvazia `houseHolders`; marcar recomeça com uma linha em branco. (O
+    // Checkbox e a linha que o envolve chamam isto os dois no mesmo clique, por
+    // isso tudo aqui é idempotente para o mesmo `householdSelected`.)
+    const toggleHousehold = () => {
+        if (!householdSelected) {
+            setHouseholdInputs([{ id: 0 }]);
+            setNextId(1);
+        }
+        setFormData((prev) => ({ ...prev, houseHolders: clearedHousehold() }));
+        setHouseholdSelected(!householdSelected);
     };
 
     const [formData, setFormData] = useState({
@@ -76,50 +112,14 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
         });
     };
 
+    // LF-1152 — as regras vivem em @/lib/healthFormRules (com teste JS).
     const validateForm = () => {
-        const newErrors = {
-            policyHolderAge: "",
-            houseHolders: [],
-        };
-        let isValid = true;
-        if (!hasPolicyholder && !householdSelected) {
-            newErrors.generic = "Seleccione uma das opções";
-            isValid = false;
-        }
-
-        // Policyholder validation
-        if (hasPolicyholder) {
-            const age = parseInt(formData.policyHolderAge);
-            if (!formData.policyHolderAge) {
-                newErrors.policyHolderAge = "Indique a idade do tomador";
-                isValid = false;
-            } else if (isNaN(age) || age < 18 || age > 66) {
-                newErrors.policyHolderAge =
-                    "Limite de idade entre os 18 e os 66 anos";
-                isValid = false;
-            }
-        }
-
-        if (householdSelected) {
-            formData.houseHolders.forEach((item, index) => {
-                const entryErrors = {};
-                if (!item.age) {
-                    entryErrors.age = "Introduza a idade";
-                    isValid = false;
-                } else if (parseInt(item.age) < 16 && item.relationship === 2) {
-                    entryErrors.age =
-                        "Idade do cônjuge deve ser igual ou superior a 16 anos";
-                    isValid = false;
-                }
-                if (!item.relationship) {
-                    entryErrors.relationship = "Selecione o grau de parentesco";
-                    isValid = false;
-                }
-
-                newErrors.houseHolders[index] = entryErrors;
-            });
-        }
-
+        const { isValid, errors: newErrors } = validateHealthForm({
+            hasPolicyholder,
+            householdSelected,
+            policyHolderAge: formData.policyHolderAge,
+            houseHolders: formData.houseHolders,
+        });
         setErrors(newErrors);
         return isValid;
     };
@@ -137,50 +137,20 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                     </section>
 
                     {isPublic ? (
+                        // LF-100257 — o contacto (email/telefone + consentimento)
+                        // saiu do formulário: aparece só na caixa «contacte-me»
+                        // pós-resultados. Aqui fica só o NIF (opcional).
                         <div className="mb-8 space-y-4">
                             <div className="flex flex-col md:flex-row gap-4">
                                 <div className="flex-1">
-                                    <NifInput
-                                        name="policyHolderNIF"
-                                        title="NIF do Tomador"
-                                        className={`bg-white text-primary p-4`}
+                                    <PublicNifInput
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         isForeign={formData.policyHolderNIFIsForeign}
                                         onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
-                                        optional
-                                        noUppercase={true}
-                                    />
-                                </div>
-                                <div className="flex-1">
-                                    <TextInput
-                                        name="email"
-                                        title="Email"
-                                        className={`bg-white text-primary p-4`}
-                                        value={formData.email}
-                                        onChange={handleInputChange}
-                                        type="email"
-                                        required
-                                        noUppercase={true}
-                                    />
-                                </div>
-                                <div className="flex-1">
-                                    <TextInput
-                                        name="phone"
-                                        title="Telefone"
-                                        className={`bg-white text-primary p-4`}
-                                        value={formData.phone}
-                                        onChange={handleInputChange}
-                                        type="tel"
-                                        required
-                                        noUppercase={true}
                                     />
                                 </div>
                             </div>
-                            <MarketingConsentCheckbox
-                                checked={formData.marketing_consent}
-                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
-                            />
                         </div>
                     ) : (
                         <div className="w-full md:w-1/5">
@@ -239,29 +209,11 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                             )}
                         </div>
                         <div className="p-2 md:p-4 mt-2 pb-2 text-primary">
-                            <div className="flex items-center cursor-pointer" onClick={() => {
-                                if (!householdSelected) {
-                                    setHouseholdInputs([{ id: 0 }]);
-                                    setNextId(1);
-                                }
-
-                                setHouseholdSelected(
-                                    !householdSelected
-                                );
-                            }}>
+                            <div className="flex items-center cursor-pointer" onClick={toggleHousehold}>
                                 <Checkbox
                                     className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
                                     checked={householdSelected}
-                                    onChange={() => {
-                                        if (!householdSelected) {
-                                            setHouseholdInputs([{ id: 0 }]);
-                                            setNextId(1);
-                                        }
-
-                                        setHouseholdSelected(
-                                            !householdSelected
-                                        );
-                                    }}
+                                    onChange={toggleHousehold}
                                 ></Checkbox>
                                 <span className="p-2 md:p-4 flex-1">
                                     Adicione o seu agregado familiar e beneficie
@@ -313,19 +265,9 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                     <div className="w-full pb-6 md:pb-8 text-center px-4">
                         <Button
                             onClick={async () => {
-                                // Validate email and phone for public simulators
-                                if (isPublic) {
-                                    if (!formData.email || !formData.phone) {
-                                        handleToast({
-                                            type: 'warning',
-                                            message: 'Campos obrigatórios',
-                                            description: 'Por favor, preencha o email e telefone.'
-                                        });
-                                        setIsResult(false);
-                                        return;
-                                    }
-                                }
-                                
+                                // LF-100257 — o quote público corre sem contacto;
+                                // email/telefone/consentimento chegam depois, na
+                                // caixa «contacte-me» (update-contact).
                                 // Validate NIF format if provided - optional field
                                 const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
                                 if (nifError) {
@@ -342,8 +284,8 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                 if (!isValid) {
                                     setIsResult(false);
                                 } else {
+                                    setSimulationFailed(false);
                                     setLoading(true);
-                                    console.log(formData);
 
                                     try {
                                         const routeName = isPublic ? "simulate-health-rvs-public" : "simulate-health-rvs";
@@ -391,6 +333,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                                 description: errorMessage
                                             });
                                             setIsResult(false);
+                                            setSimulationFailed(true);
                                             return;
                                         }
 
@@ -412,10 +355,6 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                         
                                         setResultData(resultData);
                                         setIsResult(true);
-                                        console.log(
-                                            "Form submitted successfully",
-                                            result
-                                        );
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {
@@ -427,10 +366,6 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             window.gtag_report_conversion();
                                         }
                                         
-                                        // Scroll to results
-                                        setTimeout(() => {
-                                            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                                        }, 100);
                                     } catch (error) {
                                         setLoading(false);
                                         console.error("Simulation error:", error);
@@ -440,6 +375,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             description: error.message
                                         });
                                         setIsResult(false);
+                                        setSimulationFailed(true);
                                     }
 
                                     setLoading(false);
@@ -451,12 +387,16 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResultRVS data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "results" && <SimulatorHealthResultRVS data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/simular/saude-rvs');
+                        window.history.pushState({}, '', '/publico/simular/saude-rvs');
                     }
                 }} />}
+                </div>
             </GuestLayout>
         </>
     );

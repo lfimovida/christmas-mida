@@ -6,8 +6,10 @@ use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\Contracts\MidaStreamingProvider;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * Orchestrates a single Mida turn: assembles history + system prompt, runs the
@@ -16,21 +18,72 @@ use RuntimeException;
  * Guardrails (ported from TheCalendar): max N tool iterations, a wall-clock
  * deadline, and graceful failure messages. No multi-tenant token budget — LF is
  * the only tenant — but per-message token usage is recorded for observability.
+ *
+ * send() and stream() are the SAME turn. Both go through converse(); the only
+ * difference is that stream() passes an emitter, which makes the loop use the
+ * provider's streaming call and publish `tool` / `delta` events as it goes. The
+ * persisted assistant message is therefore identical either way — that is the
+ * point of sharing the method rather than writing a second loop that drifts.
  */
 class MidaChatService
 {
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly MidaToolRegistry $tools,
+        private readonly MidaMemoryService $memory,
+        private readonly MidaErrorReporter $reporter,
     ) {
     }
 
     public function send(MidaConversation $conversation, User $user, string $userText): MidaMessage
     {
+        return $this->converse($conversation, $user, $userText, null);
+    }
+
+    /**
+     * Streaming turn.
+     *
+     * @param callable(string $event, array $data): void $emit
+     *        Called with ('tool', ['name' => …, 'label' => …]) when a tool call
+     *        starts and ('delta', ['text' => …]) for each fragment of assistant
+     *        text. The caller is responsible for `done` / `error` — this method
+     *        returns the persisted message or throws.
+     */
+    public function stream(MidaConversation $conversation, User $user, string $userText, callable $emit): MidaMessage
+    {
+        return $this->converse($conversation, $user, $userText, $emit);
+    }
+
+    // -------------------------------------------------------------- the turn --
+
+    private function converse(MidaConversation $conversation, User $user, string $userText, ?callable $emit): MidaMessage
+    {
         $conversation->messages()->create([
             'role' => 'user',
             'content' => $userText,
         ]);
+
+        // Clear navigation commands must execute, not rely on the model
+        // choosing a tool instead of merely saying "A abrir…".
+        $command = app(MidaNavigation::class)->explicitCommand($userText);
+        if ($command !== null) {
+            $this->tools->forConversation($conversation->id);
+            $result = $this->tools->execute('navigate_platform', $command, $user);
+            $navigation = $result['ok'] ? ($result['navigation'] ?? null) : null;
+            $content = $navigation
+                ? 'A abrir ' . $navigation['label'] . '…'
+                : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
+            $assistant = $conversation->messages()->create([
+                'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
+            ]);
+            $assistant->navigation = $navigation;
+            $this->maybeAutoTitle($conversation, $userText);
+            if ($emit) {
+                $emit('delta', ['text' => $content]);
+            }
+
+            return $assistant;
+        }
 
         $history = $conversation->messages()
             ->orderBy('created_at')->orderBy('id')
@@ -40,23 +93,32 @@ class MidaChatService
             ->values()
             ->all();
 
-        $system = MidaSystemPrompt::build($user, $this->tools->availableWriteTools($user));
+        // Long-term memory is part of the prompt, not part of the history: it has
+        // to survive the end of a conversation, which the history never does.
+        $system = MidaSystemPrompt::build(
+            $user,
+            $this->tools->availableWriteTools($user),
+            $this->memoryBlock($user),
+        );
+
         $messages = array_merge([['role' => 'system', 'content' => $system]], $history);
 
         $toolDefs = $this->tools->definitionsForUser($user);
+        $this->tools->forConversation($conversation->id);
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
 
         $totalTokens = 0;
         $final = null;
+        $navigation = null;
 
         for ($i = 0; $i < $maxIterations; $i++) {
             if (microtime(true) > $deadline) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
 
-            $response = $this->provider->chat($messages, $toolDefs);
+            $response = $this->ask($messages, $toolDefs, $emit, $user, $conversation);
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
@@ -76,10 +138,29 @@ class MidaChatService
                 ], $response['tool_calls']),
             ];
 
-            // Execute each tool and append its result.
+            // Execute each tool and append its result. Tool execution is never
+            // streamed — it is a database round-trip, not a token generator — but
+            // the UI is told it started so it can show progress (and Mida can
+            // fill the silence) instead of freezing for a second or two.
             foreach ($response['tool_calls'] as $tc) {
+                if ($emit) {
+                    $emit('tool', [
+                        'name' => $tc['name'],
+                        'label' => MidaToolRegistry::labelFor($tc['name']),
+                    ]);
+                }
+
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
+                if ($tc['name'] === 'navigate_platform' && $result['ok'] && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $final = ['content' => 'A abrir ' . $navigation['label'] . '…'];
+                    if ($emit) {
+                        $emit('delta', ['text' => $final['content']]);
+                    }
+                    // One navigation per turn; no extra model round-trip or subsequent action.
+                    break 2;
+                }
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $tc['id'],
@@ -90,9 +171,94 @@ class MidaChatService
 
         // Ran out of iterations mid tool-loop: force a final answer without tools.
         if ($final === null) {
-            $response = $this->provider->chat($messages, []);
+            $response = $this->ask($messages, [], $emit, $user, $conversation);
             $totalTokens += $response['total_tokens'];
             $final = $response;
+        }
+
+        // ------------------------------------------- «descrever versus fazer» --
+        // Terceiro caminho: o modelo NÃO chamou navigate_platform e mesmo assim
+        // diz que está a navegar («Claro! A abrir o calendário… já o tem no
+        // ecrã.» com navigation = NULL). Era o bug que esta feature existe para
+        // corrigir e só o prompt o travava. Aqui a afirmação deixa de ficar por
+        // verificar: ou cumprimos a navegação afirmada — e a frase passa a ser
+        // verdade — ou a afirmação é substituída por uma frase honesta.
+        //
+        // TRÊS condições, e as três são precisas (revisão da PR #347):
+        //   • o turno do UTILIZADOR tem de parecer um pedido de navegação. Sem
+        //     isto, uma explicação como «Normalmente, quando vou abrir as
+        //     comissões, filtro por mês» era executada — e a explicação (ou um
+        //     total já calculado) era apagada;
+        //   • o utilizador tem de ter nomeado O MESMO destino. O travão de cima
+        //     pergunta SE quis navegar, nunca PARA ONDE: a resposta «A carregar
+        //     os documentos do recibo para o servidor» a um «abre-me as
+        //     comissões» levava-o a /documentos. Pediu X e a Mida afirma Y: não
+        //     temos negócio nenhum a abrir Y;
+        //   • a afirmação tem de ser a oração principal de uma frase sem
+        //     condição nem negação (MidaNavigation::claims()).
+        //
+        // Quando a navegação é CUMPRIDA, o texto do modelo fica como está: a
+        // frase dele passou a ser verdade, e reescrevê-la só podia destruir o
+        // que a acompanhava. A confirmação gerada no servidor continua a ser a
+        // dos outros dois caminhos, onde é o servidor que inventa a frase.
+        //
+        // As OUTRAS afirmações da mesma mensagem não podem ficar de pé: uma
+        // navegação por turno, logo «A abrir o calendário. Vou abrir também os
+        // processos.» deixava uma promessa por cumprir — o «descrever versus
+        // fazer» a voltar pela porta que abrimos para o fechar. São substituídas,
+        // mas SÓ quando já agimos neste turno (se não fizemos nada, não há
+        // contradição nenhuma a desfazer) e SÓ quando o verbo não é ambíguo
+        // (`certain`): «A carregar os documentos para o servidor» não é uma
+        // promessa de navegação e não pode ser apagada por engano.
+        //
+        // Só afirmações que nomeiem um destino do catálogo podem ser fechadas
+        // assim; uma afirmação vaga não tem nada de executável e continua a
+        // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
+        $navigator = app(MidaNavigation::class);
+        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== ''
+            && $navigator->navigationRequest($userText)) {
+            $requested = $navigator->requestedDestinations($userText);
+            $claims = $navigator->claims($final['content']);
+            $edits = [];
+            $fulfilled = null;
+            foreach ($claims as $index => $claim) {
+                if (!in_array($claim['destination'], $requested, true) || $navigation !== null) {
+                    continue;   // pediu outra coisa, ou já navegámos: fica para baixo
+                }
+                $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
+                if (($result['ok'] ?? false) && isset($result['navigation'])) {
+                    $navigation = $result['navigation'];
+                    $fulfilled = $index;
+                } else {
+                    $edits[$index] = json_decode($result['content'], true)['error']
+                        ?? 'Não foi possível abrir essa página.';
+                }
+            }
+            if ($navigation !== null || $edits !== []) {
+                $honest = $navigation !== null
+                    ? 'Só abro uma página de cada vez.'
+                    : 'Não abri nenhuma página.';
+                foreach ($claims as $index => $claim) {
+                    if ($index === $fulfilled || isset($edits[$index]) || !$claim['certain']) {
+                        continue;
+                    }
+                    $edits[$index] = $honest;
+                }
+            }
+            if ($edits !== []) {
+                $final['content'] = MidaNavigation::replaceSentences($final['content'], array_map(
+                    fn ($index, $text) => [
+                        'offset' => $claims[$index]['offset'],
+                        'sentence' => $claims[$index]['sentence'],
+                        'text' => $text,
+                    ],
+                    array_keys($edits),
+                    $edits
+                ));
+            }
+            // Em streaming os deltas já levaram o texto do modelo; é o
+            // `done` que manda (o widget substitui o conteúdo por
+            // data.content). Emitir outro delta duplicaria a frase.
         }
 
         $assistant = $conversation->messages()->create([
@@ -103,7 +269,65 @@ class MidaChatService
 
         $this->maybeAutoTitle($conversation, $userText);
 
+        $assistant->navigation = $navigation;
+
         return $assistant;
+    }
+
+    /**
+     * One provider round-trip, streamed or not, with the failure reported to
+     * GlitchTip before it is re-thrown for the caller to turn into a PT-PT
+     * message. The exception itself is untouched: the user-facing text and the
+     * 503 behaviour stay exactly as they were.
+     */
+    private function ask(array $messages, array $tools, ?callable $emit, User $user, MidaConversation $conversation): array
+    {
+        try {
+            if ($emit === null) {
+                return $this->provider->chat($messages, $tools);
+            }
+
+            // A provider that cannot stream still answers, in one go: the user
+            // loses the token-by-token effect, never the reply.
+            if (! $this->provider instanceof MidaStreamingProvider) {
+                $response = $this->provider->chat($messages, $tools);
+                if (($response['content'] ?? '') !== '') {
+                    $emit('delta', ['text' => (string) $response['content']]);
+                }
+
+                return $response;
+            }
+
+            return $this->provider->chatStream($messages, $tools, function (string $text) use ($emit) {
+                $emit('delta', ['text' => $text]);
+            });
+        } catch (Throwable $e) {
+            $this->reporter->captureProviderFailure(
+                $e,
+                $this->provider->name(),
+                $e instanceof MidaProviderException ? $e->status : null,
+                $user,
+                $conversation->id,
+                $emit !== null,
+            );
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Recall must never be able to break a turn: a broken memory table degrades
+     * Mida to a stateless assistant rather than taking the chat down with it.
+     */
+    private function memoryBlock(User $user): string
+    {
+        try {
+            return $this->memory->promptBlock($user);
+        } catch (Throwable $e) {
+            $this->reporter->captureTurnFailure($e, $user, null, 'memory_recall');
+
+            return '';
+        }
     }
 
     private function maybeAutoTitle(MidaConversation $conversation, string $userText): void

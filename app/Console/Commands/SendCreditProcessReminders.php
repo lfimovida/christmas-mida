@@ -82,6 +82,18 @@ class SendCreditProcessReminders extends Command
                 }
 
                 if (!filter_var($consent->client_email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: the 7-day clock keeps running against a client
+                    // nobody can reach — the process has to show it. One
+                    // pending row per address (attempts++), not one per day.
+                    if ($consent->proposal) {
+                        ProposalEmailLog::recordClientFailure(
+                            $consent->proposal,
+                            'rgpd_consent_reminder',
+                            $consent->client_email,
+                            $consent->client_name,
+                            \App\Models\ProposalEmailLog::invalidAddressReason($consent->client_email)
+                        );
+                    }
                     continue;
                 }
 
@@ -198,7 +210,20 @@ class SendCreditProcessReminders extends Command
                 $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                     ?? $details?->accountHolders()->first();
 
-                if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                if (!$firstHolder) {
+                    continue;
+                }
+                if (!filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: same as the RGPD loop — the 30-day clock (and
+                    // the day-31 cancellation) runs against a client nobody
+                    // can reach; the process has to show it.
+                    ProposalEmailLog::recordClientFailure(
+                        $proposal,
+                        'funding_documents_reminder',
+                        $firstHolder->email,
+                        $firstHolder->name,
+                        \App\Models\ProposalEmailLog::invalidAddressReason($firstHolder->email)
+                    );
                     continue;
                 }
 

@@ -3,6 +3,7 @@ import { router } from "@inertiajs/react";
 import { IoPerson, IoPeople } from "react-icons/io5";
 import Chart from "../Chart";
 import YearSelector from "./YearSelector";
+import InfoTip from "@/Components/InfoTip";
 
 export default function ProductionChart({
     inputData = [],
@@ -28,6 +29,8 @@ export default function ProductionChart({
     // so changing the year on one silently re-fetched the other's data while
     // its own selector still showed the old year.
     yearParam = "production_yearly_year",
+    // WHAT is summed and by which date — the ⓘ next to the title (LF-1390).
+    hint = null,
 }) {
     const currentYear = new Date().getFullYear();
     const [year, setYear] = useState(selectedYear || currentYear);
@@ -72,14 +75,26 @@ export default function ProductionChart({
     };
 
     return (
-        <div className="bg-secondary rounded-3xl p-3 sm:p-4">
+        <div className="bg-secondary rounded-3xl p-3 sm:p-4" data-dashboard-card={title}>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
                 <div className="min-w-0">
                     {/* Truncation only kicks in from sm up, where the two charts
                         sit side by side and a wrapped header would drop one plot
-                        below the other. Stacked on a phone, wrapping is fine. */}
-                    <div className="text-base sm:text-lg md:text-xl font-black text-primary sm:truncate" title={title}>
-                        {title}
+                        below the other. Stacked on a phone, wrapping is fine.
+                        The ⓘ sits outside the truncating span so it can never
+                        be the part that gets clipped. */}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-base sm:text-lg md:text-xl font-black text-primary sm:truncate" title={title}>
+                            {title}
+                        </span>
+                        {hint && (
+                            <InfoTip
+                                label={`O que conta em "${title}"`}
+                                className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                            >
+                                {hint}
+                            </InfoTip>
+                        )}
                     </div>
                     {(subtitle || scope) && (
                         <div className="flex items-center gap-1.5 text-xs text-neutral-500 min-w-0">

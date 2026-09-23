@@ -263,37 +263,13 @@ class WhatsAppFlowPayloadTest extends TestCase
     }
 
     /**
-     * The whole point of the checkbox on /financiamento, end to end: a member of
-     * the public ticks it, and the RGPD request that follows his submission
-     * leaves on WhatsApp as well as by email — no member of staff involved.
+     * The public form must never message anybody. Since LF-100248 it captures a
+     * LEAD, not a process: no holder exists to have consented, and the RGPD
+     * request only goes out when someone converts the lead. This pins that — a
+     * regression that put a send back here would be messaging a person who has
+     * authorised nothing.
      */
-    public function test_a_public_submission_that_opts_in_is_messaged_on_whatsapp(): void
-    {
-        $this->fundingEntryStatus();
-
-        $this->post(route('financiamento.store'), [
-            'requested_capital' => 150000,
-            'financing_type'    => 'Nova Aquisição',
-            'client_name'       => 'Diogo Ferreira',
-            'client_email'      => 'diogo.ferreira@example.com',
-            'client_phone'      => '912345680',
-            'whatsapp_opt_in'   => true,
-        ])->assertSessionHasNoErrors();
-
-        Http::assertSentCount(1);
-
-        $consent = ProposalRgpdConsent::latest('id')->firstOrFail();
-        $this->assertSame([
-            'Diogo Ferreira',
-            // Sem consultor no formulário público — ver o teste do slot vazio.
-            'a equipa de crédito',
-            route('public.rgpd.show', ['token' => $consent->token]),
-        ], $this->paramsOfCall(0));
-        $this->assertSame('+351912345680', Http::recorded()[0][0]->data()['to']);
-    }
-
-    /** No opt-in on the public form means no WhatsApp, email only. */
-    public function test_a_public_submission_without_the_opt_in_sends_nothing_on_whatsapp(): void
+    public function test_a_public_submission_never_sends_on_whatsapp(): void
     {
         $this->fundingEntryStatus();
 
@@ -306,6 +282,7 @@ class WhatsAppFlowPayloadTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         Http::assertSentCount(0);
+        $this->assertSame(0, ProposalRgpdConsent::count(), 'o formulário público não pode criar um processo');
     }
 
     /** The opt-in is per holder, not per process. */

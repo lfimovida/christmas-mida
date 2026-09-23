@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademyModule;
+use App\Models\AcademyModuleSection;
 use App\Models\AcademyModuleVideo;
 use App\Support\UploadLimit;
+use App\Support\VideoDuration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -33,7 +35,7 @@ class AcademyModulesController extends Controller
         }
         // 'todos' => no filter
 
-        $modules = $query->with('videos')->orderBy('ordem')->get();
+        $modules = $query->with(['videos', 'sections'])->orderBy('ordem')->get();
 
         return Inertia::render('Academy/Modules/Index', [
             'modules' => $modules,
@@ -70,17 +72,30 @@ class AcademyModulesController extends Controller
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',
+            'sections' => 'nullable|array',
+            'sections.*.key' => 'required|string|max:64',
+            'sections.*.titulo' => 'nullable|string|max:255',
             'videos' => 'nullable|array',
             'videos.*.titulo' => 'nullable|string|max:255',
+            'videos.*.section_key' => 'nullable|string|max:64',
+            // Duração autoritativa (segundos) — é ela que o servidor usa para
+            // decidir o "visto até ao fim" no no-skip (LF-271). OBRIGATÓRIA: um
+            // vídeo sem duração não pode ser concluído por ninguém (falha
+            // fechada), por isso não o deixamos entrar sem ela. O formulário já
+            // a marca com "*" e preenche-a sozinho a partir do ficheiro.
+            'videos.*.duration' => 'required|numeric|min:1',
             'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
 
         $module = AcademyModule::create($validated);
 
+        $sectionMap = $this->syncSections($module, $request->input('sections', []));
+
         foreach (array_values($request->input('videos', [])) as $index => $video) {
             $file = $request->file("videos.$index.file");
             if ($file) {
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index);
+                $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId, $video['duration'] ?? null);
             }
         }
 
@@ -89,7 +104,7 @@ class AcademyModulesController extends Controller
 
     public function edit(Request $request, $id)
     {
-        $module = AcademyModule::with('videos')->findOrFail($id);
+        $module = AcademyModule::with(['videos', 'sections'])->findOrFail($id);
 
         return Inertia::render('Academy/Modules/Edit', [
             'module' => $module,
@@ -106,20 +121,39 @@ class AcademyModulesController extends Controller
 
         $maxMb = UploadLimit::effectiveVideoUploadMb();
 
-        $validated = $request->validate([
+        $rules = [
             'nome' => 'required|string|max:255',
             'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',
+            'sections' => 'nullable|array',
+            'sections.*.id' => 'nullable|integer',
+            'sections.*.key' => 'required|string|max:64',
+            'sections.*.titulo' => 'nullable|string|max:255',
             'videos' => 'nullable|array',
             'videos.*.id' => 'nullable|integer',
             'videos.*.titulo' => 'nullable|string|max:255',
+            'videos.*.section_key' => 'nullable|string|max:64',
+            // Duração autoritativa (segundos) — ver store(). Nas linhas que já
+            // existem é opcional (deixar em branco não apaga o valor guardado);
+            // num vídeo NOVO é obrigatória, como no upload inicial.
+            'videos.*.duration' => 'nullable|numeric|min:1',
             // A row keeps an existing file (has id) OR uploads a new one.
             'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
-        ], $this->videoValidationMessages($maxMb));
+        ];
+
+        foreach (array_values($request->input('videos', [])) as $index => $video) {
+            if (empty($video['id'])) {
+                $rules["videos.$index.duration"] = 'required|numeric|min:1';
+            }
+        }
+
+        $validated = $request->validate($rules, $this->videoValidationMessages($maxMb));
 
         $module->update($validated);
+
+        $sectionMap = $this->syncSections($module, $request->input('sections', []));
 
         $videos = array_values($request->input('videos', []));
 
@@ -135,14 +169,22 @@ class AcademyModulesController extends Controller
         // Apply the submitted order: update kept rows, store newly uploaded files.
         foreach ($videos as $index => $video) {
             $file = $request->file("videos.$index.file");
+            $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
 
             if (!empty($video['id'])) {
-                $module->videos()->where('id', $video['id'])->update([
+                $attributes = [
                     'titulo' => isset($video['titulo']) ? trim($video['titulo']) : null,
                     'ordem' => $index,
-                ]);
+                    'section_id' => $sectionId,
+                ];
+                // Só sobrepõe a duração autoritativa quando o staff a fornece —
+                // não apaga um valor já fixado/definido ao deixar o campo vazio.
+                if (isset($video['duration']) && $video['duration'] !== '' && $video['duration'] !== null) {
+                    $attributes['duration'] = (float) $video['duration'];
+                }
+                $module->videos()->where('id', $video['id'])->update($attributes);
             } elseif ($file) {
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index);
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId, $video['duration'] ?? null);
             }
         }
 
@@ -156,16 +198,33 @@ class AcademyModulesController extends Controller
             'videos.*.file.file' => 'O vídeo não foi carregado corretamente.',
             'videos.*.file.mimetypes' => 'O ficheiro tem de ser um vídeo (MP4, MOV, AVI, MKV, WEBM).',
             'videos.*.file.max' => "O vídeo excede o limite de {$maxMb} MB.",
+            'videos.*.duration.required' => 'Indica a duração do vídeo em segundos (é o que permite validar que o formando o viu até ao fim).',
+            'videos.*.duration.numeric' => 'A duração do vídeo tem de ser um número de segundos.',
+            'videos.*.duration.min' => 'A duração do vídeo tem de ser de pelo menos 1 segundo.',
         ];
     }
 
-    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem): void
+    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem, ?int $sectionId = null, $duration = null): void
     {
         // LF-100090: os vídeos dos módulos ficam no disco PRIVADO. O acesso é
         // restrito por papel na rota de streaming; guardá-los em `public`
         // deixava-os alcançáveis por adivinhação em /storage/... contornando
         // essa proteção. Só se servem pela rota autenticada (streamVideo).
         $path = $file->store('academy/module-videos', 'private');
+
+        $resolvedDuration = ($duration !== null && $duration !== '') ? (float) $duration : null;
+        if ($resolvedDuration === null || $resolvedDuration <= 0) {
+            // Lê a duração do ficheiro ACABADO DE GRAVAR, resolvendo o disco pelo
+            // sítio onde ele está (ver AcademyModuleVideo::DISKS) em vez de fixar
+            // o mesmo literal do `store()` acima. Assim a linha do `store()` pode
+            // mudar de disco (LF-100090 move os vídeos para o `private`) sem que
+            // esta leitura passe a apontar para um sítio vazio — o que devolveria
+            // null e deixaria o vídeo sem duração, logo impossível de concluir.
+            $diskName = AcademyModuleVideo::diskFor($path);
+            $resolvedDuration = $diskName
+                ? VideoDuration::fromFile(Storage::disk($diskName)->path($path))
+                : null;
+        }
 
         $module->videos()->create([
             'titulo' => $titulo !== null && trim($titulo) !== '' ? trim($titulo) : null,
@@ -174,7 +233,56 @@ class AcademyModulesController extends Controller
             'mime_type' => $file->getClientMimeType(),
             'size' => $file->getSize(),
             'ordem' => $ordem,
+            'section_id' => $sectionId,
+            // Duração autoritativa (segundos) confirmada pelo staff. Se por
+            // alguma via não vier, tenta lê-la do próprio ficheiro — NUNCA do
+            // cliente do formando (LF-271 no-skip). Sem nenhuma das duas, o
+            // vídeo fica por concluir até a Academia a preencher (falha fechada).
+            'duration' => $resolvedDuration,
         ]);
+    }
+
+    /**
+     * Sincroniza as secções submetidas com a base de dados (LF-271).
+     *
+     * Cada secção submetida traz uma `key` estável (do frontend) que os vídeos
+     * usam para se lhe referirem antes de a secção ter id. Devolve o mapa
+     * key => section_id (inclui as recém-criadas). Secções em falta na
+     * submissão são apagadas — os seus vídeos ficam com section_id null
+     * (nullOnDelete), não são perdidos.
+     */
+    private function syncSections(AcademyModule $module, array $sections): array
+    {
+        $sections = array_values($sections);
+        $map = [];
+        $keptIds = [];
+
+        foreach ($sections as $index => $section) {
+            $key = $section['key'] ?? null;
+            if ($key === null) {
+                continue;
+            }
+            $titulo = isset($section['titulo']) && trim($section['titulo']) !== '' ? trim($section['titulo']) : null;
+
+            if (!empty($section['id'])) {
+                $model = $module->sections()->where('id', $section['id'])->first();
+                if ($model) {
+                    $model->update(['titulo' => $titulo, 'ordem' => $index]);
+                    $map[$key] = $model->id;
+                    $keptIds[] = $model->id;
+                    continue;
+                }
+            }
+
+            $model = $module->sections()->create(['titulo' => $titulo, 'ordem' => $index]);
+            $map[$key] = $model->id;
+            $keptIds[] = $model->id;
+        }
+
+        // Remove secções que já não vêm na submissão.
+        $module->sections()->whereNotIn('id', $keptIds ?: [0])->delete();
+
+        return $map;
     }
 
     private function deleteVideoFile(AcademyModuleVideo $video): void

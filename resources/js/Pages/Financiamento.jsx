@@ -6,7 +6,6 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
-import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
 import { FINANCING_TYPES } from "@/lib/financingTypes";
 import { FaUser, FaSpinner } from "react-icons/fa";
@@ -25,10 +24,6 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
         client_phone: "",
         // Never pre-checked — see MarketingConsentCheckbox.
         marketing_consent: false,
-        // Never pre-checked here either: this form CREATES the holder, so there
-        // is no prior consent for the box to reflect. (The RGPD page is the one
-        // that may start it checked — see WhatsAppConsentCheckbox.)
-        whatsapp_opt_in: false,
     });
 
     // Add conversion tracking function
@@ -233,9 +228,11 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                                 <option key={t.value} value={t.value}>{t.label}</option>
                                             ))}
                                         </select>
-                                        {data.financing_type === "Crédito ao Consumo" && (
+                                        {/* LF-1142: a exclusividade do Novo Banco é do CRÉDITO PESSOAL.
+                                            O #209 tinha-a no «Crédito ao Consumo», que é o produto empresarial. */}
+                                        {data.financing_type === "Crédito Pessoal" && (
                                             <p className="mt-2 text-xs text-neutral-600 leading-relaxed">
-                                                O crédito ao consumo é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
+                                                O crédito pessoal é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
                                             </p>
                                         )}
                                         <InputError message={errors.financing_type} />
@@ -306,17 +303,6 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                 <MarketingConsentCheckbox
                                     checked={data.marketing_consent}
                                     onChange={(value) => setData('marketing_consent', value)}
-                                />
-
-                                {/* WhatsApp channel (LF-152). Optional, and it
-                                    deliberately does NOT gate the submit button:
-                                    a financing request must never depend on it.
-                                    Ticked here, the RGPD request that follows
-                                    this submission goes out by email AND
-                                    WhatsApp. */}
-                                <WhatsAppConsentCheckbox
-                                    checked={data.whatsapp_opt_in}
-                                    onChange={(value) => setData('whatsapp_opt_in', value)}
                                 />
 
                                 {consentError && (

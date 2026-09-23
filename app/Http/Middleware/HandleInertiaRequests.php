@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\MidaAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -30,7 +31,18 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
-        
+
+        // Mida: configured (MIDA_ENABLED) AND allowed for this user by the
+        // «Quem vê a Mida» setting in Definições Gerais — or ?mode=god, the
+        // escape hatch kept for testing on production. Exactly the answer the
+        // web-api/mida/* routes give, so the UI and the API can never diverge.
+        $midaEnabled = MidaAccess::forUser($user, $request);
+        // On top of seeing her: the 3D avatar and the voice are per-role
+        // capabilities from the environment (MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES).
+        // Both are false whenever $midaEnabled is — a capability never opens the door.
+        $midaAvatar = $midaEnabled && MidaAccess::avatarForUser($user, $request);
+        $midaVoice = $midaEnabled && MidaAccess::voiceForUser($user, $request);
+
         return [
             ...parent::share($request),
             'auth' => [
@@ -43,8 +55,34 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
-            // Mida AI agent: only expose the widget when configured + logged in.
-            'midaEnabled' => $user ? (bool) config('services.mida.enabled') : false,
+            // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
+            //
+            // Existe para quem vive FORA do <App> e tem de saber que a PESSOA
+            // mudou (a Mida: a conversa dela é da pessoa, não da página). `null`
+            // para visitante.
+            //
+            // Deliberadamente NÃO se lê isto de `auth.user.id`: `auth` é um prop
+            // partilhado que algumas páginas SUBSTITUEM com uma forma própria
+            // (InsuranceProposalEmissionController manda `Auth::user()` direto,
+            // sem o nível `user`). Quem lesse `auth.user.id` via essas páginas
+            // via a identidade desaparecer e concluía «mudou de utilizador» —
+            // apagando a conversa a meio, numa simples navegação. Um prop só
+            // para isto, que nenhuma página substitui, não tem esse problema.
+            //
+            // E é o ID, não o papel: dois utilizadores podem partilhar cargo, e
+            // uma identidade inferida das capacidades não distingue duas pessoas
+            // com o mesmo papel.
+            'authUserId' => $user?->id,
+            // Mida AI agent — see $midaEnabled above.
+            'midaEnabled' => $midaEnabled,
+            // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
+            // and never fetches the three.js chunk).
+            'midaAvatar' => $midaAvatar,
+            // This user's role gets the voice: microphone + read-aloud controls.
+            'midaVoice' => $midaVoice,
+            // Azure Speech tier available (key configured) → the voice, where the role has one,
+            // uses the neural pt-PT voice + lip-sync instead of the browser APIs.
+            'midaSpeech' => $midaVoice && (bool) config('services.mida.speech.key'),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -72,14 +110,6 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
-            // LF-1131 — o cartão "Leads do Simulador" aparece a quem o servidor
-            // deixa mesmo entrar: os papéis do CreditLeadsManagementAccess OU
-            // quem tem leads atribuídas (e nesse caso só vê as suas). O segundo
-            // caminho obriga a uma query, por isso só é calculado na homepage —
-            // a única página que desenha os cartões.
-            'creditLeadsVisible' => $user && $request->routeIs('homepage')
-                ? \App\Http\Middleware\CreditLeadsManagementAccess::canAccess($user)
-                : false,
             // LF-100167: the credit-intermediation legal disclosure, from
             // config/credit_intermediary.php — the same source the email footer
             // reads. GuestFooter and CreditIntermediationDisclosure render it

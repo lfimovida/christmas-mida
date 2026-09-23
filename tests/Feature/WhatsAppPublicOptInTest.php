@@ -16,9 +16,13 @@ use Tests\TestCase;
  * LF-152 — the WhatsApp opt-in given by the CLIENT himself.
  *
  * Until this, `whatsapp_opt_in` could only ever be set by a member of staff
- * ticking a box: the app asserted a consent instead of recording one, and the
- * RGPD request — the first message of a process — could never go by WhatsApp
- * because at the moment it is dispatched nobody had authorised anything.
+ * ticking a box: the app asserted a consent instead of recording one.
+ *
+ * The public /financiamento form used to carry the box too. It no longer does:
+ * since LF-100248 that form captures a LEAD, not a process — there is no holder
+ * at that moment to consent, and the RGPD request only goes out later, when
+ * someone converts the lead. The signing page is therefore the first place the
+ * client can authorise the channel, and these tests cover it.
  *
  * What these tests are actually protecting:
  *   • the answer is stored AS GIVEN, with its provenance (where, when, what
@@ -54,86 +58,9 @@ class WhatsAppPublicOptInTest extends TestCase
         }
     }
 
-    private function financingPayload(array $overrides = []): array
-    {
-        return array_merge([
-            'requested_capital' => 150000,
-            'financing_type'    => 'Nova Aquisição',
-            'client_name'       => 'Diogo Ferreira',
-            'client_email'      => 'diogo.ferreira@example.com',
-            'client_phone'      => '912345680',
-        ], $overrides);
-    }
-
     private function latestHolder(): AccountHolder
     {
         return AccountHolder::latest('id')->firstOrFail();
-    }
-
-    // -----------------------------------------------------------------
-    // Public financing form
-    // -----------------------------------------------------------------
-
-    public function test_the_public_form_records_the_consent_with_its_provenance(): void
-    {
-        $this->post(route('financiamento.store'), $this->financingPayload([
-            'whatsapp_opt_in' => true,
-        ]))->assertSessionHasNoErrors();
-
-        $holder = $this->latestHolder();
-
-        $this->assertTrue((bool) $holder->whatsapp_opt_in);
-        $this->assertNotNull($holder->whatsapp_opt_in_at, 'um consentimento sem data não se demonstra');
-        $this->assertNull(
-            $holder->whatsapp_opt_in_by,
-            'numa rota pública não há utilizador autenticado — a origem é que identifica o acto'
-        );
-        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM, $holder->whatsapp_opt_in_source);
-        $this->assertSame(AccountHolder::WHATSAPP_CONSENT_TEXT, $holder->whatsapp_opt_in_text);
-        $this->assertNotNull($holder->whatsapp_opt_in_ip);
-    }
-
-    public function test_not_ticking_the_box_leaves_no_consent_and_no_evidence(): void
-    {
-        $this->post(route('financiamento.store'), $this->financingPayload())
-            ->assertSessionHasNoErrors();
-
-        $holder = $this->latestHolder();
-
-        $this->assertFalse((bool) $holder->whatsapp_opt_in);
-        foreach (['whatsapp_opt_in_at', 'whatsapp_opt_in_by', 'whatsapp_opt_in_source', 'whatsapp_opt_in_text', 'whatsapp_opt_in_ip'] as $column) {
-            $this->assertNull($holder->{$column}, "{$column} não pode ficar preenchido sem consentimento");
-        }
-    }
-
-    /**
-     * A financing request must never be refused over the WhatsApp box — the same
-     * rule the marketing consent next to it already states. The unusable number
-     * is surfaced to the team on the holder card instead.
-     */
-    public function test_an_unusable_phone_does_not_block_the_submission(): void
-    {
-        $this->post(route('financiamento.store'), $this->financingPayload([
-            'client_phone'    => '600000000', // nine digits, not a Portuguese number
-            'whatsapp_opt_in' => true,
-        ]))->assertSessionHasNoErrors();
-
-        $holder = $this->latestHolder();
-
-        $this->assertTrue((bool) $holder->whatsapp_opt_in, 'a resposta do cliente guarda-se como ele a deu');
-        $this->assertNull(
-            PhoneNumber::toE164($holder->phone_number),
-            'este é precisamente o caso que o cartão do titular tem de sinalizar'
-        );
-    }
-
-    public function test_an_explicit_null_is_refused_on_the_public_form(): void
-    {
-        $this->post(route('financiamento.store'), $this->financingPayload([
-            'whatsapp_opt_in' => null,
-        ]))->assertSessionHasErrors('whatsapp_opt_in');
-
-        $this->assertSame(0, Proposal::where('business_sector_id', 2)->count());
     }
 
     // -----------------------------------------------------------------

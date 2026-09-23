@@ -226,16 +226,24 @@ class WhatsAppReviewFixesTest extends TestCase
         $this->assertStringNotContainsString('no seu Nova Aquisição', $body);
     }
 
-    public function test_consumer_credit_keeps_the_lender_the_rest_of_the_app_shows(): void
+    /**
+     * The WhatsApp body must write a financing type the way the rest of the app
+     * writes it, qualifier included. LF-1142 moved the "(Novo Banco)" from
+     * «Crédito ao Consumo» to «Crédito Pessoal», which is the product actually
+     * sold through that lender — so this asserts the corrected pairing, not the
+     * bare value. Naming the wrong bank to a client is not a cosmetic defect.
+     */
+    public function test_a_qualified_financing_type_reaches_the_client_qualified(): void
     {
-        [$proposal] = $this->makeProcess(financingType: 'Crédito ao Consumo');
+        [$proposal] = $this->makeProcess(financingType: 'Crédito Pessoal');
         $proposal->docs_request_token = bin2hex(random_bytes(16));
         $proposal->save();
 
         \App\Services\FundingDocumentRequestService::dispatch($proposal->fresh());
 
         $body = WhatsAppMessage::where('type_key', 'funding_documents_request')->value('body');
-        $this->assertStringContainsString('Crédito ao Consumo (Novo Banco)', $body);
+        $this->assertStringContainsString('Crédito Pessoal (Novo Banco)', $body);
+        $this->assertStringNotContainsString('Crédito ao Consumo (Novo Banco)', $body);
     }
 
     /**
