@@ -1,57 +1,52 @@
-// LF-100173 — guarda de código-fonte: os fluxos PÚBLICOS não deixam
-// `console.log` nenhum no código enviado ao browser de quem visita o site.
+// LF-100173 + LF-100300 — guarda de código-fonte: NADA em resources/js chama
+// `console.log`/`debug`/`info`/`table`/`dir`.
 //
 //   npm run test:js
 //
 // PORQUE EXISTE. Um `console.log` parece uma coisa local — a consola é a
-// máquina de quem visita, ninguém a lê. Não é bem assim aqui: o
+// máquina de quem usa a página, ninguém a lê. Não é bem assim aqui: o
 // `resources/js/app.jsx` faz `Sentry.init({...})` SEM `defaultIntegrations:
 // false`, e a lista de integrações por omissão do `@sentry/react` 7.x inclui o
 // `breadcrumbsIntegration()`, que tem `console: true` por omissão
 // (node_modules/@sentry/browser/cjs/integrations/breadcrumbs.js). Cada chamada
 // à consola passa portanto a *breadcrumb* e viaja, agarrada ao evento seguinte,
-// até ao GlitchTip. O que estava escrito como depuração passa a ser dado
-// guardado noutro sistema, com outra população de acessos e outra retenção.
+// até ao GlitchTip. O `message` do breadcrumb é `String(valor)` (um objeto vira
+// "[object Object]"), mas o `data.arguments` leva os argumentos em bruto,
+// normalizados até profundidade 3. O que estava escrito como depuração passa a
+// ser dado guardado noutro sistema, com outra população de acessos e outra
+// retenção.
 //
-// O QUE ISTO APANHA, EXATAMENTE. A regressão que interessa não é a chamada em
-// si: é a chamada que leva um OBJETO — o estado de um formulário público, a
-// resposta de uma API — porque é aí que vão NIF, email e telefone de alguém que
-// não é cliente nem funcionário. Em setembro de 2026 os simuladores tinham um
-// `console.log(formData)` literal no submit (removido em 6234c762c, LF-100177).
-// Como não há maneira fiável de distinguir na fonte «este log leva um objeto
-// com dados pessoais» de «este log leva uma string», a guarda proíbe a
-// categoria inteira nestes ficheiros. É o corte que se consegue manter honesto.
+// HISTÓRIA. O PR #364 (LF-100173) fechou os fluxos PÚBLICOS: os simuladores
+// tinham um `console.log(formData)` no submit. A guarda nasceu estreita porque
+// o backoffice tinha ~21 chamadas e uma rede larga vermelha seria desligada.
+// O LF-100300 tirou essas chamadas na origem — entre elas o registo de comissão
+// inteiro despejado em cada render (pdfGeneratorSingle.jsx) e dois
+// `console.log(error)` de axios, cujo objeto de erro transporta `config.data`
+// (o corpo do pedido) — e só DEPOIS alargou a guarda a resources/js inteiro.
+//
+// O QUE ISTO APANHA. A categoria inteira: não há maneira fiável de distinguir
+// na fonte «este log leva um objeto com dados pessoais» de «este log leva uma
+// string». É o corte que se consegue manter honesto.
 //
 // O QUE FICA DE FORA, DE PROPÓSITO. `console.error` e `console.warn`
-// continuam permitidos: são relato genuíno de falha e, nestes ficheiros, os
-// valores que recebem foram verificados um a um (erros de rede do `fetch`, que
-// não transportam o corpo do pedido, e strings de `result.error`). Trocá-los
-// por silêncio custava diagnóstico sem tirar dado pessoal nenhum.
+// continuam permitidos: são relato genuíno de falha e trocá-los por silêncio
+// custava diagnóstico. ATENÇÃO: também eles viram breadcrumbs. Não passar
+// objetos de erro do axios nem estado de formulários — só a mensagem.
 //
-// LIMITE CONHECIDO. A superfície é a pasta dos simuladores (recursiva, por isso
-// um simulador novo entra sozinho) MAIS uma lista explícita de páginas
-// públicas. Uma página pública NOVA não fica coberta até alguém a acrescentar a
-// `PAGINAS_PUBLICAS`. A alternativa — varrer `resources/js` inteiro — ficava
-// vermelha já hoje por causa de ~21 `console.log` do backoffice e seria
-// desligada na primeira semana. Prefere-se uma guarda estreita que se mantém a
-// uma larga que se ignora.
+// EXCEÇÕES: nenhuma. Não há lista de exceções de propósito — no LF-100300 as
+// 22 chamadas saíram todas (ou passaram a `console.warn` só com texto, no
+// fetchWithCsrfRetry.js). Se um dia uma tiver mesmo de ficar, acrescentar uma
+// lista explícita {caminho, chamada, razão} e um teste que falhe quando a
+// exceção deixar de corresponder a código real.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { join, dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const JS_ROOT = join(ROOT, "resources", "js");
-const SIMULADORES = join(JS_ROOT, "Components", "Simulator");
-
-// Páginas públicas fora da pasta dos simuladores. Caminhos relativos a
-// resources/js. Quem publicar uma página nova com formulário acrescenta-a aqui.
-const PAGINAS_PUBLICAS = [
-    "Pages/Recrutamento.jsx",     // formulário de candidatura: nome, email, contacto
-    "Pages/PropertyDetails.jsx",  // página de imóvel: regista lead no contacto WhatsApp
-];
 
 // `log`, `debug` e `info` são as três que se usam para depurar. `table`/`dir`
 // entram também porque só existem para despejar objetos.
@@ -72,8 +67,12 @@ function ficheirosJs(dir) {
  * `console.log` a toda a hora, e um comentário a explicar a regra não pode
  * acender a regra. Só se ignoram linhas cujo início é `//`, `*` ou `/*`, que é
  * o suficiente para comentários e demasiado pouco para esconder código a sério.
+ * Código comentado dentro de `{/* ... *\/}` em JSX continua a contar: foi o
+ * caso do CalendarDisplay.jsx, corrigido no próprio comentário.
  */
 const eComentario = (linha) => /^\s*(\/\/|\/\*|\*)/.test(linha);
+
+const relJs = (f) => relative(JS_ROOT, f).split(sep).join("/");
 
 function ofensas(ficheiro) {
     return readFileSync(ficheiro, "utf8")
@@ -83,41 +82,42 @@ function ofensas(ficheiro) {
         .map(({ linha, n }) => `${relative(ROOT, ficheiro)}:${n}: ${linha.trim()}`);
 }
 
-const simuladores = ficheirosJs(SIMULADORES);
-const paginas = PAGINAS_PUBLICAS.map((p) => join(JS_ROOT, p));
-const vigiados = [...simuladores, ...paginas];
+const vigiados = ficheirosJs(JS_ROOT);
+const vigiadosRel = new Set(vigiados.map(relJs));
 
 // A guarda tem de falhar quando deixa de ver a superfície que diz vigiar. Sem
-// isto, um `mv` da pasta dos simuladores deixava a lista vazia e o teste
-// passava a verde a afirmar coisa nenhuma — o defeito do [[LF-100279]] visto do
-// lado do assunto em vez do lado do corredor.
-test("a guarda está mesmo a ler os ficheiros dos fluxos públicos", () => {
-    assert.ok(
-        simuladores.length >= 5,
-        `esperava pelo menos os 5 simuladores em resources/js/Components/Simulator, vi ${simuladores.length}`
-    );
-    for (const nome of ["SimulatorHealth", "SimulatorVH", "SimulatorVP", "SimulatorPersonalAccidents"]) {
-        assert.ok(
-            simuladores.some((f) => f.endsWith(`${nome}.jsx`)),
-            `${nome}.jsx desapareceu da superfície vigiada — se mudou de sítio, corrigir o caminho aqui`
-        );
-    }
-    for (const p of paginas) {
-        // `readFileSync` rebenta se o caminho morreu: é o que se quer, em vez de
-        // uma página pública sair da guarda sem ninguém dar por isso.
-        assert.ok(readFileSync(p, "utf8").length > 0, `${p} está vazio`);
+// isto, um `mv` de resources/js deixava a lista vazia e o teste passava a verde
+// a afirmar coisa nenhuma — o defeito do [[LF-100279]] visto do lado do
+// assunto em vez do lado do corredor. As âncoras cobrem os dois lados: os
+// fluxos públicos do #364 e os ficheiros do backoffice limpos no LF-100300.
+test("a guarda está mesmo a ler resources/js inteiro, público e backoffice", () => {
+    assert.ok(vigiados.length >= 500, `esperava centenas de ficheiros em resources/js, vi ${vigiados.length}`);
+    for (const ancora of [
+        "Components/Simulator/SimulatorHealth.jsx",
+        "Components/Simulator/SimulatorVH.jsx",
+        "Pages/Recrutamento.jsx",
+        "Pages/PropertyDetails.jsx",
+        "Components/Comissoes/pdfGeneratorSingle.jsx",
+        "services/comissions/get-all-comissions.js",
+        "services/comissions-group/get-all-comission-group.js",
+        "Pages/Academy/Quizzes/Results.jsx",
+        "Pages/Proposal/SelectCreator.jsx",
+        "lib/fetchWithCsrfRetry.js",
+    ]) {
+        assert.ok(vigiadosRel.has(ancora), `${ancora} saiu da superfície vigiada — se mudou de sítio, corrigir o caminho aqui`);
     }
 });
 
-test("nenhum fluxo público chama console.log/debug/info", () => {
+test("nenhum ficheiro de resources/js chama console.log/debug/info/table/dir", () => {
     const encontradas = vigiados.flatMap(ofensas);
     assert.deepEqual(
         encontradas,
         [],
         "Estas chamadas viram breadcrumbs do GlitchTip e levam com elas o que lhes passarem:\n  "
             + encontradas.join("\n  ")
-            + "\n\nApagar a chamada. Se for mesmo relato de falha, usar console.error e"
-            + "\npassar só a mensagem — nunca o objeto do formulário nem a resposta da API."
+            + "\n\nApagar a chamada. Se for mesmo relato de falha, usar console.error/warn e"
+            + "\npassar só a mensagem — nunca o objeto do formulário, a resposta da API nem"
+            + "\no erro do axios (leva config.data, o corpo do pedido)."
     );
 });
 
