@@ -17,7 +17,7 @@
 //
 // O QUE SE AFIRMA, a cada largura (375 e 390 de telemóvel; 768 e 1024, onde
 // os cartões estavam em três colunas estreitas e passaram a empilhar-se;
-// 1280, onde o cartão é uma de três colunas):
+// 1280 e 1366, onde o cartão é uma de três colunas):
 //   A. ÂNCORA POSITIVA — a linha «Ambulatório Consultas» existe no cartão
 //      TOTAL e tem o valor longo. Sem isto, «o nome não está esmagado» passava
 //      num ecrã que nem a desenhasse.
@@ -30,6 +30,9 @@
 //   E. CONTROLO — um valor CURTO («50.000 €», ao lado do nome mais comprido
 //      do cartão) continua numa linha só e dentro da linha, a TODAS as
 //      larguras: a correcção não pode partir os valores que sempre couberam.
+//      E o mesmo para TODAS as quantias em euros dos três cartões (a
+//      «Hospitalização» do Simples, do Completo e do Total parte-se antes da
+//      do Total com o nome comprido).
 //      Era isto que falhava com três colunas a partir de `md`: a 768 px
 //      (~160 px úteis por linha) «50.000 €» partia-se letra a letra, a
 //      1024 px em duas linhas.
@@ -45,7 +48,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-const LARGURAS = [375, 390, 768, 1024, 1280];
+const LARGURAS = [375, 390, 768, 1024, 1280, 1366];
 const NOME_LONGO = 'Ambulatório Consultas';
 const VALOR_LONGO = '8 consultas, 2 exames e 2 análises por ano';
 
@@ -265,6 +268,34 @@ for (const largura of LARGURAS) {
         assert(c.valor === valor, `${largura} px: controlo «${nome}» tem o valor ${valor} (vi «${c.valor}»)`);
         assert(c.valorDentroDaLinha && c.scrollWidth <= c.innerWidth, `${largura} px: controlo — «${c.valor}» fica dentro da linha`);
         assert(c.valorLinhas === 1, `${largura} px: controlo — o valor curto «${c.valor}» continua numa linha só`);
+    }
+    {
+        const quantias = await page.evaluate(() => {
+            const out = [];
+            for (const b of document.querySelectorAll('p > b')) {
+                const cartao = b.closest('.p-2');
+                if (!cartao) continue;
+                for (const linha of cartao.querySelectorAll('.bg-white.p-6 > div.flex')) {
+                    const [nomeEl, valorEl] = linha.children;
+                    const valor = valorEl.textContent.trim();
+                    if (!/€$/.test(valor)) continue;
+                    const v = valorEl.getBoundingClientRect();
+                    const l = linha.getBoundingClientRect();
+                    const alt = parseFloat(getComputedStyle(valorEl).lineHeight) || 24;
+                    out.push({
+                        onde: `${b.textContent.trim()} / ${nomeEl.textContent.trim()} = ${valor}`,
+                        linhas: Math.round(v.height / alt),
+                        dentro: v.right <= l.right + 0.5,
+                    });
+                }
+            }
+            return out;
+        });
+        // Âncora: os três cartões têm quantias (a «Hospitalização» de cada um).
+        assert(quantias.length >= 3, `${largura} px: premissa — há quantias em euros nos cartões (vi ${quantias.length})`);
+        const partidas = quantias.filter((q) => q.linhas !== 1 || !q.dentro).map((q) => q.onde);
+        assert(partidas.length === 0,
+            `${largura} px: nenhuma quantia em euros parte nem sai da linha, nos três cartões (partidas: ${partidas.join('; ') || 'nenhuma'})`);
     }
     await page.close();
 }

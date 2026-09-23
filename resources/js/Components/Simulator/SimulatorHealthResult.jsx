@@ -473,7 +473,13 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         úteis e a 1024 px com ~200: ao lado de «Hospitalização» ou
                         «Ambulatório» não cabia o valor, e «50.000 €» partia-se em
                         duas linhas (medido em tests/js/healthTotalCabeEmTelemovel).
-                        Abaixo de 1280 px os cartões empilham-se, como no telemóvel. */}
+                        Abaixo de 1280 px os cartões empilham-se, como no telemóvel.
+                        Medido na revisão do PR #379: com `lg` (1024 px) quatro
+                        quantias partem-se («100.000 €» fica «100.000» / «€»); com
+                        o valor em `text-sm` continua uma partida a 1024; com um
+                        espaço não separável antes do «€» o valor deixa de partir
+                        mas sai da linha. Três colunas limpas só a partir de
+                        ~1088 px. */}
                     <div className="grid mb-4 grid-cols-1 xl:grid-cols-3 gap-2 xl:gap-1 font-bold">
                         {processedPlans.simples && (
                             <CardResult
