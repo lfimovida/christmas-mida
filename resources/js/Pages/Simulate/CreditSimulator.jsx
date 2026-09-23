@@ -15,11 +15,18 @@ import { FaSpinner } from "react-icons/fa";
 // Pré-preenchível por query string: /simulador-credito?loan_amount=180000&term_years=30
 export default function CreditSimulator({ auth, prefill = {}, limits = {}, display = {} }) {
     const [data, setDataState] = useState({
+        financing_type: prefill.financing_type || "aquisicao",
         loan_amount: prefill.loan_amount || "",
         acquisition_value: prefill.acquisition_value || "",
         term_years: prefill.term_years || "",
         birth_date_1: prefill.birth_date_1 || "",
         birth_date_2: prefill.birth_date_2 || "",
+        // LF-100235 — rendimento por tomador (taxa de esforço), só no interno e
+        // só escrito à mão: não é pré-preenchível por query string, ao
+        // contrário dos outros campos. Um link com o rendimento do cliente
+        // deixava-o no histórico do browser e nos registos do servidor.
+        income_1: "",
+        income_2: "",
     });
     const setData = (key, value) => setDataState((d) => ({ ...d, [key]: value }));
 
@@ -36,6 +43,8 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
                 ...data,
                 acquisition_value: data.acquisition_value === "" ? null : data.acquisition_value,
                 birth_date_2: data.birth_date_2 === "" ? null : data.birth_date_2,
+                income_1: data.income_1 === "" ? null : data.income_1,
+                income_2: data.income_2 === "" ? null : data.income_2,
             });
             setResult(response.data);
         } catch (error) {
@@ -72,7 +81,7 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
                         </p>
 
                         <form onSubmit={handleSubmit} className="bg-secondary rounded-2xl p-6 sm:p-8 space-y-6">
-                            <SimulationFields data={data} setData={setData} errors={errors} limits={limits} />
+                            <SimulationFields data={data} setData={setData} errors={errors} limits={limits} showIncome />
                             <div className="flex justify-end">
                                 <PrimaryButton type="submit" disabled={processing}>
                                     {processing ? (

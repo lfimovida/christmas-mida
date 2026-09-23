@@ -47,6 +47,33 @@ class ProcessManagementController extends Controller
     private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
     /**
+     * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
+     *
+     * Named because two places ask the same question: the scope itself, and
+     * whether a network-wide narrowing can possibly be honoured in full
+     * (networkNarrowingOutrunsScope). It also decides a sentence on screen —
+     * see the chip in activeListFilters().
+     *
+     * ── ADDING NationalCoordinator HERE IS NOT A ONE-LINE CHANGE ──
+     *
+     * That is LF-100236 / branch `task15`, and on that branch the very same
+     * commit that puts the role in this branch ALSO adds a `return false` for
+     * it to canViewProposalDocuments(), which is what keeps the client's
+     * documentation out of a coordinator's reach. Without that second half, a
+     * coordinator flagged `is_interno` picks up, through the generic rule, the
+     * COMPLETE dossier of ANY process in the company — identity documents,
+     * payslips, bank statements. The read and the guard that makes it safe are
+     * one change; shipping the read alone is shipping the leak.
+     *
+     * So: widening this list means bringing canViewProposalDocuments() with it,
+     * and re-checking the chip and the LF-100236 pin in
+     * CreditDrilldownScopeTest, which both read this constant through
+     * networkNarrowingOutrunsScope().
+     */
+    private const SEES_EVERY_PROCESS_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
+
+
+    /**
      * Stages whose value is owned exclusively by the system (set by the RGPD
      * accept flow and the docs upload flow respectively). Manual transitions
      * into these stages bypass the side-effects (email, token, document rows)
@@ -157,7 +184,7 @@ class ProcessManagementController extends Controller
         }
 
         // CreditManager, CEO, OperationsDirector and FinancialDirector see everything
-        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+        if (in_array($user_role, self::SEES_EVERY_PROCESS_ROLES, true)) {
             return $baseQuery;
         }
 
@@ -1547,16 +1574,30 @@ class ProcessManagementController extends Controller
     /**
      * Main processos index page
      * Returns counts for stages, priorities, issuers, and completed statuses
+     *
+     * LF-1374 — o quadro passa a RECEBER a Request.
+     *
+     * Não é uma mudança de assinatura cosmética: este método não tinha por onde
+     * ler um parâmetro, por isso o «Mais >>» do cartão «Pendentes» da
+     * Intermediação não podia ser honrado nem que o link o levasse. Os outros
+     * cinco contadores do mesmo bloco apontam a `process.stage` /
+     * `process.completed`, que passam pelo `getProposalsWithSearch()` e
+     * estreitam; este apontava para aqui e abria o quadro inteiro. Como Diretor
+     * de Equipa, cartão a 4 sobre um quadro de 6 — os dois a mais são os
+     * processos do próprio diretor, que o separador Equipa exclui.
+     *
+     * O narrowing é opt-in: sem parâmetros o quadro é exatamente o de antes.
      */
-    public function index(): Response
+    public function index(Request $request): Response
     {
         $this->checkAccess();
 
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Get filtered query based on user role
-        $baseQuery = $this->getFilteredProposalsQuery();
+        // Get filtered query based on user role, narrowed to the people the
+        // dashboard counter was built from when the link names them.
+        $baseQuery = $this->applyConsultantNarrowing($this->getFilteredProposalsQuery(), $request);
 
         // Active stages.
         //
@@ -1649,8 +1690,12 @@ class ProcessManagementController extends Controller
                 ->values();
         }
 
+        // Estreitado como todo o resto do quadro: o cartão e a fila que ele abre
+        // (showUnassigned, que passa pelo getProposalsWithSearch) têm de contar
+        // as mesmas pessoas, senão é o 4-contra-6 outra vez neste canto
+        // (LF-1374).
         $unassignedCount = $this->canViewCreditManagerGrouping()
-            ? $this->unassignedQuery()->count()
+            ? $this->applyConsultantNarrowing($this->unassignedQuery(), $request)->count()
             : 0;
 
         // Completed status counts
@@ -1727,6 +1772,10 @@ class ProcessManagementController extends Controller
             'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'mockProcesses' => $mockProcesses,
+            // Um quadro estreitado em silêncio lê-se como o retrato completo —
+            // a mesma armadilha que as páginas de etapa e de concluídos já
+            // evitam com estes chips.
+            'activeFilters' => $this->activeListFilters($request),
         ]);
     }
 
@@ -1960,34 +2009,7 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Optional narrowing, used by the dashboard counters so a count of 6
-        // opens a list of 6. Both are opt-in: with neither parameter present the
-        // page behaves exactly as before.
-        //
-        // Same attribution as consultantGrouping() and showByIssuer(): the
-        // processes this person is Responsável for, plus the ones they submitted
-        // that nobody was made responsible for. The dashboard counters use it
-        // too, so a count and this list cannot disagree about whose process it is.
-        // consultant_ids is the same narrowing for a whole team: the Equipa tab
-        // counts the viewer's direct subordinates, which no single consultant_id
-        // can express, so "Todos" opened a list wider than the counter.
-        $consultantIds = null;
-
-        if ($request->filled('consultant_ids')) {
-            $consultantIds = array_values(array_unique(array_filter(
-                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
-                fn ($id) => $id > 0
-            )));
-        } elseif ($request->filled('consultant_id')) {
-            $consultantIds = [(int) $request->consultant_id];
-        }
-
-        if ($consultantIds !== null) {
-            $query->where(function ($q) use ($consultantIds) {
-                $q->whereIn('assigned_id', $consultantIds)
-                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
-            });
-        }
+        $this->applyConsultantNarrowing($query, $request);
 
         // No date filter here on purpose. This page groups the cards into folders
         // by the deed date, so filtering on created_at put a chip reading
@@ -2331,6 +2353,148 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * The people a dashboard counter was built from, or null when the query
+     * string names nobody.
+     *
+     * Same attribution as consultantGrouping() and showByIssuer(): the
+     * processes this person is Responsável for, plus the ones they submitted
+     * that nobody was made responsible for. The dashboard counters use it too,
+     * so a count and this list cannot disagree about whose process it is.
+     * `consultant_ids` is the same narrowing for a whole team: the Equipa tab
+     * counts the viewer's subordinates, which no single `consultant_id` can
+     * express, so "Todos" opened a list wider than the counter.
+     *
+     * Opt-in: with none of the parameters present the page behaves exactly as
+     * before. And it is only ever a NARROWING, applied on top of
+     * getFilteredProposalsQuery() — it can never show a process the viewer's
+     * role does not already reach.
+     *
+     * LF-1374: this used to live inside getProposalsWithSearch(), which the
+     * board at `/processos` does not call — so the board honoured none of it.
+     * The five other counters of the Intermediação block link to
+     * process.stage / process.completed and worked; "Pendentes" links to the
+     * board and did not. Extracted so the three destinations answer the same
+     * question.
+     */
+    private function narrowingIds(Request $request): ?array
+    {
+        if ($request->filled('consultant_ids')) {
+            return array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
+                fn ($id) => $id > 0
+            )));
+        }
+
+        if ($request->filled('consultant_id')) {
+            return [(int) $request->consultant_id];
+        }
+
+        return $this->networkScopeIds($request);
+    }
+
+    /**
+     * `scope=network&network_role=Consultant` — "every holder of that role in
+     * the company", resolved here instead of enumerated in the URL.
+     *
+     * LF-1374. The Coordenador Nacional's C's / DE's / DDJ's tabs count the
+     * whole network, and their "Mais >>" carries this marker rather than 378
+     * ids (4 478 characters on a small staging, 55% of nginx's default request
+     * line). ProposalsController::networkScopeIds() has implemented it since
+     * #340, which is why the INSURANCE links of those tabs work; this
+     * controller had no occurrence of either parameter and dropped both in
+     * silence, falling back to getTeamMembers(). Same viewer, same parameters,
+     * same page — one controller honoured them and the other did not.
+     *
+     * A marker is not a permission, exactly as on the insurance side: it is
+     * honoured only for the roles whose dashboard reports on the whole network
+     * (asked of DashboardController, the one place that decides) and only for
+     * the three roles those tabs are about. For anyone else it resolves to
+     * null, which means "no narrowing" and leaves the caller's own role scope
+     * untouched.
+     *
+     * KNOWN GAP, deliberately not closed here (LF-100236 / branch task15): for
+     * a Coordenador Nacional getFilteredProposalsQuery() is still the
+     * supervisor subtree, not the company, so this narrowing intersects with a
+     * set that is already smaller than the network. What changes today is that
+     * the parameter is READ and applied instead of dropped, and that the
+     * narrowing matches the counter's definition (consultants, not "everyone
+     * below me").
+     *
+     * Closing that gap means widening SEES_EVERY_PROCESS_ROLES — read its
+     * docblock first: on task15 the very same commit adds the
+     * canViewProposalDocuments() guard that keeps the client's dossier out of a
+     * coordinator's reach, and the read without that guard is a leak.
+     */
+    private function networkScopeIds(Request $request): ?array
+    {
+        $role = $this->networkMarkerRole($request);
+
+        return $role === null ? null : User::role($role)->orderBy('name')->pluck('id')->all();
+    }
+
+    /**
+     * The role a usable network marker names, or null when there is none.
+     *
+     * Split from networkScopeIds() so that asking "is this list on the network
+     * path?" costs nothing. The chip needs the question, not the answer, and
+     * resolving the answer means loading every consultant in the company —
+     * twice per page load, in a page that may show no rows at all.
+     */
+    private function networkMarkerRole(Request $request): ?string
+    {
+        if ($request->input('scope') !== 'network') {
+            return null;
+        }
+
+        // Not (string) on the raw input: `?network_role[]=x` arrives as an
+        // array and the cast raises "Array to string conversion", turning a
+        // hand-typed URL into a 500 for any logged-in user. Anything that is
+        // not a plain string is simply not one of the three roles.
+        $role = $request->input('network_role');
+
+        if (!is_string($role) || !in_array($role, \App\Http\Controllers\DashboardController::NETWORK_MARKER_ROLES, true)) {
+            return null;
+        }
+
+        return \App\Http\Controllers\DashboardController::readsWholeNetwork(Auth::user())
+            ? $role
+            : null;
+    }
+
+    /**
+     * Whether the network marker names MORE people than this viewer's credit
+     * role scope can ever return — the LF-100264 question, asked here.
+     *
+     * For a Coordenador Nacional getFilteredProposalsQuery() is still the
+     * supervisor subtree (LF-100236 / branch task15), so a marker meaning "the
+     * company's 378 consultants" opens a board holding a handful, or none.
+     * Computed rather than written down: the day LF-100236 puts the role in
+     * the "sees everything" branch this returns false by itself and the page
+     * stops warning, exactly as $drilldownLimited does on the dashboard.
+     */
+    private function networkNarrowingOutrunsScope(): bool
+    {
+        $role = Auth::user()?->getRoleNames()->first();
+
+        return !in_array($role, self::SEES_EVERY_PROCESS_ROLES, true);
+    }
+
+    /** Apply {@see narrowingIds()} to a query, if the request carries one. */
+    private function applyConsultantNarrowing($query, Request $request)
+    {
+        $consultantIds = $this->narrowingIds($request);
+
+        if ($consultantIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($consultantIds) {
+            $q->whereIn('assigned_id', $consultantIds)
+              ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
+        });
+    }
+
+    /**
      * The narrowing currently applied by query string, so the page can SHOW it.
      *
      * A list silently reduced to a few people reads as the whole truth; these
@@ -2368,11 +2532,68 @@ class ProcessManagementController extends Controller
 
         $teamIds = $idList($request->input('consultant_ids'));
 
+        // LF-1374 — o caminho do marcador de rede.
+        //
+        // Com `scope=network` não há `consultant_ids` escritos no URL, mas houve
+        // estreitamento na mesma, e uma lista estreitada em silêncio lê-se como
+        // a verdade toda. O chip tem de aparecer.
+        //
+        // O que ele NÃO pode fazer é enumerar o marcador. Chamar aqui o
+        // networkScopeIds() dava uma etiqueta «378 consultores» por cima de um
+        // quadro a 0, porque o âmbito de crédito de um Coordenador Nacional
+        // continua a ser a sua subárvore (LF-100236): a lacuna passava de
+        // invisível a afirmada em voz alta e errada — exatamente o defeito que
+        // este componente existe para evitar, na funcionalidade que o vinha
+        // evitar. Também carregava os 378 utilizadores e mandava os 378 nomes
+        // no atributo `title`.
+        //
+        // Enquanto o marcador nomear mais gente do que o âmbito do papel
+        // alcança, o chip diz o conjunto SEM contagem e diz o MECANISMO.
+        //
+        // Não a comparação. A primeira frase aqui escrita dizia «esta lista é
+        // mais curta do que o contador do dashboard» — e é falsa exatamente no
+        // caso que ela existe para cobrir. A comparação tem DUAS variáveis por
+        // baixo, não uma: as pessoas (subárvore vs rede) E o período. O
+        // contador passa pelo applyDateRange do mês corrente; este quadro não
+        // tem filtro de data, por decisão de 5 de agosto. Com uma subárvore
+        // povoada de processos com mais de um mês — o caso normal de um
+        // processo de crédito — a segunda variável inverte a primeira: medido,
+        // contador 1 contra lista 3. O próprio
+        // CreditDrilldownScopeTest::test_the_equipa_pendentes_board_shows_more_than_the_card_counted
+        // afirma quadro 5 sobre cartão 4 por este mecanismo exato.
+        //
+        // O mecanismo — «só os consultores da tua estrutura, não os da rede
+        // toda» — é verdade em qualquer combinação de período e de subárvore,
+        // porque descreve o que a query fez em vez de prever o número que sai.
+        //
+        // Quando o LF-100236 entrar, networkNarrowingOutrunsScope() passa a
+        // false sozinho e o chip volta à etiqueta contada, sem nada para apagar
+        // aqui — mas ver o pin do LF-100236, que afirma esta etiqueta para as
+        // duas metades não poderem ser resolvidas em separado.
+        $networkRole = $this->networkMarkerRole($request);
+        $networkTeam = null;
+
+        if ($networkRole !== null && empty($teamIds) && !$request->filled('consultant_id')) {
+            if ($this->networkNarrowingOutrunsScope()) {
+                $noun = \App\Services\TeamFilterLabel::noun($networkRole) ?? 'pessoas';
+
+                $networkTeam = [
+                    'label' => "{$noun} da rede L&F",
+                    'names' => [],
+                    'note' => 'A tua visibilidade de processos é a tua estrutura: '
+                        . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
+                ];
+            } else {
+                $teamIds = $this->networkScopeIds($request) ?? [];
+            }
+        }
+
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
-            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
+            'team' => $networkTeam
+                ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
 

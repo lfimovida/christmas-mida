@@ -66,6 +66,8 @@ import {
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -6748,7 +6750,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const handleBack = useCallback(() => {
         if (!from || !filter) {
             // Default: go to processes index
-            router.visit(route('processes'));
+            router.visit(creditRoute('processes'));
             return;
         }
 
@@ -6756,25 +6758,25 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
         switch (from) {
             case 'priority':
-                router.visit(route('process.priority', { priority: decodedFilter }));
+                router.visit(creditRoute('process.priority', { priority: decodedFilter }));
                 break;
             case 'stage':
                 const encodedStage = encodeURIComponent(decodedFilter);
-                router.visit(route('process.stage', { stage: encodedStage }));
+                router.visit(creditRoute('process.stage', { stage: encodedStage }));
                 break;
             case 'completed':
-                router.visit(route('process.completed', { status: decodedFilter }));
+                router.visit(creditRoute('process.completed', { status: decodedFilter }));
                 break;
             case 'issuer':
-                router.visit(route('process.issuer', { issuerId: decodedFilter }));
+                router.visit(creditRoute('process.issuer', { issuerId: decodedFilter }));
                 break;
             case 'gc':
                 router.visit(decodedFilter === 'por-atribuir'
-                    ? route('process.credit-manager.unassigned')
-                    : route('process.credit-manager', { gcId: decodedFilter }));
+                    ? creditRoute('process.credit-manager.unassigned')
+                    : creditRoute('process.credit-manager', { gcId: decodedFilter }));
                 break;
             default:
-                router.visit(route('processes'));
+                router.visit(creditRoute('processes'));
         }
     }, [from, filter]);
 
@@ -6789,7 +6791,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     message: 'Processo eliminado com sucesso',
                     type: 'success',
                 });
-                router.visit(route('processes'));
+                router.visit(creditRoute('processes'));
             },
             onError: (errors) => {
                 handleToast({

@@ -19,7 +19,8 @@ import ContactPreferenceModal from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
-
+import { useReactToPrint } from "react-to-print";
+import PrintableVHResult from "./PrintableVHResult";
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
     const [numPessoas, setNumPessoas] = useState(1);
@@ -50,6 +51,14 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
         }
     }, [resultsSlot]);
+
+    // LF-285 — imprime SÓ o bloco de resultados (PrintableVHResult), como o
+    // Vida Pleno; `window.print()` levava a página inteira para o papel.
+    const printRef = useRef(null);
+    const handlePrint = useReactToPrint({
+        contentRef: printRef,
+    });
+
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         policyHolderNIFIsForeign: false,
@@ -654,327 +663,23 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                 {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
                 {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
-                    <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                    RESULTADOS DA SIMULAÇÃO
-                                </span>
-                            </div>
-                        </section>
-
-                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
-                                SEGURO DE VIDA HABITAÇÃO
-                            </span>
-                        </section>
-                        <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row">
-                            <div className="w-full md:w-1/2 p-2 md:pl-0">
-                                <div className="p-4 md:p-8 bg-white rounded-3xl text-gray-900">
-                                    <p className="text-gray-900">
-                                        <b>Nome da 1º Pessoa</b>
-                                    </p>
-                                    <p className="text-gray-700">
-                                        <small>
-                                            {formData.nome1 || "Não fornecido"}
-                                        </small>
-                                    </p>
-                                    <p className="text-gray-700">
-                                        <small>
-                                            {formData.dataNascimento1
-                                                ? new Date(formData.dataNascimento1).toLocaleDateString("pt-PT")
-                                                : "Data de nascimento não fornecida"}
-                                        </small>
-                                    </p>
-                                    {numPessoas === 2 && (
-                                        <>
-                                            <br />
-                                            <p className="text-gray-900">
-                                                <b>Nome da 2º Pessoa</b>
-                                            </p>
-                                            <p className="text-gray-700">
-                                                <small>
-                                                    {formData.nome2 || "Não fornecido"}
-                                                </small>
-                                            </p>
-                                            <p className="text-gray-700">
-                                                <small>
-                                                    {formData.dataNascimento2
-                                                        ? new Date(formData.dataNascimento2).toLocaleDateString("pt-PT")
-                                                        : "Data de nascimento não fornecida"}
-                                                </small>
-                                            </p>
-                                        </>
-                                    )}
-                                </div>
-                                <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary">
-                                    <p>
-                                        <b>Coberturas</b>
-                                    </p>
-                                    {formData.risks && formData.risks.length > 0 ? (
-                                        formData.risks.map((item, index) => (
-                                            <p key={index}>
-                                                <small>{item}</small>
-                                            </p>
-                                        ))
-                                    ) : (
-                                        <p>
-                                            <small>Nenhuma cobertura selecionada</small>
-                                        </p>
-                                    )}
-                                </div>
-                            </div>
-                            <div className="w-full md:w-1/2 p-2 md:pr-0">
-                                <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
-                                    <p>
-                                        <b>Data do Início do Contrato</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {formData.dataInicio
-                                                ? new Date(formData.dataInicio).toLocaleDateString("pt-PT")
-                                                : "Não especificada"}
-                                        </small>
-                                    </p>
-                                    <br />
-                                    <p>
-                                        <b>Prazo do Contrato</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {formData.prazo || "Não especificado"}{" "}
-                                            {formData.prazo === "1" ? "ano" : "anos"}
-                                        </small>
-                                    </p>
-                                    <br />
-                                    <p>
-                                        <b>Fracionamento</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {(() => {
-                                                const paymentCode = paymentSplitting || formData.parcel || "";
-                                                // Check if it was adjusted due to minimum premium
-                                                const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
-                                                const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                                const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
-                                                
-                                                const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === String(displayPaymentCode));
-                                                return fracionamento ? fracionamento.name : "Não especificado";
-                                            })()}
-                                        </small>
-                                    </p>
-                                </div>
-                                <div className="mt-8 md:mt-44 text-center md:text-end">
-                                    <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
-                                        {(() => {
-                                            const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
-                                            const paymentCode = paymentSplitting || formData.parcel || "";
-                                            
-                                            // Validate and get adjusted premium if needed
-                                            const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                            const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
-                                            const displayPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
-                                            const periodLabel = getPaymentPeriodLabel(displayPaymentCode);
-                                            
-                                            if (annualPremium > 0) {
-                                                return `Prémio: ${new Intl.NumberFormat("pt-PT", {
-                                                    minimumFractionDigits: 2,
-                                                    maximumFractionDigits: 2,
-                                                }).format(displayPremium)} €${periodLabel}`;
-                                            }
-                                            return "N/A";
-                                        })()}
-                                    </Button>
-                                </div>
-                            </div>
-                        </section>
-                        <section className="text-white p-4 mt-4 w-full">
-                            {/* Desktop Table Header - Hidden on mobile */}
-                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-accent p-3">Anos</div>
-                                <div className="bg-accent p-3">Capital</div>
-                                <div className="bg-accent p-3">
-                                    Prémio Total Fracionado
-                                </div>
-                            </div>
-                            {resultData.detalheSimulacaoProjectado && resultData.detalheSimulacaoProjectado.length > 0 ? (
-                                resultData.detalheSimulacaoProjectado.slice(0, parseInt(formData.prazo) || 10).map((item, index) => {
-                                    const paymentCode = paymentSplitting || formData.parcel || "";
-                                    const annualPremium = parseFloat(item.premioTotal || 0);
-                                    
-                                    // Validate and get adjusted premium if needed
-                                    const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                    const fractionedPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
-                                    
-                                    return (
-                                        <div key={index}>
-                                            {/* Mobile Card Layout */}
-                                            <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                                <div className="flex justify-between items-center mb-2">
-                                                    <span className="font-bold text-sm">Ano:</span>
-                                                    <span className="font-semibold">{item.ano}</span>
-                                                </div>
-                                                <div className="flex justify-between items-center mb-2">
-                                                    <span className="font-bold text-sm">Capital:</span>
-                                                    <span className="font-semibold">
-                                                        {new Intl.NumberFormat("pt-PT", {
-                                                            minimumFractionDigits: 2,
-                                                            maximumFractionDigits: 2,
-                                                        }).format(item.capital)} €
-                                                    </span>
-                                                </div>
-                                                <div className="flex justify-between items-center">
-                                                    <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                                    <span className="font-semibold">
-                                                        {new Intl.NumberFormat("pt-PT", {
-                                                            minimumFractionDigits: 2,
-                                                            maximumFractionDigits: 2,
-                                                        }).format(fractionedPremium)} €
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            
-                                            {/* Desktop Table Row */}
-                                            <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                                <div className="bg-white p-3">{item.ano}</div>
-                                                <div className="bg-white p-3">
-                                                    {new Intl.NumberFormat("pt-PT", {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                    }).format(item.capital)} €
-                                                </div>
-                                                <div className="bg-white p-3">
-                                                    {new Intl.NumberFormat("pt-PT", {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                    }).format(fractionedPremium)} €
-                                                </div>
-                                            </div>
-                                        </div>
-                                    );
-                                })
-                            ) : (
-                                <div className="bg-white p-2 md:p-3 text-center font-bold text-primary text-xs md:text-base rounded-lg">
-                                    Sem dados disponíveis
-                                </div>
-                            )}
-                        </section>
-                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                    DESCONTOS
-                                </span>
-                            </div>
-                        </section>
-
-                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
-                                REAL VIDA
-                            </span>
-                        </section>
-
-                        <section className="text-white p-2 md:p-4 mt-4 w-full">
-                            {/* Desktop Table Header - Hidden on mobile */}
-                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold text-base">
-                                <div className="bg-accent p-3">
-                                    Opções Disponíveis
-                                </div>
-                                <div className="bg-accent p-3">
-                                    Prémio Total Fracionado
-                                </div>
-                                <div className="bg-accent p-3">Desconto</div>
-                            </div>
-                            
-                            {/* Discount Row 1 */}
-                            <div>
-                                {/* Mobile Card Layout */}
-                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                    <div className="mb-3">
-                                        <span className="font-bold text-sm">Opção:</span>
-                                        <p className="font-semibold mt-1">
-                                            Caso subscreva 3 tipos de produtos
-                                            <span className="text-red-400">*</span>
-                                        </p>
-                                    </div>
-                                    <div className="flex justify-between items-center mb-2">
-                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                        <span className="font-semibold">15,37 €</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="font-bold text-sm">Desconto:</span>
-                                        <span className="font-semibold">7,50 €</span>
-                                    </div>
-                                </div>
-                                
-                                {/* Desktop Table Row */}
-                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                    <div className="bg-white p-3">
-                                        Caso subscreva 3 tipos de produtos
-                                        <span className="text-red-400">*</span>
-                                    </div>
-                                    <div className="bg-white p-3">15,37 €</div>
-                                    <div className="bg-white p-3">7,50 €</div>
-                                </div>
-                            </div>
-                            
-                            {/* Discount Row 2 */}
-                            <div>
-                                {/* Mobile Card Layout */}
-                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                    <div className="mb-3">
-                                        <span className="font-bold text-sm">Opção:</span>
-                                        <p className="font-semibold mt-1">
-                                            Caso subscreva 4 tipos de produtos
-                                            <span className="text-red-400">*</span>
-                                        </p>
-                                    </div>
-                                    <div className="flex justify-between items-center mb-2">
-                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                        <span className="font-semibold">14,95 €</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="font-bold text-sm">Desconto:</span>
-                                        <span className="font-semibold">11,50 €</span>
-                                    </div>
-                                </div>
-                                
-                                {/* Desktop Table Row */}
-                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                    <div className="bg-white p-3">
-                                        Caso subscreva 4 tipos de produtos
-                                        <span className="text-red-400">*</span>
-                                    </div>
-                                    <div className="bg-white p-3">14,95 €</div>
-                                    <div className="bg-white p-3">11,50 €</div>
-                                </div>
-                            </div>
-                        </section>
-                        <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <Button
-                                onClick={() => {
-                                    window.print();
-                                }}
-                                className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                                >
-                                Imprimir Simulação
-                            </Button>
-                            <Button
-                                onClick={() => {
-                                    setIsResult(false);
-                                    setResultData(null);
-                                    // Restore original URL for Google Analytics tracking (public simulator only)
-                                    if (isPublic) {
-                                        window.history.pushState({}, '', '/simular/vida-habitacao');
-                                    }
-                                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                                }}
-                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                            >
-                                Nova Simulação
-                            </Button>
-                        </div>
-                    </div>
+                    <PrintableVHResult
+                        ref={printRef}
+                        formData={formData}
+                        resultData={resultData}
+                        paymentSplittings={paymentSplittings}
+                        numPessoas={numPessoas}
+                        paymentCode={paymentSplitting || formData.parcel || ""}
+                        onPrint={handlePrint}
+                        onNewSimulation={() => {
+                            setIsResult(false);
+                            setResultData(null);
+                            // Restore original URL for Google Analytics tracking (public simulator only)
+                            if (isPublic) {
+                                window.history.pushState({}, '', '/simular/vida-habitacao');
+                            }
+                        }}
+                    />
                 )}
                 </div>
             </GuestLayout>

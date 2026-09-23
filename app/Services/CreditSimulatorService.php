@@ -17,6 +17,189 @@ class CreditSimulatorService
 {
     public const COLUMN_LABEL = 'Estimativa L&F';
 
+    // LF-14 — tipo de financiamento. O cálculo dos impostos da ESCRITURA varia:
+    //  - aquisição: paga IMT + Selo verba 1.1 sobre o valor de aquisição;
+    //  - transferência (mudança de banco) e medida 100%: NÃO há compra de imóvel
+    //    a tributar, logo não há IMT nem Selo da aquisição (decisão LF: na medida
+    //    100% ficam de fora exatamente os dois impostos da compra). O Selo do
+    //    CRÉDITO (verba 17.1, sobre o capital mutuado) e os custos de escritura
+    //    continuam em todos os tipos.
+    public const FINANCING_ACQUISITION = 'aquisicao';
+    public const FINANCING_TRANSFER = 'transferencia';
+    public const FINANCING_MEASURE_100 = 'medida_100';
+
+    /**
+     * LF-100235 — acima desta percentagem a taxa de esforço passa a mostrar-se
+     * como «> 1.000%». Ver effortRateLabel().
+     */
+    public const EFFORT_RATE_DISPLAY_CAP_PCT = 1000.0;
+
+    /**
+     * LF-100280 — PORQUÊ não entraram impostos da compra neste cenário.
+     *
+     * O booleano sozinho não chega, e a revisão do #349 mostrou porquê: são
+     * dois casos com consequências opostas para o cliente, e a página dizia a
+     * frase de um deles aos dois.
+     *
+     *  - SEM_COMPRA: transferência (ou medida 100%) — não há compra de imóvel a
+     *    tributar, e dizê-lo é correto.
+     *  - SEM_VALOR: é uma AQUISIÇÃO, mas o valor de aquisição não foi indicado
+     *    (o campo é opcional). Não há número para estimar o IMT — mas a compra
+     *    existe e o imposto é devido. Dizer «não há compra a tributar» a este
+     *    cliente é uma afirmação sobre a OBRIGAÇÃO FISCAL dele, não sobre o
+     *    número, e é falsa.
+     *
+     * `null` = não se afirma nada, e a página mostra a ressalva completa do IMT.
+     * É o lado seguro: avisar a mais sobre um imposto que existe é inofensivo;
+     * negar um que existe não é.
+     */
+    public const NO_ACQUISITION_TAXES_NO_PURCHASE = 'sem_compra';
+    public const NO_ACQUISITION_TAXES_NO_VALUE = 'sem_valor';
+
+    /** @return array<int, string> */
+    public static function financingTypes(): array
+    {
+        return [self::FINANCING_ACQUISITION, self::FINANCING_TRANSFER, self::FINANCING_MEASURE_100];
+    }
+
+    /** Só a aquisição paga os impostos da compra (IMT + Selo verba 1.1). */
+    public static function paysAcquisitionTaxes(string $financingType): bool
+    {
+        return $financingType === self::FINANCING_ACQUISITION;
+    }
+
+    /**
+     * LF-100235 — os rótulos PT dos tipos de financiamento, numa só definição.
+     *
+     * São mostrados em três sítios (o seletor dos dois simuladores, a página de
+     * resultados pública e o cartão da lead no Centro de Leads); escritos à mão
+     * em cada um, um dia o cliente escolhe «Medida 100%» e a Gestora lê outra
+     * coisa. Ver financingTypeOptions() para a lista que o frontend consome.
+     *
+     * @return array<string, string>
+     */
+    public static function financingTypeLabels(): array
+    {
+        return [
+            self::FINANCING_ACQUISITION => 'Aquisição',
+            self::FINANCING_TRANSFER => 'Transferência (mudança de banco)',
+            self::FINANCING_MEASURE_100 => 'Medida 100%',
+        ];
+    }
+
+    /** O rótulo PT de um tipo de financiamento (o do tipo desconhecido é ele próprio). */
+    public static function financingTypeLabel(?string $financingType): string
+    {
+        $type = $financingType ?: self::FINANCING_ACQUISITION;
+
+        return self::financingTypeLabels()[$type] ?? $type;
+    }
+
+    /** @return array<int, array<string, string>> `[['value' => …, 'label' => …], …]` */
+    public static function financingTypeOptions(): array
+    {
+        $options = [];
+        foreach (self::financingTypeLabels() as $value => $label) {
+            $options[] = ['value' => $value, 'label' => $label];
+        }
+
+        return $options;
+    }
+
+    /**
+     * LF-14 — prazo máximo (anos) para o crédito estar pago à idade limite,
+     * partindo da idade ATUAL do proponente MAIS VELHO (decisão LF): dois
+     * titulares com 40 e 55 → manda o de 55, e o máximo é `maxAge − 55`.
+     *
+     * Devolve 0 quando já não há prazo possível (proponente com a idade limite
+     * ou mais); o chamador limita ainda pelo teto do segurador e pelo piso do
+     * crédito à habitação. Datas vazias/inválidas são ignoradas; sem nenhuma
+     * data válida, o limite de idade não se aplica e devolve `$ceiling`.
+     *
+     * LF-100235 — ignorar a data ilegível é o lado seguro APENAS porque
+     * `birth_date_1` é obrigatória e validada (`required|date|before:today`) em
+     * CreditSimulatorController::simulationRules(): uma data que aqui não conta
+     * faz o pedido inteiro falhar ali, e nenhuma simulação passa sem a regra da
+     * idade ter corrido sobre uma data boa. Se um dia a data deixar de ser
+     * obrigatória, esta função passa a deixar passar qualquer prazo — é o que o
+     * teste `birth_date_1 continua obrigatória` guarda.
+     *
+     * @param  array<int, ?string>  $birthDates
+     */
+    public static function maxTermYearsByAge(array $birthDates, int $maxAgeAtPayoff, int $ceiling): int
+    {
+        $oldestAge = self::oldestAgeOf($birthDates);
+
+        if ($oldestAge === null) {
+            return $ceiling;
+        }
+
+        return max(0, min($ceiling, $maxAgeAtPayoff - $oldestAge));
+    }
+
+    /**
+     * LF-100235 — «com esta idade não há prazo nenhum que sirva».
+     *
+     * O máximo pela idade cai ABAIXO do piso do crédito à habitação: não é um
+     * prazo a corrigir, é a ausência de qualquer prazo válido. É o que faz a
+     * mensagem dizer «não é possível simular» em vez de «o prazo máximo é de 0
+     * anos», que manda a pessoa procurar um número que não existe.
+     *
+     * Tem nome próprio para a DECISÃO ter um só dono: a validação do controlador
+     * chama-a, e o teste dos casos partilhados com o JS
+     * (tests/fixtures/credit_term_by_age_cases.json) afirma-a sobre ESTA função
+     * e não sobre uma cópia da conta escrita no próprio teste — senão o ficheiro
+     * que diz garantir a paridade estaria a comparar-se a si mesmo.
+     */
+    public static function ageMakesSimulationImpossible(int $maxTermByAge, int $minTermYears): bool
+    {
+        return $maxTermByAge < $minTermYears;
+    }
+
+    /**
+     * LF-100235 — a idade (anos completos) do proponente MAIS VELHO de entre as
+     * datas legíveis; null quando nenhuma o é.
+     *
+     * Vive à parte de maxTermYearsByAge() porque a MENSAGEM precisa da idade em
+     * bruto: `maxTermYearsByAge` corta o resultado em 0 (não há prazos
+     * negativos), e a mensagem que dizia «sobrariam 0 anos» a quem tem 76 estava
+     * a arredondar a verdade — sobram −1.
+     *
+     * @param  array<int, ?string>  $birthDates
+     */
+    public static function oldestAgeOf(array $birthDates): ?int
+    {
+        $oldestAge = null;
+        foreach ($birthDates as $birthDate) {
+            if (! $birthDate || ! is_string($birthDate)) {
+                continue;
+            }
+            try {
+                // Anos COMPLETOS: o diffInYears do Carbon devolve um float (as
+                // horas desde a meia-noite da data), e sem truncar aqui o
+                // `maxAge − idade` acabava a perder um ano no cast final a int.
+                $age = (int) \Carbon\Carbon::parse($birthDate)->diffInYears(now());
+            } catch (\Throwable $e) {
+                continue;
+            }
+            // Uma data no FUTURO não é uma idade negativa — seria uma idade
+            // negativa a ALARGAR o prazo máximo para lá do limite de idade
+            // (com "nasce daqui a 5 anos", 75 − (−5) = 80). Trata-se como
+            // ilegível: a validação recusa-a à parte (`before:today`).
+            //
+            // A guarda é INOBSERVÁVEL com os valores de hoje (75 − negativo
+            // excede sempre o teto do segurador, 57) — é o teste
+            // `maxTermYearsByAge([$futuro], 75, 200)` que a pinta de vermelho
+            // quando alguém a apaga. Ver a revisão do #348 (mutação M7).
+            if ($age < 0) {
+                continue;
+            }
+            $oldestAge = $oldestAge === null ? $age : max($oldestAge, $age);
+        }
+
+        return $oldestAge;
+    }
+
     /**
      * Prestação mensal por anuidade (sistema francês).
      *
@@ -91,12 +274,20 @@ class CreditSimulatorService
      *
      * @return array{imt: float, selo_aquisicao: float, selo_credito: float}
      */
-    public static function deedTaxesBreakdown(float $loanAmount, ?float $acquisitionValue, int $years): array
-    {
+    public static function deedTaxesBreakdown(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        string $financingType = self::FINANCING_ACQUISITION
+    ): array {
         $selo = config('credit_simulator.selo');
         $parts = ['imt' => 0.0, 'selo_aquisicao' => 0.0, 'selo_credito' => 0.0];
 
-        if ($acquisitionValue !== null && $acquisitionValue > 0) {
+        // LF-14 — numa transferência ou na medida 100% não há compra a tributar:
+        // nem IMT nem Selo verba 1.1, mesmo que um valor de aquisição venha
+        // preenchido (a medida 100% financia a compra, mas esses impostos ficam
+        // de fora do cálculo). O Selo do crédito, abaixo, mantém-se.
+        if ($acquisitionValue !== null && $acquisitionValue > 0 && self::paysAcquisitionTaxes($financingType)) {
             $parts['imt'] = self::imt($acquisitionValue);
             $parts['selo_aquisicao'] = $acquisitionValue * $selo['aquisicao_pct'] / 100;
         }
@@ -307,9 +498,13 @@ class CreditSimulatorService
      *    crédito curto paga selo — a versão anterior devolvia 0 € abaixo de 5
      *    anos, o que subestimava a escritura.
      */
-    public static function deedTaxes(float $loanAmount, ?float $acquisitionValue, int $years): float
-    {
-        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years)), 2);
+    public static function deedTaxes(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        string $financingType = self::FINANCING_ACQUISITION
+    ): float {
+        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType)), 2);
     }
 
     /** Percentagem no formato PT do mapa ("3,65"). */
@@ -412,21 +607,79 @@ class CreditSimulatorService
      *   a ausência da chave) deixa a linha vazia — nunca 0,00 €.
      * @return array<int, array<string, mixed>>
      */
-    public function buildScenarios(float $loanAmount, ?float $acquisitionValue, int $years, float|array|null $lifeInsurance): array
-    {
+    public function buildScenarios(
+        float $loanAmount,
+        ?float $acquisitionValue,
+        int $years,
+        float|array|null $lifeInsurance,
+        string $financingType = self::FINANCING_ACQUISITION,
+        ?float $monthlyIncome = null
+    ): array {
         $onetime = config('credit_simulator.onetime');
         $months = $years * 12;
-        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years);
+        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years, $financingType);
         $taxes = round(array_sum($breakdown), 2);
         $taegUpfront = self::taegUpfrontCharges($breakdown, $onetime);
         $taegChargesLife = (bool) (config('credit_simulator.taeg_charges.seguro_vida') ?? false);
+        // LF-14 — taxa de esforço (só quando há rendimento, i.e. simulador
+        // interno da GC): prestação ÷ rendimento mensal dos tomadores. É por
+        // cenário, porque cada tipo de taxa tem a sua prestação. O limite (45%)
+        // não bloqueia — assinala-se a vermelho no frontend (decisão LF).
+        $effortLimit = (float) config('credit_simulator.max_effort_rate_pct', 45);
+        $hasIncome = $monthlyIncome !== null && $monthlyIncome > 0;
+        // LF-100235 — rendimento ESCRITO como 0 (≠ campo vazio). A taxa de
+        // esforço não existe, mas a linha não pode desaparecer em silêncio:
+        // é o mesmo defeito que o M-D corrigiu na TAEG — dizer porquê.
+        $incomeIsZero = $monthlyIncome !== null && $monthlyIncome <= 0;
+        // LF-100235 — numa transferência/medida 100% o breakdown já traz o IMT
+        // e o Selo da aquisição a ZERO, logo não entram na TAEG. A FRASE é que
+        // continuava a anunciá-los. Mesmo remédio do M-A para o seguro de vida:
+        // a nota descreve o que ENTROU no cálculo deste cenário.
+        //
+        // LF-100280 — o nome mudou de `...InTaeg` para `...InScenario` porque a
+        // pergunta não é da TAEG, é do CENÁRIO: «os impostos da COMPRA entraram
+        // nestes impostos de escritura?». A TAEG era só o primeiro a precisar da
+        // resposta; a validação em browser encontrou uma segunda frase a fazer a
+        // mesma afirmação sem a fazer (o aviso de estimativa do IMT). A resposta
+        // passa a ir no payload, para que nenhuma terceira frase tenha de a
+        // adivinhar a partir do tipo de financiamento.
+        //
+        // A SOMA é deliberada e não estética: o primeiro escalão da tabela em
+        // vigor é 0% até 106 346 €, por isso `imt > 0` sozinho teria suprimido a
+        // ressalva em TODAS as compras abaixo desse valor (uma compra de
+        // 100 000 € tem imt = 0,00 e selo_aquisicao = 800,00). Soma de dois
+        // não-negativos só é zero quando ambos são zero. Não trocar por um `||`
+        // sobre uma das parcelas.
+        $acquisitionTaxesInScenario = ($breakdown['imt'] + $breakdown['selo_aquisicao']) > 0;
+
+        // LF-100280 — e PORQUÊ, quando não entraram. Ver as constantes: a mesma
+        // origem, um campo a mais, nenhum segundo mecanismo. O servidor é o
+        // único sítio onde as duas coisas se sabem ao mesmo tempo (o tipo de
+        // financiamento e o valor de aquisição); no componente uma transferência
+        // e uma aquisição sem valor são indistinguíveis, porque as duas deixam o
+        // campo vazio.
+        $acquisitionValueGiven = $acquisitionValue !== null && $acquisitionValue > 0;
+        $acquisitionTaxesReason = match (true) {
+            $acquisitionTaxesInScenario => null,
+            ! self::paysAcquisitionTaxes($financingType) => self::NO_ACQUISITION_TAXES_NO_PURCHASE,
+            ! $acquisitionValueGiven => self::NO_ACQUISITION_TAXES_NO_VALUE,
+            // Uma compra COM valor cujos impostos deram zero (só possível com a
+            // configuração alterada). Não se afirma nada: fica a ressalva
+            // completa, que é sempre verdadeira para quem compra.
+            default => null,
+        };
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife, $hasIncome, $incomeIsZero, $monthlyIncome, $effortLimit, $acquisitionTaxesInScenario, $acquisitionTaxesReason) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
+
+            // LF-14 — taxa de esforço sobre a prestação do crédito (o seguro de
+            // vida não entra: pode faltar por o segurador estar em baixo, e o
+            // esforço não pode oscilar com isso). null quando não há rendimento.
+            $effortRate = $hasIncome ? round($prestacao / $monthlyIncome * 100, 1) : null;
 
             // M-A — o prémio só entra na TAEG deste cenário se a cotação DESTE
             // cenário existir. A cotação é por cenário e pode falhar em uns e
@@ -454,11 +707,37 @@ class CreditSimulatorService
                 // ENTROU no cálculo deste cenário, não o que está ligado na
                 // configuração. Antes a página podia dizer "inclui seguro de
                 // vida" sobre uma TAEG calculada sem prémio nenhum.
-                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg),
+                'taeg_includes' => CreditSimulatorSettings::taegChargeLabels($lifeInTaeg, $acquisitionTaxesInScenario),
+                // LF-100280 — o IMT e o Selo da aquisição ENTRARAM nestes
+                // impostos de escritura? Numa transferência ou medida 100% não
+                // há compra a tributar e os dois vêm a zero, ficando só o Selo
+                // do CRÉDITO. Vai no payload porque é uma pergunta que a página
+                // faz mais do que uma vez — a nota da TAEG e o aviso de que os
+                // impostos são estimativas — e nenhuma das duas a deve responder
+                // a partir do tipo de financiamento: a pergunta é sobre o que
+                // entrou na conta, não sobre o rótulo do produto.
+                'impostos_aquisicao_incluidos' => $acquisitionTaxesInScenario,
+                // LF-100280 — o motivo, quando não entraram. Ver as constantes.
+                'impostos_aquisicao_motivo' => $acquisitionTaxesReason,
                 // M-D — quando não há TAEG, dizer porquê em vez de a linha
                 // simplesmente desaparecer.
                 'taeg_note' => $taeg === null
                     ? self::taegUnavailableNote($loanAmount, $taegUpfront)
+                    : null,
+                // LF-14 — taxa de esforço deste cenário (null no público, onde
+                // não se pede rendimento). `excede` diz se passa o limite dos
+                // 45%; a página mostra na mesma, a vermelho.
+                'taxa_esforco' => $effortRate,
+                'taxa_esforco_excede' => $effortRate !== null && $effortRate > $effortLimit,
+                'taxa_esforco_limite' => $effortLimit,
+                // LF-100235 — o número TAL COMO se escreve. Com 0,01 € de
+                // rendimento a percentagem verdadeira é 9 156 700%, que só
+                // parece uma avaria: acima de 1 000% o valor exato não informa
+                // ninguém e a frase «acima de 45%» já diz o que interessa.
+                'taxa_esforco_label' => self::effortRateLabel($effortRate),
+                // Rendimento escrito a 0 — sem taxa de esforço, mas dito.
+                'taxa_esforco_nota' => $incomeIsZero
+                    ? 'Sem taxa de esforço: o rendimento indicado é 0 €.'
                     : null,
                 'banks' => [[
                     'bank_name' => self::COLUMN_LABEL,
@@ -478,6 +757,28 @@ class CreditSimulatorService
                 ]],
             ];
         }, self::scenarioDefinitions());
+    }
+
+    /**
+     * LF-100235 — a taxa de esforço COMO SE ESCREVE (pt-PT), ou null quando não
+     * há rendimento.
+     *
+     * Acima de 1 000% o número deixa de informar: é o que sai de um rendimento
+     * de 0,01 € e lê-se como uma avaria do simulador, não como um aviso. O
+     * limite (45%) e a caixa vermelha continuam a dizer tudo o que a Gestora
+     * precisa de saber.
+     */
+    public static function effortRateLabel(?float $effortRate): ?string
+    {
+        if ($effortRate === null) {
+            return null;
+        }
+
+        if ($effortRate >= self::EFFORT_RATE_DISPLAY_CAP_PCT) {
+            return '> '.number_format(self::EFFORT_RATE_DISPLAY_CAP_PCT, 0, ',', '.').'%';
+        }
+
+        return number_format($effortRate, 1, ',', '.').'%';
     }
 
     /**
