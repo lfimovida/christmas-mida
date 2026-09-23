@@ -80,7 +80,17 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         ];
     }
 
-    /** Auxiliares declarados no HELPERS do corredor — fonte de verdade única. */
+    /**
+     * Auxiliares declarados no HELPERS do corredor — fonte de verdade única.
+     *
+     * Lê QUALQUER extensão e já não só `.mjs` (LF-100296). As duas redes
+     * tratam como *stray* qualquer ficheiro da pasta que não seja um teste,
+     * seja qual for a extensão — mas este leitor só reconhecia auxiliares
+     * `.mjs`, por isso um auxiliar declarado com outra extensão ficava
+     * declarado do lado do corredor e *stray* deste lado, e não havia forma de
+     * o calar sem o tirar da pasta. Apanhado com a página de fixture `.jsx` do
+     * teste de layout do aviso de cookies.
+     */
     private function declaredHelpers(): array
     {
         $src = file_get_contents($this->repoRoot() . '/tests/js/run.mjs');
@@ -89,7 +99,10 @@ class JsTestChainCoversWholeFolderTest extends TestCase
             preg_match('/const HELPERS = new Set\(\[(.*?)\]\)/s', $src, $m),
             'o corredor tem de continuar a declarar os auxiliares num `const HELPERS = new Set([...])`'
         );
-        preg_match_all("/'([^']+\.mjs)'/", $m[1], $names);
+        // Exige-se uma extensão (e não um `[^']+` à solta) para continuar a ler
+        // nomes de ficheiro e não qualquer texto entre plicas que apareça lá
+        // dentro.
+        preg_match_all("/'([^']+\.[A-Za-z0-9]+)'/", $m[1], $names);
 
         return $names[1];
     }
