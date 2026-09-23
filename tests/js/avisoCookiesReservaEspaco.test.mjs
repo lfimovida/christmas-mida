@@ -29,18 +29,15 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-// Alturas do cartão LF-100296. A altura do conteúdo é escolhida para dar o
-// mesmo documento de ~1093 px: mais alto do que as janelas de 700 e 1000
-// (há scroll), mais baixo do que a de 1200 (o `min-h-screen` manda e não há
-// scroll nenhum).
+// As três alturas de janela medidas no cartão LF-100296.
 const VIEWPORTS = [700, 1000, 1200];
 
 // Duas formas de página, porque o defeito mudava de cara com elas:
 //   - "curta": o conteúdo cabe na janela, o `min-h-screen` é que manda e o
 //     documento fica com a altura exacta da janela — ZERO scroll. É o caso do
 //     cartão a 1200 px, e o pior de todos: não há por onde fugir ao aviso.
-//   - "comprida": o conteúdo passa a janela (documento ~1100), como a página
-//     do comprador a 700 e a 1000 px.
+//   - "comprida": o conteúdo passa a janela (documento ~1100, o mesmo do
+//     cartão), como a página do comprador a 700 e a 1000 px.
 const FORMAS = [
     { nome: 'curta', alturaConteudo: 260 },
     { nome: 'comprida', alturaConteudo: 1020 },
