@@ -11,6 +11,16 @@ use Throwable;
 
 class MidaOfficialHttpClient
 {
+    /**
+     * How the Mida identifies itself to the official sites it fetches from.
+     *
+     * The +URL is the address a site operator uses to reach whoever is fetching their
+     * pages, so it must be a domain L&F actually owns. Shared with MidaDreFeedClient so
+     * the two cannot drift into identifying themselves differently — or, as the DRE
+     * client did, not at all.
+     */
+    public const USER_AGENT = 'LF-Mida/1.0 (+https://lfimovida.pt)';
+
     /** @param list<string> $allowedHosts */
     public function getHtml(string $url, array $allowedHosts): string
     {
@@ -123,7 +133,7 @@ class MidaOfficialHttpClient
             $response = Http::withOptions($options)
                 ->withHeaders([
                     'Accept' => $accept.',text/html;q=0.8,*/*;q=0.5',
-                    'User-Agent' => 'LF-Mida/1.0 (+https://lfimovida.pt)',
+                    'User-Agent' => self::USER_AGENT,
                 ])
                 ->connectTimeout((int) config('services.mida.external.connect_timeout_seconds', 10))
                 ->timeout((int) config('services.mida.external.timeout_seconds', 30))

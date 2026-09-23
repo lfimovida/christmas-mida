@@ -4,6 +4,7 @@ namespace Tests\Unit\Mida;
 
 use App\Services\Mida\MidaDreFeedClient;
 use App\Services\Mida\MidaDreRelevancePolicy;
+use App\Services\Mida\External\MidaOfficialHttpClient;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Tests\TestCase;
@@ -74,6 +75,27 @@ class MidaDreFeedClientTest extends TestCase
         $this->assertSame(['I', 'II'], array_values(array_unique(array_column($items, 'series'))));
         $this->assertContains('Autoridade de Supervisão de Seguros e Fundos de Pensões', array_column($items, 'origin_institution'));
         $this->assertContains('Banco de Portugal', array_column($items, 'origin_institution'));
+    }
+
+    /**
+     * The DRE client sent no User-Agent at all, while the external-sources client sent
+     * an honest one. An automated fetcher against a State site with no contactable
+     * address is what an operator blocks on sight — and both clients must identify
+     * themselves the same way, which is why the string lives in one place.
+     */
+    public function test_dre_requests_identify_themselves_like_the_other_official_sources(): void
+    {
+        $seriesOne = 'https://files.diariodarepublica.pt/rss/serie1.xml';
+        config(['services.mida.dre.feeds' => [
+            ['key' => 'series_i', 'url' => $seriesOne, 'series' => 'I', 'part' => null],
+        ]]);
+        Http::fake([
+            $seriesOne => Http::response(file_get_contents(base_path('tests/Fixtures/dre/serie1.xml'))),
+        ]);
+
+        $this->client->fetch(10);
+
+        Http::assertSent(fn ($request) => ($request->header('User-Agent')[0] ?? '') === MidaOfficialHttpClient::USER_AGENT);
     }
 
     public function test_it_rejects_non_pdf_non_series_one_and_insecure_urls(): void

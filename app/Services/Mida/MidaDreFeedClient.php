@@ -2,6 +2,7 @@
 
 namespace App\Services\Mida;
 
+use App\Services\Mida\External\MidaOfficialHttpClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -300,6 +301,10 @@ class MidaDreFeedClient
             }
 
             $response = Http::withOptions($options)
+                // Identify ourselves to the DRE the same way the external sources are
+                // told who we are: an automated fetcher against a State site with no
+                // contactable address is exactly what an operator blocks on sight.
+                ->withHeaders(['User-Agent' => MidaOfficialHttpClient::USER_AGENT])
                 ->connectTimeout((int) config('services.mida.dre.connect_timeout_seconds', 10))
                 ->timeout((int) config('services.mida.dre.timeout_seconds', 30))
                 ->get($url);
