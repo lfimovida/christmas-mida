@@ -5,6 +5,7 @@ import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { toggleHealthOption, splitHealthOptionals } from "@/lib/healthOptionSelection";
 import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
+import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 
 // Uma linha de cobertura opcional. A linha INTEIRA é o comando: o conteúdo vive
 // dentro de um <label> ligado à caixa de seleção, por isso clicar no nome da
@@ -231,8 +232,18 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
             const { opcionais: coberturasVendaveis, incluidas: coberturasIncluidas } =
                 splitHealthOptionals(plan.tipo, plan.coberturasOpcionais);
 
-            // Calculate base premium from mandatory coverages only
-            const basePremium = plan.coberturasObrigatorias?.reduce((sum, cov) => sum + (cov.premioTotal || 0), 0) || 0;
+            // Prémio anual do plano sem opcionais, tal como a API o devolve
+            // (`premioTotal`: já com o desconto de agregado e com os encargos
+            // legais — INEM 5 % + Imposto do Selo 2,5 %). É o valor que o
+            // simulador da própria Real Vida mostra e o que o cliente paga.
+            //
+            // Somar as obrigatórias — o que estava aqui — dava ao Total o preço
+            // do COMPLETO: 33,66 €/mês em vez de 100,45 €. É o mesmo defeito que
+            // o resto deste PR corrige do outro lado: a API lista no Total as
+            // obrigatórias do Completo e cobra ~3× mais, porque o plano contém
+            // mais do que lista. Aqui isso fazia-o parecer barato; do outro lado
+            // fazia-nos vender-lhe o que ele já tem.
+            const basePremium = healthPlanBasePremium(plan, data);
 
             // Get plan type key
             const planKey = plan.tipo === 40 ? 'simples' : plan.tipo === 41 ? 'completo' : 'total';

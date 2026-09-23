@@ -3,6 +3,7 @@ import { FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
+import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 
 const CardResultRVS = ({ name, mandatory, optional, optional2, monthlyPremium, planType, frequency, onFrequencyChange, melhorOpcao }) => {
     // Format currency
@@ -349,9 +350,16 @@ export default function SimulatorHealthResultRVS({ data, simulationToken, isPubl
         };
 
         data.opcoesPlano.forEach(plan => {
-            // Use premioComercial from API for each plan (this is the base premium without optionals)
-            // If premioComercial is not available, fall back to calculating from mandatory coverages
-            const basePremium = plan.premioComercial || plan.coberturasObrigatorias?.reduce((sum, cov) => sum + (cov.premioTotal || 0), 0) || 0;
+            // Prémio anual do plano sem opcionais: `premioTotal` — com o
+            // desconto de agregado e com os encargos legais —, que é o que o
+            // simulador da Real Vida mostra e o que o cliente paga.
+            //
+            // O `premioComercial` que estava aqui é ANTES do desconto de
+            // agregado e SEM INEM/Selo. Numa pessoa só fica 7,5 % ABAIXO do que
+            // o cliente paga; num agregado com descontos fica ACIMA. Era errado
+            // nos dois sentidos, e o «Desde» não o salvava — um «desde» acima do
+            // preço real não é um mínimo, é uma promessa que não se cumpre.
+            const basePremium = healthPlanBasePremium(plan, data);
             const monthlyPremium = basePremium / 12;
 
             // Get static content structure for this plan type
