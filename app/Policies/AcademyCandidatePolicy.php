@@ -4,6 +4,8 @@ namespace App\Policies;
 
 use App\Models\AcademyCandidate;
 use App\Models\User;
+use App\Support\VisibilityScope;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Package U — recruitment (LF-100082 / LF-100083 / LF-189).
@@ -19,8 +21,11 @@ use App\Models\User;
  *                     Administrativo). They may create candidates and do all the
  *                     PRE-formando work (interviews-as-notes, documents, advancing
  *                     the recruitment_stage) on candidates in their structure, while
- *                     the candidate is still `pending`. They can READ every candidate
- *                     (kept from PR #144 — LF-189), but they CANNOT do the final
+ *                     the candidate is still `pending`. What they can READ depends,
+ *                     for DE and DDJ, on the «âmbito de visibilidade por papel»
+ *                     setting (LF-100309, VisibilityScope): by default only the
+ *                     candidates of their own structure; with `rede_inteira`, every
+ *                     candidate (PR #144 — LF-189). They CANNOT do the final
  *                     conversion (register → formando), reject or delete.
  *
  * L&F flag: the exact per-role phasing (who owns interviews vs. document
@@ -151,13 +156,16 @@ class AcademyCandidatePolicy
             return false;
         }
 
-        if ($linkId === (int) $user->id) {
-            return true;
-        }
+        return in_array($linkId, $this->structureIds($user), true);
+    }
 
-        $teamIds = array_map('intval', $user->getTeamMembers()->pluck('id')->all());
+    /** O próprio e a sua estrutura (User::getTeamMembers()). */
+    private function structureIds(User $user): array
+    {
+        $ids = array_map('intval', $user->getTeamMembers()->pluck('id')->all());
+        $ids[] = (int) $user->id;
 
-        return in_array($linkId, $teamIds, true);
+        return array_values(array_unique($ids));
     }
 
     /**
@@ -186,13 +194,56 @@ class AcademyCandidatePolicy
     }
 
     /**
-     * Read a single candidate. Every recruitment role sees every candidate — this
-     * is the all-candidates read the director tier already had from PR #144 and
-     * must NOT be regressed.
+     * Read a single candidate (the whole ficha: NIF, CC, morada, notas e
+     * entrevistas).
+     *
+     * LF-100309 / LF-1398 — o DE e o DDJ só veem os SEUS candidatos (os da
+     * própria estrutura, pela mesma regra da escrita: inDirectorScope) quando a
+     * definição «âmbito de visibilidade por papel» os tem em
+     * `propria_estrutura`, que é o valor por omissão. Com `rede_inteira` voltam
+     * a ler todos, como no PR #144. Os outros papéis recrutadores não são
+     * governados pela definição e continuam a ler todos.
      */
     public function view(User $user, AcademyCandidate $candidate): bool
     {
-        return $this->isAnyRecruitmentRole($user);
+        if ($this->isManager($user)) {
+            return true;
+        }
+
+        if (! $this->isDirector($user)) {
+            return false;
+        }
+
+        return ! VisibilityScope::restrictsToOwnStructure($user)
+            || $this->inDirectorScope($user, $candidate);
+    }
+
+    /**
+     * A mesma regra de view(), escrita como filtro da LISTA — para que a lista
+     * nunca mostre uma linha que a ficha recusa. Espelha inDirectorScope():
+     * dono (owner_id) primeiro, referrer_id só nas linhas sem dono.
+     *
+     * Nota: método público numa policy (o Gate regista-o como "ability"); é um
+     * helper de domínio chamado pelo controller, como allowedTargetRoles().
+     */
+    public function restrictListing(User $user, Builder $query): void
+    {
+        if ($this->isManager($user) || ! $this->isDirector($user)) {
+            return;
+        }
+
+        if (! VisibilityScope::restrictsToOwnStructure($user)) {
+            return;
+        }
+
+        $ids = $this->structureIds($user);
+
+        $query->where(function (Builder $q) use ($ids) {
+            $q->whereIn('owner_id', $ids)
+                ->orWhere(function (Builder $legacy) use ($ids) {
+                    $legacy->whereNull('owner_id')->whereIn('referrer_id', $ids);
+                });
+        });
     }
 
     /**
