@@ -54,6 +54,16 @@ class HandleInertiaRequests extends Middleware
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
                 ] : null,
             ],
+            // LF-100272 — o que a página inicial pode oferecer, decidido pela
+            // MESMA regra que a rota aplica. Um cartão lê daqui; nunca de uma
+            // lista de papéis própria no JSX, que diverge da rota sem ninguém
+            // dar por isso (foi assim que «Rever Propostas» apareceu a quem a
+            // rota devolvia 404). Nem em `auth` nem em `can`: há páginas que
+            // substituem esses props pela sua própria forma (as de leads mandam
+            // um `can` delas), e um prop partilhado substituído desaparece.
+            'routeAccess' => [
+                'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+            ],
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
