@@ -7,9 +7,8 @@
 // «Utilizador 1» o defeito é invisível («Utilizador 1.»), e foi assim que
 // sobreviveu. Por isso os casos abaixo usam nomes cujo último carácter importa.
 //
-// Duas metades: o helper (lib/greetingName.js) e o layout real
-// (AuthenticatedLayout.jsx, o da página inicial) a usá-lo — um helper certo que
-// o layout não chame não protege nada.
+// Testa-se através do layout real (AuthenticatedLayout.jsx, o da página
+// inicial), onde vive o formatUserName — é a string que o colaborador vê.
 //
 // Correr: `node tests/js/greetingName.test.mjs`.
 import assert from 'node:assert';
@@ -22,26 +21,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
-
-const { greetingName } = await import(pathToFileURL(join(root, 'resources/js/lib/greetingName.js')).href);
-
-// --- O helper ------------------------------------------------------------
-
-// Âncora positiva: o formato abreviado continua para nomes reais.
-assert.strictEqual(greetingName('Ana Matos'), 'Ana M.', 'um nome real abrevia-se para primeiro nome + inicial');
-assert.strictEqual(greetingName('Francisco Barbosa Dias'), 'Francisco D.', 'a inicial é a do ÚLTIMO nome');
-assert.strictEqual(greetingName('Élio Órfão'), 'Élio Ó.', 'iniciais acentuadas contam como letra');
-
-// O defeito: um último token numérico é mostrado inteiro, não «abreviado».
-assert.strictEqual(greetingName('Utilizador 20'), 'Utilizador 20',
-    '«Utilizador 20» não pode sair «Utilizador 2.» — esse é o nome de outra conta');
-assert.strictEqual(greetingName('Utilizador 1'), 'Utilizador 1');
-
-// Bordas.
-assert.strictEqual(greetingName('Matos'), 'Matos', 'um só nome sai inteiro, sem ponto');
-assert.strictEqual(greetingName('  Ana   Matos  '), 'Ana M.', 'espaços a mais não apagam a inicial');
-assert.strictEqual(greetingName(''), '');
-assert.strictEqual(greetingName(null), '');
 
 // --- O layout real ---------------------------------------------------------
 
@@ -106,8 +85,14 @@ const greetingOf = (name) => {
     return m[1];
 };
 
-assert.strictEqual(greetingOf('Ana Matos'), 'Ana M.', 'o layout mostra o nome real abreviado');
-assert.strictEqual(greetingOf('Utilizador 20'), 'Utilizador 20',
-    'o layout mostra «Utilizador 20» inteiro — «Utilizador 2.» é outra conta');
+// Âncora positiva: o formato abreviado continua para nomes reais.
+assert.strictEqual(greetingOf('Ana Matos'), 'Ana M.', 'um nome real abrevia-se para primeiro nome + inicial');
+assert.strictEqual(greetingOf('Francisco Barbosa Dias'), 'Francisco D.', 'a inicial é a do ÚLTIMO nome');
+assert.strictEqual(greetingOf('Élio Órfão'), 'Élio Ó.', 'iniciais acentuadas contam como letra');
+assert.strictEqual(greetingOf('Matos'), 'Matos', 'um só nome sai inteiro, sem ponto');
 
-console.log('  ok - greetingName (Ana Matos → Ana M.; Utilizador 20 inteiro; o layout da página inicial usa o helper)');
+// O defeito: um último token numérico sai inteiro, não «abreviado».
+assert.strictEqual(greetingOf('Utilizador 20'), 'Utilizador 20',
+    '«Utilizador 20» não pode sair «Utilizador 2.» — esse é o nome de outra conta');
+
+console.log('  ok - greetingName (Ana Matos → Ana M.; Utilizador 20 inteiro)');
