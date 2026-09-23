@@ -17,8 +17,27 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
     /** @var list<string> */
     private array $tempDirs = [];
 
+    private ?\Illuminate\Contracts\Container\Container $previousContainer = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // The harness below calls Container::setInstance() with a fabricated
+        // Application so it can drive the guard. That is a GLOBAL: without
+        // restoring it, every test that runs afterwards in this process gets a
+        // stub container with four bindings and a temp base path. It cost a full
+        // Feature suite — 527 Unit tests green, then every Feature class red,
+        // each of them passing when invoked alone. Capture it before, put it back
+        // after, whatever happens.
+        $this->previousContainer = Container::getInstance();
+    }
+
     protected function tearDown(): void
     {
+        Container::setInstance($this->previousContainer);
+        $this->previousContainer = null;
+
         foreach ($this->tempDirs as $dir) {
             @unlink($dir.'/.env');
             @unlink($dir.'/.env.testing');
