@@ -287,13 +287,44 @@ assert(ambulatorios.some((t) => t.includes("1.000 €")), "o Ambulatório do Sim
 assert(!ambulatorios.some((t) => t.includes("Sem limite")), "nenhum Ambulatório diz «Sem limite»");
 
 // ===========================================================================
+// D6. A bandeira `porConfirmar` é DADO, não aviso ao cliente
+// ===========================================================================
+// O código 19 é a única entrada deduzida (ver o catálogo). A bandeira existe
+// para quem reabrir o ficheiro depois de a Real Vida responder à pergunta 5 do
+// LF-100173 §8 — não para quem está a comprar: estas cinco linhas já estão
+// publicadas hoje, com estes nomes, na `/publico/simular/saude-rvs` que este
+// ecrã substitui, por isso um «(a confirmar)» ao lado delas assustava sobre uma
+// coisa que está no site há meses.
+//
+// Este bloco existe para o silêncio ser DELIBERADO e não acidental: a bandeira
+// continua posta (e vermelho se alguém a apagar sem resposta da seguradora) e o
+// ecrã público continua sem hedge (e vermelho se alguém começar a mostrá-lo).
+assert(HEALTH_COVERAGE_CATALOG[19].porConfirmar === true,
+    "o código 19 continua marcado como deduzido (apagar isto exige a resposta da Real Vida)");
+assert(healthCoverageLines(40, { codigo: 19, capital: 0 }).porConfirmar === true,
+    "…e `healthCoverageLines` devolve essa marca, para uma superfície interna a poder ler");
+assert(
+    Object.entries(HEALTH_COVERAGE_CATALOG).filter(([, e]) => e.porConfirmar).length === 1,
+    "é a ÚNICA entrada deduzida — uma segunda a aparecer sem nota é para discutir, não para passar",
+);
+for (const hedge of ["a confirmar", "por confirmar", "não confirmado"]) {
+    assert(!texto.toLowerCase().includes(hedge), `o ecrã público não põe «${hedge}» ao lado de uma cobertura`);
+}
+
+// ===========================================================================
 // E. A outra forma que a resposta do Total toma
 // ===========================================================================
-// A validação em browser de 23/09 viu a API devolver, no Total, os códigos 4,
-// 17, 36 e 42 na lista de OBRIGATÓRIAS — e não na de opcionais, que é como o
-// LF-100173 §2.1 os tinha registado em setembro. As duas leituras vêm de
-// respostas reais; qual delas está em vigor é a pergunta 4 do LF-100173 §8 e
-// não se decide aqui.
+// ATENÇÃO ao que esta forma é e ao que NÃO é. A validação em browser de 23/09
+// viu os códigos 4, 17, 36 e 42 entre as OBRIGATÓRIAS do Total no ramo do
+// AGREGADO (`opcoesPlanoAgregado[0].opcoesPlano[tipo=42]`). No `opcoesPlano` de
+// topo — o único que este componente lê — o Total vinha com obrigatórias
+// `{0, 19, 22}` e as dez opcionais todas. Este bloco monta a forma do agregado
+// no sítio de topo DE PROPÓSITO: não é uma resposta que se tenha observado aí,
+// é a pergunta «se a API mudar o código de lista, o ecrã aguenta?».
+//
+// Qual das formas chega a um cliente não se determina a partir de staging —
+// precisa da repetição com as credenciais de DEV, e é a pergunta 4 do
+// LF-100173 §8.
 //
 // O que se decide aqui é que o catálogo não pode depender dessa resposta: dá o
 // nome e o capital de um código NUM PLANO, venha ele na lista que vier. Este

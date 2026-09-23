@@ -39,16 +39,25 @@
  *              (a Hospitalização são 20.000 / 50.000 / 100.000 €, os reforços
  *              mudam do Completo para o Total).
  *
- * OBRIGATÓRIA OU OPCIONAL não se decide aqui, de propósito. A validação em
- * browser de 23/09 viu a API devolver os códigos 4, 17, 36 e 42 na lista de
- * OBRIGATÓRIAS do Total — a própria seguradora a dizer que já estão incluídos
- * no prémio do Total, deixando só Estomatologia e Dentinet mesmo opcionais.
- * Este catálogo dá o NOME e o CAPITAL de um código NUM PLANO, seja qual for a
- * lista em que a API o mande: os capitais do Total aqui escritos são os da
- * coluna «incluídas» da tabela comercial, que é a mesma posição. Se um dia for
- * preciso distinguir «opcional aqui» de «já incluído aqui», a entrada já está
- * dividida por plano e chega acrescentar-lhe um campo — mas isso é a pergunta 4
- * do LF-100173 §8 e NÃO se decide neste cartão.
+ * OBRIGATÓRIA OU OPCIONAL não se decide aqui, de propósito — e vale a pena ser
+ * exato sobre o que se observou, porque é fácil ler de mais na observação.
+ *
+ * A validação em browser de 23/09 viu os códigos 4, 17, 36 e 42 na lista de
+ * OBRIGATÓRIAS do Total em `opcoesPlanoAgregado[0].opcoesPlano[tipo=42]` — o
+ * ramo do AGREGADO. No `opcoesPlano` de topo, que é o único que este ecrã lê
+ * (`SimulatorHealthResult.jsx` só conhece `data.opcoesPlano`), o Total vinha
+ * com obrigatórias `{0, 19, 22}` e as dez opcionais todas, incluindo o código
+ * 42 com capital 1000 e 2000. Ou seja: na forma que o componente consome hoje,
+ * o capital do Ambulatório VEM DA API e ganha à tabela.
+ *
+ * Qual das formas chega a um cliente não se determina a partir de staging —
+ * precisa da repetição com as credenciais de DEV, e é a mesma pergunta 4 do
+ * LF-100173 §8. Por isso o catálogo dá o NOME e o CAPITAL de um código NUM
+ * PLANO, seja qual for a lista em que a API o mande, e os capitais do Total
+ * aqui escritos são os da coluna «incluídas» da tabela comercial, que é a mesma
+ * posição. Se um dia for preciso distinguir «opcional aqui» de «já incluído
+ * aqui», a entrada já está dividida por plano e chega acrescentar-lhe um campo
+ * — mas isso é aquela pergunta 4 e NÃO se decide neste cartão.
  */
 
 /** 40 Simples · 41 Completo · 42 Total — os `tipo` que a API devolve. */
@@ -78,6 +87,34 @@ export const HEALTH_COVERAGE_CATALOG = {
         // linhas. Sobra o 19 para elas. É uma dedução entre duas fontes reais,
         // não um nome inventado — mas continua a ser uma dedução, e é a pergunta
         // 5 do LF-100173 §8.
+        //
+        // `porConfirmar` NÃO É RENDERIZADO, E ISSO É DE PROPÓSITO. O
+        // `healthCoverageLines` devolve-o e o `SimulatorHealthResult.jsx` lê só
+        // as `linhas` — quem vier a seguir merece saber que esse silêncio foi
+        // decidido e não esquecido.
+        //
+        //   PORQUE não se mostra: estas cinco linhas JÁ ESTÃO PUBLICADAS hoje,
+        //   com estes nomes, na `/publico/simular/saude-rvs` — a página estática
+        //   que este ecrã vem substituir. Mostrá-las aqui é levar connosco uma
+        //   afirmação que a L&F já faz há meses, não uma nova. Um «(a confirmar)»
+        //   ao lado do nome de uma cobertura assustava quem está a comprar por
+        //   causa de uma coisa que está no site desde sempre — o aviso seria
+        //   mais falso do que a dedução que ele denuncia.
+        //
+        //   O QUE ELE É: um registo de o que é DEDUZIDO e o que é FONTE, para
+        //   quem reabrir este ficheiro. É a diferença entre «ninguém confirmou
+        //   isto» e «ninguém reparou nisto».
+        //
+        //   O QUE O RESOLVE: a resposta da Real Vida à pergunta 5 do LF-100173
+        //   §8 («há um catálogo código → nome comercial → capital que possamos
+        //   usar? o que é `CMP SAUDE 1/2/3`?»). Quando chegar: se confirmar,
+        //   apaga-se esta bandeira; se desmentir, corrigem-se as `linhas` aqui e
+        //   o ecrã inteiro acompanha.
+        //
+        //   SE UM DIA FOR PARA MOSTRAR, é numa superfície INTERNA (a simulação
+        //   em `Pages/Simulate/Index.jsx`, onde quem lê é da casa), nunca na
+        //   pública. O `healthCoverageLines` já o devolve, por isso isso é um
+        //   `if` e mais nada.
         porConfirmar: true,
         linhas: ['Médico Online', 'Médico ao Domicílio', 'MindCare', 'Nutrição Online', 'Criopreservação'],
         detalhes: [SEM_LIMITE, SEM_LIMITE, SEM_LIMITE, SEM_LIMITE, SEM_LIMITE],
@@ -116,10 +153,14 @@ export const HEALTH_COVERAGE_CATALOG = {
         // Quando a API manda o capital (1.000 / 2.000 €) é esse que se mostra —
         // ver `usaCapitalDaApi` lá em baixo; a tabela só entra quando vem 0.
         // No Simples vem 0 e o capital real, que a página estática traz, é
-        // 1.000 € — era um dos dois «Sem limite» errados do cartão. No Total a
-        // página estática traz 3.000 €, na lista de coberturas INCLUÍDAS, que é
-        // onde a validação em browser de 23/09 encontrou o código 42 na
-        // resposta da API.
+        // 1.000 € — era um dos dois «Sem limite» errados do cartão.
+        //
+        // Os 3.000 € do Total são LATENTES, não é o que se vê hoje: na resposta
+        // que este ecrã consome (`opcoesPlano` de topo) o código 42 vem com
+        // capital 1000/2000 e é esse que ganha. Ficam aqui para a outra forma da
+        // resposta — o Total com o 42 entre as obrigatórias e capital 0, que é
+        // como o ramo do agregado o mandou a 23/09. São o valor da coluna
+        // «incluídas» da tabela comercial, que é essa posição.
         detalhes: [''],
         porPlano: { 40: ['1.000 €'], 42: ['3.000 €'] },
     },
