@@ -47,7 +47,6 @@ class WhatsAppOutboundContractTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => self::PHONE_NUMBER_ID,
             'services.whatsapp.token'           => self::TOKEN,
             // Deliberately not the v21.0 fallback baked into the service.

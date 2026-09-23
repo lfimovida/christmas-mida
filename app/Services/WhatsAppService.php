@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\EmailNotificationType;
+use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\WhatsAppMessage;
 use App\Support\PhoneNumber;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * WhatsApp outbound transactional channel — Meta Cloud API (LF-152 Phase 1).
  *
  * INERT by default. A message is only ever sent when ALL of these hold:
- *   1. the feature flag is on   (config services.whatsapp.enabled)
+ *   1. the channel is switched on (admin toggle on /admin/definicoes-email)
  *   2. the admin routed the type through WhatsApp (channel = whatsapp|both)
  *   3. the client has opted in AND has a normalisable phone   (RGPD gate)
  *   4. the Meta credentials are configured
@@ -24,10 +25,15 @@ use Illuminate\Support\Facades\Log;
  */
 class WhatsAppService
 {
-    /** Feature flag — on only when explicitly enabled for the environment. */
+    /**
+     * The on/off switch on /admin/definicoes-email (GeneralSetting
+     * `whatsapp_enabled`). On when the row is missing: it replaced an env flag
+     * that was on in production, and an environment without Meta credentials is
+     * still inert through configured().
+     */
     public static function enabled(): bool
     {
-        return (bool) config('services.whatsapp.enabled', false);
+        return (bool) GeneralSetting::getValue('whatsapp_enabled', true);
     }
 
     /** Meta credentials present. */

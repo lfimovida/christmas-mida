@@ -58,7 +58,6 @@ class WhatsAppReviewFixesTest extends TestCase
         }]);
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest-token',
             'services.whatsapp.templates'       => [
@@ -366,7 +365,7 @@ class WhatsAppReviewFixesTest extends TestCase
             'whatsapp_opt_in'        => true,
             'whatsapp_opt_in_at'     => now(),
             'whatsapp_opt_in_by'     => null,
-            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
         ])->save();
 
         $props = $this->actingAs($creator)
@@ -375,7 +374,7 @@ class WhatsAppReviewFixesTest extends TestCase
             ->viewData('page')['props'];
 
         $card = $props['proposal']['fundingProposal']['accountHolders'][0];
-        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM, $card['whatsapp_opt_in_source']);
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, $card['whatsapp_opt_in_source']);
         $this->assertNull($card['whatsapp_opt_in_by']);
     }
 
@@ -557,7 +556,7 @@ class WhatsAppReviewFixesTest extends TestCase
             'whatsapp_opt_in_by'     => $creator->id,
             // Um consentimento dado pelo próprio cliente: uma gravação da equipa
             // não o pode reetiquetar como registado por ela.
-            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            'whatsapp_opt_in_source' => AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
             'whatsapp_opt_in_text'   => AccountHolder::WHATSAPP_CONSENT_TEXT,
         ])->save();
         $original = $holder->fresh()->whatsapp_opt_in_at;
@@ -574,7 +573,7 @@ class WhatsAppReviewFixesTest extends TestCase
         );
         $fresh = $holder->fresh();
         $this->assertSame(
-            AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
             $fresh->whatsapp_opt_in_source,
             'uma gravação da equipa não pode reescrever a origem de um consentimento do cliente'
         );

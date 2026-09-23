@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
+use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
@@ -30,7 +31,6 @@ class WhatsAppReplyTest extends TestCase
         parent::setUp();
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.token'           => 'test-token',
             'services.whatsapp.phone_number_id' => '111222333',
         ]);
@@ -187,7 +187,7 @@ class WhatsAppReplyTest extends TestCase
 
     public function test_reply_with_the_feature_flag_off_is_refused(): void
     {
-        config(['services.whatsapp.enabled' => false]);
+        GeneralSetting::setValue('whatsapp_enabled', false);
         [$proposal, $holder] = $this->makeProcessWithHolder();
         $this->addInbound($proposal, $holder, now()->subHour());
 

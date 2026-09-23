@@ -221,7 +221,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
             // tem de limpar — em especial o texto, a única coluna que sobrando
             // continuaria a afirmar POR PALAVRAS que o titular autorizou.
             'whatsapp_opt_in_at'     => $optIn ? now()->subDay() : null,
-            'whatsapp_opt_in_source' => $optIn ? AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM : null,
+            'whatsapp_opt_in_source' => $optIn ? AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE : null,
             'whatsapp_opt_in_text'   => $optIn ? AccountHolder::WHATSAPP_CONSENT_TEXT : null,
             'whatsapp_opt_in_ip'     => $optIn ? '198.51.100.7' : null,
             'first_holder'        => true,

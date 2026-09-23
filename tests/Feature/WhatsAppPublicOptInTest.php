@@ -86,7 +86,7 @@ class WhatsAppPublicOptInTest extends TestCase
     /** Unticking the box on the signing page is the client's way back out. */
     public function test_unticking_on_the_signing_page_withdraws_the_consent(): void
     {
-        [$consent, $holder] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM);
+        [$consent, $holder] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE);
 
         $this->post(route('public.rgpd.accept', ['token' => $consent->token]), $this->acceptPayload([
             'whatsapp_opt_in' => false,
@@ -132,7 +132,7 @@ class WhatsAppPublicOptInTest extends TestCase
     {
         [$consent, $holder] = $this->makePendingConsent(
             optIn: true,
-            source: AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            source: AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
             optInAt: now()->subMonth(),
         );
         $original = $holder->fresh()->whatsapp_opt_in_at;
@@ -148,21 +148,46 @@ class WhatsAppPublicOptInTest extends TestCase
             'a data é o registo de QUANDO autorizou, não de quando voltou a passar pela página'
         );
         $this->assertSame(
-            AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM,
+            AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
             $fresh->whatsapp_opt_in_source,
-            'assinar o RGPD não reetiqueta a origem de um consentimento dado noutro sítio'
+            'voltar a assinar não reetiqueta um consentimento que o cliente já deu'
         );
+    }
+
+    /**
+     * The team records the consent (so the RGPD request can go by WhatsApp),
+     * then the client gives it himself on the signing page: the proof becomes
+     * his, not "registado pela equipa".
+     */
+    public function test_a_team_recorded_consent_confirmed_by_the_client_becomes_his(): void
+    {
+        [$consent, $holder] = $this->makePendingConsent(
+            optIn: true,
+            source: AccountHolder::WHATSAPP_SOURCE_STAFF,
+            optInAt: now()->subWeek(),
+        );
+
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), $this->acceptPayload([
+            'whatsapp_opt_in' => true,
+        ]))->assertSessionHasNoErrors();
+
+        $fresh = $holder->fresh();
+        $this->assertTrue((bool) $fresh->whatsapp_opt_in);
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, $fresh->whatsapp_opt_in_source);
+        $this->assertSame(AccountHolder::WHATSAPP_CONSENT_TEXT, $fresh->whatsapp_opt_in_text);
+        $this->assertNull($fresh->whatsapp_opt_in_by);
+        $this->assertTrue($fresh->whatsapp_opt_in_at->isToday(), 'a data passa a ser a da assinatura do cliente');
     }
 
     /** The page has to be told the current state, or it cannot render it. */
     public function test_the_signing_page_is_given_the_current_state_and_its_source(): void
     {
-        [$consent] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM);
+        [$consent] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE);
 
         $this->get(route('public.rgpd.show', ['token' => $consent->token]))
             ->assertInertia(fn ($page) => $page
                 ->where('whatsappOptIn.granted', true)
-                ->where('whatsappOptIn.source', AccountHolder::WHATSAPP_SOURCE_PUBLIC_FORM));
+                ->where('whatsappOptIn.source', AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE));
     }
 
     // -----------------------------------------------------------------

@@ -47,7 +47,6 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         Http::fake(['graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.FLOW']]], 200)]);
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest-access-token',
             'services.whatsapp.language'        => 'pt_PT',

@@ -175,9 +175,9 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                     {/* Uma linha, não um modal: reenviar é barato e reversível, e
                         um diálogo numa ação de rotina é atrito que se aprende a
                         despachar sem ler. */}
-                    {deliveryNote(delivery) && (
+                    {deliveryNote(delivery, true) && (
                         <span className="text-[11px] font-normal opacity-80 whitespace-nowrap">
-                            {deliveryNote(delivery)}
+                            {deliveryNote(delivery, true)}
                         </span>
                     )}
                 </div>
@@ -1510,8 +1510,6 @@ function whatsappConsentActor(source, byName) {
     switch (source) {
         case 'staff':
             return byName ? `por ${byName}` : 'pela equipa';
-        case 'public_form':
-            return 'pelo próprio cliente, no formulário de financiamento';
         case 'rgpd_page':
             return 'pelo próprio cliente, na página de consentimento RGPD';
         default:
@@ -1535,7 +1533,7 @@ function whatsappConsentOrigin(source, byName, at) {
 
 /** O consentimento partiu do cliente (e não de quem o registou por ele). */
 function isClientGivenWhatsAppConsent(source) {
-    return source === 'public_form' || source === 'rgpd_page';
+    return source === 'rgpd_page';
 }
 
 /**
@@ -1571,12 +1569,18 @@ function resendToast(page, fallback) {
     return { message: page?.props?.flash?.success || fallback, type: 'success' };
 }
 
-function deliveryNote(delivery) {
+// `forRgpd`: o pedido de RGPD vai a quem ainda não assinou, e a página de
+// assinatura é o primeiro sítio onde o cliente pode autorizar o WhatsApp (o
+// formulário público cria uma lead, não um titular). "Não autorizou" diria que
+// recusou algo que nunca lhe foi perguntado.
+function deliveryNote(delivery, forRgpd = false) {
     if (!delivery) return null;
     if (delivery.whatsapp) return 'Vai por email e WhatsApp';
     switch (delivery.reason) {
         case 'no_opt_in':
-            return 'Vai só por email — o cliente não autorizou WhatsApp';
+            return forRgpd
+                ? 'Vai só por email — o cliente só pode autorizar o WhatsApp ao assinar o RGPD'
+                : 'Vai só por email — o cliente não autorizou o WhatsApp ao assinar o RGPD';
         case 'no_usable_phone':
             return 'Vai só por email — o número não é utilizável pelo WhatsApp';
         default:
@@ -4872,7 +4876,7 @@ const WHATSAPP_STATUS_STYLES = {
 function whatsappReplyHint(meta) {
     switch (meta?.reply_state) {
         case 'disabled':
-            return 'A integração WhatsApp não está ativa neste ambiente.';
+            return 'O envio por WhatsApp está desligado nas Definições de Email.';
         case 'not_configured':
             return 'A integração WhatsApp está ativa mas ainda faltam as credenciais Meta.';
         // Nenhum destes textos nomeia modelos. A lista que aqui estava — oito
@@ -4888,7 +4892,7 @@ function whatsappReplyHint(meta) {
         case 'window_closed':
             return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
         case 'no_opt_in':
-            return 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo. Ativa-o no cartão do titular para poderes responder.';
+            return 'O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.';
         // A conversa foi aberta por um número que não é o contacto atual do
         // titular — ou o contacto foi corrigido depois de o cliente escrever,
         // ou a mensagem nunca foi do cliente. Responder por ali mandaria os

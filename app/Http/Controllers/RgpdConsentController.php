@@ -79,7 +79,7 @@ class RgpdConsentController extends Controller
             // caixa é semeada com o `granted` — se aparecesse desmarcada com o
             // valor guardado a true, uma assinatura normal retirava em silêncio
             // uma autorização viva. A `source` escolhe a nota por baixo: dizer
-            // «autorizaste no pedido inicial» a quem não autorizou nada seria uma
+            // «autorizaste nesta página» a quem nunca a abriu seria uma
             // afirmação que ele consegue desmentir.
             'whatsappOptIn' => [
                 'granted' => (bool) $holder?->whatsapp_opt_in,

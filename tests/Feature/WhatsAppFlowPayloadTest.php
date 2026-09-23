@@ -67,7 +67,6 @@ class WhatsAppFlowPayloadTest extends TestCase
         ]);
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest-access-token',
             'services.whatsapp.api_version'     => 'v23.0',

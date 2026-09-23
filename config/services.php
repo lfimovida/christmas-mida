@@ -317,11 +317,11 @@ return [
     ],
 
     // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
-    // Outbound transactional channel (LF-152 Phase 1). INERT by default: the
-    // WhatsAppService sends NOTHING unless `enabled` is true, the credentials
-    // are set AND the target client has opted in. Mirrors the Mida gate pattern.
+    // Outbound transactional channel (LF-152 Phase 1). INERT without
+    // credentials: the WhatsAppService sends NOTHING unless the credentials are
+    // set, the admin switch on /admin/definicoes-email is on (GeneralSetting
+    // `whatsapp_enabled`) AND the target client has opted in.
     'whatsapp' => [
-        'enabled' => env('WHATSAPP_ENABLED', false),
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
         'token' => env('WHATSAPP_TOKEN'),
         'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),

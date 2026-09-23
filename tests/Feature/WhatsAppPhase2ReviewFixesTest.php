@@ -252,7 +252,6 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
             'graph.facebook.com/*' => \Illuminate\Support\Facades\Http::response(['messages' => [['id' => 'wamid.R']]], 200),
         ]);
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest',
         ]);
@@ -296,7 +295,6 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
             'graph.facebook.com/*' => \Illuminate\Support\Facades\Http::response(['messages' => [['id' => 'wamid.R']]], 200),
         ]);
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest',
         ]);

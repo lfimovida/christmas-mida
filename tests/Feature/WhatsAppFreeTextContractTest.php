@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\GeneralSetting;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -40,7 +41,6 @@ class WhatsAppFreeTextContractTest extends TestCase
         ]);
 
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => self::PHONE_NUMBER_ID,
             'services.whatsapp.token'           => self::TOKEN,
             'services.whatsapp.api_version'     => 'v23.0',
@@ -126,11 +126,12 @@ class WhatsAppFreeTextContractTest extends TestCase
      */
     public function test_the_feature_flag_credentials_and_opt_in_still_gate_the_free_text_path(): void
     {
-        config(['services.whatsapp.enabled' => false]);
+        GeneralSetting::setValue('whatsapp_enabled', false);
         $this->assertNull(WhatsAppService::sendText(true, '912345678', 'olá'));
         Http::assertNothingSent();
 
-        config(['services.whatsapp.enabled' => true, 'services.whatsapp.token' => null]);
+        GeneralSetting::setValue('whatsapp_enabled', true);
+        config(['services.whatsapp.token' => null]);
         $this->assertNull(WhatsAppService::sendText(true, '912345678', 'olá'));
         Http::assertNothingSent();
 

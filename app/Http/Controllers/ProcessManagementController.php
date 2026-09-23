@@ -5225,11 +5225,11 @@ class ProcessManagementController extends Controller
             // eight Meta template names — the one thing on the screen the gestor
             // can neither read nor act on.
             return back()->withErrors(['whatsapp_reply' => match ($state['state']) {
-                'disabled'        => 'A integração WhatsApp não está ativa neste ambiente.',
+                'disabled'        => 'O envio por WhatsApp está desligado nas Definições de Email.',
                 'not_configured'  => 'A integração WhatsApp está ativa mas faltam as credenciais Meta.',
                 'no_conversation' => 'O cliente ainda não escreveu neste processo, por isso não é possível enviar-lhe texto livre. A Meta só abre essa janela durante 24 horas depois de uma mensagem dele.',
                 'window_closed'   => 'A janela de 24 horas fechou e só reabre quando o cliente voltar a escrever.',
-                'no_opt_in'       => 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo.',
+                'no_opt_in'       => 'O cliente ainda não autorizou o WhatsApp. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.',
                 'phone_mismatch'  => 'O número que iniciou esta conversa já não corresponde ao telefone do titular no processo. Confirma o contacto no cartão do titular.',
                 default           => 'Não é possível enviar a mensagem neste momento.',
             }]);

@@ -15,13 +15,11 @@ class AccountHolder extends Model
      * would otherwise mean both "the client granted it" and "a row from before
      * we kept evidence".
      */
-    public const WHATSAPP_SOURCE_PUBLIC_FORM = 'public_form';
     public const WHATSAPP_SOURCE_RGPD_PAGE = 'rgpd_page';
     public const WHATSAPP_SOURCE_STAFF = 'staff';
 
     /**
-     * The sentence the CLIENT reads and agrees to, on the public financing form
-     * and on the RGPD signing page. Stored verbatim on every consent it
+     * The sentence the CLIENT reads and agrees to on the RGPD signing page. Stored verbatim on every consent it
      * produces, exactly like MarketingConsent::CONSENT_TEXT — change this and
      * older consents keep the wording their owner actually saw.
      *
@@ -53,10 +51,10 @@ class AccountHolder extends Model
     /**
      * Record (or withdraw) the WhatsApp opt-in together with its evidence.
      *
-     * The transition rule lives HERE and nowhere else, because it now has three
-     * callers — the public financing form, the RGPD signing page and the staff
-     * holder card — and writing it out three times is how the bug this method
-     * encodes gets reintroduced in one of them:
+     * The transition rule lives HERE and nowhere else, because it has two
+     * callers — the RGPD signing page and the staff holder card — and writing it
+     * out twice is how the bug this method encodes gets reintroduced in one of
+     * them:
      *
      *   false → true   stamp everything: this is the moment consent was given.
      *   true  → true   touch NOTHING. An unrelated re-save must not move the
@@ -64,11 +62,18 @@ class AccountHolder extends Model
      *                  must not relabel a client-given consent as staff-given,
      *                  and must not rewrite the stored wording with today's —
      *                  which would defeat the whole point of keeping it.
+     *                  One exception: a consent the TEAM recorded that the
+     *                  client then gives himself on the signing page is
+     *                  restamped as his. The team typically records it so the
+     *                  RGPD request can go by WhatsApp, and the signing page is
+     *                  the client's first chance to authorise the channel
+     *                  himself; keeping "registado pela equipa" would throw away
+     *                  the stronger proof he has just produced.
      *   → false        clear the lot. A date or a sentence left behind on a
      *                  withdrawn consent reads as a permission that still stands.
      *
      * $userId is the staff member who recorded it, and is null whenever the
-     * client consented himself: the public routes have no authenticated user,
+     * client consented himself: the signing page has no authenticated user,
      * and a sentinel would collide with the User::find() the detail page runs.
      * $source is what tells those two apart afterwards.
      *
@@ -82,7 +87,12 @@ class AccountHolder extends Model
         ?int $userId = null,
         ?string $ip = null
     ): void {
-        if ($optIn && !$this->whatsapp_opt_in) {
+        $clientConfirmsStaffRecord = $optIn
+            && $this->whatsapp_opt_in
+            && $this->whatsapp_opt_in_source === self::WHATSAPP_SOURCE_STAFF
+            && $source === self::WHATSAPP_SOURCE_RGPD_PAGE;
+
+        if (($optIn && !$this->whatsapp_opt_in) || $clientConfirmsStaffRecord) {
             $this->whatsapp_opt_in_at = now();
             $this->whatsapp_opt_in_by = $userId;
             $this->whatsapp_opt_in_source = $source;

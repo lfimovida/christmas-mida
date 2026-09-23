@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\GeneralSetting;
 use App\Models\WhatsAppMessage;
 use App\Services\WhatsAppService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,7 +52,6 @@ class WhatsAppInertByDefaultTest extends TestCase
 
         // Every gate open by default; each test closes exactly one.
         config([
-            'services.whatsapp.enabled'         => true,
             'services.whatsapp.phone_number_id' => '109876543210987',
             'services.whatsapp.token'           => 'EAAtest-access-token',
             'services.whatsapp.api_version'     => 'v23.0',
@@ -97,12 +97,12 @@ class WhatsAppInertByDefaultTest extends TestCase
     }
 
     // -----------------------------------------------------------------
-    // Gate 1 — the feature flag
+    // Gate 1 — the «Envio por WhatsApp» switch (/admin/definicoes-email)
     // -----------------------------------------------------------------
 
-    public function test_the_feature_flag_off_sends_nothing(): void
+    public function test_the_switch_off_sends_nothing(): void
     {
-        config(['services.whatsapp.enabled' => false]);
+        GeneralSetting::setValue('whatsapp_enabled', false);
 
         $this->assertNull($this->attempt());
 
@@ -111,15 +111,17 @@ class WhatsAppInertByDefaultTest extends TestCase
     }
 
     /**
-     * The shipped default, read from config/services.php with no env set —
-     * this is what a fresh production deploy of this branch actually does.
+     * The switch defaults to ON — it replaced an env flag that was on in
+     * production — so "ships dark" now rests on the credentials: read
+     * config/services.php with no WHATSAPP_* env, as a fresh environment would,
+     * and nothing leaves even with the switch on and its row missing.
      */
-    public function test_the_shipped_default_of_the_flag_is_off(): void
+    public function test_the_shipped_default_is_on_but_inert_without_credentials(): void
     {
+        GeneralSetting::where('key', 'whatsapp_enabled')->delete();
         $this->refreshApplicationWithConfigFromDisk();
 
-        $this->assertFalse((bool) config('services.whatsapp.enabled'));
-        $this->assertFalse(WhatsAppService::enabled());
+        $this->assertTrue(WhatsAppService::enabled());
         $this->assertNull(config('services.whatsapp.phone_number_id'));
         $this->assertNull(config('services.whatsapp.token'));
         $this->assertFalse(WhatsAppService::configured());
@@ -131,7 +133,7 @@ class WhatsAppInertByDefaultTest extends TestCase
     /** Re-read config/services.php with no WHATSAPP_* env in play. */
     private function refreshApplicationWithConfigFromDisk(): void
     {
-        foreach (['WHATSAPP_ENABLED', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN'] as $key) {
+        foreach (['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TOKEN'] as $key) {
             putenv($key);
             unset($_ENV[$key], $_SERVER[$key]);
         }
