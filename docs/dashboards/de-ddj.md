@@ -43,6 +43,22 @@ têm tooltip, nos quatro separadores).
 a maior diferença face ao dashboard do consultor, onde os quatro números falam
 todos da mesma pessoa, e é a origem da correção 2 abaixo.
 
+### Âmbito de visibilidade por cargo (LF-100309)
+
+Quem o separador **Equipa** mostra ao DE e ao DDJ é decidido por uma definição
+de backoffice — Definições Gerais → «Âmbito de visibilidade por cargo»
+(`visibility_scope_by_role`, lida só por `App\Support\VisibilityScope`). A
+mesma definição governa o organograma e a lista/ficha de candidatos do
+Recrutamento.
+
+| Valor | Separador Equipa |
+|---|---|
+| `propria_estrutura` (omissão) | O que está descrito acima: os subordinados diretos no carrossel, a subárvore nos números. |
+| `rede_inteira` | O nível abaixo em **toda a empresa** — DE → todos os consultores, DDJ → todos os DE — pelo mesmo caminho de rede dos separadores do Coordenador Nacional (LF-1374). As listas do «Mais >>» continuam limitadas à estrutura (LF-100264) e o separador avisa (`drilldown_limited`). |
+
+Leads e Cobranças **não** são governados pela definição: espelham o CRM de
+leads e as Apólices em Risco, que são fronteiras de autorização próprias.
+
 ### ⚠️ «A tua equipa» quer dizer três coisas diferentes no mesmo dashboard
 
 Não assumas que os âmbitos batem certo — **não batem**, e não é um descuido

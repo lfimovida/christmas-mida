@@ -22,7 +22,7 @@ import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from 
 import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 
-export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
@@ -570,7 +570,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 try {
                                     const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
                                     const response = await fetchWithCsrfRetry(
-                                        route(routeName),
+                                        route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                         {
                                             method: "POST",
                                             headers: {

@@ -54,6 +54,11 @@ class HandleInertiaRequests extends Middleware
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
                 ] : null,
             ],
+            // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
+            // user». A MESMA função que guarda /equipa/criar, para o botão nunca
+            // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
+            // que substituem esse prop.
+            'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
