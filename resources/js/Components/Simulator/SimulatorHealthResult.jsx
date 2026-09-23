@@ -4,12 +4,19 @@ import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { toggleHealthOption } from "@/lib/healthOptionSelection";
+import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
 
 // Uma linha de cobertura opcional. A linha INTEIRA é o comando: o conteúdo vive
 // dentro de um <label> ligado à caixa de seleção, por isso clicar no nome da
 // cobertura, no capital ou no espaço em branco da linha alterna a seleção — e
 // não apenas nos 26x26 px da caixa, que era o que fazia parecer que "não dá
 // para selecionar a cobertura" (LF-100172).
+//
+// Uma cobertura da API pode valer VÁRIAS linhas comerciais (o código 23 são
+// quatro, o código 4 são duas) — continua a ser UMA caixa de seleção e UM
+// prémio, que é como a Real Vida a vende. Os nomes vêm do catálogo
+// (`@/lib/healthCoverageCatalog`, LF-100302), nunca do campo `descricao` da
+// API, que é a etiqueta interna da seguradora («Cmp Saude 2»).
 //
 // O `id` deriva da chave da opção devolvida pela API (`tipo-código-capital`),
 // única entre os três planos mostrados ao mesmo tempo. Um `id` pelo índice da
@@ -29,21 +36,27 @@ const OptionalCoverageRow = ({ item, planKey, onOptionalToggle }) => {
                 onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
                 className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
             ></Checkbox>
-            <p
-                className={`font-light pt-1 break-words ${
-                    !item.r && "pt-3"
-                }`}
-            >
-                {item.l}
-            </p>
-            <p
-                className="break-words"
-                style={{
-                    fontSize: 10,
-                }}
-            >
-                {item.r}
-            </p>
+            {item.linhas.map((linha, i) => (
+                <div key={i}>
+                    <p
+                        className={`font-light break-words ${
+                            i > 0 ? "pt-2" : linha.detalhe ? "pt-1" : "pt-3"
+                        }`}
+                    >
+                        {linha.nome}
+                    </p>
+                    {linha.detalhe && (
+                        <p
+                            className="break-words"
+                            style={{
+                                fontSize: 10,
+                            }}
+                        >
+                            {linha.detalhe}
+                        </p>
+                    )}
+                </div>
+            ))}
         </label>
     );
 };
@@ -152,31 +165,11 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 };
 
 export default function SimulatorHealthResult({ data, simulationToken, isPublic = false, onNewSimulation }) {
-    // Format currency
-    const formatCurrency = (value) => {
-        if (!value) return "0,00";
-        return new Intl.NumberFormat("pt-PT", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(value);
-    };
-
     // Map API plan types to display names
     const planTypeMap = {
         40: 'SIMPLES',
         41: 'COMPLETO',
         42: 'TOTAL'
-    };
-
-    // Use API description directly - just clean up capitalization
-    const mapCoverageDescription = (description) => {
-        if (!description) return '';
-        
-        // Just capitalize the first letter of each word
-        return description
-            .split(' ')
-            .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-            .join(' ');
     };
 
     // Initialize all optionals as unselected by default (no optionals selected)
@@ -229,21 +222,17 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
             const currentPremium = basePremium + selectedOptionalsPremium;
             const monthlyPremium = currentPremium / 12;
 
-            // Helper function to format coverage value - use API data directly
-            const formatCoverageValue = (cov) => {
-                if (cov.capital && cov.capital > 0) {
-                    return formatCurrency(cov.capital) + ' €';
-                }
-                return 'Sem limite';
-            };
-
-            // Map mandatory coverages - use API description directly
-            const mandatory = plan.coberturasObrigatorias?.map(cov => ({
-                l: mapCoverageDescription(cov.descricao),
-                r: formatCoverageValue(cov),
-                code: cov.codigo,
-                capital: cov.capital || 0
-            })) || [];
+            // Coberturas obrigatórias: uma linha de ecrã por LINHA COMERCIAL.
+            // O catálogo é que dá o nome e o capital (LF-100302); o `capital: 0`
+            // da API não é «sem limite», é o campo não vir — quando o catálogo
+            // não souber o valor, a linha fica sem nada à direita, porque uma
+            // afirmação errada é pior do que uma ausência.
+            const mandatory = plan.coberturasObrigatorias?.flatMap(cov =>
+                healthCoverageLines(plan.tipo, cov).linhas.map(linha => ({
+                    l: linha.nome,
+                    r: linha.detalhe
+                }))
+            ) || [];
 
             const optional = [];
             const optional2 = [];
@@ -256,8 +245,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                 const isSelected = selectedOptionals[planKey].has(covKey);
 
                 const coverage = {
-                    l: mapCoverageDescription(cov.descricao),
-                    r: capital ? formatCurrency(capital) + '€' : 'Sem limite',
+                    linhas: healthCoverageLines(plan.tipo, cov).linhas,
                     key: covKey,
                     isSelected,
                     premium: cov.premioTotal || 0,
@@ -277,14 +265,10 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                 }
             });
 
-            // Remove code and capital from mandatory objects before passing to component
-            // (they were only needed for duplicate checking)
-            const mandatoryForDisplay = mandatory.map(({ code, capital, ...rest }) => rest);
-
             const planData = {
                 monthlyPremium,
                 basePremium,
-                mandatory: mandatoryForDisplay,
+                mandatory,
                 optional,
                 optional2,
                 planType: plan.tipo,
