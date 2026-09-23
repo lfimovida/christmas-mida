@@ -115,6 +115,9 @@ test('«Fechar» numa linha tira só essa; com uma só volta ao pop-up em destaq
     assert.strictEqual(left.length, 2);
     assert.ok(!textOf(tree).includes('7/100002'), 'a fechada desaparece');
     assert.ok(textOf(tree).includes('7/100001') && textOf(tree).includes('7/100003'));
+    const d = new Date();
+    const todayKey = `atrisk-popup-dismissed-${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    assert.deepStrictEqual(JSON.parse(store.get(todayKey) ?? '[]'), ['7/100002'], 'só a da linha fica fechada hoje');
 
     click(buttons(left[0], 'Fechar')[0]);
     assert.strictEqual(rows(tree).length, 0, 'já não é lista');
