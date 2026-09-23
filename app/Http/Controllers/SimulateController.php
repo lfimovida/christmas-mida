@@ -1372,16 +1372,36 @@ class SimulateController extends Controller
                 $note .= ' · capital ' . $simulation->capital;
             }
 
-            $lead = LeadCaptureService::capture([
-                // Public website, no login → Centro de Leads da L&F (not the
-                // per-agent microsite).
-                'source' => 'centro_lf',
-                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
-                'interest' => 'seguro',
-                'email' => $email,
-                'phone' => $phone,
-                'notes' => $note,
-            ]);
+            // LF-100313 — uma simulação aberta a partir de um microsite
+            // (?consultor={slug}, guardado no form_data) é do dono dele, como
+            // o formulário do microsite: source=microsite, owner e consultor
+            // = o agente, fora do pool. O slug é resolvido aqui, com a mesma
+            // guarda da página do microsite; inválido ou de quem já não vende
+            // → a lead vai para o Centro de Leads como qualquer outra.
+            $agent = \App\Models\User::findMicrositeAgent($simulation->form_data['consultor'] ?? null);
+
+            $lead = LeadCaptureService::capture($agent
+                ? [
+                    // Sem capture_channel: o canal restringe o dedupe às leads
+                    // do centro sem dono (LF-100248), e esta tem dono — o
+                    // dedupe é o do microsite, por dono.
+                    'source' => 'microsite',
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                    'owner_id' => $agent->id,
+                    'assigned_consultant_id' => $agent->id,
+                ]
+                : [
+                    // Public website, no login → Centro de Leads da L&F.
+                    'source' => 'centro_lf',
+                    'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                ]);
 
             if ($lead) {
                 $simulation->forceFill(['lead_id' => $lead->id])->save();
@@ -1403,7 +1423,13 @@ class SimulateController extends Controller
      */
     private function leadAssignee(?Lead $lead): ?\App\Models\User
     {
-        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+        if (! $lead || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+        // LF-100313 — uma lead acabada de criar só tem consultor quando veio
+        // de um microsite (as do centro nascem no pool, sem ninguém): esse
+        // consultor é o dono e é ele quem tem de saber.
+        if ($lead->wasRecentlyCreated && $lead->source !== 'microsite') {
             return null;
         }
 
@@ -1977,6 +2003,19 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * LF-100313 — o consultor do microsite de onde o visitante veio
+     * (?consultor={slug}), para o simulador o levar no POST. Só o slug e o
+     * nome — o que a página pública do microsite já mostra. Slug inválido ou
+     * de quem já não vende → null, e a simulação segue para o centro.
+     */
+    private function micrositeConsultorProp(): ?array
+    {
+        $agent = \App\Models\User::findMicrositeAgent(request()->query('consultor'));
+
+        return $agent ? ['slug' => $agent->microsite_slug, 'name' => $agent->name] : null;
+    }
+
     // Public route methods
     public function vpPublic()
     {
@@ -1992,6 +2031,8 @@ class SimulateController extends Controller
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
         ] + $this->vpLimitsProps(withMinCapital: true);
+
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -2009,6 +2050,8 @@ class SimulateController extends Controller
             'defaultEuribor' => $defaultEuribor,
         ];
 
+        $props['consultor'] = $this->micrositeConsultorProp();
+
         return Inertia::render('Simulate/Index', $props);
     }
 
@@ -2021,6 +2064,8 @@ class SimulateController extends Controller
             'familyRelationships' => FamilyRelationship::all()
         ];
 
+        $props['consultor'] = $this->micrositeConsultorProp();
+
         return Inertia::render('Simulate/Index', $props);
     }
 
@@ -2031,6 +2076,8 @@ class SimulateController extends Controller
             'type' => 'personal-accidents',
             'isPublic' => true,
         ] + $this->personalAccidentsLimitsProps();
+
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -2585,7 +2632,8 @@ class SimulateController extends Controller
                     'note',
                     null,
                     'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
-                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
+                    // LF-100313 — a origem é a da lead (microsite ou centro).
+                    ['source' => $simulation->lead?->source ?? 'centro_lf', 'simulation_id' => $simulation->id],
                 );
             } catch (\Throwable $e) {
                 Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [

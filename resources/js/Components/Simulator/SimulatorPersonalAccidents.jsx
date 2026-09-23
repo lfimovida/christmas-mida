@@ -18,7 +18,7 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
 // the same bounds the server enforces before calling Real Vida (LF-1153).
-export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null }) {
+export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null, consultor = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -320,7 +320,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
         try {
             const routeName = isPublic ? "simulate-personal-accidents-public" : "simulate-personal-accidents";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {

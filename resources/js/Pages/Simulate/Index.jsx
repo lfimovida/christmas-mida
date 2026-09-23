@@ -359,6 +359,22 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                     ogImage="/img/logo.png"
                 />
                 <div className="relative min-h-screen flex flex-col">
+                    {/* LF-100313 — veio do microsite de um consultor: a
+                        simulação fica no cesto dele, e o visitante sabe com
+                        quem está a falar e como voltar à página. */}
+                    {props.consultor && (
+                        <div className="bg-neutral-900 text-white text-xs sm:text-sm px-4 py-2 text-center">
+                            Simulação com o consultor{" "}
+                            <span className="font-semibold">{props.consultor.name}</span>
+                            {" · "}
+                            <a
+                                href={route("microsite.show", props.consultor.slug)}
+                                className="underline hover:text-accent"
+                            >
+                                Voltar à página do consultor
+                            </a>
+                        </div>
+                    )}
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
                     {(type === 'health') && <SimulatorHealth {...props} />}
