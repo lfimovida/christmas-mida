@@ -2,7 +2,7 @@ import React from "react";
 import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import { toggleHealthOption, splitHealthOptionals } from "@/lib/healthOptionSelection";
 import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
 import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
@@ -14,51 +14,116 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // para selecionar a cobertura" (LF-100172).
 //
 // Uma cobertura da API pode valer VÁRIAS linhas comerciais (o código 23 são
-// quatro, o código 4 são duas) — continua a ser UMA caixa de seleção e UM
-// prémio, que é como a Real Vida a vende. Os nomes vêm do catálogo
+// quatro, o código 4 são duas) — continua a ser UMA cobertura e UM prémio, que
+// é como a Real Vida a vende. Os nomes vêm do catálogo
 // (`@/lib/healthCoverageCatalog`, LF-100302), nunca do campo `descricao` da
 // API, que é a etiqueta interna da seguradora («Cmp Saude 2»).
 //
+// CADA LINHA COMERCIAL TEM A SUA CAIXA (LF-100303). Uma caixa só na primeira
+// linha e nenhuma nas outras lia-se como «quatro coberturas, três
+// indisponíveis»: o cliente marcou «Morte por Acidente», viu «Ambulatório em
+// Caso de Acidente» por baixo sem caixa e reportou que «a cobertura de baixo
+// também está a ser selecionada» — não tinha como saber que era a mesma. O
+// simulador da própria Real Vida, que ele tinha aberto ao lado, desenha uma
+// caixa por linha e marcar uma marca o grupo. É isso que se faz aqui: N caixas,
+// TODAS ligadas à MESMA chave de opção, todas a espelhar o mesmo estado, e
+// qualquer uma delas alterna o grupo inteiro. A ligação passa a ser VISÍVEL
+// (as caixas marcam-se juntas) em vez de implícita (a ausência de caixa).
+//
+// O que NÃO muda: a seleção continua a ser uma chave só (`toggleHealthOption`,
+// a matriz de exclusões) e o prémio soma-se UMA vez por cobertura — as N caixas
+// são N vistas do mesmo bit, não N opções. `healthCoverageLinesGrouped.test.mjs`
+// prova as duas coisas contra uma implementação com estado por linha.
+//
+// Acessibilidade: cada caixa tem como nome a SUA linha (o <label for> de cada
+// uma); o facto de serem uma cobertura só anuncia-se pelo <fieldset> com uma
+// <legend> só para leitores de ecrã, que diz que marcar uma marca todas. Uma
+// caixa única com o nome das quatro linhas concatenadas era o que havia antes.
+//
 // O `id` deriva da chave da opção devolvida pela API (`tipo-código-capital`),
-// única entre os três planos mostrados ao mesmo tempo. Um `id` pelo índice da
-// linha colidiria entre cartões e partiria o `htmlFor` em silêncio, que é
-// exatamente a classe de erro que isto corrige.
+// única entre os três planos mostrados ao mesmo tempo; nas coberturas de várias
+// linhas leva ainda o número da linha (`-linha-N`), para que cada <label for>
+// aponte para a SUA caixa. Um `id` pelo índice da linha colidiria entre cartões
+// e partiria o `htmlFor` em silêncio, que é exatamente a classe de erro que
+// isto corrige.
+//
+// Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
+// (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
+// são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
+const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange";
+
+const CoverageLineText = ({ linha, i }) => (
+    <>
+        <p
+            className={`font-light break-words ${
+                i > 0 ? "pt-2" : linha.detalhe ? "pt-1" : "pt-3"
+            }`}
+        >
+            {linha.nome}
+        </p>
+        {linha.detalhe && (
+            <p
+                className="break-words"
+                style={{
+                    fontSize: 10,
+                }}
+            >
+                {linha.detalhe}
+            </p>
+        )}
+    </>
+);
+
 const OptionalCoverageRow = ({ item, planKey, onOptionalToggle }) => {
     const inputId = `cobertura-${item.key}`;
+    const toggle = () => onOptionalToggle && onOptionalToggle(item.key, planKey);
 
+    if (item.linhas.length === 1) {
+        return (
+            <label
+                htmlFor={inputId}
+                className="block p-2 pl-8 pr-2 relative cursor-pointer"
+            >
+                <Checkbox
+                    id={inputId}
+                    checked={item.isSelected}
+                    onChange={toggle}
+                    className={`left-0 top-4 ${CHECKBOX_CLASSES}`}
+                ></Checkbox>
+                <CoverageLineText linha={item.linhas[0]} i={0} />
+            </label>
+        );
+    }
+
+    // Várias linhas comerciais, uma cobertura: uma caixa por linha, todas a
+    // mesma opção. `min-w-0` porque um <fieldset> nasce com
+    // `min-inline-size: min-content` e sairia da coluna do cartão com um nome
+    // comprido; o resto das classes é o que a linha simples tem.
+    const nomes = item.linhas.map((linha) => linha.nome);
     return (
-        <label
-            htmlFor={inputId}
-            className="block p-2 pl-8 pr-2 relative cursor-pointer"
-        >
-            <Checkbox
-                id={inputId}
-                checked={item.isSelected}
-                onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
-            ></Checkbox>
-            {item.linhas.map((linha, i) => (
-                <div key={i}>
-                    <p
-                        className={`font-light break-words ${
-                            i > 0 ? "pt-2" : linha.detalhe ? "pt-1" : "pt-3"
-                        }`}
+        <fieldset className="block min-w-0 p-2 pl-8 pr-2 relative">
+            <legend className="sr-only">
+                {`Cobertura única com ${item.linhas.length} linhas — marcar uma marca todas: ${nomes.join(", ")}`}
+            </legend>
+            {item.linhas.map((linha, i) => {
+                const lineId = `${inputId}-linha-${i + 1}`;
+                return (
+                    <label
+                        key={i}
+                        htmlFor={lineId}
+                        className="block relative cursor-pointer"
                     >
-                        {linha.nome}
-                    </p>
-                    {linha.detalhe && (
-                        <p
-                            className="break-words"
-                            style={{
-                                fontSize: 10,
-                            }}
-                        >
-                            {linha.detalhe}
-                        </p>
-                    )}
-                </div>
-            ))}
-        </label>
+                        <Checkbox
+                            id={lineId}
+                            checked={item.isSelected}
+                            onChange={toggle}
+                            className={`-left-8 top-2 ${CHECKBOX_CLASSES}`}
+                        ></Checkbox>
+                        <CoverageLineText linha={linha} i={i} />
+                    </label>
+                );
+            })}
+        </fieldset>
     );
 };
 
@@ -118,10 +183,19 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                 key={i}
                                 className="flex justify-between items-center gap-2 border-b-2 p-2 border-primary"
                             >
-                                <span className="font-light flex-1 min-w-0 break-words">
+                                <span className="font-light flex-1 break-words">
                                     {item.l}
                                 </span>
-                                <span className="font-bold whitespace-nowrap flex-shrink-0">{item.r}</span>
+                                {/* LF-100318. O valor pode quebrar linha (alinhado à
+                                    direita); o nome (sem `min-w-0`) nunca fica mais estreito
+                                    do que a sua palavra mais comprida. Com o
+                                    valor `whitespace-nowrap flex-shrink-0`, «8 consultas,
+                                    2 exames e 2 análises por ano» media mais do que a linha
+                                    inteira e o nome ficava com 0 px (letras empilhadas,
+                                    scroll horizontal) — a 375 px e também em ecrã largo,
+                                    onde o cartão é uma de três colunas. Os valores curtos
+                                    («50.000 €») continuam numa linha só. */}
+                                <span className="font-bold text-right">{item.r}</span>
                             </div>
                         );
                     })}
@@ -183,6 +257,8 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 };
 
 export default function SimulatorHealthResult({ data, simulationToken, isPublic = false, onNewSimulation }) {
+    // LF-100310 — modal temporizado + botão «Quero ser contactado», só no público.
+    const contact = useContactPreference(isPublic ? simulationToken : null);
     // Map API plan types to display names
     const planTypeMap = {
         40: 'SIMPLES',
@@ -394,7 +470,19 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                     Seguro de saúde para <b>{data?.numberOfPeople || 1} {data?.numberOfPeople === 1 ? 'pessoa' : 'pessoas'}</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
-                    <div className="grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 font-bold">
+                    {/* Três colunas só a partir de `xl`, 1280 px (LF-100318). Com
+                        `md`, a 768 px cada linha de cobertura ficava com ~160 px
+                        úteis e a 1024 px com ~200: ao lado de «Hospitalização» ou
+                        «Ambulatório» não cabia o valor, e «50.000 €» partia-se em
+                        duas linhas (medido em tests/js/healthTotalCabeEmTelemovel).
+                        Abaixo de 1280 px os cartões empilham-se, como no telemóvel.
+                        Medido na revisão do PR #379: com `lg` (1024 px) quatro
+                        quantias partem-se («100.000 €» fica «100.000» / «€»); com
+                        o valor em `text-sm` continua uma partida a 1024; com um
+                        espaço não separável antes do «€» o valor deixa de partir
+                        mas sai da linha. Três colunas limpas só a partir de
+                        ~1088 px. */}
+                    <div className="grid mb-4 grid-cols-1 xl:grid-cols-3 gap-2 xl:gap-1 font-bold">
                         {processedPlans.simples && (
                             <CardResult
                                 name="Simples"
@@ -472,6 +560,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                 )}
 
                 <div className="w-full pb-8 text-center uppercase px-4">
+                    <ContactRequestButton contact={contact} />
                     <Button
                         onClick={() => {
                             window.print();
@@ -493,7 +582,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                     </Button>
                 </div>
             </section>
-            {isPublic && <ContactPreferenceModal simulationToken={simulationToken} />}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

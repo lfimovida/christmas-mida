@@ -1,8 +1,92 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { Button } from "@headlessui/react";
+
+// LF-100310 — o ÚNICO sítio do atraso. O «Deseja ser contactado?» disparava aos
+// 3 s, antes de alguém conseguir ler três cartões de plano («penso que aparece
+// muito cedo, temos de dar mais tempo» — Francisco, 23/09). Vive aqui, e só
+// aqui: os simuladores não passam atraso nenhum — quem monta o modal chama
+// `useContactPreference`, e o temporizador é o desse hook. O modal não é
+// fechável sem responder, e o temporizador só o abre uma vez por simulação:
+// depois de respondido, só o botão «Quero ser contactado» o reabre.
+export const CONTACT_PROMPT_DELAY_MS = 20_000;
+
+// LF-100310 — o estado do pedido de contacto, partilhado entre o modal e o
+// botão «Quero ser contactado» dos resultados. O simulador passa o token da
+// simulação pública (ou `null` fora do público / sem resultados) e recebe:
+//   • `modalProps` — para espalhar no <ContactPreferenceModal>: é assim que o
+//     botão e o temporizador abrem o MESMO modal, com o MESMO token;
+//   • `requestContact` — o clique no botão;
+//   • `answered` — null (sem resposta) / false («Não») / true («Sim» confirmado).
+// Um token novo (nova simulação) recomeça tudo: temporizador e resposta.
+export function useContactPreference(simulationToken) {
+    const token = simulationToken || null;
+    const [show, setShow] = useState(false);
+    const [answered, setAnswered] = useState(null);
+    // O temporizador lê a resposta por ref: um «Não» dado antes de ele
+    // disparar não pode ser desfeito por ele a reabrir o modal.
+    const answeredRef = useRef(null);
+
+    useEffect(() => {
+        answeredRef.current = null;
+        setAnswered(null);
+        setShow(false);
+        if (!token) return undefined;
+
+        const timer = setTimeout(() => {
+            if (answeredRef.current === null) setShow(true);
+        }, CONTACT_PROMPT_DELAY_MS);
+
+        return () => clearTimeout(timer);
+    }, [token]);
+
+    const requestContact = useCallback(() => {
+        // Um «Sim» confirmado já criou a lead e avisou a equipa: repetir o
+        // pedido só fabricava uma segunda. O botão mostra «Pedido registado».
+        if (answeredRef.current === true) return;
+        setShow(true);
+    }, []);
+
+    const onAnswered = useCallback((wantsContact) => {
+        answeredRef.current = wantsContact;
+        setAnswered(wantsContact);
+        setShow(false);
+    }, []);
+
+    return {
+        enabled: token !== null,
+        show,
+        answered,
+        requestContact,
+        modalProps: { simulationToken: token, show, onAnswered },
+    };
+}
+
+// LF-100310 — o botão persistente dos resultados, ao lado de «Imprimir
+// Simulação» / «Nova Simulação»: quem fechou o modal com «Não» e mudou de
+// ideias abre-o outra vez daqui. Recebe o objeto do `useContactPreference`;
+// sem ele (simulador interno) não desenha nada.
+export function ContactRequestButton({ contact, className = "" }) {
+    if (!contact?.enabled) return null;
+
+    const done = contact.answered === true;
+    const look = done
+        ? "bg-secondary text-primary cursor-default"
+        : "bg-accent hover:bg-accent-hover text-white";
+
+    return (
+        <Button
+            type="button"
+            onClick={contact.requestContact}
+            disabled={done}
+            className={`m-2 md:m-8 print:hidden ${look} p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto ${className}`}
+        >
+            {done ? "Pedido registado" : "Quero ser contactado"}
+        </Button>
+    );
+}
 
 // LF-100143 — a preferência de contacto é agora autenticada pelo public_token
 // da própria simulação (o padrão de publico/docs/{token} e publico/rgpd/{token}),
@@ -10,8 +94,9 @@ import { Button } from "@headlessui/react";
 // LF-100257 — o contacto (email/telefone + consentimento) saiu do formulário
 // e chega aqui: o «Sim» abre o passo 2 para pedir os dados. Sem contacto não
 // há lead nem registo de consentimento — só o booleano fica guardado.
-export default function ContactPreferenceModal({ simulationToken, onClose }) {
-    const [show, setShow] = useState(false);
+// LF-100310 — quem abre e fecha é o `useContactPreference` (temporizador ou
+// botão); o modal só sabe responder. Monta-se com `{...contact.modalProps}`.
+export default function ContactPreferenceModal({ simulationToken, show = false, onAnswered }) {
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
     const [email, setEmail] = useState("");
@@ -19,21 +104,23 @@ export default function ContactPreferenceModal({ simulationToken, onClose }) {
     const [marketingConsent, setMarketingConsent] = useState(false);
     const [error, setError] = useState("");
 
+    // O formulário pertence a UMA simulação: se o token muda com o modal
+    // montado (nova simulação sem desmontar os resultados), o passo 2 de há
+    // pouco — com o email de outra pessoa, ou já confirmado — não pode
+    // reaparecer.
     useEffect(() => {
-        // Show modal after 3 seconds
-        const timer = setTimeout(() => {
-            setShow(true);
-        }, 3000);
-
-        return () => clearTimeout(timer);
-    }, []);
+        setStep(1);
+        setEmail("");
+        setPhone("");
+        setMarketingConsent(false);
+        setError("");
+    }, [simulationToken]);
 
     const postPreference = async (payload) => {
         setLoading(true);
         try {
             await window.axios.post(route('simulations.update-contact', simulationToken), payload);
-            setShow(false);
-            if (onClose) onClose();
+            if (onAnswered) onAnswered(payload.wants_contact);
         } catch (error) {
             const message = error?.response?.data?.error
                 || 'Não foi possível registar. Tente novamente.';
@@ -45,12 +132,6 @@ export default function ContactPreferenceModal({ simulationToken, onClose }) {
     };
 
     const handleResponse = async (wantsContact) => {
-        if (!simulationToken) {
-            setShow(false);
-            if (onClose) onClose();
-            return;
-        }
-
         if (!wantsContact) {
             await postPreference({ wants_contact: false });
             return;
