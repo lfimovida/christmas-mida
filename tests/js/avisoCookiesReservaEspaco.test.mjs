@@ -219,16 +219,52 @@ for (const forma of FORMAS) {
                         `aviso ${medida.avisoTopo} (altura ${medida.avisoAltura})`,
                 );
 
-                // A garantia: OU o botão está livre aqui, OU há scroll que
-                // falta fazer. O defeito era não haver nem uma coisa nem
-                // outra — numa página curta não há scroll nenhum, por isso
-                // "em repouso" é a única oportunidade que o visitante tem.
                 const livre =
                     medida.alcancavel &&
                     medida.botaoFundo <= medida.avisoTopo &&
                     medida.botaoTopo >= 0;
 
-                if (scrollToBottom || medida.scrollMaximo === 0) {
+                if (forma.nome === 'curta') {
+                    // A página curta exige DUAS coisas, e só as duas juntas
+                    // dizem o que a correcção promete.
+                    //
+                    // Porque não chega «livre OU ainda há scroll para fazer»:
+                    // essa alternativa aceita como saída um scroll que a
+                    // própria reserva acabou de inventar. Apagando só a regra
+                    // do `min-h-screen` e ficando com o `padding-bottom`, a
+                    // página cresce 203 px, o botão continua tapado EM
+                    // REPOUSO (1136–1184 debaixo do aviso a 997) e o teste
+                    // passava à mesma, porque os 203 px de scroll novo
+                    // contavam como escapatória. Medido.
+                    //
+                    // Numa página que cabia na janela não há scroll nenhum a
+                    // fazer: ou o botão nasce acima do aviso, ou o visitante
+                    // não tem como lá chegar.
+                    assert.ok(
+                        livre,
+                        `botão ${medida.botaoTopo}–${medida.botaoFundo}, aviso ${medida.avisoTopo}, ` +
+                            `centro devolve "${medida.quemEstaPorCima}" — numa página curta não há ` +
+                            'scroll nenhum para compensar',
+                    );
+
+                    // E a reserva não pode fazer aparecer scroll onde não
+                    // havia: o encolhimento do `min-h-screen` devolve à altura
+                    // da janela exactamente o que o `padding-bottom` lhe
+                    // acrescenta. 1 px de tolerância porque a altura do aviso é
+                    // fraccionária e a reserva arredonda para cima.
+                    assert.ok(
+                        medida.scrollMaximo <= 1,
+                        `a reserva inventou ${medida.scrollMaximo} px de scroll numa página que ` +
+                            `cabia na janela (documento ${medida.alturaDocumento} para ${altura} px ` +
+                            'de janela): o botão passa a depender de o visitante descer',
+                    );
+                    assert.ok(
+                        medida.alturaDocumento <= altura + 1,
+                        `o documento ficou com ${medida.alturaDocumento} px numa janela de ${altura}`,
+                    );
+                } else if (scrollToBottom) {
+                    // Página comprida: descer É a saída legítima, mas no fim
+                    // do scroll já não há desculpa nenhuma.
                     assert.ok(
                         livre,
                         `botão ${medida.botaoTopo}–${medida.botaoFundo}, aviso ${medida.avisoTopo}, ` +
