@@ -329,6 +329,19 @@ html.lf-cookie-notice-open .lf-fit-above-cookies {
     max-height: calc(100dvh - var(--lf-cookie-notice-height, 0px));
 }
 
+/* Revisão do #377: encolher a Sheet não chega se o cabeçalho não encolher com
+   ela. O cabeçalho da Mida (título + avatar) mede ~219 px a 390 de largura, e
+   o aviso ~377 px (435 com «Personalizar»): a 390×600, ou a 390×700 com as
+   categorias abertas, sobra menos do que cabeçalho + compositor, e como o
+   cabeçalho não descia abaixo do seu conteúdo (min-height: auto) empurrava o
+   compositor para fora da Sheet, por baixo do aviso. Enquanto o aviso está à
+   vista o cabeçalho cede primeiro — corta-se por baixo (o avatar), o título e
+   o fecho ficam no topo. Sem aviso nada muda. */
+html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
+    min-height: 0;
+    overflow: hidden;
+}
+
 /* Toasts (sonner). Não são nossos: o sonner põe `--offset-bottom` (e
    `--mobile-offset-bottom` até 600 px) inline no <ol> e posiciona com
    `[data-sonner-toaster][data-y-position=bottom] { bottom: var(...) }`.

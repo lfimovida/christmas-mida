@@ -269,27 +269,47 @@ await test('com «Personalizar» o aviso cresce e a Mida sobe com ele', async ()
     await page.close();
 });
 
-await test('a 390 de largura, com a Mida aberta, o compositor fica acima do aviso', async () => {
-    const page = await abrir(844, 390);
-    await page.locator(MIDA).click();
-    const caixa = page.getByPlaceholder('Escreva a sua mensagem…');
-    await caixa.waitFor();
-    await page.waitForTimeout(700); // animação de entrada da Sheet
+// A 390 de largura o aviso mede ~377 px (435 com «Personalizar»): num ecrã
+// de 600-700 px sobra menos do que o cabeçalho da Mida (avatar, ~219 px) mais
+// o compositor. Encolher a Sheet não chega se o cabeçalho não encolher com
+// ela — o compositor era empurrado para fora da Sheet, para baixo do aviso
+// (revisão do #377). O `elementFromPoint` não serve aqui: com a Sheet modal o
+// Radix põe `pointer-events: none` no aviso e o ponto «atravessa-o», mesmo com
+// o aviso pintado por cima. Mede-se geometria.
+for (const [altura, personalizar] of [[844, false], [700, false], [700, true], [600, false]]) {
+    const nome = `390×${altura}${personalizar ? ' com «Personalizar»' : ''}`;
+    await test(`${nome}, com a Mida aberta, o compositor fica acima do aviso`, async () => {
+        const page = await abrir(altura, 390);
+        if (personalizar) {
+            await page.getByRole('button', { name: 'Personalizar' }).click();
+            await page.waitForTimeout(300);
+        }
+        await page.locator(MIDA).click();
+        const caixa = page.getByPlaceholder('Escreva a sua mensagem…');
+        await caixa.waitFor();
+        await page.waitForTimeout(700); // animação de entrada da Sheet
 
-    const m = await page.evaluate((AVISO) => {
-        const aviso = document.querySelector(AVISO).getBoundingClientRect();
-        const t = document.querySelector('textarea[placeholder="Escreva a sua mensagem…"]').getBoundingClientRect();
-        return { avisoTopo: aviso.top, avisoAltura: aviso.height, caixaTopo: t.top, caixaFundo: t.bottom };
-    }, AVISO);
+        const m = await page.evaluate((AVISO) => {
+            const aviso = document.querySelector(AVISO).getBoundingClientRect();
+            const ta = document.querySelector('textarea[placeholder="Escreva a sua mensagem…"]');
+            const t = ta.getBoundingClientRect();
+            const s = ta.closest('[role="dialog"]').getBoundingClientRect();
+            return { avisoTopo: aviso.top, avisoAltura: aviso.height, caixaTopo: t.top, caixaFundo: t.bottom, sheetFundo: s.bottom };
+        }, AVISO);
 
-    console.log(`     aviso ${Math.round(m.avisoTopo)} (altura ${Math.round(m.avisoAltura)}) / compositor ${Math.round(m.caixaTopo)}–${Math.round(m.caixaFundo)}`);
+        console.log(
+            `     aviso ${Math.round(m.avisoTopo)} (altura ${Math.round(m.avisoAltura)}) / ` +
+                `sheet até ${Math.round(m.sheetFundo)} / compositor ${Math.round(m.caixaTopo)}–${Math.round(m.caixaFundo)}`,
+        );
 
-    assert.ok(m.avisoAltura > 100, 'o aviso está à vista');
-    assert.ok(m.caixaTopo > 0, 'o compositor está dentro da janela');
-    assert.ok(m.caixaFundo <= m.avisoTopo, `o compositor (fundo ${m.caixaFundo}) está por baixo do aviso (topo ${m.avisoTopo})`);
+        assert.ok(m.avisoAltura > 100, 'o aviso está à vista');
+        assert.ok(m.caixaTopo > 0, 'o compositor está dentro da janela');
+        assert.ok(m.caixaFundo <= m.sheetFundo, `o compositor (fundo ${m.caixaFundo}) sai da Sheet (fundo ${m.sheetFundo})`);
+        assert.ok(m.caixaFundo <= m.avisoTopo, `o compositor (fundo ${m.caixaFundo}) está por baixo do aviso (topo ${m.avisoTopo})`);
 
-    await page.close();
-});
+        await page.close();
+    });
+}
 
 await browser.close();
 servidor.close();

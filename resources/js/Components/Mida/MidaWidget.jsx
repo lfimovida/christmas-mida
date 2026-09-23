@@ -767,7 +767,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     {...(stage ? { inert: "" } : {})}
                     className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20 lf-fit-above-cookies"
                 >
-                    <SheetHeader className="p-0 gap-0 border-b text-left">
+                    {/* LF-100298 — `lf-shrink-above-cookies`: com o aviso de cookies à vista o
+                        cabeçalho cede altura para o compositor não sair da Sheet (app.css). */}
+                    <SheetHeader className="p-0 gap-0 border-b text-left lf-shrink-above-cookies">
                         <div
                             className="relative px-4 pt-3 pb-2"
                             style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
