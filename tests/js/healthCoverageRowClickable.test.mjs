@@ -79,9 +79,26 @@ const tags = (name) => html.match(new RegExp(`<${name}\\b[^>]*>`, "g")) || [];
 
 const checkboxes = tags("input").filter((t) => attr(t, "type") === "checkbox");
 const labels = tags("label");
+const ids0 = () => checkboxes.map((t) => attr(t, "id"));
 
-const esperadas = data.opcoesPlano.length * opcionais.length; // 3 x 6 = 18
-assert(checkboxes.length === esperadas, `${esperadas} caixas de seleção, uma por cobertura opcional (vi ${checkboxes.length})`);
+// Seis linhas por cartão nos planos 40 e 41 — mas não no Total: lá, os códigos
+// 4 (Morte por Acidente) e 42 (Ambulatório, nos dois capitais) já vêm no prémio
+// e deixaram de ser oferecidos (LF-100173 §8 pergunta 4; a prova de que é a
+// decisão certa está em `healthTotalIncluidas.test.mjs`, esta linha só conta).
+// Sobram lá as três de Estomatologia/Dentinet.
+//
+// O perigo que ESTE ficheiro testa — três cartões com as mesmas posições de
+// linha — não se perde com isso: os planos 40 e 41 continuam a repetir as seis
+// posições um do outro, que é quanto basta para um `id` pelo índice colidir.
+const INCLUIDAS_NO_TOTAL = [4, 42];
+const noTotal = opcionais.filter((c) => !INCLUIDAS_NO_TOTAL.includes(c.codigo)).length;
+const esperadas = opcionais.length * 2 + noTotal; // 6 + 6 + 3 = 15
+assert(noTotal === 3, `o Total oferece 3 das ${opcionais.length} linhas do fixture (vi ${noTotal})`);
+assert(checkboxes.length === esperadas, `${esperadas} caixas de seleção (vi ${checkboxes.length})`);
+assert(
+    !ids0().some((id) => /^cobertura-42-(4|42)-/.test(id)),
+    "no Total não há caixa para Morte por Acidente nem para o Ambulatório",
+);
 
 // 1. toda a caixa tem `id`.
 const ids = checkboxes.map((t) => attr(t, "id"));
@@ -92,7 +109,7 @@ assert(new Set(ids).size === ids.length, `os ${ids.length} id são únicos entre
 
 // 3. cada caixa tem um <label for> que a referencia.
 const fors = labels.map((t) => attr(t, "for")).filter(Boolean);
-assert(labels.length === esperadas, `há um <label> por linha opcional (vi ${labels.length})`);
+assert(labels.length === esperadas, `há um <label> por linha opcional oferecida (vi ${labels.length})`);
 assert(new Set(fors).size === fors.length, "nenhum id é reclamado por dois <label>");
 for (const id of ids) {
     assert(fors.includes(id), `a caixa ${id} é referenciada por um <label for>`);
@@ -101,7 +118,7 @@ for (const id of ids) {
 // 4. o `id` vem da chave da API (`tipo-código-capital`), não da posição: é isso
 // que o torna estável e único. As duas capitais de Ambulatório do plano 41 são
 // linhas diferentes com id diferentes; a mesma linha do plano 40 é outra ainda.
-for (const esperado of ["cobertura-41-42-1000", "cobertura-41-42-2000", "cobertura-40-42-1000"]) {
+for (const esperado of ["cobertura-41-42-1000", "cobertura-41-42-2000", "cobertura-40-42-1000", "cobertura-42-43-250", "cobertura-40-43-250"]) {
     assert(ids.includes(esperado), `existe a caixa ${esperado} (id derivado da chave da API)`);
 }
 

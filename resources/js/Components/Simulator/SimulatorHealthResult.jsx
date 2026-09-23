@@ -3,8 +3,9 @@ import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
-import { toggleHealthOption } from "@/lib/healthOptionSelection";
+import { toggleHealthOption, splitHealthOptionals } from "@/lib/healthOptionSelection";
 import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
+import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 
 // Uma linha de cobertura opcional. A linha INTEIRA é o comando: o conteúdo vive
 // dentro de um <label> ligado à caixa de seleção, por isso clicar no nome da
@@ -124,40 +125,57 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             </div>
                         );
                     })}
-                    <div className="w-full pb-4 mt-4">
-                        <div className="bg-lf-blue text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
-                            Opcionais
-                        </div>
-                    </div>
-                    <div className="bg-primary p-4 text-primary rounded-3xl">
-                        <div className="text-accent">
-                            <span>Ambulatório</span>
-                        </div>
-                        <div className="w-full text-white ">
-                            {optional.map((item, i) => (
-                                <OptionalCoverageRow
-                                    key={i}
-                                    item={item}
-                                    planKey={planKey}
-                                    onOptionalToggle={onOptionalToggle}
-                                />
-                            ))}
-                        </div>
+                    {/* Um título de grupo sem nada por baixo é uma promessa por
+                        cumprir: no Total o grupo «Ambulatório» ficou vazio, porque
+                        essas coberturas passaram para as incluídas lá em cima
+                        (LF-100173). Cada grupo — e a secção inteira — só aparece se
+                        tiver linhas. */}
+                    {(optional.length > 0 || optional2.length > 0) && (
+                        <>
+                            <div className="w-full pb-4 mt-4">
+                                <div className="bg-lf-blue text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
+                                    Opcionais
+                                </div>
+                            </div>
+                            <div className="bg-primary p-4 text-primary rounded-3xl">
+                                {optional.length > 0 && (
+                                    <>
+                                        <div className="text-accent">
+                                            <span>Ambulatório</span>
+                                        </div>
+                                        <div className="w-full text-white ">
+                                            {optional.map((item, i) => (
+                                                <OptionalCoverageRow
+                                                    key={i}
+                                                    item={item}
+                                                    planKey={planKey}
+                                                    onOptionalToggle={onOptionalToggle}
+                                                />
+                                            ))}
+                                        </div>
+                                    </>
+                                )}
 
-                        <div className="text-accent">
-                            <span>Estomatologia / Rede Dentária</span>
-                        </div>
-                        <div className="w-full text-white ">
-                            {optional2.map((item, i) => (
-                                <OptionalCoverageRow
-                                    key={i}
-                                    item={item}
-                                    planKey={planKey}
-                                    onOptionalToggle={onOptionalToggle}
-                                />
-                            ))}
-                        </div>
-                    </div>
+                                {optional2.length > 0 && (
+                                    <>
+                                        <div className="text-accent">
+                                            <span>Estomatologia / Rede Dentária</span>
+                                        </div>
+                                        <div className="w-full text-white ">
+                                            {optional2.map((item, i) => (
+                                                <OptionalCoverageRow
+                                                    key={i}
+                                                    item={item}
+                                                    planKey={planKey}
+                                                    onOptionalToggle={onOptionalToggle}
+                                                />
+                                            ))}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </>
+                    )}
                 </div>
             </div>
         </div>
@@ -204,20 +222,40 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
         };
 
         data.opcoesPlano.forEach(plan => {
-            // Calculate base premium from mandatory coverages only
-            const basePremium = plan.coberturasObrigatorias?.reduce((sum, cov) => sum + (cov.premioTotal || 0), 0) || 0;
+            // A lista `coberturasOpcionais` da API não é toda vendável: no Total
+            // oito destas dez coberturas JÁ ESTÃO no prémio do plano, e o ecrã
+            // deixava o cliente marcá-las e pagá-las uma segunda vez
+            // (LF-100173 §8 pergunta 4). `splitHealthOptionals` separa as duas
+            // coisas UMA VEZ, e tanto o preço como o ecrã leem daqui: se só o
+            // ecrã as tirasse, uma seleção antiga continuava a somar; se só o
+            // preço as ignorasse, o cliente marcava caixas que não faziam nada.
+            const { opcionais: coberturasVendaveis, incluidas: coberturasIncluidas } =
+                splitHealthOptionals(plan.tipo, plan.coberturasOpcionais);
+
+            // Prémio anual do plano sem opcionais, tal como a API o devolve
+            // (`premioTotal`: já com o desconto de agregado e com os encargos
+            // legais — INEM 5 % + Imposto do Selo 2,5 %). É o valor que o
+            // simulador da própria Real Vida mostra e o que o cliente paga.
+            //
+            // Somar as obrigatórias — o que estava aqui — dava ao Total o preço
+            // do COMPLETO: 33,66 €/mês em vez de 100,45 €. É o mesmo defeito que
+            // o resto deste PR corrige do outro lado: a API lista no Total as
+            // obrigatórias do Completo e cobra ~3× mais, porque o plano contém
+            // mais do que lista. Aqui isso fazia-o parecer barato; do outro lado
+            // fazia-nos vender-lhe o que ele já tem.
+            const basePremium = healthPlanBasePremium(plan, data);
 
             // Get plan type key
             const planKey = plan.tipo === 40 ? 'simples' : plan.tipo === 41 ? 'completo' : 'total';
 
             // Calculate current premium: base + selected optionals
-            const selectedOptionalsPremium = plan.coberturasOpcionais?.reduce((sum, cov) => {
+            const selectedOptionalsPremium = coberturasVendaveis.reduce((sum, cov) => {
                 const covKey = `${plan.tipo}-${cov.codigo}-${cov.capital || '0'}`;
                 if (selectedOptionals[planKey].has(covKey)) {
                     return sum + (cov.premioTotal || 0);
                 }
                 return sum;
-            }, 0) || 0;
+            }, 0);
 
             const currentPremium = basePremium + selectedOptionalsPremium;
             const monthlyPremium = currentPremium / 12;
@@ -227,17 +265,26 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
             // da API não é «sem limite», é o campo não vir — quando o catálogo
             // não souber o valor, a linha fica sem nada à direita, porque uma
             // afirmação errada é pior do que uma ausência.
-            const mandatory = plan.coberturasObrigatorias?.flatMap(cov =>
+            //
+            // As INCLUÍDAS entram nesta mesma lista, a seguir às que a API
+            // declara. Não é um pormenor de arrumação: o Total INCLUI o que o
+            // Completo vende à parte, e é isso que o torna o plano caro. Apagar
+            // as linhas do ecrã fazia o Total parecer o plano que oferece MENOS
+            // — o contrário da verdade, e a leitura que um cliente faria de uma
+            // coluna mais curta. Ficam onde já estão as outras incluídas, com a
+            // mesma forma: nome à esquerda, capital à direita, sem caixa de
+            // seleção e sem preço. Que é o que elas são.
+            const mandatory = [...(plan.coberturasObrigatorias || []), ...coberturasIncluidas].flatMap(cov =>
                 healthCoverageLines(plan.tipo, cov).linhas.map(linha => ({
                     l: linha.nome,
                     r: linha.detalhe
                 }))
-            ) || [];
+            );
 
             const optional = [];
             const optional2 = [];
 
-            plan.coberturasOpcionais?.forEach(cov => {
+            coberturasVendaveis.forEach(cov => {
                 const desc = (cov.descricao || '').toUpperCase();
                 const code = cov.codigo;
                 const capital = cov.capital || 0;
