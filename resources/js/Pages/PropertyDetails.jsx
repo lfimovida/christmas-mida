@@ -9,6 +9,7 @@ import SeoHead from "@/Components/SeoHead";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
+import { areaLabel, lotSizeLabel, priceLabel } from "@/lib/propertyDisplay";
 
 export default function PropertyDetails({ property }) {
     // Load favorites from localStorage
@@ -91,22 +92,47 @@ export default function PropertyDetails({ property }) {
         phone: property.agent_phone || "351912653866", // Default fallback phone
     };
 
+    const propertyType = property.property_type || property.type || "Propriedade";
+    const propertyLocation = property.location || "";
+
     // Property details from property object
+    //
+    // LF-100295 — TODOS os campos deste bloco tinham um valor inventado do
+    // outro lado do `||`, e como `0` e `null` são ambos falsy em JavaScript um
+    // imóvel por preencher não aparecia vazio: aparecia **com as medidas de
+    // outra casa**, como afirmações de facto numa página dirigida a
+    // compradores. Um terreno com 0 quartos era anunciado com «3 quartos» e
+    // 108 m². Nenhum valor deste bloco pode voltar a ser um literal — cada
+    // campo diz em baixo o que faz na ausência do dado.
     const propertyDetails = {
-        grossArea: property.formatted_area || property.area || "108 m²",
-        lotSize: property.formatted_lot_size || property.lot_size || "220 m²",
-        bedrooms: property.bedrooms || 3,
-        bathrooms: property.bathrooms || 2,
-        yearBuilt: property.year_built || 2012,
-        energyRating: property.energy_rating || "B",
-        description: property.description || `Esta moradia T3 com ${property.formatted_area || property.area || "108 m²"} de área privada oferece uma distribuição prática e harmoniosa, ideal para quem procura conforto, funcionalidade e bom gosto.`,
+        grossArea: areaLabel(property),
+        lotSize: lotSizeLabel(property),
+        // Estes dois NÃO desaparecem a 0, ao contrário da área: 0 m² é
+        // fisicamente impossível e só pode ser «por preencher», mas 0 quartos
+        // é um valor verdadeiro — é o que um terreno tem. O que estava errado
+        // era o literal: `|| 3` transformava esse 0 num «3 quartos» falso.
+        // Mostrar ou esconder o «0 quartos» é a conversa da LF-100243, e o
+        // índice público mostra-o; aqui fica igual, para as duas superfícies
+        // não divergirem à conta desta correcção.
+        bedrooms: property.bedrooms ?? 0,
+        bathrooms: property.bathrooms ?? 0,
+        // Estes dois não são desenhados hoje por nenhum sítio da página. Ficam
+        // honestos na mesma: o «B» por omissão era um certificado energético
+        // — que é regulado — afirmado sobre um imóvel que não o tem.
+        yearBuilt: property.year_built || null,
+        energyRating: property.energy_rating || null,
+        // A frase automática afirmava «moradia T3» sobre qualquer imóvel. Passa
+        // a dizer só o que se sabe, no mesmo tom da descrição SEO em baixo.
+        description: property.description
+            || `${propertyType}${propertyLocation ? ` em ${propertyLocation}` : ""}${areaLabel(property) ? ` com ${areaLabel(property)} de área` : ""}. Contacte-nos para mais informações.`,
         locationDescription: property.location_description || `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.`,
     };
 
     // Dynamic SEO data
-    const propertyType = property.property_type || property.type || "Propriedade";
-    const propertyLocation = property.location || "";
-    const propertyPrice = property.formatted_price || property.price || "";
+    // Sem preço, o `${propertyPrice ? ...}` a seguir deixa cair o segmento
+    // inteiro: «Terreno em Tavira», e não «Terreno em Tavira - 0€»
+    // (LF-100295). O `|| property.price` que aqui estava reintroduzia o 0.
+    const propertyPrice = property.formatted_price || "";
     const propertyTitle = `${propertyType}${propertyLocation ? ` em ${propertyLocation}` : ""}${propertyPrice ? ` - ${propertyPrice}` : ""}`;
     const propertyDescription = property.description 
         ? `${property.description.substring(0, 150)}...`
@@ -245,7 +271,7 @@ export default function PropertyDetails({ property }) {
                                     {/* Price and Type */}
                                     <div>
                                         <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent mb-2">
-                                            {property.formatted_price || property.price}
+                                            {priceLabel(property)}
                                         </h1>
                                         <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-neutral-900 mb-2">
                                             {property.property_type || property.type}
@@ -256,10 +282,12 @@ export default function PropertyDetails({ property }) {
 
                                         {/* Stats Icons */}
                                         <div className="flex items-center gap-6 sm:gap-8">
-                                            <div className="flex items-center gap-2">
-                                                <HouseIcon className="w-6 h-6 text-neutral-700" />
-                                                <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
-                                            </div>
+                                            {propertyDetails.grossArea && (
+                                                <div className="flex items-center gap-2">
+                                                    <HouseIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
+                                                </div>
+                                            )}
                                             <div className="flex items-center gap-2">
                                                 <BedIcon className="w-6 h-6 text-neutral-700" />
                                                 <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
@@ -346,10 +374,12 @@ export default function PropertyDetails({ property }) {
 
                                             {/* Stats Icons */}
                                             <div className="flex items-center gap-6 sm:gap-8 mb-6">
-                                                <div className="flex items-center gap-2">
-                                                    <HouseIcon className="w-6 h-6 text-neutral-700" />
-                                                    <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
-                                                </div>
+                                                {propertyDetails.grossArea && (
+                                                    <div className="flex items-center gap-2">
+                                                        <HouseIcon className="w-6 h-6 text-neutral-700" />
+                                                        <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
+                                                    </div>
+                                                )}
                                                 <div className="flex items-center gap-2">
                                                     <BedIcon className="w-6 h-6 text-neutral-700" />
                                                     <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>

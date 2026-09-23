@@ -315,7 +315,14 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                         <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
                                                             <span>{house.property_type}</span>
-                                                            <span className="font-bold text-primary">{house.formatted_price}</span>
+                                                            {/* Sem preço o acessor devolve null (LF-100295): sem isto
+                                                                a célula ficava em branco, indistinguível de um preço
+                                                                que não carregou. Aqui a audiência é interna, por isso
+                                                                a palavra é a do resto do backoffice («Não definido»,
+                                                                em âmbar) e não o «Sob consulta» do site público. */}
+                                                            {house.formatted_price
+                                                                ? <span className="font-bold text-primary">{house.formatted_price}</span>
+                                                                : <span className="italic text-amber-600">Preço não definido</span>}
                                                             <span>{house.bedrooms} quartos</span>
                                                             <span>{house.bathrooms} casas de banho</span>
                                                         </div>

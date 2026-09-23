@@ -7,6 +7,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
+import { areaLabel, priceLabel } from "@/lib/propertyDisplay";
 
 export default function RealEstate({ settings, statistics, houses }) {
     const [searchTab, setSearchTab] = useState("buy"); // "buy" or "rent"
@@ -1001,7 +1002,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                                                 <div className="flex-1">
                                                                     <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                                        {property.formatted_price || property.price}
+                                                                        {priceLabel(property)}
                                                                     </h3>
                                                                     <p className="text-neutral-900 text-sm sm:text-base">
                                                                         {property.location}
@@ -1040,10 +1041,13 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 {/* Property Features Icons - Top right when badge exists */}
                                                                 {property.is_highlighted && (
                                                                     <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
-                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                            <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.formatted_area || property.area}</span>
-                                                                        </div>
+                                                                        {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                                        {areaLabel(property) && (
+                                                                            <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <span>{areaLabel(property)}</span>
+                                                                            </div>
+                                                                        )}
                                                                         <div className="flex items-center gap-1.5 sm:gap-2">
                                                                             <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                                             <span>{property.bedrooms}</span>
@@ -1067,10 +1071,13 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             ) : (
                                                                 /* Icons at the bottom when no badge */
                                                                 <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
-                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.formatted_area || property.area}</span>
-                                                                    </div>
+                                                                    {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                                    {areaLabel(property) && (
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{areaLabel(property)}</span>
+                                                                        </div>
+                                                                    )}
                                                                     <div className="flex items-center gap-1.5 sm:gap-2">
                                                                         <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                                         <span>{property.bedrooms}</span>
@@ -1192,7 +1199,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                             <div className="flex-1">
                                                 <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                    {property.formatted_price || property.price}
+                                                    {priceLabel(property)}
                                                 </h3>
                                                 <p className="text-neutral-900 text-sm sm:text-base">
                                                     {property.location}
@@ -1231,10 +1238,13 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             {/* Property Features Icons - Top right when badge exists */}
                                             {property.is_highlighted && (
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
-                                                </div>
+                                                {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                {areaLabel(property) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{areaLabel(property)}</span>
+                                                    </div>
+                                                )}
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bedrooms}</span>
@@ -1258,10 +1268,13 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         ) : (
                                             /* Icons at the bottom when no badge */
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
-                                                </div>
+                                                {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                {areaLabel(property) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{areaLabel(property)}</span>
+                                                    </div>
+                                                )}
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bedrooms}</span>

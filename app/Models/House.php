@@ -67,19 +67,46 @@ class House extends Model
     }
     
     // Accessors
+    //
+    // Os três seguem a MESMA regra, e seguem-na porque a tabela não lhes deixa
+    // outra: `price` e `area` são NOT NULL e a validação de um imóvel aceita
+    // `min:0` (RealEstateProcessController), por isso **0 é a única forma que a
+    // ausência tem de ser guardada** — um terreno por orçamentar é gravado
+    // exactamente assim. Não há zero genuíno de que o distinguir: um imóvel à
+    // venda por zero euros, ou com zero metros quadrados, não é um caso de
+    // negócio.
+    //
+    // Devolvem `null`, não uma frase: o modelo diz que **não há valor**, e é a
+    // página que decide o que escrever no lugar dele (as públicas escrevem
+    // «Sob consulta» no preço e escondem a estatística da área — ver
+    // resources/js/lib/propertyDisplay.js). Quem consome tem de tratar o null:
+    // cair para a coluna crua (`formatted_price || price`) traz o 0 de volta,
+    // agora sem o € (LF-100295).
+    //
+    // O `lot_size` já tinha guarda, mas só contra o null: `lot_size` é lançado
+    // para `decimal:2`, ou seja a string "0.00", e "0.00" é **verdadeira** em
+    // PHP (só "" e "0" são falsas). Com 0 no lote saía «0 m²» na ficha pública
+    // como os outros dois. Daí o `> 0` explícito nos três.
+
     public function getFormattedPriceAttribute()
     {
-        return number_format($this->price, 0, ',', '.') . '€';
+        return (float) $this->price > 0
+            ? number_format($this->price, 0, ',', '.') . '€'
+            : null;
     }
     
     public function getFormattedAreaAttribute()
     {
-        return number_format($this->area, 0, ',', '.') . ' m²';
+        return (float) $this->area > 0
+            ? number_format($this->area, 0, ',', '.') . ' m²'
+            : null;
     }
     
     public function getFormattedLotSizeAttribute()
     {
-        return $this->lot_size ? number_format($this->lot_size, 0, ',', '.') . ' m²' : null;
+        return (float) $this->lot_size > 0
+            ? number_format($this->lot_size, 0, ',', '.') . ' m²'
+            : null;
     }
     
     // Scopes
