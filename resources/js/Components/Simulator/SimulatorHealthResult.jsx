@@ -5,6 +5,49 @@ import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { toggleHealthOption } from "@/lib/healthOptionSelection";
 
+// Uma linha de cobertura opcional. A linha INTEIRA é o comando: o conteúdo vive
+// dentro de um <label> ligado à caixa de seleção, por isso clicar no nome da
+// cobertura, no capital ou no espaço em branco da linha alterna a seleção — e
+// não apenas nos 26x26 px da caixa, que era o que fazia parecer que "não dá
+// para selecionar a cobertura" (LF-100172).
+//
+// O `id` deriva da chave da opção devolvida pela API (`tipo-código-capital`),
+// única entre os três planos mostrados ao mesmo tempo. Um `id` pelo índice da
+// linha colidiria entre cartões e partiria o `htmlFor` em silêncio, que é
+// exatamente a classe de erro que isto corrige.
+const OptionalCoverageRow = ({ item, planKey, onOptionalToggle }) => {
+    const inputId = `cobertura-${item.key}`;
+
+    return (
+        <label
+            htmlFor={inputId}
+            className="block p-2 pl-8 pr-2 relative cursor-pointer"
+        >
+            <Checkbox
+                id={inputId}
+                checked={item.isSelected}
+                onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
+                className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
+            ></Checkbox>
+            <p
+                className={`font-light pt-1 break-words ${
+                    !item.r && "pt-3"
+                }`}
+            >
+                {item.l}
+            </p>
+            <p
+                className="break-words"
+                style={{
+                    fontSize: 10,
+                }}
+            >
+                {item.r}
+            </p>
+        </label>
+    );
+};
+
 const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle, frequency, onFrequencyChange, melhorOpcao }) => {
     // Format currency
     const formatCurrency = (value) => {
@@ -78,70 +121,28 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             <span>Ambulatório</span>
                         </div>
                         <div className="w-full text-white ">
-                            {optional.map((item, i) => {
-                                return (
-                                    <div
-                                        key={i}
-                                        className="p-2 pl-8 pr-2 relative"
-                                    >
-                                        <Checkbox
-                                            checked={item.isSelected}
-                                            onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
-                                        ></Checkbox>
-                                        <p
-                                            className={`font-light pt-1 break-words ${
-                                                !item.r && "pt-3"
-                                            }`}
-                                        >
-                                            {item.l}
-                                        </p>
-                                        <p
-                                            className="break-words"
-                                            style={{
-                                                fontSize: 10,
-                                            }}
-                                        >
-                                            {item.r}
-                                        </p>
-                                    </div>
-                                );
-                            })}
+                            {optional.map((item, i) => (
+                                <OptionalCoverageRow
+                                    key={i}
+                                    item={item}
+                                    planKey={planKey}
+                                    onOptionalToggle={onOptionalToggle}
+                                />
+                            ))}
                         </div>
 
                         <div className="text-accent">
                             <span>Estomatologia / Rede Dentária</span>
                         </div>
                         <div className="w-full text-white ">
-                            {optional2.map((item, i) => {
-                                return (
-                                    <div
-                                        key={i}
-                                        className="p-2 pl-8 pr-2 relative"
-                                    >
-                                        <Checkbox
-                                            checked={item.isSelected}
-                                            onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
-                                        ></Checkbox>
-                                        <p
-                                            className={`font-light pt-1 break-words ${
-                                                !item.r && "pt-3"
-                                            }`}
-                                        >
-                                            {item.l}
-                                        </p>
-                                        <p
-                                            className="break-words"
-                                            style={{
-                                                fontSize: 10,
-                                            }}
-                                        >
-                                            {item.r}
-                                        </p>
-                                    </div>
-                                );
-                            })}
+                            {optional2.map((item, i) => (
+                                <OptionalCoverageRow
+                                    key={i}
+                                    item={item}
+                                    planKey={planKey}
+                                    onOptionalToggle={onOptionalToggle}
+                                />
+                            ))}
                         </div>
                     </div>
                 </div>
@@ -305,10 +306,13 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
         return plans;
     };
 
-    // Handle optional coverage toggle. Mutual exclusion within a category is
-    // enforced by toggleHealthOption: a coverage offered at several capital
-    // values is one category, and choosing one value clears any other already
-    // selected in it (LF-213).
+    // Handle optional coverage toggle. All the product rules live in
+    // toggleHealthOption: at most one capital per coverage (LF-213) and the
+    // Real Vida exclusion matrix — which coverages exclude each other and the
+    // Reforço de Ambulatório's dependency on Ambulatório 2.000 € (LF-100172,
+    // matriz em LF-100173 §5). This is the ONLY place those rules are applied:
+    // the selection never leaves the browser, so nothing downstream can refuse
+    // a combination Real Vida does not sell.
     const handleOptionalToggle = (coverageKey, planKey) => {
         setSelectedOptionals(prev => ({
             ...prev,
