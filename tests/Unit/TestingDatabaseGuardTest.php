@@ -226,6 +226,20 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    /**
+     * `export DB_DATABASE=…` is a legal Dotenv line. Without the optional `export` in the
+     * pattern the guard reads nothing and goes inert on such a .env — present, and useless.
+     */
+    public function test_guard_reads_an_exported_env_line(): void
+    {
+        $case = new TestingDatabaseGuardHarness('test_guard_runs_before_refresh_database');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('mysql/lf_seguros');
+
+        $case->runGuard($this->appWithRawEnv('testing', ['driver' => 'mysql', 'database' => 'lf_seguros'], "export DB_DATABASE=lf_seguros\n"));
+    }
+
     public static function allowedDatabases(): array
     {
         return [
@@ -285,6 +299,14 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         ]));
         $app->singleton('db.factory', fn ($app) => new ConnectionFactory($app));
         $app->singleton('db', fn ($app) => new DatabaseManager($app, $app['db.factory']));
+
+        return $app;
+    }
+
+    private function appWithRawEnv(string $env, array $database, string $rawEnv): Application
+    {
+        $app = $this->app($env, $database, null);
+        file_put_contents(rtrim($app->environmentPath(), '/').'/.env', $rawEnv);
 
         return $app;
     }

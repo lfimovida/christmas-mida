@@ -116,7 +116,9 @@ abstract class TestCase extends BaseTestCase
      */
     private function environmentValue(string $contents, string $key): ?string
     {
-        if (! preg_match('/^[ \t]*'.preg_quote($key, '/').'[ \t]*=[ \t]*(.*)$/m', $contents, $matches)) {
+        // `export FOO=bar` is a legal Dotenv line; without the optional export the guard
+        // would go inert on a .env that uses it — silently, which is the failure mode.
+        if (! preg_match('/^[ \t]*(?:export[ \t]+)?'.preg_quote($key, '/').'[ \t]*=[ \t]*(.*)$/m', $contents, $matches)) {
             return null;
         }
 
