@@ -38,6 +38,17 @@
  *   porPlano — substitui `detalhes` nos planos em que o capital MUDA com o plano
  *              (a Hospitalização são 20.000 / 50.000 / 100.000 €, os reforços
  *              mudam do Completo para o Total).
+ *
+ * OBRIGATÓRIA OU OPCIONAL não se decide aqui, de propósito. A validação em
+ * browser de 23/09 viu a API devolver os códigos 4, 17, 36 e 42 na lista de
+ * OBRIGATÓRIAS do Total — a própria seguradora a dizer que já estão incluídos
+ * no prémio do Total, deixando só Estomatologia e Dentinet mesmo opcionais.
+ * Este catálogo dá o NOME e o CAPITAL de um código NUM PLANO, seja qual for a
+ * lista em que a API o mande: os capitais do Total aqui escritos são os da
+ * coluna «incluídas» da tabela comercial, que é a mesma posição. Se um dia for
+ * preciso distinguir «opcional aqui» de «já incluído aqui», a entrada já está
+ * dividida por plano e chega acrescentar-lhe um campo — mas isso é a pergunta 4
+ * do LF-100173 §8 e NÃO se decide neste cartão.
  */
 
 /** 40 Simples · 41 Completo · 42 Total — os `tipo` que a API devolve. */
@@ -102,12 +113,15 @@ export const HEALTH_COVERAGE_CATALOG = {
     42: {
         api: 'AMBULATÓRIO',
         linhas: ['Ambulatório Capital'],
-        // No Completo e no Total a API manda o capital (1.000 / 2.000 €) e é
-        // esse que se mostra. No Simples manda 0 — e aí o capital real, que a
-        // página estática traz, é 1.000 €. Era um dos dois «Sem limite» errados
-        // do cartão.
+        // Quando a API manda o capital (1.000 / 2.000 €) é esse que se mostra —
+        // ver `usaCapitalDaApi` lá em baixo; a tabela só entra quando vem 0.
+        // No Simples vem 0 e o capital real, que a página estática traz, é
+        // 1.000 € — era um dos dois «Sem limite» errados do cartão. No Total a
+        // página estática traz 3.000 €, na lista de coberturas INCLUÍDAS, que é
+        // onde a validação em browser de 23/09 encontrou o código 42 na
+        // resposta da API.
         detalhes: [''],
-        porPlano: { 40: ['1.000 €'] },
+        porPlano: { 40: ['1.000 €'], 42: ['3.000 €'] },
     },
     46: {
         api: 'CONSULTAS',

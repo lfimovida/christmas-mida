@@ -286,6 +286,66 @@ const ambulatorios = labels.map(plain).filter((t) => t.startsWith("Ambulatório 
 assert(ambulatorios.some((t) => t.includes("1.000 €")), "o Ambulatório do Simples mostra 1.000 €");
 assert(!ambulatorios.some((t) => t.includes("Sem limite")), "nenhum Ambulatório diz «Sem limite»");
 
+// ===========================================================================
+// E. A outra forma que a resposta do Total toma
+// ===========================================================================
+// A validação em browser de 23/09 viu a API devolver, no Total, os códigos 4,
+// 17, 36 e 42 na lista de OBRIGATÓRIAS — e não na de opcionais, que é como o
+// LF-100173 §2.1 os tinha registado em setembro. As duas leituras vêm de
+// respostas reais; qual delas está em vigor é a pergunta 4 do LF-100173 §8 e
+// não se decide aqui.
+//
+// O que se decide aqui é que o catálogo não pode depender dessa resposta: dá o
+// nome e o capital de um código NUM PLANO, venha ele na lista que vier. Este
+// bloco corre a mesma tabela contra a forma nova, para que um dia em que a
+// resposta mude de lista o ecrã não volte aos códigos crus em silêncio.
+console.log("\n-- E. Total com as coberturas na lista de obrigatórias --");
+
+const totalObrigatorias = {
+    tipo: 42,
+    premioTotal: 1205.34,
+    coberturasObrigatorias: [
+        cob(0, "COBERTURA PRINCIPAL", 0, 332.35),
+        cob(19, "CMP SAUDE 3", 0, 6.06),
+        cob(22, "PARTO", 0, 65.49),
+        cob(4, "MORTE POR ACIDENTE", 0, 29.11),
+        cob(17, "CMP SAUDE 1", 0, 14.55),
+        cob(36, "CMP SAUDE 2", 0, 46.57),
+        cob(42, "AMBULATORIO", 0, 291.21),
+    ],
+    coberturasOpcionais: [
+        cob(43, "ESTOMATOLOGIA", 250, 145.53),
+        cob(43, "ESTOMATOLOGIA", 500, 218.29),
+        cob(45, "DENTINET", 0, 58.21),
+    ],
+};
+
+const htmlTotal = renderPage(SimulatorHealthResult, {
+    data: { numberOfPeople: 1, opcoesPlano: [totalObrigatorias] },
+    isPublic: false,
+});
+const textoTotal = plain(htmlTotal);
+
+for (const interna of ["Cmp Saude", "CMP SAUDE", "Ambulatorio", "AMBULATORIO"]) {
+    assert(!textoTotal.includes(interna), `Total: nenhuma etiqueta interna («${interna}») na lista de incluídas`);
+}
+// Os capitais do Total são os SEUS, não os do Completo — é o que distingue uma
+// tabela por plano de uma tabela por código.
+for (const [nome, capital] of [
+    ["Hospitalização", "100.000 €"],
+    ["Reforço de capital de Hospitalização por Doenças Graves", "50.000 €"],
+    ["Reforço de capital de Ambulatório por Doenças Graves", "1.500 €"],
+    ["Ambulatório Capital", "3.000 €"],
+    ["Morte por Acidente", "25.000 €"],
+]) {
+    assert(textoTotal.includes(nome), `Total: mostra «${nome}»`);
+    assert(textoTotal.includes(capital), `Total: «${nome}» traz o capital do Total (${capital})`);
+}
+assert(!textoTotal.includes("25.000 € Reforço"), "Total: o reforço de Hospitalização não herda os 25.000 € do Completo");
+// E só Estomatologia/Dentinet continuam selecionáveis nesta forma.
+const caixasTotal = (htmlTotal.match(/<input\b[^>]*type="checkbox"/g) || []).length;
+assert(caixasTotal === 3, `Total: 3 caixas de seleção nesta forma da resposta (vi ${caixasTotal})`);
+
 if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed`);
     process.exit(1);
