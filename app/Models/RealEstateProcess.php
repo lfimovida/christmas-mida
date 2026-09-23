@@ -138,6 +138,19 @@ class RealEstateProcess extends Model
 
     public const CONTRACT_TYPE_LABELS = ['exclusivo' => 'Exclusivo', 'aberto' => 'Aberto'];
 
+    /**
+     * The terms a listing contract cannot go out or be registered without:
+     * the fee, the duration and whether it is exclusive (Lei 15/2013, art.
+     * 16.º). Exclusivity in particular is never implied — it binds the owner
+     * to pay the fee even when the sale happens elsewhere.
+     */
+    public const CONTRACT_TERM_LABELS = [
+        'listing_contract_type' => 'o tipo (exclusivo ou aberto)',
+        'listing_commission_pct' => 'a comissão',
+        'listing_contract_starts_at' => 'a data de início',
+        'listing_contract_ends_at' => 'a data de fim',
+    ];
+
     public const DEFAULT_REMINDER_TIME = '12:00';
 
     public const OFFICE_TIMEZONE = 'Europe/Lisbon';
@@ -475,6 +488,23 @@ class RealEstateProcess extends Model
             ->whereNotNull('signed_at')
             ->whereNull('rejected_at')
             ->exists();
+    }
+
+    /** Labels of the contract terms still empty, in CONTRACT_TERM_LABELS order. */
+    public function missingListingContractTerms(): array
+    {
+        $missing = [];
+        foreach (self::CONTRACT_TERM_LABELS as $field => $label) {
+            $value = $this->{$field};
+            $filled = $field === 'listing_contract_type'
+                ? in_array($value, self::CONTRACT_TYPES, true)
+                : $value !== null && $value !== '';
+            if (! $filled) {
+                $missing[] = $label;
+            }
+        }
+
+        return $missing;
     }
 
     public function hasListingContract(): bool

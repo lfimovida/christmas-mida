@@ -88,6 +88,9 @@ class RealEstateStageAutoAdvanceTest extends TestCase
             route('real-estate.process.save-contract', ['id' => $process->id]),
             [
                 'listing_contract_type' => 'exclusivo',
+                'listing_commission_pct' => 5,
+                'listing_contract_starts_at' => '2026-09-22',
+                'listing_contract_ends_at' => '2027-03-22',
                 'file' => UploadedFile::fake()->create('contrato.pdf', 50, 'application/pdf'),
             ]
         )->assertSessionHasNoErrors();

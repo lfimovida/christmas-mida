@@ -269,4 +269,26 @@ class RealEstateReminderTest extends TestCase
         // daily to «assinar e devolver» would be asking for what he already did.
         $this->assertSame([], $this->process->fresh()->ownerPendingItems());
     }
+
+    /**
+     * «Dispara o email agora» on a process where the next move is the
+     * consultant's used to send «precisa de ti para continuar:» followed by an
+     * empty list (Ricardo, 23/09/2026) — the daily reminder already refused
+     * this; the manual button did not.
+     */
+    public function test_dispara_o_email_agora_refuses_when_nothing_is_in_the_owners_hands(): void
+    {
+        $fresh = $this->makeProcess($this->consultant, ['stage' => 'Novo', 'owner_email' => 'dono.novo@example.test']);
+
+        $this->actingAs($this->consultant)
+            ->from(route('real-estate.process.detail', ['id' => $fresh->id]))
+            ->post(route('real-estate.process.send-reminder', ['id' => $fresh->id]))
+            ->assertSessionHasErrors('reminder');
+
+        Notification::assertNothingSent();
+        $this->assertSame(0, RealEstateReminderLog::count());
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $fresh->id]))
+            ->assertInertia(fn ($page) => $page->where('process.reminders.owner_pending_items', []));
+    }
 }

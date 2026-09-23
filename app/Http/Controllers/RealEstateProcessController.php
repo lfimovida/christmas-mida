@@ -898,6 +898,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->reminders_enabled,
                     'time' => $process->reminder_time ?: RealEstateProcess::DEFAULT_REMINDER_TIME,
                     'due' => $process->ownerRemindersDue(),
+                    // What the owner has to do right now. Empty means there is
+                    // nothing to remind him of, so the manual send is refused.
+                    'owner_pending_items' => $process->ownerPendingItems(),
                     'next_at_formatted' => $next?->format('d-m-Y'),
                     'next_time_formatted' => $next?->format('H:i:s'),
                     'history' => $process->reminderLogs->map(fn ($l) => [
@@ -1238,7 +1241,12 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate(self::contractTermRules() + [
+        // Partial terms may be saved as a draft; a contract being registered
+        // (or already registered) needs all of them. Nothing is pre-filled in
+        // the form, so an empty type is an unchosen type, never «exclusivo».
+        $complete = $request->hasFile('file') || $process->hasListingContract();
+
+        $validated = $request->validate(self::contractTermRules($complete) + [
             // Both optional. The signed PDF used to be required while there was
             // no contract, which made it impossible to save the terms and the
             // prepared contract alone — the link route was blocked at the door.
@@ -1250,6 +1258,13 @@ class RealEstateProcessController extends Controller
             'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
             'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
+
+        $terms = array_intersect_key($validated, RealEstateProcess::CONTRACT_TERM_LABELS);
+        if (! array_filter($terms, fn ($v) => $v !== null && $v !== '') && ! $request->hasFile('file') && ! $request->hasFile('draft')) {
+            throw ValidationException::withMessages([
+                'contract' => 'Não há nada para guardar — preenche as condições do contrato ou escolhe um ficheiro.',
+            ]);
+        }
 
         $signed = $request->file('file');
         $old = $this->storeContractFiles($process, $validated, $signed, $request->file('draft'));
@@ -1301,7 +1316,7 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate(self::contractTermRules() + [
+        $validated = $request->validate(self::contractTermRules(true) + [
             'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
         ], self::contractTermMessages() + [
             'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
@@ -1337,13 +1352,15 @@ class RealEstateProcessController extends Controller
     }
 
     /** The contract terms — shared by the paper route and the link route. */
-    private static function contractTermRules(): array
+    private static function contractTermRules(bool $complete = false): array
     {
+        $presence = $complete ? 'required' : 'nullable';
+
         return [
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+            'listing_contract_type' => $presence . '|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => $presence . '|date',
+            'listing_contract_ends_at' => $presence . '|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => $presence . '|numeric|min:0|max:100',
         ];
     }
 
@@ -1351,6 +1368,9 @@ class RealEstateProcessController extends Controller
     {
         return [
             'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
+            'listing_commission_pct.required' => 'Indica a comissão do contrato.',
+            'listing_contract_starts_at.required' => 'Indica a data de início do contrato.',
+            'listing_contract_ends_at.required' => 'Indica a data de fim do contrato.',
             'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
             'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
             'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
@@ -1414,7 +1434,7 @@ class RealEstateProcessController extends Controller
                     $process->listing_contract_draft_document_id = $make($draft, $draftPath, 'listing_contract_draft')->id;
                 }
 
-                $process->listing_contract_type = $validated['listing_contract_type'];
+                $process->listing_contract_type = $validated['listing_contract_type'] ?? null;
                 $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
                 $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
                 $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
@@ -1522,6 +1542,15 @@ class RealEstateProcessController extends Controller
         if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
             throw ValidationException::withMessages([
                 'owner_email' => 'Indica um email válido do proprietário antes de disparar o lembrete.',
+            ]);
+        }
+
+        // Same condition the daily reminder already honours: with nothing in
+        // the owner's hands the email told him the process «precisa de ti para
+        // continuar» followed by an empty list (Ricardo, 23/09/2026).
+        if ($process->ownerPendingItems() === []) {
+            throw ValidationException::withMessages([
+                'reminder' => 'Não há nada do lado do proprietário para lembrar — o próximo passo é do consultor.',
             ]);
         }
 
