@@ -2,8 +2,10 @@
 
 namespace Tests;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
+use Throwable;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -138,6 +140,43 @@ abstract class TestCase extends BaseTestCase
     {
         $this->guardTestingDatabase($this->app);
 
-        return parent::setUpTraits();
+        try {
+            return parent::setUpTraits();
+        } catch (QueryException $exception) {
+            throw $this->explainUnreachableTestDatabase($exception);
+        }
+    }
+
+    /**
+     * LF-100306: quando a base de dados de testes não responde, cada teste que a usa
+     * rebenta no RefreshDatabase com o mesmo «Connection refused». Numa suite inteira
+     * isso tem a forma de um colapso: os testes Unit (que não tocam a DB) passam todos,
+     * e depois todas as classes Feature ficam vermelhas em bloco — o que foi lido como
+     * estado deixado pelos Unit no processo. Não era: era o `.env` da aplicação (que não
+     * diz DB_HOST/DB_PORT) a mandar a ligação mysql para 127.0.0.1:3306, onde não há nada.
+     *
+     * Só as falhas de LIGAÇÃO são reescritas (o servidor não responde, recusa as
+     * credenciais, ou a base não existe); qualquer outro erro de SQL sai intacto, porque
+     * esse é do teste e não do ambiente.
+     */
+    protected function explainUnreachableTestDatabase(QueryException $exception): Throwable
+    {
+        if (! preg_match('/\[(1045|1049|2002|2005)\]/', $exception->getMessage(), $code)) {
+            return $exception;
+        }
+
+        $connection = $exception->getConnectionName();
+        $config = $this->app['config']->get("database.connections.{$connection}", []);
+        $where = ($config['host'] ?? '?').':'.($config['port'] ?? '?').'/'.($config['database'] ?? '?');
+
+        return new RuntimeException(
+            "A base de dados de testes não está acessível em [{$connection}] {$where} (erro {$code[1]}). "
+            .'Isto é ambiente, não o teste: exporta DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD e '
+            .'DB_DATABASE da DB de testes antes de php artisan test — o .env da aplicação não os '
+            .'traz. Numa suite inteira este erro repete-se em todas as classes que usam a DB '
+            .'(LF-100306).',
+            0,
+            $exception
+        );
     }
 }
