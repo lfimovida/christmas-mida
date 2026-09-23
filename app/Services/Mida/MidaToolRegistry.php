@@ -273,6 +273,18 @@ class MidaToolRegistry
             return $this->fail("Ferramenta desconhecida: {$name}");
         }
 
+        // $args are the model's own tool-call arguments, so anything it can name it can
+        // invent. An `_` prefix on a key is a convention meaning "our code put this here",
+        // and a convention is not a guard: search_dre once read its provenance from four
+        // such keys, which let a plain search announce itself as a DRE fallback for ASF.
+        // Dropping them at the door makes that impossible for every tool, including ones
+        // written later by someone who reaches for the same convention in good faith.
+        $args = array_filter(
+            $args,
+            static fn ($key) => ! (is_string($key) && str_starts_with($key, '_')),
+            ARRAY_FILTER_USE_KEY
+        );
+
         // Defense in depth: re-check role gating at execution time.
         $role = $user->getRoleNames()->first();
         $tool = $catalog[$name];

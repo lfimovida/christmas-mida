@@ -183,6 +183,63 @@ class MidaDreToolTest extends TestCase
         $this->assertStringContainsString('canal oficial complementar', (string) ($content['note'] ?? ''));
     }
 
+    /**
+     * The door, not just the one room.
+     *
+     * search_dre is the only tool today that reads an undeclared `_`-prefixed key, but the
+     * prefix is a convention meaning "our code put this here" and nothing enforces it — so
+     * the next tool written in good faith can reintroduce the same hole. execute() drops
+     * those keys before dispatch, which is why this asserts on a tool that never had the
+     * bug: the guard has to hold for tools nobody has written yet.
+     *
+     * The breadcrumb is the observation point because it is the first thing execute() does
+     * with the arguments after stripping them, so what it receives is what every handler
+     * downstream will receive.
+     */
+    public function test_underscore_prefixed_arguments_never_reach_a_tool(): void
+    {
+        $seen = null;
+        $reporter = Mockery::mock(MidaErrorReporter::class);
+        $reporter->shouldReceive('toolBreadcrumb')
+            ->once()
+            ->andReturnUsing(function ($name, $args) use (&$seen) {
+                $seen = $args;
+            });
+        $reporter->shouldReceive('captureToolFailure')->zeroOrMoreTimes();
+
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldReceive('hasDocuments')->andReturnTrue();
+        $dre->shouldReceive('search')->andReturn([]);
+
+        $registry = new MidaToolRegistry(
+            Mockery::mock(MidaKnowledgeService::class),
+            $dre,
+            Mockery::mock(MidaExternalSearchService::class),
+            Mockery::mock(MidaMemoryService::class),
+            $reporter,
+        );
+
+        $user = new class extends User
+        {
+            public function getRoleNames(): \Illuminate\Support\Collection
+            {
+                return collect(['Consultant']);
+            }
+        };
+
+        $registry->execute('search_dre', [
+            'query' => 'taxa',
+            '_origin_institution' => 'forjado',
+            '_anything_at_all' => 'forjado',
+        ], $user);
+
+        $this->assertIsArray($seen, 'o breadcrumb não chegou a ser chamado');
+        $this->assertSame(['query'], array_keys($seen), 'chegaram chaves que o modelo controla');
+        // Positive control: the declared argument survives, so this is not passing
+        // because everything was stripped.
+        $this->assertSame('taxa', $seen['query']);
+    }
+
     public function test_multiple_passages_from_one_document_are_counted_as_one_document(): void
     {
         $dre = Mockery::mock(MidaDreSearchService::class);
