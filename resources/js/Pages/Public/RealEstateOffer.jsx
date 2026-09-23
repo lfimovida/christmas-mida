@@ -1,5 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * Página pública onde o COMPRADOR envia uma proposta de compra — LF-100244.
@@ -9,7 +10,7 @@ import SeoHead from "@/Components/SeoHead";
  * pessoa o pode abrir. Por isso aqui não há nome de proprietário, nem número
  * de processo, nem nada que não esteja já público no site.
  */
-const eur = (v) => (v === null || v === undefined ? null : new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(v));
+const eur = (v) => formatEuros(v, null);
 
 export default function RealEstateOffer({ state, justSent, token, property }) {
     const { data, setData, post, processing, errors, reset } = useForm({

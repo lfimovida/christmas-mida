@@ -2,6 +2,7 @@ import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaDownload, FaExclamationTriangle, FaLink, FaPaperPlane, FaPlus, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * «Propostas Recebidas» — LF-100244 (ecrã 53 do XD).
@@ -19,7 +20,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
  * o preço de agora, e quando o preço mudou desde que a proposta entrou, a
  * proposta di-lo.
  */
-const eur = (v) => (v === null || v === undefined ? "—" : new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(v));
+const eur = (v) => formatEuros(v);
 
 const STATUS_STYLE = {
     recebida: "bg-amber-100 text-amber-800",
@@ -237,7 +238,7 @@ export default function OffersCard({ process, canManage }) {
                                     {offers.choice.not_sent_count === 1
                                         ? "Há 1 proposta registada que não foi nesta lista."
                                         : `Há ${offers.choice.not_sent_count} propostas registadas que não foram nesta lista.`}{" "}
-                                    O proprietário está a escolher entre as que lhe enviaste. Envia de novo para atualizar a lista dele.
+                                    O proprietário está a escolher entre as que lhe enviaste. Envia de novo para atualizar a lista do proprietário.
                                 </p>
                             )}
                             <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-center">

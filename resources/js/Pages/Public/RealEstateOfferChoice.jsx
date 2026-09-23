@@ -1,6 +1,7 @@
 import { useForm } from "@inertiajs/react";
 import { useState } from "react";
 import SeoHead from "@/Components/SeoHead";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * A página onde o PROPRIETÁRIO escolhe entre as propostas — LF-100244.
@@ -14,7 +15,7 @@ import SeoHead from "@/Components/SeoHead";
  * marcada e não se escolhe; propostas novas que ainda não lhe foram enviadas
  * são contadas, não mostradas.
  */
-const eur = (v) => (v === null || v === undefined ? "—" : new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(v));
+const eur = (v) => formatEuros(v);
 const dt = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };
 
 export default function RealEstateOfferChoice({
@@ -53,7 +54,7 @@ export default function RealEstateOfferChoice({
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Este link já não está ativo</h1>
                         <p className="mt-5 leading-relaxed text-neutral-700">
-                            O teu consultor enviou-te uma lista mais recente. Procura o email mais recente do Grupo L&amp;F, ou fala com ele.
+                            O teu consultor enviou-te uma lista mais recente. Procura o email mais recente do Grupo L&amp;F, ou fala com o teu consultor.
                         </p>
                     </>
                 )}
@@ -78,7 +79,7 @@ export default function RealEstateOfferChoice({
                         <h2 className="mt-5 text-lg font-bold text-black sm:text-2xl">Olá{ownerName ? `, ${ownerName}` : ""}!</h2>
                         <p className="mt-4 leading-relaxed text-neutral-700">
                             {state === "chosen"
-                                ? <>Registámos a tua escolha{chosenAt ? ` em ${dt(chosenAt)}` : ""}. O teu consultor vai falar contigo sobre os passos seguintes. Se mudaste de ideias, fala com ele — a escolha só se altera por essa via.</>
+                                ? <>Registámos a tua escolha{chosenAt ? ` em ${dt(chosenAt)}` : ""}. O teu consultor vai falar contigo sobre os passos seguintes. Se mudaste de ideias, diz-lhe — a escolha só se altera por essa via.</>
                                 : <>Estas são as propostas de compra que recebemos{propertyLabel ? <> para <span className="font-bold text-black">{propertyLabel}{propertyCity ? `, ${propertyCity}` : ""}</span></> : ""}{sentAt ? `, tal como te foram enviadas em ${dt(sentAt)}` : ""}. Escolhe a que preferes.</>}
                         </p>
 

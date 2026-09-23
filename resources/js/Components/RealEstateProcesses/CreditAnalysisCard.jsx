@@ -2,6 +2,7 @@ import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaFilePdf, FaUserTie } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * «Processo em Análise de Crédito» — LF-100244 (ecrãs 55 e 56 do XD).
@@ -23,7 +24,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
  * destino da F3 outra vez.
  */
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
-const eur = (v) => (v === null || v === undefined ? "—" : new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(v));
+const eur = (v) => formatEuros(v);
 
 export default function CreditAnalysisCard({ process, canManage }) {
     const credit = process.credit || {};
@@ -94,8 +95,15 @@ export default function CreditAnalysisCard({ process, canManage }) {
                                     ? ` (${(credit.deal.status_label || "").toLowerCase()})`
                                     : credit.deal.accepted ? " (aceite)" : " (escolhida, ainda não aceite)"}.
                             </p>
+                            {/* Sem pronome, de propósito: a plataforma não sabe o género
+                                do comprador — não há campo, e um nome não o determina.
+                                A frase fala da PROPOSTA, que é o que nós sabemos. */}
                             <p className="text-xs text-gray-500 mt-1">
-                                Na proposta ele {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined ? "não indicou" : credit.deal.wants_our_credit ? "disse que queria" : "disse que NÃO queria"} tratar do crédito connosco.
+                                {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined
+                                    ? "A proposta não indica se o crédito é para tratar connosco."
+                                    : credit.deal.wants_our_credit
+                                        ? "A proposta indica que o crédito é para tratar connosco."
+                                        : "A proposta indica que o crédito NÃO é para tratar connosco."}
                             </p>
                             {credit.deal.pinned_by_credit && !credit.deal.is_live && (
                                 <p className="mt-2 text-sm text-red-700 flex items-start gap-2">
@@ -205,7 +213,7 @@ export default function CreditAnalysisCard({ process, canManage }) {
                     {credit.mode === "externa" && (
                         <div className="rounded-2xl bg-gray-50 p-4">
                             <p className="font-extrabold text-primary text-sm sm:text-base">Carregamento de Crédito Aprovado</p>
-                            <p className="text-sm text-gray-700 mt-1">O comprador trata do crédito no banco dele. O que precisamos é da aprovação.</p>
+                            <p className="text-sm text-gray-700 mt-1">O comprador trata do crédito fora da L&amp;F. O que precisamos é da aprovação.</p>
 
                             {credit.approval_document ? (
                                 <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">

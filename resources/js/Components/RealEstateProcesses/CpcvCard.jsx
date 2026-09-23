@@ -3,6 +3,7 @@ import axios from "axios";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * «Personaliza o CPCV» — LF-100244 (ecrã 54 do XD).
@@ -25,8 +26,8 @@ const toastErrors = (errors, fallback) => handleToast({ message: Object.values(e
 
 const fmt = (v) => {
     if (v === null || v === undefined || v === "") return "—";
-    const n = Number(v);
-    return Number.isFinite(n) ? new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(n) : String(v);
+    // O snapshot guarda valores E nomes: o que não for número mostra-se tal e qual.
+    return Number.isFinite(Number(v)) ? formatEuros(v) : String(v);
 };
 
 export default function CpcvCard({ process, canManage }) {
