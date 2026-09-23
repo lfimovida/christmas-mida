@@ -5,7 +5,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
@@ -33,9 +33,6 @@ export default function SimulatorVP({
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
-    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
-    // resultados) só existe no simulador público e com uma simulação gravada.
-    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     // LF-1154 — set when the insurer answered with a capital other than the
     // one requested; rendered above the result (CapitalAdjustmentNotice).
     const [capitalAdjustment, setCapitalAdjustment] = useState(null);
@@ -86,6 +83,11 @@ export default function SimulatorVP({
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own spacing — the `mt-8 pb-12` wrapper (pb as mb here: PrintableVPResult
     // has no bottom padding, the gradient ends where the content ends) plus

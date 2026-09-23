@@ -3,7 +3,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import DateInput from "../DateInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
@@ -21,9 +21,6 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
-    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
-    // resultados) só existe no simulador público e com uma simulação gravada.
-    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
     // LF-1153 — the server's pt-PT reason (a 422: age outside the product's
@@ -39,6 +36,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): the result here is a white card with a small h2
     // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
     // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap

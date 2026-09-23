@@ -11,7 +11,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
@@ -27,9 +27,6 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
-    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
-    // resultados) só existe no simulador público e com uma simulação gravada.
-    const contact = useContactPreference(isPublic && isResult ? resultData?.simulation_token : null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
     // LF-1153 — the server's pt-PT reason stays on the page (results-slot
@@ -45,6 +42,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
     // heading stays at the same pixel across the swap (measured 123 → 160 px

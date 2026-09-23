@@ -33,6 +33,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeF
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { act, render } from './reactHarness.mjs';
+import { resultsSlotState, contactPromptToken } from '../../resources/js/lib/simulatorResultsSlot.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const jsRoot = join(root, 'resources/js');
@@ -323,4 +324,60 @@ test('uma nova simulação (token novo) recomeça o temporizador e a resposta', 
     assert.equal(heading(tree), 'Deseja ser contactado?', 'o temporizador recomeçou com o token novo');
     await click(button(tree, 'Não, obrigado'));
     assert.equal(posts.at(-1).url, '/simulations.update-contact/tok-2');
+});
+
+// ── 3. só com resultados no ecrã (revisão do PR #376) ──────────────────────
+//
+// O formulário fica visível por cima dos resultados e re-submeter não desliga
+// `isResult`: no loading e depois de uma falha de rede o token da simulação
+// ANTERIOR continuava ligado ao hook, e o modal abria por cima do skeleton ou
+// do painel de erro. O token do hook sai agora do slot (contactPromptToken).
+
+test('contactPromptToken: token só com o slot em «results» e no público', () => {
+    const rd = { simulation_token: 'tok-9' };
+    // Âncora positiva: resultados no ecrã, simulador público.
+    const shown = resultsSlotState({ loading: false, failed: false, isResult: true, resultData: rd });
+    assert.equal(shown, 'results');
+    assert.equal(contactPromptToken({ isPublic: true, slot: shown, resultData: rd }), 'tok-9');
+    // Re-submissão: loading com isResult ainda a true e o resultado anterior.
+    const loading = resultsSlotState({ loading: true, failed: false, isResult: true, resultData: rd });
+    assert.equal(contactPromptToken({ isPublic: true, slot: loading, resultData: rd }), null, 'loading');
+    // Falha de rede: o catch não desliga isResult.
+    const failed = resultsSlotState({ loading: false, failed: true, isResult: true, resultData: rd });
+    assert.equal(contactPromptToken({ isPublic: true, slot: failed, resultData: rd }), null, 'erro');
+    assert.equal(contactPromptToken({ isPublic: false, slot: shown, resultData: rd }), null, 'simulador interno');
+    assert.equal(contactPromptToken({ isPublic: true, slot: shown, resultData: {} }), null, 'sem token gravado');
+});
+
+test('re-submeter antes do atraso: o loading limpa o temporizador e o resultado novo recomeça-o', async () => {
+    const tree = mount('tok-1');
+    await tick(10_000);
+    // Loading: o simulador passa null ao hook (contactPromptToken).
+    await act(() => setToken(null));
+    // 5 s de loading: o temporizador de tok-1, se sobrevivesse, disparava 5 s
+    // depois do resultado novo — dentro da janela vigiada abaixo.
+    await tick(5_000);
+    assertClosed(tree, 'o modal abriu por cima do loading/erro');
+    assert.ok(contactButton(tree) === null, 'sem resultados não há botão');
+    // Resultado novo.
+    await act(() => setToken('tok-2'));
+    await tick(CONTACT_PROMPT_DELAY_MS - 1);
+    assertClosed(tree, 'o temporizador antigo sobreviveu');
+    await tick(1);
+    assert.equal(heading(tree), 'Deseja ser contactado?', 'controlo positivo: abre ao atraso do resultado novo');
+    await click(button(tree, 'Não, obrigado'));
+    assert.deepEqual(posts, [{ url: '/simulations.update-contact/tok-2', payload: { wants_contact: false } }]);
+});
+
+test('os quatro simuladores ligam o hook ao slot de resultados, não a isResult', () => {
+    for (const f of ['SimulatorVP', 'SimulatorVH', 'SimulatorPersonalAccidents']) {
+        const s = src(`Components/Simulator/${f}.jsx`);
+        const [arg] = callArgs(s, 'useContactPreference');
+        assert.equal(arg, 'contactPromptToken({ isPublic, slot: resultsSlot, resultData })', `${f}: useContactPreference(${arg})`);
+        assert.match(s, /const resultsSlot = resultsSlotState\(/, `${f}: o slot é o mesmo que desenha os resultados`);
+    }
+    // Saúde: o hook vive no componente de resultados, que só é montado com o
+    // slot em «results» — sair do slot desmonta-o e limpa o temporizador.
+    assert.match(src('Components/Simulator/SimulatorHealth.jsx'), /\{resultsSlot === "results" && <SimulatorHealthResult\b/);
+    assert.match(src('Components/Simulator/SimulatorHealthResult.jsx'), /useContactPreference\(isPublic \? simulationToken : null\)/);
 });
