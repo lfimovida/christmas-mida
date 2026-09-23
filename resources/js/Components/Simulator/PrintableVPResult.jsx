@@ -1,9 +1,11 @@
 import React from "react";
 import { Button } from "@headlessui/react";
+import { ContactRequestButton } from "./ContactPreferenceModal";
 import CustomTable from "./CustomTable";
 
 const PrintableVPResult = React.forwardRef((props, ref) => {
-    const { formData, resultData, paymentOptions } = props;
+    // LF-100310 — `contact`: o pedido de contacto, só no simulador público.
+    const { formData, resultData, paymentOptions, contact = null } = props;
 
     // Format date from ISO to DD/MM/YYYY
     const formatDate = (dateString) => {
@@ -342,6 +344,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 </>
             )}
             <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                <ContactRequestButton contact={contact} />
                 <Button
                     type="button"
                     onClick={props.onPrint}

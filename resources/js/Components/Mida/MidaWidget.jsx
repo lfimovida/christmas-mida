@@ -618,9 +618,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         <>
             {!open && (
                 <div
-                    className="fixed z-40"
+                    // LF-100298 — o `bottom` vem da regra partilhada em app.css
+                    // (sobe acima do aviso de cookies enquanto ele está à vista);
+                    // aqui só se declara a distância base ao fundo. Um `bottom`
+                    // inline ganharia à regra e a Mida voltava a ficar tapada.
+                    className="fixed z-40 lf-lift-above-cookies"
                     style={{
-                        bottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
+                        "--lf-lift-base": "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
                         right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
                     }}
                 >
@@ -761,9 +765,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // Tab a partir do compositor do palco chegava aos botões da Sheet escondida
                     // por trás. `inert` tira-a da ordem de tabulação sem a desmontar.
                     {...(stage ? { inert: "" } : {})}
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20"
+                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20 lf-fit-above-cookies"
                 >
-                    <SheetHeader className="p-0 gap-0 border-b text-left">
+                    {/* LF-100298 — `lf-shrink-above-cookies`: com o aviso de cookies à vista o
+                        cabeçalho cede altura para o compositor não sair da Sheet (app.css). */}
+                    <SheetHeader className="p-0 gap-0 border-b text-left lf-shrink-above-cookies">
                         <div
                             className="relative px-4 pt-3 pb-2"
                             style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
