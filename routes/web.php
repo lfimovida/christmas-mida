@@ -152,7 +152,10 @@ Route::group(['prefix' => 'simular'], function () {
     // corpo — um 301 num POST vira GET e a simulação perdia-se em silêncio.
     // Ficam FORA do grupo `auth` para que um marcador vá directo à morada
     // nova e seja essa a ser guardada pelo `auth`.
-    Route::permanentRedirect('/saude-rvs', '/simular/saude');
+    // Um `Route::redirect()` aqui registava-se como ANY e apanhava também o
+    // POST com 301 — fica a valer o verbo, um de cada vez, para que a
+    // diferença entre os dois códigos não dependa da ordem do ficheiro.
+    Route::get('/saude-rvs', fn () => redirect('/simular/saude', 301));
     Route::post('/saude-rvs', fn () => redirect('/simular/saude', 308));
 
     Route::middleware(['auth', 'verified', 'insurance.access'])->group(function () {
@@ -191,7 +194,7 @@ Route::group(['prefix' => 'publico'], function () {
     // LF-100175 — a morada pública do simulador estático: era esta que o site
     // divulgava, e esteve também num email transaccional, por isso
     // redirecciona em vez de dar 404. Ver acima o porquê de 301/308.
-    Route::permanentRedirect('/simular/saude-rvs', '/publico/simular/saude');
+    Route::get('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 301));
     Route::post('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 308));
     Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
     // Throttled: these five are CSRF-exempt and unauthenticated (the public
