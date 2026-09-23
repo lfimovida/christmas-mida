@@ -69,8 +69,19 @@ function ficheirosJs(dir) {
  * o suficiente para comentários e demasiado pouco para esconder código a sério.
  * Código comentado dentro de `{/* ... *\/}` em JSX continua a contar: foi o
  * caso do CalendarDisplay.jsx, corrigido no próprio comentário.
+ *
+ * Uma linha que começa num comentário de bloco mas o FECHA (`*\/ console.log(x)`
+ * ou `/* nota *\/ console.log(x)`) tem código depois do fecho: esse resto conta.
+ * Sem isto, a regra «começa por `*`» escondia código real (revisão do #375).
  */
-const eComentario = (linha) => /^\s*(\/\/|\/\*|\*)/.test(linha);
+function codigoDaLinha(linha) {
+    if (/^\s*\/\//.test(linha)) return "";
+    if (/^\s*(\/\*|\*)/.test(linha)) {
+        const fecho = linha.lastIndexOf("*/");
+        return fecho === -1 ? "" : codigoDaLinha(linha.slice(fecho + 2));
+    }
+    return linha;
+}
 
 const relJs = (f) => relative(JS_ROOT, f).split(sep).join("/");
 
@@ -78,7 +89,7 @@ function ofensas(ficheiro) {
     return readFileSync(ficheiro, "utf8")
         .split("\n")
         .map((linha, i) => ({ linha, n: i + 1 }))
-        .filter(({ linha }) => !eComentario(linha) && PROIBIDAS.test(linha))
+        .filter(({ linha }) => PROIBIDAS.test(codigoDaLinha(linha)))
         .map(({ linha, n }) => `${relative(ROOT, ficheiro)}:${n}: ${linha.trim()}`);
 }
 
@@ -128,4 +139,19 @@ test("console.error e console.warn continuam permitidos", () => {
     assert.equal(PROIBIDAS.test('console.warn("No profession code provided");'), false);
     assert.equal(PROIBIDAS.test("console.log(formData);"), true);
     assert.equal(PROIBIDAS.test("console . log ( formData )"), true);
+});
+
+// Os dois lados da regra dos comentários, com a linha inteira como o `ofensas`
+// a vê. Âncora positiva primeiro: código real, e código depois de um `*/`, TÊM
+// de ser apanhados; só depois, que um comentário a falar da regra não acende.
+test("comentários não contam, mas código depois de um fecho de bloco conta", () => {
+    const apanha = (l) => PROIBIDAS.test(codigoDaLinha(l));
+    assert.equal(apanha("console.log(policyData);"), true);
+    assert.equal(apanha(" */ console.log(policyData);"), true);
+    assert.equal(apanha("/* nota */ console.log(policyData);"), true);
+    assert.equal(apanha("{/* console.log(date) */}"), true); // JSX comentado conta (ver CalendarDisplay.jsx)
+    assert.equal(apanha("// console.log(policyData);"), false);
+    assert.equal(apanha("/* console.log(policyData) */"), false);
+    assert.equal(apanha(" * não usar console.log(formData) aqui"), false);
+    assert.equal(apanha("/* nota */ // console.log(policyData);"), false);
 });
