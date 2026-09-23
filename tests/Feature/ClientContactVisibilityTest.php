@@ -211,6 +211,44 @@ class ClientContactVisibilityTest extends TestCase
         $this->assertNull($this->detailContact($this->consultant, $id));
     }
 
+    public function test_atraso_antigo_na_plataforma_nao_mostra_em_cobranca(): void
+    {
+        // policy_payments só é escrito no fecho de comissões: um recibo que era
+        // «overdue» no fecho anterior e que a Real Vida já não lista em atraso
+        // (o snapshot de hoje só o tem em cobrança) não é razão para ligar. Só o
+        // recibo ANULADO fica para sempre.
+        $this->seedPolicyholder('299999990', '912000909');
+        $id = $this->seedPolicy('POL-ATRASO-VELHO', '299999990');
+        $this->seedPayment($id, 'R-ATRASO-VELHO', 'overdue');
+        $this->seedPayment($id, 'R-ANUL-PROC-VELHO', 'pending_cancellation');
+        $this->seedReceipt('in_collection', 'POL-ATRASO-VELHO', '299999990', $id);
+
+        $row = $this->atRiskRow($this->consultant, 'in_collection', 'POL-ATRASO-VELHO');
+        $this->assertTrue($row['client_contact_withheld']);
+        $this->assertNull($row['client_phone']);
+        $this->assertNull($this->detailContact($this->consultant, $id));
+
+        // Âncora: o mesmo cliente, com o atraso no snapshot de hoje, mostra.
+        $this->seedReceipt('overdue', 'POL-ATRASO-VELHO', '299999990', $id);
+        $row = $this->atRiskRow($this->consultant, 'in_collection', 'POL-ATRASO-VELHO');
+        $this->assertSame('912000909', $row['client_phone']);
+    }
+
+    public function test_o_consultor_nao_ve_o_contacto_de_um_cliente_em_dia_que_o_ceo_ve(): void
+    {
+        $this->seedPolicyholder('211111119', '912001010');
+        $id = $this->seedPolicy('POL-DIA-2', '211111119');
+        $this->seedPayment($id, 'R-DIA-2', 'paid');
+        $this->seedReceipt('paid', 'POL-DIA-2', '211111119', $id);
+
+        // Âncora positiva: o telefone existe e chega a quem o pode ver.
+        $this->assertSame('912001010', $this->atRiskRow($this->ceo, 'paid', 'POL-DIA-2')['client_phone']);
+        // O consultor dono da apólice, com o cliente em dia, não o recebe.
+        $row = $this->atRiskRow($this->consultant, 'paid', 'POL-DIA-2');
+        $this->assertNull($row['client_phone']);
+        $this->assertNull($this->detailContact($this->consultant, $id));
+    }
+
     public function test_em_dia_esconde_o_contacto(): void
     {
         $this->seedPolicyholder('266666666', '912000606');

@@ -22,9 +22,15 @@ use Illuminate\Support\Facades\DB;
  * Uma apólice tem razão para ligar quando QUALQUER uma destas fontes o diz:
  *   1. o snapshot RVS tem um recibo dela num dos relatórios REASON_REPORTS
  *      (atraso / em anulação / recibo anulado);
- *   2. a plataforma tem um recibo dela (policy_payments) num desses estados — é
- *      esta fonte que faz o «recibo anulado fica para sempre»: o snapshot é
- *      substituído a cada sincronização, o recibo em policy_payments não;
+ *   2. a plataforma tem um recibo ANULADO dela (policy_payments, estado
+ *      «cancelled») — é esta fonte que faz o «recibo anulado fica para sempre»:
+ *      o snapshot é substituído a cada sincronização, o recibo em
+ *      policy_payments não. Só o anulado: «atraso» e «em anulação» são estados
+ *      de agora, e policy_payments só é escrito no fecho de comissões (mensal)
+ *      e só muda um recibo quando um ficheiro posterior o traz de novo — um
+ *      «overdue» lá guardado pode ter semanas e o recibo já estar pago (em dev,
+ *      a 23/09: 11 apólices em cobrança ganhavam o telefone só por isso). Esses
+ *      dois estados vêm apenas do snapshot, que é a fotografia actual;
  *   3. a apólice está anulada na plataforma (cancel_date preenchida).
  *
  * «Em cobrança» e «cobrado» não são razão. O aniversário é razão por si
@@ -41,6 +47,12 @@ class ClientContactVisibility
      * que dão razão para ligar ao cliente.
      */
     public const REASON_REPORTS = ['overdue', 'pending_cancellation', 'cancelled'];
+
+    /**
+     * Estados de policy_payments que dão razão PARA SEMPRE. Só o recibo anulado:
+     * os outros são estados de agora e vêm do snapshot (ver acima).
+     */
+    public const PERMANENT_PAYMENT_STATUSES = ['cancelled'];
 
     /** Papéis que já veem a empresa toda e não perdem o contacto. */
     public const FULL_ACCESS_ROLES = ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'];
@@ -102,12 +114,12 @@ class ClientContactVisibility
                 }
             }
 
-            // 2. Recibo da plataforma em atraso / em anulação / anulado.
+            // 2. Recibo da plataforma anulado (fica para sempre).
             if ($ids->isNotEmpty()) {
                 DB::table('policy_payments')
                     ->join('policies', 'policies.id', '=', 'policy_payments.policy_id')
                     ->whereIn('policy_payments.policy_id', $ids->all())
-                    ->whereIn('policy_payments.payment_status', self::REASON_REPORTS)
+                    ->whereIn('policy_payments.payment_status', self::PERMANENT_PAYMENT_STATUSES)
                     ->distinct()
                     ->get(['policies.id', 'policies.number'])
                     ->each(fn ($r) => $v->mark((int) $r->id, $r->number));
