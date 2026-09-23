@@ -237,14 +237,6 @@ export default function TeamDashboard({ resultados }) {
             : "");
     const HINTS = hintsFor(whose);
 
-    const setTeamScope = (scope) => {
-        const params = new URLSearchParams(window.location.search);
-
-        params.set('team_scope', scope === 'team' ? 'team' : 'personal');
-
-        reload(params);
-    };
-
     // Every destination list keeps its own date filter, defaulting to the
     // current month, so the tab's period has to travel with the link — otherwise
     // a counter of 80 opens a list showing none of them. The wide lower bound
@@ -431,10 +423,7 @@ export default function TeamDashboard({ resultados }) {
                 emptyMessage={network
                     ? "Ainda não há ninguém com este papel na L&F."
                     : "Ainda não há ninguém para analisar aqui."}
-                scope={teamScope ? 'team' : 'personal'}
-                scopeAvailable={scopeAvailable}
                 drilldownLimited={resultados?.team?.drilldown_limited ?? false}
-                onScopeChange={setTeamScope}
             />
 
             {/* Sector switch on the left, page-level period scope on the right —
