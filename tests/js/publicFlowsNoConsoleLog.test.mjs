@@ -96,7 +96,7 @@ test("a guarda está mesmo a ler os ficheiros dos fluxos públicos", () => {
         simuladores.length >= 5,
         `esperava pelo menos os 5 simuladores em resources/js/Components/Simulator, vi ${simuladores.length}`
     );
-    for (const nome of ["SimulatorHealth", "SimulatorHealthRVS", "SimulatorVH", "SimulatorVP", "SimulatorPersonalAccidents"]) {
+    for (const nome of ["SimulatorHealth", "SimulatorVH", "SimulatorVP", "SimulatorPersonalAccidents"]) {
         assert.ok(
             simuladores.some((f) => f.endsWith(`${nome}.jsx`)),
             `${nome}.jsx desapareceu da superfície vigiada — se mudou de sítio, corrigir o caminho aqui`

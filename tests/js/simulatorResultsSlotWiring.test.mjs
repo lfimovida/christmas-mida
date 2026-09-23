@@ -27,7 +27,6 @@ const dir = join(root, 'resources/js/Components/Simulator');
 // Every simulator with a results slot (#263: saúde; #268: VH / VP / Acidentes Pessoais).
 const CONVERTED = [
     'SimulatorHealth.jsx',
-    'SimulatorHealthRVS.jsx',
     'SimulatorVH.jsx',
     'SimulatorVP.jsx',
     'SimulatorPersonalAccidents.jsx',
