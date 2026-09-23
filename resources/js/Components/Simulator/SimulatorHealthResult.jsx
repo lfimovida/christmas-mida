@@ -14,51 +14,116 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // para selecionar a cobertura" (LF-100172).
 //
 // Uma cobertura da API pode valer VÁRIAS linhas comerciais (o código 23 são
-// quatro, o código 4 são duas) — continua a ser UMA caixa de seleção e UM
-// prémio, que é como a Real Vida a vende. Os nomes vêm do catálogo
+// quatro, o código 4 são duas) — continua a ser UMA cobertura e UM prémio, que
+// é como a Real Vida a vende. Os nomes vêm do catálogo
 // (`@/lib/healthCoverageCatalog`, LF-100302), nunca do campo `descricao` da
 // API, que é a etiqueta interna da seguradora («Cmp Saude 2»).
 //
+// CADA LINHA COMERCIAL TEM A SUA CAIXA (LF-100303). Uma caixa só na primeira
+// linha e nenhuma nas outras lia-se como «quatro coberturas, três
+// indisponíveis»: o cliente marcou «Morte por Acidente», viu «Ambulatório em
+// Caso de Acidente» por baixo sem caixa e reportou que «a cobertura de baixo
+// também está a ser selecionada» — não tinha como saber que era a mesma. O
+// simulador da própria Real Vida, que ele tinha aberto ao lado, desenha uma
+// caixa por linha e marcar uma marca o grupo. É isso que se faz aqui: N caixas,
+// TODAS ligadas à MESMA chave de opção, todas a espelhar o mesmo estado, e
+// qualquer uma delas alterna o grupo inteiro. A ligação passa a ser VISÍVEL
+// (as caixas marcam-se juntas) em vez de implícita (a ausência de caixa).
+//
+// O que NÃO muda: a seleção continua a ser uma chave só (`toggleHealthOption`,
+// a matriz de exclusões) e o prémio soma-se UMA vez por cobertura — as N caixas
+// são N vistas do mesmo bit, não N opções. `healthCoverageLinesGrouped.test.mjs`
+// prova as duas coisas contra uma implementação com estado por linha.
+//
+// Acessibilidade: cada caixa tem como nome a SUA linha (o <label for> de cada
+// uma); o facto de serem uma cobertura só anuncia-se pelo <fieldset> com uma
+// <legend> só para leitores de ecrã, que diz que marcar uma marca todas. Uma
+// caixa única com o nome das quatro linhas concatenadas era o que havia antes.
+//
 // O `id` deriva da chave da opção devolvida pela API (`tipo-código-capital`),
-// única entre os três planos mostrados ao mesmo tempo. Um `id` pelo índice da
-// linha colidiria entre cartões e partiria o `htmlFor` em silêncio, que é
-// exatamente a classe de erro que isto corrige.
+// única entre os três planos mostrados ao mesmo tempo; nas coberturas de várias
+// linhas leva ainda o número da linha (`-linha-N`), para que cada <label for>
+// aponte para a SUA caixa. Um `id` pelo índice da linha colidiria entre cartões
+// e partiria o `htmlFor` em silêncio, que é exatamente a classe de erro que
+// isto corrige.
+//
+// Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
+// (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
+// são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
+const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange";
+
+const CoverageLineText = ({ linha, i }) => (
+    <>
+        <p
+            className={`font-light break-words ${
+                i > 0 ? "pt-2" : linha.detalhe ? "pt-1" : "pt-3"
+            }`}
+        >
+            {linha.nome}
+        </p>
+        {linha.detalhe && (
+            <p
+                className="break-words"
+                style={{
+                    fontSize: 10,
+                }}
+            >
+                {linha.detalhe}
+            </p>
+        )}
+    </>
+);
+
 const OptionalCoverageRow = ({ item, planKey, onOptionalToggle }) => {
     const inputId = `cobertura-${item.key}`;
+    const toggle = () => onOptionalToggle && onOptionalToggle(item.key, planKey);
 
+    if (item.linhas.length === 1) {
+        return (
+            <label
+                htmlFor={inputId}
+                className="block p-2 pl-8 pr-2 relative cursor-pointer"
+            >
+                <Checkbox
+                    id={inputId}
+                    checked={item.isSelected}
+                    onChange={toggle}
+                    className={`left-0 top-4 ${CHECKBOX_CLASSES}`}
+                ></Checkbox>
+                <CoverageLineText linha={item.linhas[0]} i={0} />
+            </label>
+        );
+    }
+
+    // Várias linhas comerciais, uma cobertura: uma caixa por linha, todas a
+    // mesma opção. `min-w-0` porque um <fieldset> nasce com
+    // `min-inline-size: min-content` e sairia da coluna do cartão com um nome
+    // comprido; o resto das classes é o que a linha simples tem.
+    const nomes = item.linhas.map((linha) => linha.nome);
     return (
-        <label
-            htmlFor={inputId}
-            className="block p-2 pl-8 pr-2 relative cursor-pointer"
-        >
-            <Checkbox
-                id={inputId}
-                checked={item.isSelected}
-                onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
-            ></Checkbox>
-            {item.linhas.map((linha, i) => (
-                <div key={i}>
-                    <p
-                        className={`font-light break-words ${
-                            i > 0 ? "pt-2" : linha.detalhe ? "pt-1" : "pt-3"
-                        }`}
+        <fieldset className="block min-w-0 p-2 pl-8 pr-2 relative">
+            <legend className="sr-only">
+                {`Cobertura única com ${item.linhas.length} linhas — marcar uma marca todas: ${nomes.join(", ")}`}
+            </legend>
+            {item.linhas.map((linha, i) => {
+                const lineId = `${inputId}-linha-${i + 1}`;
+                return (
+                    <label
+                        key={i}
+                        htmlFor={lineId}
+                        className="block relative cursor-pointer"
                     >
-                        {linha.nome}
-                    </p>
-                    {linha.detalhe && (
-                        <p
-                            className="break-words"
-                            style={{
-                                fontSize: 10,
-                            }}
-                        >
-                            {linha.detalhe}
-                        </p>
-                    )}
-                </div>
-            ))}
-        </label>
+                        <Checkbox
+                            id={lineId}
+                            checked={item.isSelected}
+                            onChange={toggle}
+                            className={`-left-8 top-2 ${CHECKBOX_CLASSES}`}
+                        ></Checkbox>
+                        <CoverageLineText linha={linha} i={i} />
+                    </label>
+                );
+            })}
+        </fieldset>
     );
 };
 
