@@ -50,7 +50,25 @@ export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, pro
  * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
  * @returns {Promise<Function>} o componente da página
  */
-export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
+export async function loadPage(pagePath, options) {
+    return loadEntry(join(root, 'resources/js/Pages', pagePath), options);
+}
+
+/**
+ * O mesmo, para um componente que não é uma página: há ecrãs (os resultados do
+ * simulador de saúde, por exemplo) cujo estado só existe depois de uma chamada
+ * à API, por isso a página nunca os renderiza estaticamente — mas o componente
+ * recebe a resposta da API tal e qual e pode ser renderizado sozinho.
+ *
+ * @param {string} componentPath  caminho relativo a resources/js (ex.: 'Components/Simulator/X.jsx')
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Function>} o componente
+ */
+export async function loadComponent(componentPath, options) {
+    return loadEntry(join(root, 'resources/js', componentPath), options);
+}
+
+async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
@@ -61,7 +79,7 @@ export async function loadPage(pagePath, { inertiaStub = INERTIA_STUB } = {}) {
     const out = join(dir, 'page.mjs');
 
     await build({
-        entryPoints: [join(root, 'resources/js/Pages', pagePath)],
+        entryPoints: [entryPoint],
         outfile: out,
         bundle: true,
         format: 'esm',
