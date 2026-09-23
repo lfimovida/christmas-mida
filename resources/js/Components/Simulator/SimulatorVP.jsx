@@ -30,6 +30,7 @@ export default function SimulatorVP({
     isPublic = false,
     minCapital = null,
     ageLimits = null,
+    consultor = null,
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -210,7 +211,7 @@ export default function SimulatorVP({
         try {
             const routeName = isPublic ? "simulate-vp-public" : "simulate-vp";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {
