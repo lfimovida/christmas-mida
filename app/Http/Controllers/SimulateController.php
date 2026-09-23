@@ -1436,6 +1436,29 @@ class SimulateController extends Controller
         return \App\Models\User::find($lead->assigned_consultant_id);
     }
 
+    /**
+     * Revisão do #381 — avisos ao consultor da lead (lead nova, «quer ser
+     * contactado»). Estas notificações vão por mail E database
+     * (BaseNotification::via), e o notify() directo saltava o interruptor do
+     * tipo nas Definições de Email. Com o LF-100313 toda a lead de microsite
+     * nasce com consultor e passa por aqui, por isso o email obedece ao
+     * interruptor; o sino (database) fica sempre, porque não é email.
+     */
+    private function notifyLeadAssignee(?\App\Models\User $assignee, \App\Notifications\BaseNotification $notification, string $typeKey): void
+    {
+        if (! $assignee) {
+            return;
+        }
+
+        if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+            $assignee->notify($notification);
+
+            return;
+        }
+
+        \Illuminate\Support\Facades\Notification::sendNow($assignee, $notification, ['database']);
+    }
+
     // Public route methods
     public function index()
     {
@@ -1989,7 +2012,7 @@ class SimulateController extends Controller
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
                     \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -2610,7 +2633,7 @@ class SimulateController extends Controller
                 $assignee = $this->leadAssignee($lead);
                 \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
                 try {
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Throwable $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -2654,7 +2677,7 @@ class SimulateController extends Controller
                     ? \App\Models\User::find($lead->assigned_consultant_id)
                     : null;
                 \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
-                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
+                $this->notifyLeadAssignee($assignee, new \App\Notifications\LeadWantsContactNotification($alert, $simulation), 'lead_wants_contact');
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

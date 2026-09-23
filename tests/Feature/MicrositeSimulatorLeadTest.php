@@ -284,4 +284,160 @@ class MicrositeSimulatorLeadTest extends TestCase
         // Sem simulador público: o cartão continua a levar ao formulário.
         $this->assertArrayNotHasKey('intermediacao_credito', $urls);
     }
+
+    // --- Revisão do #381 ----------------------------------------------------
+
+    private function emailType(string $key, bool $enabled): void
+    {
+        $type = \App\Models\EmailNotificationType::firstOrCreate(
+            ['key' => $key],
+            ['name' => $key, 'category' => 'leads', 'is_active' => true],
+        );
+        \App\Models\EmailNotificationSetting::updateOrCreate(
+            ['email_notification_type_id' => $type->id],
+            [
+                'is_enabled' => $enabled,
+                'recipient_type' => 'roles',
+                'recipient_roles' => [],
+                'recipient_emails' => [],
+                'include_supervisor' => false,
+                'include_assigned' => false,
+            ],
+        );
+    }
+
+    /**
+     * Contacto no passo 1 (a lead nasce com o quote) e depois o «sim» na caixa
+     * «contacte-me». É o caminho em que a nota «Pediu para ser contactado» e o
+     * aviso lead_wants_contact chegam à lead: no fluxo só-caixa, o
+     * updateContactPreference lê $simulation->lead antes de o lead_id existir
+     * (defeito de main, fora deste PR — ver o comentário da revisão no #381).
+     */
+    private function simulateWithContactThenSayYes(User $agent, string $email): void
+    {
+        $token = $this->postJson(
+            route('simulate-vp-public', ['consultor' => $agent->microsite_slug]),
+            self::VP_PAYLOAD + ['email' => $email, 'phone' => ''],
+        )->assertOk()->json('simulation_token');
+
+        $this->postJson(route('simulations.update-contact', $token), [
+            'wants_contact' => true,
+        ])->assertOk();
+    }
+
+    public function test_an_inactive_agent_keeps_no_microsite_and_gets_no_lead_even_with_a_selling_role(): void
+    {
+        $agent = $this->makeAgent('Ana Costa');
+
+        // Âncora: activo, a página abre e o simulador reconhece-o.
+        $this->get(route('microsite.show', 'ana-costa'))->assertOk();
+        $this->assertSame('ana-costa', $this->get(route('simulate.vp.public', ['consultor' => 'ana-costa']))
+            ->viewData('page')['props']['consultor']['slug']);
+
+        // Inactive ao lado do papel comercial (assignRole não tira o outro):
+        // o login já o recusa; o microsite e as leads também.
+        $agent->assignRole('Inactive');
+        $this->assertTrue($agent->fresh()->hasAnyRole(User::MICROSITE_ROLES));
+
+        $this->get(route('microsite.show', 'ana-costa'))->assertNotFound();
+        $this->assertNull($this->get(route('simulate.vp.public', ['consultor' => 'ana-costa']))
+            ->viewData('page')['props']['consultor']);
+
+        $this->postJson(
+            route('simulate-vp-public', ['consultor' => 'ana-costa']),
+            self::VP_PAYLOAD + ['email' => self::EMAIL, 'phone' => self::PHONE],
+        )->assertOk();
+
+        $lead = Lead::sole();
+        $this->assertSame('centro_lf', $lead->source);
+        $this->assertNull($lead->owner_id);
+    }
+
+    public function test_an_archived_agent_slug_sends_the_simulation_to_the_centre(): void
+    {
+        // O arquivo real (StaffController::archive) é syncRoles(['Inactive']):
+        // o slug fica na coluna, mas deixa de ser de alguém que vende.
+        $agent = $this->makeAgent('Ana Costa');
+        $agent->syncRoles(['Inactive']);
+        $this->assertSame('ana-costa', $agent->fresh()->microsite_slug);
+
+        $this->get(route('microsite.show', 'ana-costa'))->assertNotFound();
+        $this->postJson(
+            route('simulate-vp-public', ['consultor' => 'ana-costa']),
+            self::VP_PAYLOAD + ['email' => self::EMAIL, 'phone' => self::PHONE],
+        )->assertOk();
+
+        $this->assertSame('centro_lf', Lead::sole()->source);
+    }
+
+    public function test_the_same_visitor_keeps_one_lead_per_consultant_and_the_centre_never_takes_it(): void
+    {
+        $agent = $this->makeAgent('Ana Costa');
+
+        foreach ([1, 2] as $i) {
+            $this->postJson(
+                route('simulate-vp-public', ['consultor' => 'ana-costa']),
+                self::VP_PAYLOAD + ['email' => self::EMAIL, 'phone' => self::PHONE],
+            )->assertOk();
+        }
+
+        // Âncora: as duas simulações ficaram na MESMA lead do consultor (dedupe
+        // por dono, #370), não em duas.
+        $mine = Lead::sole();
+        $this->assertSame('microsite', $mine->source);
+        $this->assertSame($agent->id, (int) $mine->owner_id);
+        $this->assertSame([$mine->id, $mine->id], Simulation::orderBy('id')->pluck('lead_id')->map(fn ($v) => (int) $v)->all());
+
+        // Sem consultor, a mesma pessoa vai para o centro numa lead nova: o
+        // dedupe do centro (LF-100248) nunca reaproveita a lead de um consultor.
+        $this->postJson(route('simulate-vp-public'), self::VP_PAYLOAD + ['email' => self::EMAIL, 'phone' => self::PHONE])
+            ->assertOk();
+
+        $this->assertSame(2, Lead::count());
+        $centre = Lead::where('id', '!=', $mine->id)->sole();
+        $this->assertSame('centro_lf', $centre->source);
+        $this->assertNull($centre->owner_id);
+        $this->assertSame($agent->id, (int) $mine->fresh()->owner_id);
+    }
+
+    public function test_the_contact_request_note_lands_on_the_consultant_lead_as_microsite(): void
+    {
+        $agent = $this->makeAgent('Ana Costa');
+
+        $this->simulateWithContactThenSayYes($agent, self::EMAIL);
+
+        $lead = Lead::sole();
+        $this->assertSame($agent->id, (int) $lead->owner_id);
+        $note = $lead->activities()->where('event', 'note')->where('note', 'like', 'Pediu para ser contactado%')->sole();
+        $this->assertSame('microsite', $note->meta['source']);
+        $this->assertSame(Simulation::sole()->id, $note->meta['simulation_id']);
+    }
+
+    public function test_the_consultant_email_obeys_the_email_settings_but_the_bell_stays(): void
+    {
+        $agent = $this->makeAgent('Ana Costa');
+        Notification::fake();
+
+        // Âncora: com os dois tipos ligados, o consultor recebe email e sino.
+        $this->emailType('new_lead_created', true);
+        $this->emailType('lead_wants_contact', true);
+        $this->simulateWithContactThenSayYes($agent, 'primeiro.visitante@exemplo.pt');
+
+        foreach ([NewLeadCreatedNotification::class, \App\Notifications\LeadWantsContactNotification::class] as $class) {
+            Notification::assertSentTo($agent, $class, fn ($n, array $channels) => in_array('mail', $channels, true)
+                && in_array('database', $channels, true));
+        }
+
+        // Desligados nas Definições de Email: nenhum email ao consultor, o
+        // sino continua.
+        Notification::fake();
+        $this->emailType('new_lead_created', false);
+        $this->emailType('lead_wants_contact', false);
+        $this->simulateWithContactThenSayYes($agent, 'segundo.visitante@exemplo.pt');
+
+        foreach ([NewLeadCreatedNotification::class, \App\Notifications\LeadWantsContactNotification::class] as $class) {
+            Notification::assertSentTo($agent, $class, fn ($n, array $channels) => $channels === ['database']);
+            Notification::assertNotSentTo($agent, $class, fn ($n, array $channels) => in_array('mail', $channels, true));
+        }
+    }
 }

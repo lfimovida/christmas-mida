@@ -170,7 +170,10 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                             // LF-100313 — o WhatsApp do dono da página (o
                             // telefone do perfil); o servidor já o manda só em
                             // dígitos e cai no número da empresa quando o
-                            // perfil não tem um.
+                            // perfil não tem um. Substitui o antigo número fixo
+                            // da empresa («deliberately NOT the agent's
+                            // personal number») por decisão do André, 23/09/2026,
+                            // a pedido do Francisco: o número passa a ser público.
                             href={`https://wa.me/${agent.whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"

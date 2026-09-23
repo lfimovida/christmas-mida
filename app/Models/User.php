@@ -140,6 +140,15 @@ class User extends Authenticatable
             return null;
         }
 
+        // Revisão do #381: arquivar faz syncRoles(['Inactive']), que já tira o
+        // papel comercial, mas um utilizador com Inactive E um papel comercial
+        // (atribuição por assignRole, importação) passava a guarda acima. O
+        // login recusa quem tem Inactive, seja qual for o resto
+        // (LoginRequest); o microsite e as leads seguem a mesma regra.
+        if ($agent->hasRole('Inactive')) {
+            return null;
+        }
+
         return $agent;
     }
 
