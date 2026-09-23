@@ -48,10 +48,18 @@ test('os limites vêm das props, não estão escritos no componente', () => {
     assert.doesNotMatch(html, /Idade entre 18 e 70 anos/);
 });
 
-test('sem as props (simulador do staff, M3) não aparece nenhuma dica de limite', () => {
-    // O formulário autenticado não recebe minCapital nem ageLimits: o staff
-    // cota o que introduzir, e afirmar um limite que o servidor não aplica
-    // seria mentira.
+test('o formulário do staff diz a idade mas não o capital mínimo', () => {
+    // Desde 22/09/2026 (decisão do André) os limites de IDADE valem também no
+    // simulador interno — e quem cota tem de os ler ANTES de submeter, que é o
+    // ponto de barrar na simulação em vez de na emissão. O capital mínimo é
+    // que continua a ser só do público: no interno quem ajusta é a seguradora.
+    const html = plain(renderPage(Page, vpProps({ isPublic: false, minCapital: null })));
+
+    assert.match(html, /Idade entre 18 e 70 anos/);
+    assert.doesNotMatch(html, /Mínimo:/);
+});
+
+test('sem props nenhumas não se afirma um limite que o servidor não aplica', () => {
     const html = plain(renderPage(Page, vpProps({ isPublic: false, minCapital: null, ageLimits: null })));
 
     assert.doesNotMatch(html, /Idade entre/);
