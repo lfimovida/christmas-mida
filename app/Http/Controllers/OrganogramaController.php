@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -26,11 +27,18 @@ class OrganogramaController extends Controller
 
     public function index()
     {
-        $data = $this->buildTree();
+        // LF-100309 — o DE e o DDJ (por omissão) só veem a própria equipa e o
+        // superior direto. Decidido pela definição de backoffice, não aqui.
+        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user());
+
+        $data = $ownStructure
+            ? $this->buildOwnStructureTree(Auth::user())
+            : $this->buildTree();
 
         return Inertia::render('Organograma/Index', [
             'tree' => $data['tree'],
             'unlinked' => $data['unlinked'],
+            'scope' => $ownStructure ? VisibilityScope::OWN_STRUCTURE : VisibilityScope::WHOLE_NETWORK,
             'canEdit' => in_array(Auth::user()->getRoleNames()->first(), self::EDIT_ROLES),
         ]);
     }
@@ -92,23 +100,88 @@ class OrganogramaController extends Controller
         return $descendants;
     }
 
-    private function buildTree()
+    /** Os utilizadores que o organograma desenha: todos menos os inativos. */
+    private function activeUsers()
     {
-        $users = User::with('roles')
+        return User::with('roles')
             ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Inactive'))
             ->get();
+    }
+
+    private function node(User $u): array
+    {
+        return [
+            'id' => $u->id,
+            'name' => $u->name,
+            'role' => $u->getRoleNames()->first() ?? 'N/A',
+            'agent_code' => $u->agent_code,
+            'photo' => $u->photo,
+            'supervisor_id' => $u->supervisor_id,
+            'children' => [],
+        ];
+    }
+
+    /**
+     * LF-100309 — o organograma de quem vê só a própria estrutura: o superior
+     * direto no topo, o próprio por baixo dele e toda a sua subárvore
+     * (`supervisor_id`). Os colegas do mesmo nível (os outros subordinados do
+     * superior) e o resto da rede não entram, nem a lista «sem supervisor».
+     *
+     * A subárvore é percorrida com um conjunto de «já vistos»: `supervisor_id`
+     * pode ter ciclos, e um ciclo não pode pendurar o pedido nem duplicar
+     * pessoas (o mesmo cuidado de DashboardController::subtreeByRoot()).
+     */
+    private function buildOwnStructureTree(User $viewer): array
+    {
+        $users = $this->activeUsers()->keyBy('id');
+
+        if (!$users->has($viewer->id)) {
+            return ['tree' => [], 'unlinked' => []];
+        }
+
+        $childrenOf = [];
+        foreach ($users as $u) {
+            if ($u->supervisor_id) {
+                $childrenOf[$u->supervisor_id][] = $u->id;
+            }
+        }
+
+        $seen = [];
+        $build = function (int $id) use (&$build, &$seen, $users, $childrenOf): array {
+            $seen[$id] = true;
+            $node = $this->node($users[$id]);
+            foreach ($childrenOf[$id] ?? [] as $childId) {
+                if (!isset($seen[$childId])) {
+                    $node['children'][] = $build($childId);
+                }
+            }
+
+            return $node;
+        };
+
+        $viewerNode = $build($viewer->id);
+
+        $supervisorId = $users[$viewer->id]->supervisor_id;
+        if ($supervisorId && $users->has($supervisorId) && !isset($seen[$supervisorId])) {
+            $root = $this->node($users[$supervisorId]);
+            $root['children'][] = $viewerNode;
+        } else {
+            $root = $viewerNode;
+        }
+
+        $tree = [$root];
+        $this->sortChildren($tree);
+
+        return ['tree' => $tree, 'unlinked' => []];
+    }
+
+    private function buildTree()
+    {
+        $users = $this->activeUsers();
 
         $mapped = [];
         foreach ($users as $u) {
-            $mapped[$u->id] = [
-                'id' => $u->id,
-                'name' => $u->name,
-                'role' => $u->getRoleNames()->first() ?? 'N/A',
-                'agent_code' => $u->agent_code,
-                'photo' => $u->photo,
-                'supervisor_id' => $u->supervisor_id,
-                'children' => [],
-            ];
+            $mapped[$u->id] = $this->node($u);
         }
 
         // Build parent-child relationships
