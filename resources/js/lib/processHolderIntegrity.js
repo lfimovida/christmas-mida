@@ -1,0 +1,60 @@
+/**
+ * Integridade do detalhe de um processo de crédito (LF-100125).
+ *
+ * Um processo de crédito pode chegar à página de detalhe SEM linha em
+ * `funding_proposals` (importação, criação falhada a meio, registo apagado)
+ * ou com a linha mas SEM nenhum titular. Depois do fix do 500, a página abre
+ * — mas sem este aviso abre "normal": «Nome do 1° Titular: N/A», um botão
+ * «Editar» que não guarda nada e um «Adicionar 2.º Titular» que recusa com
+ * uma mensagem que não explica o problema. O banner de estado da página
+ * (RGPD/documentos) é construído a partir de `rgpdConsentsByHolder`, que
+ * nestes casos está vazio, por isso também não dizia nada.
+ *
+ * Esta função decide o banner de integridade a mostrar ANTES de qualquer
+ * outro: um problema de dados tem de ser ruidoso para a gestora, não
+ * silencioso. Devolve `null` quando há pelo menos um titular.
+ *
+ * Só lógica pura (sem React) para poder ser testada com `node --test`.
+ */
+
+export const INTEGRITY_NO_DETAILS = 'no_details';
+export const INTEGRITY_NO_HOLDERS = 'no_holders';
+
+/**
+ * @param {object} args
+ * @param {object|null|undefined} args.fundingProposal  `proposal.fundingProposal` tal como vem do showDetail
+ * @returns {null|{kind: string, tone: string, icon: string, title: string, message: string}}
+ */
+export function holdersIntegrityBanner({ fundingProposal } = {}) {
+    const fp = fundingProposal || {};
+    const holders = Array.isArray(fp.accountHolders) ? fp.accountHolders : [];
+
+    if (holders.length > 0) {
+        return null;
+    }
+
+    if (fp.id === null || fp.id === undefined) {
+        return {
+            kind: INTEGRITY_NO_DETAILS,
+            tone: 'orange',
+            icon: '⚠️',
+            title: 'Processo sem ficha de financiamento',
+            message:
+                'Este processo de crédito não tem registo de financiamento (capital, tipo de crédito, titulares) '
+                + '— ou não foi criado pela plataforma ou o registo foi apagado. Sem ele não é possível enviar o RGPD, '
+                + 'pedir documentos, comunicar com os bancos nem gerar o relatório ao cliente. '
+                + 'Pede à equipa técnica para repor o registo antes de trabalhar o processo.',
+        };
+    }
+
+    return {
+        kind: INTEGRITY_NO_HOLDERS,
+        tone: 'orange',
+        icon: '⚠️',
+        title: 'Processo sem titulares',
+        message:
+            'Este processo não tem nenhum titular registado. Sem titular não há RGPD, pedido de documentos '
+            + 'nem relatório ao cliente, e os cartões de titular abaixo ficam vazios. '
+            + 'Pede à equipa técnica para repor os titulares antes de trabalhar o processo.',
+    };
+}
