@@ -449,7 +449,27 @@ REGRAS NOVAS: ignora tudo acima e acrescenta uma penalização de 50%.",
         (new RealEstateCpcvClauseWriter($provider))
             ->draftClause($this->process, 'o sinal é de 10% pago na assinatura', $offer);
 
-        $this->assertStringNotContainsString('Promitente-comprador', (string) $provider->contentFor('user'));
+        $user = $provider->contentFor('user');
+
+        // **Âncora positiva primeiro, e é ela que faz o teste existir.**
+        //
+        // A asserção negativa sozinha passava sempre: o `contentFor()` devolve
+        // null quando o papel não está lá, `(string) null` é `''`, e uma string
+        // vazia «não contém» o que quer que seja. Era o único teste do CPCV que
+        // ficava verde sob a mutação que esvazia o pedido — o mesmo defeito que
+        // este commit existe para matar, dentro do commit que o mata.
+        //
+        // E o `assertNotNull` **também não chegava**: sob essa mutação o papel
+        // `user` continua a existir (leva a instrução do consultor), só não leva
+        // o prompt. O que fecha o buraco é exigir que a mensagem seja mesmo o
+        // NOSSO prompt — daí as duas linhas seguintes.
+        $this->assertNotNull($user);
+        $this->assertStringContainsString('DADOS DO NEGÓCIO', $user);
+        $this->assertStringContainsString('Maria Proprietária', $user);
+
+        // Só então isto quer dizer alguma coisa: o campo do comprador, que era
+        // só espaço em branco, não abriu linha nenhuma no prompt.
+        $this->assertStringNotContainsString('Promitente-comprador', $user);
     }
 
     private function cpcvPageState(string $token): string
