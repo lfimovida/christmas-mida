@@ -269,3 +269,31 @@ textarea::placeholder {
 body.mida-stage-open {
     overflow: hidden;
 }
+
+/* LF-100296 — o aviso de cookies é `fixed` ao fundo e não ocupa espaço nenhum
+   no fluxo: assenta por cima do que estiver no fundo da página. Numa página
+   pública curta isso é a própria acção da página (na proposta do comprador o
+   botão «Enviar proposta» fica no fundo de um contentor `min-h-screen`, o
+   `elementFromPoint` devolvia o aviso e o clique não fazia nada). Descer não
+   era saída: numa janela alta o documento tem exactamente a altura da janela
+   e não há scroll nenhum.
+
+   Enquanto o aviso está à vista — e só enquanto está: a marca é posta e
+   retirada pelo próprio componente (CookieConsentBanner.jsx) — reserva-se a
+   sua altura real em dois sítios, que resolvem casos diferentes:
+
+     - o `padding-bottom` do body estica o documento, para que uma página
+       longa possa ser descida até o fundo do conteúdo ficar acima do aviso;
+     - o `min-height` encolhido tira a faixa à altura da janela, para que uma
+       página curta (que não tem scroll por onde fugir) já nasça com o seu
+       fundo acima do aviso.
+
+   Numa página curta as duas somam ao que o documento media antes, por isso
+   isto não faz aparecer scroll onde não havia. */
+html.lf-cookie-notice-open body {
+    padding-bottom: var(--lf-cookie-notice-height, 0px);
+}
+
+html.lf-cookie-notice-open .min-h-screen {
+    min-height: calc(100vh - var(--lf-cookie-notice-height, 0px));
+}
