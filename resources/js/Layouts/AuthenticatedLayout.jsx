@@ -7,6 +7,7 @@ import { BookOpen } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
+import { greetingName } from "@/lib/greetingName";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -18,17 +19,6 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
     }, [unreadNotificationsCount]);
-
-    const formatUserName = (fullName) => {
-        if (!fullName) return ""; // Handle empty cases
-
-        const nameParts = fullName.trim().split(" "); // Split by space
-
-        const firstName = nameParts[0]; // First word
-        const lastNameFirstLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].charAt(0) : ""; // First letter of last name
-
-        return lastNameFirstLetter ? `${firstName} ${lastNameFirstLetter}.` : firstName; // Format output
-    };
 
 
     return (
@@ -96,7 +86,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                     {/* Greeting text */}
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
-                        Olá {formatUserName(user.name)}
+                        Olá {greetingName(user.name)}
                     </span>
 
                     {/* Hamburger for desktop */}
