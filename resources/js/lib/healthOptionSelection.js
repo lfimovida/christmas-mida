@@ -24,6 +24,24 @@
  *    (LF-100173 §8, question 2). Treat the tables below as our best reading of
  *    their behaviour, and re-check them against their answer when it arrives.
  *
+ * THE TWO RULES STACK — rule 1 STAYS ON TOP of the matrix, and deleting it to
+ * "match the transcribed matrix" would be a regression, not a tidy-up. Their
+ * matrix gives plan 42 (Total) a single group, `[45, 43_250, 43_500]`, and no
+ * group for the two Ambulatório capitals. That is not because the Total lets you
+ * hold both: it is because THEIR SCREEN NEVER DRAWS THOSE ROWS IN THE TOTAL —
+ * Ambulatório, Reforços, Internacional and Morte por Acidente are already
+ * included in the Total's premium, so there is nothing there to exclude. OUR
+ * screen draws them, because the API returns the Completo's same ten optionals
+ * in the Total response (LF-100173 §2.1, §6.4). So their matrix is complete FOR
+ * THEIR SCREEN and incomplete FOR OURS. Drop rule 1 and the Total would let a
+ * customer hold Ambulatório 1.000 € and 2.000 € at once — an exclusion PR #209
+ * already shipped, undone in the name of fidelity to a table written for a
+ * different screen.
+ *
+ * That is the general hazard of transcribing someone else's rules: you inherit
+ * the assumptions of the UI they were written for, and those assumptions are
+ * invisible in the table.
+ *
  * Their own footnotes, which are the reasons behind the groups:
  *   - «A cobertura de Morte por Acidente e a cobertura de Ambulatório em Caso de
  *     Acidente são de subscrição cumulativa» — code 4 is ONE coverage covering
@@ -72,6 +90,12 @@ export const healthExclusionGroups = {
     // resto já está incluído no plano. A nossa API devolve na mesma as 10
     // opcionais do Completo (LF-100173 §2.1 e §6.4), por isso este grupo é o
     // único que a matriz deles cobre aqui. Ver a nota no fim do ficheiro.
+    //
+    // NÃO acrescentar aqui um grupo para os capitais de Ambulatório a pensar que
+    // falta: a exclusão entre 42-42-1000 e 42-42-2000 já existe, vem da regra 1
+    // (uma capital por cobertura) e está testada. E NÃO apagar a regra 1 para
+    // «ficar igual à matriz deles» — ver o parágrafo THE TWO RULES STACK no topo
+    // do ficheiro. A matriz deles está completa para o ecrã DELES.
     42: [
         ["42-45-0", "42-43-250", "42-43-500"],
     ],

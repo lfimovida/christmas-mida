@@ -180,11 +180,18 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         // perda maior. Quem acrescentar ficheiros sobe este número com eles;
         // subi-lo é uma linha, e descobrir a perda meses depois não é.
         //
-        // E ENVELHECEU: ficou em 32 enquanto a pasta subia para 45 ficheiros.
-        // Treze abaixo é a mesma doença que a revisão do #352 corrigiu quando o
-        // piso era 20 e a contagem 34 — um piso que engole mais de um quarto da
-        // suite não é um piso. Não basta escrever a regra ao lado do número: se
-        // ninguém a aplicar ao acrescentar ficheiros, o piso afunda-se sozinho.
+        // E ENVELHECEU DUAS VEZES ([[LF-100299]]). Primeiro 20 contra 34, que a
+        // revisão do #352 corrigiu; depois 32 contra 45, corrigido aqui. Treze
+        // abaixo escondia até treze ficheiros sem acender nada — medido: tirar
+        // três da pasta deixava isto verde.
+        //
+        // DUAS DERIVAS NA MESMA REDE dizem que o problema não é o número, é que
+        // ninguém o sobe ao acrescentar ficheiros. A regra está escrita aqui ao
+        // lado desde a primeira vez e isso, por si, já falhou duas vezes — o
+        // próximo a mexer nisto que não conte com a regra ser lida. Uma saída
+        // barata seria esta asserção acender TAMBÉM quando a folga passa de
+        // três (a deriva denuncia-se quando aparece, em vez de se esperar por
+        // uma perda), mas isso é pensamento à parte e não se faz neste cartão.
         $this->assertGreaterThanOrEqual(
             45,
             count($this->jsFolder()['tests']),
