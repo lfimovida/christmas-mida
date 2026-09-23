@@ -103,6 +103,21 @@ class User extends Authenticatable
     }
 
     /**
+     * O URL público do microsite deste utilizador (/consultor/{slug}), ou null
+     * se não tiver um: sem slug, ou sem um papel da estrutura comercial. É a
+     * MESMA condição que MicrositeController::resolveAgent() exige para servir
+     * a página, por isso um link devolvido aqui nunca abre num 404.
+     */
+    public function micrositeUrl(): ?string
+    {
+        if (! $this->microsite_slug || ! $this->hasAnyRole(self::MICROSITE_ROLES)) {
+            return null;
+        }
+
+        return route('microsite.show', ['slug' => $this->microsite_slug]);
+    }
+
+    /**
      * Give this user a microsite slug if they belong to the selling structure
      * and do not have one yet. Idempotent and safe to call from anywhere.
      * Writes the column directly (no model events) so it cannot interfere
