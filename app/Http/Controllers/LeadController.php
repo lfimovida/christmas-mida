@@ -73,7 +73,7 @@ class LeadController extends Controller
     ];
 
     /** XD "Origem da Lead" sub-nav buckets (Todas + the origins). */
-    private const ORIGINS = ['todas', 'pessoais', 'centro_lf', 'microsite', 'simulador', 'resgatadas'];
+    private const ORIGINS = ['todas', 'centro_lf', 'microsite'];
 
     /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
@@ -1432,7 +1432,7 @@ class LeadController extends Controller
         ]);
 
         return redirect()
-            ->route('leads.index', ['origin' => $lead->isFromCreditSimulator() ? 'simulador' : 'todas'])
+            ->route('leads.index', ['origin' => 'todas'])
             ->with('success', 'Lead apagada. O apagamento ficou registado.');
     }
 
