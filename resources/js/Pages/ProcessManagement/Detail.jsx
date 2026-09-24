@@ -2225,7 +2225,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false }) {
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false, whatsappMeta = null }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -2233,7 +2233,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
-    const [channels, setChannels] = useState({ email: false, site: false });
+    const [channels, setChannels] = useState({ email: false, site: false, whatsapp: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
 
     // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
@@ -2261,6 +2261,33 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         }
     }, [siteDisabled]);
 
+    // O WhatsApp só chega ao CLIENTE — não há canal para o consultor nem para o
+    // Parceiro(a) de Negócio — e só dentro da janela de 24 horas que a Meta abre
+    // depois de uma mensagem do cliente. O servidor é o portão (replyStateFor);
+    // isto é a mesma verdade mostrada antes de a pessoa escrever, para não
+    // escrever uma mensagem que não vai sair.
+    const whatsappDisabled = !assign.cliente || whatsappMeta?.reply_state !== 'ok';
+    useEffect(() => {
+        if (whatsappDisabled) {
+            setChannels((c) => (c.whatsapp ? { ...c, whatsapp: false } : c));
+        }
+    }, [whatsappDisabled]);
+
+    // Porque é que o WhatsApp está cinzento. A falta de "Cliente" é nossa e
+    // explica-se aqui; tudo o resto é o estado que o servidor calcula e que o
+    // painel da conversa já explica por palavras — reaproveitadas, para as duas
+    // partes do ecrã não dizerem o mesmo de maneiras diferentes.
+    const whatsappChannelHint = !assign.cliente
+        ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
+        : (whatsappReplyHint(whatsappMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+
+    // "Todos" só pode marcar o que está disponível.
+    const availableChannels = [
+        'email',
+        ...(siteDisabled ? [] : ['site']),
+        ...(whatsappDisabled ? [] : ['whatsapp']),
+    ];
+
     // Sem Parceiro de Negócio associado ao processo não há para quem enviar —
     // a opção fica desativada e desmarcada.
     useEffect(() => {
@@ -2272,7 +2299,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const resetForm = () => {
         setNewNote("");
         setAssign({ consultor: false, cliente: false, parceiro: false });
-        setChannels({ email: false, site: false });
+        setChannels({ email: false, site: false, whatsapp: false });
     };
 
     const assignedTo = () => {
@@ -2343,7 +2370,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         return `${day}/${month}/${year} às ${hours}h${minutes}`;
     };
 
-    const CHANNEL_LABELS = { email: "Email", site: "Site" };
+    const CHANNEL_LABELS = { email: "Email", site: "Site", whatsapp: "WhatsApp" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
     // O slot "consultor" representa o interlocutor interno (#159 chat): se o
     // autor da nota é o Consultor (role_code "CO"), esse interlocutor é a
@@ -2447,17 +2474,28 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`]].map(([k, lbl]) => {
-                                            const disabled = k === "site" && siteDisabled;
-                                            return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.` : undefined}>
-
-                                                    <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
-                                                </label>
-                                            );
-                                        })}
+                                        {[
+                                            ["email", "Email", false, undefined],
+                                            ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
+                                            ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
+                                        ].map(([k, lbl, disabled, why]) => (
+                                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
+                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                                            </label>
+                                        ))}
+                                        {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
+                                            estado em vez de as listar à mão: com os canais escritos um a
+                                            um, o terceiro ficava de fora sem ninguém dar por isso. */}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={channels.email && (siteDisabled || channels.site)} onChange={(e) => setChannels({ email: e.target.checked, site: siteDisabled ? false : e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
+                                            <input
+                                                type="checkbox"
+                                                checked={availableChannels.length > 0 && availableChannels.every((k) => channels[k])}
+                                                onChange={(e) => setChannels((c) => ({
+                                                    ...c,
+                                                    ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
+                                                }))}
+                                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                            /> Todos
                                         </label>
                                     </div>
                                 )}
@@ -4904,28 +4942,16 @@ function whatsappReplyHint(meta) {
     }
 }
 
-function WhatsAppLogCard({ logs = [], meta = null, proposalId = null }) {
+// Read-only thread. Writing to the client lives in "Notas sobre o processo"
+// (LF-152): the recipient and the delivery channel are chosen together there,
+// next to Email and Site, instead of in a second composer hidden inside this
+// panel. What stays here is the explanation of WHY the channel is unavailable,
+// which is the question this panel can answer and the notes card cannot.
+function WhatsAppLogCard({ logs = [], meta = null }) {
     const [expanded, setExpanded] = useState(false);
-    const [reply, setReply] = useState('');
-    const [sending, setSending] = useState(false);
-    const [replyError, setReplyError] = useState(null);
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
-    const canReply = meta?.reply_state === 'ok';
     const hint = whatsappReplyHint(meta);
-
-    const sendReply = () => {
-        const message = reply.trim();
-        if (!message || sending || !proposalId) return;
-        setSending(true);
-        setReplyError(null);
-        router.post(route('process.whatsapp.reply', { proposalId }), { message }, {
-            preserveScroll: true,
-            onSuccess: () => setReply(''),
-            onError: (errors) => setReplyError(errors?.whatsapp_reply || errors?.message || 'Não foi possível enviar a mensagem.'),
-            onFinish: () => setSending(false),
-        });
-    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -4982,36 +5008,15 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null }) {
                 </>
             )}
 
-            {/* Reply box — server-gated (24h window + RGPD opt-in + credentials). */}
-            {canReply ? (
-                <div className="mt-4 border-t border-gray-100 pt-4">
-                    {meta?.window_expires_at_formatted && (
-                        <p className="text-xs text-gray-500 mb-2">
-                            Janela de 24 horas aberta até {meta.window_expires_at_formatted}.
-                        </p>
-                    )}
-                    <div className="flex items-end gap-2">
-                        <textarea
-                            value={reply}
-                            onChange={(e) => setReply(e.target.value)}
-                            rows={2}
-                            maxLength={4096}
-                            placeholder="Escreve uma resposta para o cliente..."
-                            className="flex-1 rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary resize-y"
-                        />
-                        <button
-                            type="button"
-                            onClick={sendReply}
-                            disabled={sending || !reply.trim()}
-                            className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-bold disabled:opacity-50 whitespace-nowrap"
-                        >
-                            {sending ? 'A enviar...' : 'Enviar'}
-                        </button>
-                    </div>
-                    {replyError && (
-                        <p className="mt-2 text-xs text-red-600">{replyError}</p>
-                    )}
-                </div>
+            {/* The window is open: say so and point to where one writes. */}
+            {meta?.reply_state === 'ok' ? (
+                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">
+                    Podes escrever ao cliente em <strong>Notas sobre o processo</strong>, atribuindo
+                    a nota ao Cliente e escolhendo a via <strong>WhatsApp</strong>
+                    {meta?.window_expires_at_formatted
+                        ? ` — a janela de 24 horas está aberta até ${meta.window_expires_at_formatted}.`
+                        : '.'}
+                </p>
             ) : hint ? (
                 <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
             ) : null}
@@ -7974,6 +7979,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 auth={auth}
                                 canAdd={effectivePermissions.canAddProcessNote}
                                 hasPartner={!!businessPartnerData}
+                                whatsappMeta={proposal?.whatsappMeta || null}
                             />
                         </section>
 
@@ -8063,13 +8069,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
                         )}
 
-                        {/* WhatsApp conversation — two-way thread + reply box (LF-152) */}
+                        {/* WhatsApp conversation — read-only thread (LF-152). Writing
+                            to the client is in "Notas sobre o processo". */}
                         {!proposal?.is_mock && (
                             <section className="mb-6 sm:mb-8">
                                 <WhatsAppLogCard
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
-                                    proposalId={proposal?.id}
                                 />
                             </section>
                         )}

@@ -117,12 +117,36 @@ class WhatsAppReplyTest extends TestCase
         ]);
     }
 
+    /**
+     * Writing to the client is a process NOTE addressed to him with the WhatsApp
+     * channel ticked (LF-152) — there is no separate reply endpoint any more.
+     * The Inertia headers matter: that is the branch that flashes the warning,
+     * which is what the page can actually show.
+     */
     private function reply(User $actor, Proposal $proposal, string $message = 'Bom dia! Claro, diga.')
     {
-        return $this->actingAs($actor)->post(
-            route('process.whatsapp.reply', ['proposalId' => $proposal->id]),
-            ['message' => $message]
-        );
+        return $this->actingAs($actor)
+            ->withHeaders([
+                'X-Inertia'         => 'true',
+                'X-Inertia-Version' => \Inertia\Inertia::getVersion(),
+            ])
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => $message,
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => ['whatsapp'],
+            ]);
+    }
+
+    /**
+     * A refusal is no longer an error: the NOTE is always saved — losing what
+     * someone wrote because a Meta window closed would be the worse bug — and
+     * the reason travels in the flash warning, which is where the composer
+     * already reports an email that did not go out (LF-100230).
+     */
+    private function assertWhatsAppRefused($response): void
+    {
+        $response->assertSessionHasNoErrors();
+        $response->assertSessionHas('warning', fn ($w) => str_contains((string) $w, 'WhatsApp'));
     }
 
     public function test_reply_inside_the_24h_window_is_sent_and_logged(): void
@@ -158,8 +182,10 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
+        // The note is the record of what the team wanted to say; it stays.
+        $this->assertDatabaseHas('process_notes', ['proposal_id' => $proposal->id]);
         Http::assertNothingSent();
     }
 
@@ -169,7 +195,7 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         Http::assertNothingSent();
     }
 
@@ -180,7 +206,7 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
         Http::assertNothingSent();
     }
@@ -193,7 +219,7 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         Http::assertNothingSent();
     }
 
@@ -205,7 +231,7 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         Http::assertNothingSent();
     }
 
@@ -251,7 +277,7 @@ class WhatsAppReplyTest extends TestCase
 
         $response = $this->reply($this->makeUser('CreditManager'), $proposal);
 
-        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($response);
         $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
         Http::assertNothingSent();
         $this->assertSame('phone_mismatch', WhatsAppService::replyStateFor($proposal->fresh())['state']);
@@ -270,8 +296,7 @@ class WhatsAppReplyTest extends TestCase
         $holder->phone_number = '612345678'; // ES mobile, no country code
         $holder->save();
 
-        $this->reply($this->makeUser('CreditManager'), $proposal)
-            ->assertSessionHasErrors('whatsapp_reply');
+        $this->assertWhatsAppRefused($this->reply($this->makeUser('CreditManager'), $proposal));
         Http::assertNothingSent();
     }
 
@@ -319,8 +344,94 @@ class WhatsAppReplyTest extends TestCase
         $this->withoutVite();
 
         $this->actingAs($outsider)
-            ->post(route('process.whatsapp.reply', ['proposalId' => $proposal->id]), ['message' => 'x'])
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => 'x',
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => ['whatsapp'],
+            ])
             ->assertNotFound();
         Http::assertNothingSent();
+    }
+
+    // ---- LF-152: the channel lives in the notes composer ------------------
+
+    /**
+     * The WhatsApp copy follows the RECIPIENT, not the tick. A note can be
+     * addressed to the internal counterpart and to the partner at the same
+     * time, and neither of them has a WhatsApp channel — only the client does.
+     * Without this the tick alone would message whoever the conversation
+     * happened to belong to.
+     */
+    public function test_a_note_not_addressed_to_the_client_sends_nothing(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => \Inertia\Inertia::getVersion()])
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => 'Nota interna, não é para o cliente.',
+                'assigned_to'       => 'consultor',
+                'delivery_channels' => ['whatsapp'],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
+        Http::assertNothingSent();
+    }
+
+    /** A note with no WhatsApp channel never messages the client, window or not. */
+    public function test_a_note_without_the_whatsapp_channel_sends_nothing(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => 'Só para registo.',
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => [],
+            ])
+            ->assertSessionHasNoErrors();
+
+        Http::assertNothingSent();
+    }
+
+    /**
+     * The note text is what reaches the client, verbatim. The composer is shared
+     * with internal observations, so anything that rewrote or decorated it here
+     * would put words in the team's mouth.
+     */
+    public function test_the_client_receives_the_note_text_exactly(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+
+        $text = "Falta o IRS de 2025.\nEnvie por aqui, se preferir.";
+        $this->reply($this->makeUser('CreditManager'), $proposal, $text)
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'direction' => 'outbound',
+            'type_key'  => WhatsAppService::MANUAL_REPLY_TYPE,
+            'body'      => $text,
+        ]);
+        $this->assertDatabaseHas('process_notes', ['proposal_id' => $proposal->id, 'note' => $text]);
+    }
+
+    /** An unknown channel is refused outright — the whitelist had no coverage. */
+    public function test_an_unknown_delivery_channel_is_refused(): void
+    {
+        [$proposal] = $this->makeProcessWithHolder();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => 'x',
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => ['pombo-correio'],
+            ])
+            ->assertSessionHasErrors('delivery_channels.0');
+
+        $this->assertDatabaseMissing('process_notes', ['proposal_id' => $proposal->id]);
     }
 }

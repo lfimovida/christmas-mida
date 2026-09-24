@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
+use App\Models\Proposal;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppUnmatchedMessage;
+use App\Notifications\WhatsappClientRepliedNotification;
+use App\Services\EmailNotificationService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -305,6 +308,72 @@ class WhatsAppWebhookController extends Controller
             'proposal_id'       => $proposalId,
             'account_holder_id' => $holder->id,
         ]);
+
+        self::alertProcessOwners($proposalId, $holder, $conversationBody);
+    }
+
+    /**
+     * Tell whoever handles the process that the client wrote — and by when they
+     * can answer.
+     *
+     * The clock is the whole point. Meta only allows a free-text answer for 24
+     * hours after the client's message; a question that arrives on a Friday
+     * evening and is read on Monday can no longer be answered on this channel at
+     * all. Before this, an inbound message was stored and nothing else: it sat
+     * in the process until somebody opened the page for an unrelated reason.
+     *
+     * Recipients are resolved here rather than by EmailNotificationService's
+     * automatic resolution, which reads a single field: we need two people, the
+     * assigned Gestor(a) de Crédito AND the responsible consultant (the
+     * assignee, or the creator when there is none). The type row still governs
+     * whether this goes out at all — the house rule is that every email passes
+     * through Definições de Email.
+     *
+     * Failure here must never cost us the message: a throw inside the webhook
+     * makes Meta retry the whole delivery, and the row is already written.
+     */
+    private static function alertProcessOwners(?int $proposalId, AccountHolder $holder, string $body): void
+    {
+        try {
+            if (!$proposalId || !EmailNotificationService::isEnabled('whatsapp_client_replied')) {
+                return;
+            }
+
+            $proposal = Proposal::find($proposalId);
+            if (!$proposal) {
+                return;
+            }
+
+            $recipients = collect([
+                $proposal->creditManager()->first(),
+                $proposal->responsibleConsultant(),
+            ])->filter()->unique('id');
+
+            if ($recipients->isEmpty()) {
+                Log::warning('Inbound WhatsApp has nobody to alert', ['proposal_id' => $proposalId]);
+
+                return;
+            }
+
+            $data = [
+                'proposal_id'     => $proposal->id,
+                'proposal_number' => $proposal->number ?: ('GC ' . $proposal->id),
+                'client_name'     => $holder->name,
+                'message'         => \Illuminate\Support\Str::limit($body, 300),
+                // The absolute moment, not "24 hours": whoever reads this
+                // tomorrow morning cannot convert a duration into anything
+                // useful. Same format the process detail already uses.
+                'reply_until'     => now()->addHours(24)->format('d-m-Y H:i'),
+            ];
+
+            foreach ($recipients as $user) {
+                $user->notify(new WhatsappClientRepliedNotification($data, $proposal));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Failed to alert the process owners of an inbound WhatsApp: ' . $e->getMessage(), [
+                'proposal_id' => $proposalId,
+            ]);
+        }
     }
 
     /**

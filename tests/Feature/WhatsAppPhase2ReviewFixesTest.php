@@ -211,12 +211,15 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
     }
 
     // -----------------------------------------------------------------
-    // 5. The reply endpoint
+    // 5. Writing to the client (a note with the WhatsApp channel, LF-152)
     // -----------------------------------------------------------------
 
-    public function test_the_reply_route_is_throttled(): void
+    public function test_the_route_that_writes_to_the_client_is_throttled(): void
     {
-        $middleware = collect(app('router')->getRoutes()->getByName('process.whatsapp.reply')->gatherMiddleware());
+        // The send moved into the notes composer, and the rate limit moved with
+        // it: free text to a client's handset is the one action here that no
+        // other guard bounds — the 60s dedupe only catches the SAME text twice.
+        $middleware = collect(app('router')->getRoutes()->getByName('process.add-note')->gatherMiddleware());
 
         $this->assertTrue(
             $middleware->contains(fn ($m) => is_string($m) && str_starts_with($m, 'throttle:')),
@@ -232,7 +235,11 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
         $proposal->save();
 
         $this->actingAs($creator)
-            ->post(route('process.whatsapp.reply', ['proposalId' => $proposal->id]), ['message' => 'Olá'])
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => 'Olá',
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => ['whatsapp'],
+            ])
             ->assertNotFound();
     }
 
@@ -277,7 +284,11 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
         ]);
 
         $this->actingAs($creator)
-            ->post(route('process.whatsapp.reply', ['proposalId' => $proposal->id]), ['message' => $text])
+            ->post(route('process.add-note', ['id' => $proposal->id]), [
+                'note'              => $text,
+                'assigned_to'       => 'cliente',
+                'delivery_channels' => ['whatsapp'],
+            ])
             ->assertSessionHasNoErrors();
 
         $this->assertSame(
@@ -307,9 +318,14 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
             'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
         ]);
 
-        $url = route('process.whatsapp.reply', ['proposalId' => $proposal->id]);
-        $this->actingAs($creator)->post($url, ['message' => 'Já tratamos disso hoje.']);
-        $this->actingAs($creator)->post($url, ['message' => 'Já tratamos disso hoje.']);
+        $url = route('process.add-note', ['id' => $proposal->id]);
+        $payload = [
+            'note'              => 'Já tratamos disso hoje.',
+            'assigned_to'       => 'cliente',
+            'delivery_channels' => ['whatsapp'],
+        ];
+        $this->actingAs($creator)->post($url, $payload);
+        $this->actingAs($creator)->post($url, $payload);
 
         $this->assertSame(
             1,

@@ -499,18 +499,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/holder/{holderId}/rgpd/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendRgpdForHolder'])
             ->name('process.holder.rgpd-resend');
 
-        // Staff free-text reply in the process's WhatsApp conversation (LF-152
-        // Phase 2) — only within Meta's 24h window after the client's last
-        // inbound message; every Phase-1 gate re-applies inside the service.
-        //
-        // Throttled: this is the one action on the page that puts a message on
-        // a client's personal handset, and it is free text, so nothing else
-        // bounds it — the 60s dedupe only catches the SAME text twice. 20/min
-        // is far above anyone typing and far below anything automated.
-        Route::post('/{proposalId}/whatsapp/resposta', [\App\Http\Controllers\ProcessManagementController::class, 'sendWhatsAppReply'])
-            ->middleware('throttle:20,1')
-            ->name('process.whatsapp.reply');
-
         // Resend the docs-request email (used when the auto-dispatch failed)
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
             ->name('process.docs-request.resend');
@@ -551,7 +539,13 @@ Route::middleware('auth')->group(function () {
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');
 
+        // Throttled since LF-152: a note addressed to the client can now carry a
+        // free-text WhatsApp, which is the one action on this page that puts a
+        // message on a client's personal handset. Nothing else bounds free text
+        // — the 60s dedupe only catches the SAME text twice. 20/min is far above
+        // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->middleware('throttle:20,1')
             ->name('process.add-note');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])

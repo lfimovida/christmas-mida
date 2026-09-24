@@ -5158,10 +5158,13 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * How long an identical WhatsApp reply to the same process is treated as a
-     * repeat of the one already sent (L-12). Long enough to swallow a double
+     * How long an identical free-text WhatsApp to the same process is treated as
+     * a repeat of the one already sent (L-12). Long enough to swallow a double
      * click or a retried request, short enough that a deliberate "sim" typed
      * twice a minute apart still goes out twice.
+     *
+     * Since LF-152 the only sender is a process note addressed to the client
+     * with the WhatsApp channel ticked — see addProcessNote().
      */
     private const WHATSAPP_REPLY_DEDUPE_SECONDS = 60;
 
@@ -5185,106 +5188,6 @@ class ProcessManagementController extends Controller
         return preg_replace('~https?://\S+~i', '[ligação]', $body);
     }
 
-    /**
-     * Staff free-text reply in the process's WhatsApp conversation (LF-152
-     * Phase 2). Same audience gate as the other client-communication actions
-     * on the detail page (RGPD resend / holder edits); the send itself re-runs
-     * every Phase-1 gate inside WhatsAppService (feature flag, RGPD opt-in,
-     * credentials) plus Meta's 24h customer-service-window rule — free text is
-     * only allowed within 24h of the client's last inbound message.
-     *
-     * The reply is addressed to the titular's phone ON FILE, never to the
-     * inbound message's sender number — see WhatsAppService::replyPhoneFor for
-     * why that distinction is the difference between answering the client and
-     * answering a stranger.
-     */
-    public function sendWhatsAppReply(Request $request, $proposalId)
-    {
-        $this->checkAccess();
-
-        // Scoped to the credit sector, like addAccountHolder and the other
-        // process actions in this class. An unscoped findOrFail leans entirely
-        // on canEditProposal to be sector-aware, which is not what that method
-        // is for.
-        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
-        if (!$this->canEditProposal($proposal, 'edit_holder')) {
-            abort(403, 'Não tens permissão para esta acção nesta proposta.');
-        }
-
-        $validated = $request->validate([
-            'message' => 'required|string|max:4096',
-        ], [
-            'message.required' => 'Escreve a mensagem antes de enviar.',
-            'message.max'      => 'A mensagem é demasiado longa (máx. 4096 caracteres).',
-        ]);
-
-        $state = \App\Services\WhatsAppService::replyStateFor($proposal);
-        if ($state['state'] !== 'ok') {
-            // No template identifiers here either. These are the same refusals
-            // the panel explains, and they used to end in a parenthesis holding
-            // eight Meta template names — the one thing on the screen the gestor
-            // can neither read nor act on.
-            return back()->withErrors(['whatsapp_reply' => match ($state['state']) {
-                'disabled'        => 'O envio por WhatsApp está desligado nas Definições de Email.',
-                'not_configured'  => 'A integração WhatsApp está ativa mas faltam as credenciais Meta.',
-                'no_conversation' => 'O cliente ainda não escreveu neste processo, por isso não é possível enviar-lhe texto livre. A Meta só abre essa janela durante 24 horas depois de uma mensagem dele.',
-                'window_closed'   => 'A janela de 24 horas fechou e só reabre quando o cliente voltar a escrever.',
-                'no_opt_in'       => 'O cliente ainda não autorizou o WhatsApp. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.',
-                'phone_mismatch'  => 'O número que iniciou esta conversa já não corresponde ao telefone do titular no processo. Confirma o contacto no cartão do titular.',
-                default           => 'Não é possível enviar a mensagem neste momento.',
-            }]);
-        }
-
-        $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
-        $holder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
-
-        // Belt and braces: replyStateFor already refused a mismatch, but the
-        // number we hand to the transport is resolved from the holder record
-        // here too, so no future caller can reintroduce $lastInbound->phone.
-        $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($holder);
-        if ($replyPhone === null) {
-            return back()->withErrors(['whatsapp_reply' => 'O titular desta conversa não tem um telefone válido no processo.']);
-        }
-
-        // Idempotency: the same text, to the same process, within the dedupe
-        // window is treated as ONE send. A double-clicked "Enviar" (or a retried
-        // Inertia POST) otherwise put two identical WhatsApps on the client's
-        // phone and two rows in the ledger — the send is a real-world side
-        // effect, so the guard belongs on the server, not on the button's
-        // disabled state.
-        //
-        // Scoped to manual replies. Without the type_key filter the window also
-        // covered the automatic templates, whose `body` is a snapshot of what
-        // the client was sent — so a reply that happened to repeat that text
-        // was swallowed, and the page still said "Mensagem WhatsApp enviada".
-        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
-            ->where('direction', 'outbound')
-            ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
-            ->where('body', $validated['message'])
-            ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
-            ->exists();
-        if ($duplicate) {
-            return redirect()->back()->with('success', 'Mensagem WhatsApp enviada.');
-        }
-
-        $message = \App\Services\WhatsAppService::sendText(
-            (bool) $holder?->whatsapp_opt_in,
-            $replyPhone,
-            $validated['message'],
-            $proposal,
-            $holder?->id,
-            Auth::id(),
-        );
-
-        if (!$message) {
-            return back()->withErrors(['whatsapp_reply' => 'Não foi possível enviar a mensagem — verifica o consentimento e a configuração do canal.']);
-        }
-        if ($message->status === 'failed') {
-            return back()->withErrors(['whatsapp_reply' => 'O envio falhou do lado da Meta. Tenta novamente ou verifica o registo da mensagem.']);
-        }
-
-        return redirect()->back()->with('success', 'Mensagem WhatsApp enviada.');
-    }
 
     /**
      * Whether the current user may add a 2.º titular to a running process
@@ -5768,7 +5671,10 @@ class ProcessManagementController extends Controller
             // Legacy value "ambos" is still accepted (= consultor + cliente).
             'assigned_to' => 'nullable|string|max:64',
             'delivery_channels' => 'nullable|array',
-            'delivery_channels.*' => 'in:email,site',
+            // "whatsapp" only reaches the CLIENT, and only inside Meta's 24h
+            // reply window — both enforced below, not here, because a note must
+            // still be SAVED when the channel cannot carry it.
+            'delivery_channels.*' => 'in:email,site,whatsapp',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -6045,6 +5951,93 @@ class ProcessManagementController extends Controller
             );
         }
 
+        // ------------------------------------------------------------------
+        // Terceira via: WhatsApp ao cliente (LF-152).
+        //
+        // Esta é a ÚNICA rota de texto livre para o cliente. Vive aqui, e não
+        // num compositor próprio no painel da conversa, porque escrever ao
+        // cliente é escrever ao cliente: o destinatário e a via escolhem-se no
+        // mesmo sítio em que já se escolhem para o email.
+        //
+        // Só se aplica ao token "cliente": não há canal de WhatsApp para o
+        // consultor nem para o Parceiro(a) de Negócio. Uma nota dirigida a
+        // vários destinatários leva a cópia de WhatsApp só ao cliente.
+        $whatsappRequested = in_array('whatsapp', $channels, true)
+            && in_array('cliente', $targets, true);
+        $whatsappProblem = null;
+        $whatsappWentOut = false;
+
+        if ($whatsappRequested) {
+            try {
+                // O mesmo estado que o painel da conversa mostra — uma só fonte
+                // de verdade para "posso escrever ao cliente agora?".
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                if ($state['state'] !== 'ok') {
+                    // A interface desactiva a opção nestes estados, por isso
+                    // chegar aqui é uma corrida: a janela fechou entre carregar
+                    // a página e guardar a nota. O texto explica o que mudou.
+                    $whatsappProblem = match ($state['state']) {
+                        'disabled'        => 'o envio por WhatsApp está desligado nas Definições de Email',
+                        'not_configured'  => 'faltam as credenciais Meta da integração',
+                        'no_conversation' => 'o cliente ainda não escreveu neste processo, e a Meta só permite texto livre nas 24 horas seguintes a uma mensagem dele',
+                        'window_closed'   => 'a janela de 24 horas fechou e só reabre quando o cliente voltar a escrever',
+                        'no_opt_in'       => 'o cliente não autorizou o contacto por WhatsApp',
+                        'phone_mismatch'  => 'o número que iniciou a conversa já não corresponde ao telefone do titular',
+                        default           => 'o canal não está disponível neste momento',
+                    };
+                } else {
+                    $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
+                    $waHolder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+                    $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($waHolder);
+
+                    if ($replyPhone === null) {
+                        $whatsappProblem = 'o titular não tem um telefone utilizável no processo';
+                    } else {
+                        // Idempotência: o mesmo texto, para o mesmo processo,
+                        // dentro da janela de dedupe conta como UM envio. Uma
+                        // submissão repetida (duplo clique, POST reenviado)
+                        // punha duas mensagens iguais no telemóvel do cliente —
+                        // o envio é um efeito no mundo real, por isso o guarda
+                        // fica no servidor e não no estado do botão.
+                        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                            ->where('direction', 'outbound')
+                            ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
+                            ->where('body', $processNote->note)
+                            ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+                            ->exists();
+
+                        if ($duplicate) {
+                            $whatsappWentOut = true;
+                        } else {
+                            $sent = \App\Services\WhatsAppService::sendText(
+                                (bool) $waHolder?->whatsapp_opt_in,
+                                $replyPhone,
+                                $processNote->note,
+                                $proposal,
+                                $waHolder?->id,
+                                Auth::id(),
+                            );
+
+                            if (!$sent) {
+                                $whatsappProblem = 'o canal recusou o envio — verifica o consentimento e a configuração';
+                            } elseif ($sent->status === 'failed') {
+                                $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
+                            } else {
+                                $whatsappWentOut = true;
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to deliver a process note over WhatsApp: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                    'note_id'     => $processNote->id,
+                ]);
+                $whatsappProblem = 'erro inesperado ao enviar por WhatsApp';
+            }
+        }
+
         // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
         // conta na app (Consultor → Gestor(a) de Crédito; Gestor(a)/CEO →
         // Consultor). Nem o cliente nem o Parceiro(a) de Negócio têm login
@@ -6102,6 +6095,12 @@ class ProcessManagementController extends Controller
                 . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
         }
 
+        // O WhatsApp tem frase própria: dizer "o email NÃO foi enviado" quando o
+        // que falhou foi o WhatsApp mandaria a equipa corrigir o endereço errado.
+        if ($whatsappProblem !== null) {
+            $warningParts[] = 'A nota foi guardada, mas não seguiu por WhatsApp: ' . $whatsappProblem . '.';
+        }
+
         $emailWarning = $warningParts ? implode(' ', $warningParts) : null;
 
         // If this is an Inertia request, redirect back to reload the page
@@ -6115,6 +6114,7 @@ class ProcessManagementController extends Controller
         return response()->json([
             'success' => true,
             'warning' => $emailWarning,
+            'whatsapp_sent' => $whatsappWentOut,
             'message' => 'Process note added successfully',
             'note' => [
                 'id' => $processNote->id,
