@@ -3,7 +3,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Link } from "@inertiajs/react";
 //import { route } from "ziggy-js";
 
-export default function Statistics({ auth, statistics }) {
+export default function Statistics({ auth, statistics, seesAllAgents = false }) {
     const stats = statistics || {};
 
     return (
@@ -11,7 +11,8 @@ export default function Statistics({ auth, statistics }) {
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Estatísticas
+                    {/* LF-100326 — o Gestor(a) de Imobiliário vê os números de todos os agentes. */}
+                    {seesAllAgents ? "Estatísticas de todos os agentes" : "Estatísticas"}
                 </h2>
             }
         >

@@ -49,6 +49,9 @@ class AcademyCandidatePolicy
         'JuniorDistrictDirector',
         'Coordinator',
         'NationalCoordinator',
+        // LF-100326 — os regionais recrutam como o Coordenador (decisão do André).
+        'NorthCoordinator',
+        'SouthCoordinator',
         'OperationsDirector',
         'AdministrativeCoordinator',
     ];
@@ -88,7 +91,7 @@ class AcademyCandidatePolicy
             return $all;
         }
 
-        if ($user->hasAnyRole(['NationalCoordinator', 'Coordinator'])) {
+        if ($user->hasAnyRole(['NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
             return $all;
         }
 
@@ -162,7 +165,8 @@ class AcademyCandidatePolicy
     /** O próprio e a sua estrutura (User::getTeamMembers()). */
     private function structureIds(User $user): array
     {
-        $ids = array_map('intval', $user->getTeamMembers()->pluck('id')->all());
+        // LF-100326 — os regionais: a sua estrutura, como o Coordenador.
+        $ids = array_map('intval', \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->all());
         $ids[] = (int) $user->id;
 
         return array_values(array_unique($ids));

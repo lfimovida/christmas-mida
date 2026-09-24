@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\House;
+use App\Models\RealEstateLead;
 use App\Models\User;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -118,6 +119,85 @@ class RealEstateManagerHousingTest extends TestCase
 
         $consultant = $this->userWithRole('Consultant');
         foreach (['admin.houses.index', 'admin.real-estate.settings', 'admin.real-estate.analytics'] as $name) {
+            $this->actingAs($consultant)->get(route($name))->assertRedirect(route('homepage'));
+        }
+    }
+
+    private function leadOn(House $house, string $name): RealEstateLead
+    {
+        return RealEstateLead::create([
+            'house_id' => $house->id,
+            'agent_id' => $house->agent_id,
+            'name' => $name,
+            'email' => 'lead.'.$house->id.'@example.invalid',
+            'phone' => '912000000',
+            'inquiry_date' => now()->toDateString(),
+            'status' => 'interested',
+            'source' => 'whatsapp_contact',
+        ]);
+    }
+
+    /**
+     * Decisão do André (24/09): o gestor VÊ as leads e as estatísticas dos
+     * agentes. Todas as leads, de todos os agentes — só em leitura.
+     */
+    public function test_manager_reads_every_agents_leads_and_statistics_but_does_not_write(): void
+    {
+        $agentA = $this->userWithRole('RealEstateAgent');
+        $agentB = $this->userWithRole('RealEstateAgent');
+        $leadA = $this->leadOn($this->pendingHouseOf($agentA, 'Casa A'), 'Lead do agente A');
+        $this->leadOn($this->pendingHouseOf($agentB, 'Casa B'), 'Lead do agente B');
+        $manager = $this->userWithRole('RealEstateManager');
+
+        // Âncora: o gestor vê as duas leads, de dois agentes, e não gere nenhuma.
+        $this->withoutVite()->actingAs($manager)->get(route('real-estate-agent.leads'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('RealEstateAgent/Leads')
+                ->where('leads.total', 2)
+                ->where('canManageLeads', false)
+                ->has('houses', 2));
+        // Contraste: o agente A vê só a sua e gere-a.
+        $this->withoutVite()->actingAs($agentA)->get(route('real-estate-agent.leads'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('leads.total', 1)
+                ->where('leads.data.0.name', 'Lead do agente A')
+                ->where('canManageLeads', true));
+
+        $this->withoutVite()->actingAs($manager)->get(route('real-estate-agent.statistics'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('statistics.total_houses', 2)
+                ->where('statistics.total_inquiries', 2)
+                ->where('seesAllAgents', true));
+        $this->withoutVite()->actingAs($agentA)->get(route('real-estate-agent.statistics'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('statistics.total_inquiries', 1)
+                ->where('seesAllAgents', false));
+
+        // Escrita: só do agente dono. A rota recusa o gestor e a lead fica igual.
+        $this->actingAs($manager)
+            ->put(route('real-estate-agent.leads.update', $leadA->id), [
+                'name' => 'Alterado pelo gestor',
+                'email' => 'x@example.invalid',
+                'phone' => '913000000',
+                'inquiry_date' => now()->toDateString(),
+                'status' => 'viewing',
+            ])
+            ->assertRedirect(route('homepage'));
+        $this->assertSame('Lead do agente A', $leadA->fresh()->name);
+        $this->actingAs($manager)->delete(route('real-estate-agent.leads.delete', $leadA->id))
+            ->assertRedirect(route('homepage'));
+        $this->assertNotNull($leadA->fresh());
+    }
+
+    public function test_a_role_outside_the_viewers_is_refused_the_leads_pages(): void
+    {
+        // Âncora: a rota abre ao gestor (acima). Um Consultor é recusado.
+        $consultant = $this->userWithRole('Consultant');
+        foreach (['real-estate-agent.leads', 'real-estate-agent.statistics'] as $name) {
             $this->actingAs($consultant)->get(route($name))->assertRedirect(route('homepage'));
         }
     }

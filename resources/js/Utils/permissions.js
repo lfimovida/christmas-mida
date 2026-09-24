@@ -42,6 +42,8 @@ export function hasRecruitmentAccess(user) {
 		'OperationsDirector',
 		'NationalCoordinator',
 		'Coordinator',
+		'NorthCoordinator', // LF-100326
+		'SouthCoordinator',
 		'AdministrativeCoordinator',
 		'JuniorDistrictDirector',
 		'TeamDirector',

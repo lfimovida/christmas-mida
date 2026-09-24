@@ -4,11 +4,16 @@
         "RealEstateManager": {
             "page": "Homepage/RealEstateManager",
             "cards": "Components/Homepage/Responsibilities/RealEstateManagerResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "housingManagement": true },
+            "routeAccess": {
+                "reviewProposals": false,
+                "housingManagement": true
+            },
             "routes": [
                 "admin.houses.index",
                 "admin.real-estate.settings",
                 "admin.real-estate.analytics",
+                "real-estate-agent.leads",
+                "real-estate-agent.statistics",
                 "simulate",
                 "documents",
                 "calendar",
@@ -18,30 +23,42 @@
         "NorthCoordinator": {
             "page": "Homepage/NorthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "housingManagement": false },
+            "routeAccess": {
+                "reviewProposals": false,
+                "housingManagement": false
+            },
             "routes": [
                 "dashboard",
                 "ranking.index",
                 "simulate",
+                "processes",
                 "documents",
                 "calendar",
+                "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
+                "academy.candidates.index",
                 "post-training-followup.index"
             ]
         },
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "housingManagement": false },
+            "routeAccess": {
+                "reviewProposals": false,
+                "housingManagement": false
+            },
             "routes": [
                 "dashboard",
                 "ranking.index",
                 "simulate",
+                "processes",
                 "documents",
                 "calendar",
+                "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
+                "academy.candidates.index",
                 "post-training-followup.index"
             ]
         }
