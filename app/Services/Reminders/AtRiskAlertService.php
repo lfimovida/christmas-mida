@@ -9,6 +9,7 @@ use App\Notifications\PolicyPaymentAtRiskNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 
 /**
  * LF-100307 — o sininho das cobranças.
@@ -32,8 +33,16 @@ use Illuminate\Support\Facades\Log;
  *    para owner_user_id em cada linha do snapshot) — o mesmo que decide quem
  *    vê o pop-up. Apólice sem dono (a Real Vida conhece-a, a plataforma não):
  *    ninguém é avisado, e o número de apólices nessa situação fica no log.
- *  - Email e base de dados. O email obedece a EmailNotificationSetting (ver
- *    PolicyPaymentAtRiskNotification::via); desligado no Admin, fica só o sino.
+ *  - Email e base de dados. O email obedece a EmailNotificationSetting — o
+ *    interruptor E os destinatários (LF-100330, ver
+ *    PolicyPaymentAtRiskNotification::via/emailRecipients); desligado no
+ *    Admin, fica só o sino. Os outros destinatários configurados (papéis,
+ *    endereços, superior) recebem uma cópia por email; uma cópia falhada fica
+ *    no log e não impede o registo do aviso do dono.
+ *  - Fora do caminho crítico (LF-100329): RvsSnapshotSync chama isto DEPOIS
+ *    de a resposta sair (terminating), e a notificação está em fila
+ *    (ShouldQueue). Cada consultor tem o seu try: uma falha não trava os
+ *    outros. O tempo total fica no log («duration_ms»).
  *
  * Não lê nem expõe contactos do cliente: só o nome do tomador que a própria
  * Real Vida escreve no relatório.
@@ -44,7 +53,7 @@ class AtRiskAlertService
     public const REPORTS = ['cancelled', 'pending_cancellation', 'overdue'];
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, skipped?: bool}
+     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, skipped?: bool, copies?: int, failed_copies?: int, duration_ms?: int}
      */
     public function notifyNewlyAtRisk(?int $syncId = null): array
     {
@@ -55,6 +64,7 @@ class AtRiskAlertService
         // não avisa ninguém: o que ela trouxe de novo fica para a próxima
         // sincronização, porque não deixa registo. 15 min cobre o envio
         // síncrono (QUEUE_CONNECTION=sync) de uma rede inteira.
+        $started = hrtime(true);
         $lock = Cache::lock('lf-100307:policy-risk-alerts', 900);
 
         if (! $lock->get()) {
@@ -66,16 +76,16 @@ class AtRiskAlertService
         }
 
         try {
-            return $this->notifyUnderLock($syncId);
+            return $this->notifyUnderLock($syncId, $started);
         } finally {
             $lock->release();
         }
     }
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, copies: int, failed_copies: int, duration_ms: int}
      */
-    private function notifyUnderLock(?int $syncId): array
+    private function notifyUnderLock(?int $syncId, int $started): array
     {
         $atRisk = $this->atRiskPolicies();
 
@@ -95,6 +105,8 @@ class AtRiskAlertService
         $notifiedUsers = 0;
         $policies = 0;
         $failedUsers = 0;
+        $copies = 0;
+        $failedCopies = 0;
 
         foreach ($new->groupBy('owner_user_id') as $ownerId => $items) {
             $owner = User::find($ownerId);
@@ -104,8 +116,10 @@ class AtRiskAlertService
 
             $items = $items->values();
 
+            $payload = $this->payload($items, $owner);
+
             try {
-                $owner->notify(new PolicyPaymentAtRiskNotification($this->payload($items)));
+                $owner->notify(new PolicyPaymentAtRiskNotification($payload));
             } catch (\Throwable $e) {
                 // Sem registo: a próxima sincronização tenta outra vez. Só vale
                 // com QUEUE_CONNECTION=sync (o da plataforma): com uma fila
@@ -133,6 +147,13 @@ class AtRiskAlertService
 
             $notifiedUsers++;
             $policies += $items->count();
+
+            // LF-100330: as cópias para os outros destinatários do Admin. Depois
+            // do registo: o registo diz «o dono já sabe», e uma cópia falhada
+            // não é razão para voltar a avisar o dono na próxima sincronização.
+            [$sent, $failed] = $this->sendCopies($owner, $payload);
+            $copies += $sent;
+            $failedCopies += $failed;
         }
 
         $summary = [
@@ -140,6 +161,9 @@ class AtRiskAlertService
             'policies'       => $policies,
             'unassigned'     => $unassigned,
             'failed_users'   => $failedUsers,
+            'copies'         => $copies,
+            'failed_copies'  => $failedCopies,
+            'duration_ms'    => (int) round((hrtime(true) - $started) / 1e6),
         ];
 
         Log::info('LF-100307: avisos de apólices em risco após a sincronização RVS', $summary + [
@@ -147,6 +171,46 @@ class AtRiskAlertService
         ]);
 
         return $summary;
+    }
+
+    /**
+     * Email para os destinatários de Admin → Definições de Email que não são o
+     * dono (o dono já recebeu o seu por notify()). Um try por destinatário.
+     *
+     * @return array{0: int, 1: int}  [enviadas, falhadas]
+     */
+    private function sendCopies(User $owner, array $payload): array
+    {
+        $sent = 0;
+        $failed = 0;
+        $ownerEmail = mb_strtolower(trim((string) $owner->email));
+
+        foreach (PolicyPaymentAtRiskNotification::emailRecipients($owner) as $recipient) {
+            $isOwner = $recipient instanceof User
+                ? (int) $recipient->id === (int) $owner->id
+                : mb_strtolower(trim($recipient)) === $ownerEmail;
+            if ($isOwner) {
+                continue;
+            }
+
+            try {
+                if ($recipient instanceof User) {
+                    $recipient->notify(new PolicyPaymentAtRiskNotification($payload));
+                } else {
+                    Notification::route('mail', $recipient)->notify(new PolicyPaymentAtRiskNotification($payload));
+                }
+                $sent++;
+            } catch (\Throwable $e) {
+                $failed++;
+                Log::error('LF-100330: cópia do aviso de apólices em risco falhou', [
+                    'owner_user_id' => (int) $owner->id,
+                    'recipient_user_id' => $recipient instanceof User ? (int) $recipient->id : null,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return [$sent, $failed];
     }
 
     /**
@@ -206,7 +270,7 @@ class AtRiskAlertService
      *
      * @param Collection<int, array> $items
      */
-    private function payload(Collection $items): array
+    private function payload(Collection $items, User $owner): array
     {
         $severity = array_flip(self::REPORTS);
 
@@ -239,6 +303,11 @@ class AtRiskAlertService
             'holder_name'   => count($policies) === 1 ? $first['holder_name'] : null,
             'days_overdue'  => count($policies) === 1 ? $first['days_overdue'] : null,
             'url'           => $this->url($policies),
+            // LF-100330: de quem é a carteira — decide no via() quem é o dono
+            // (sino + email conforme o Admin) e quem é cópia (só email), e dá
+            // o nome ao texto das cópias.
+            'owner_user_id' => (int) $owner->id,
+            'owner_name'    => $owner->name,
         ];
     }
 
