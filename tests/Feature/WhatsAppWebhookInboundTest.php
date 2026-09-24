@@ -113,11 +113,16 @@ class WhatsAppWebhookInboundTest extends TestCase
         ], $json);
     }
 
-    private function inboundPayload(string $from, string $wamid, string $body, string $type = 'text'): array
+    private function inboundPayload(string $from, string $wamid, string $body, string $type = 'text', ?string $quoted = null): array
     {
         $message = ['from' => $from, 'id' => $wamid, 'timestamp' => (string) now()->timestamp, 'type' => $type];
         if ($type === 'text') {
             $message['text'] = ['body' => $body];
+        }
+        // What Meta sends when the client used the "reply" gesture: the wamid
+        // of the message he answered.
+        if ($quoted !== null) {
+            $message['context'] = ['from' => '351000000000', 'id' => $quoted];
         }
 
         return ['object' => 'whatsapp_business_account', 'entry' => [[
@@ -494,5 +499,95 @@ class WhatsAppWebhookInboundTest extends TestCase
         $response->assertOk();
         $response->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->assertSame(128, strlen($response->getContent()));
+    }
+
+    // ---- One phone, more than one process ---------------------------------
+
+    /**
+     * Two live processes on the same handset — the same client back for a
+     * second credit — and the client replies to a message from the OLDER one.
+     *
+     * A phone number is not a process identifier, so the fallback can only pick
+     * the newest and hope. When the client uses WhatsApp's reply gesture, Meta
+     * tells us which message he answered, and that message knows its process:
+     * he is disambiguating without realising, and guessing is no longer needed.
+     */
+    public function test_a_reply_goes_to_the_process_of_the_message_it_quotes(): void
+    {
+        [$old, $oldHolder] = $this->makeProcessWithHolder();
+        [$new] = $this->makeProcessWithHolder();  // newer, same phone — would win on its own
+
+        // Something we sent on the OLDER process, which the client now answers.
+        WhatsAppMessage::create([
+            'direction'         => 'outbound',
+            'wa_message_id'     => 'wamid.OUT-OLD',
+            'phone'             => '+351912345678',
+            'type_key'          => 'funding_documents_request',
+            'body'              => 'Envie os documentos.',
+            'status'            => 'sent',
+            'proposal_id'       => $old->id,
+            'account_holder_id' => $oldHolder->id,
+        ]);
+
+        $this->postSigned($this->inboundPayload('351912345678', 'wamid.REPLY', 'Já enviei.', 'text', 'wamid.OUT-OLD'))
+            ->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id' => 'wamid.REPLY',
+            'proposal_id'   => $old->id,
+        ]);
+        $this->assertSame(0, WhatsAppMessage::where('wa_message_id', 'wamid.REPLY')->where('proposal_id', $new->id)->count());
+    }
+
+    /** A quoted wamid we do not know falls back to the phone, rather than failing. */
+    public function test_an_unknown_quoted_message_falls_back_to_the_phone(): void
+    {
+        [$proposal] = $this->makeProcessWithHolder();
+
+        $this->postSigned($this->inboundPayload('351912345678', 'wamid.R2', 'Olá', 'text', 'wamid.NEVER-SEEN'))
+            ->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id' => 'wamid.R2',
+            'proposal_id'   => $proposal->id,
+        ]);
+    }
+
+    /**
+     * A closed process must never steal a message from a live one.
+     *
+     * "Newest wins" alone did exactly that: a credit deeded last month outranks
+     * the one being worked on today, and the message lands where nobody is
+     * looking. That is the quietest failure this endpoint can produce — no
+     * error, no held row, just silence on a process somebody is waiting on.
+     */
+    public function test_a_live_process_beats_a_newer_closed_one(): void
+    {
+        [$live] = $this->makeProcessWithHolder();
+        [$closed] = $this->makeProcessWithHolder();      // newer
+        $closed->forceFill(['stage' => 'Escriturado'])->save();
+
+        $this->postSigned($this->inboundPayload('351912345678', 'wamid.R3', 'Bom dia'))->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id' => 'wamid.R3',
+            'proposal_id'   => $live->id,
+        ]);
+    }
+
+    /** With every candidate closed there is nothing better to choose: newest still wins. */
+    public function test_with_only_closed_processes_the_newest_still_takes_it(): void
+    {
+        [$older] = $this->makeProcessWithHolder();
+        [$newer] = $this->makeProcessWithHolder();
+        $older->forceFill(['stage' => 'Escriturado'])->save();
+        $newer->forceFill(['stage' => 'Cancelado'])->save();
+
+        $this->postSigned($this->inboundPayload('351912345678', 'wamid.R4', 'Olá'))->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id' => 'wamid.R4',
+            'proposal_id'   => $newer->id,
+        ]);
     }
 }

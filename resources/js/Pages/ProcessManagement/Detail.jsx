@@ -4961,6 +4961,29 @@ function WhatsAppLogCard({ logs = [], meta = null }) {
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
                 Conversa WhatsApp
             </h3>
+
+            {/* O mesmo número em mais do que um processo aberto — o cliente que
+                volta para um segundo crédito, ou um casal com um telemóvel. A
+                mensagem foi atribuída a UM deles (pela mensagem que o cliente
+                citou, se citou; pelo processo aberto mais recente, se não), e
+                até aqui nada no ecrã dizia que tinha havido escolha. Quem lê a
+                conversa é quem consegue perceber de que processo se trata. */}
+            {meta?.other_processes_same_phone?.length > 0 && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <span className="font-bold">Este número está noutro{meta.other_processes_same_phone.length > 1 ? "s" : ""} processo{meta.other_processes_same_phone.length > 1 ? "s" : ""} em curso.</span>{" "}
+                    Confirma de qual o cliente está a falar antes de responder:{" "}
+                    {meta.other_processes_same_phone.map((p, i) => (
+                        <span key={p.id}>
+                            {i > 0 && ", "}
+                            <a href={route("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                                {p.number}
+                            </a>{" "}
+                            ({p.stage})
+                        </span>
+                    ))}
+                    .
+                </div>
+            )}
             {logs.length === 0 ? (
                 <p className="text-sm text-gray-500">
                     Ainda não há mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)

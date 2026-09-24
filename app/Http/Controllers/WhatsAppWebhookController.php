@@ -245,7 +245,14 @@ class WhatsAppWebhookController extends Controller
         // person does on WhatsApp in a documents flow — got no error, and the
         // held row has no reader in the product. He believed he had sent it and
         // nobody at L&F ever learned it arrived.
-        $holder = $this->matchHolderByPhone($phone);
+        // A phone number is not a process identifier, and the same one can sit
+        // on two live processes — the same client back for a second credit, or
+        // a couple sharing a handset. When the client uses WhatsApp's "reply"
+        // gesture, Meta tells us WHICH message he answered, and that message
+        // knows its process: it is the client himself disambiguating, without
+        // realising. Exact beats heuristic, so this is consulted first.
+        $holder = $this->matchHolderByQuotedMessage($message, $phone)
+            ?? $this->matchHolderByPhone($phone);
 
         if (! $holder) {
             WhatsAppUnmatchedMessage::create([
@@ -421,6 +428,49 @@ class WhatsAppWebhookController extends Controller
      * was lost in silence. Load the chain up front and there is nothing to
      * violate.
      */
+    /**
+     * The titular of the message the client replied to, when he replied to one.
+     *
+     * `context.id` is the wamid of the quoted message, and every message we
+     * send is stored with its process and its titular — so a reply resolves to
+     * a process EXACTLY, with no guessing at all. Absent on a message typed
+     * from scratch, which is why this returns null rather than deciding.
+     *
+     * The phone still has to match a titular of that same process: a quoted
+     * wamid is not proof of who is holding the handset, and attaching a
+     * stranger's message to a process because he was forwarded one of our
+     * messages would be worse than not matching at all.
+     */
+    private function matchHolderByQuotedMessage(array $message, string $phone): ?AccountHolder
+    {
+        $quotedId = data_get($message, 'context.id');
+        if (! $quotedId) {
+            return null;
+        }
+
+        $quoted = WhatsAppMessage::where('wa_message_id', $quotedId)->first();
+        if (! $quoted?->proposal_id) {
+            return null;
+        }
+
+        $holders = AccountHolder::with('fundingProposal.proposal')
+            ->whereHas('fundingProposal', fn ($q) => $q->where('proposal_id', $quoted->proposal_id))
+            ->get();
+
+        foreach ($holders as $holder) {
+            if (PhoneNumber::toE164($holder->phone_number) === $phone) {
+                Log::info('WhatsApp inbound matched by quoted message', [
+                    'wamid'       => $message['id'] ?? null,
+                    'proposal_id' => $quoted->proposal_id,
+                ]);
+
+                return $holder;
+            }
+        }
+
+        return null;
+    }
+
     private function matchHolderByPhone(string $phone): ?AccountHolder
     {
         $matches = [];
@@ -439,6 +489,33 @@ class WhatsAppWebhookController extends Controller
 
         if ($matches === []) {
             return null;
+        }
+
+        // A closed process must never steal a message from a live one. Picking
+        // "the most recent" alone did exactly that: a credit deeded last month
+        // outranks the one being worked on today, and the message lands where
+        // nobody is looking — the quietest possible failure. Terminal stages are
+        // the ones Proposal::STAGE_TO_PENDING_SIDE maps to null, so this follows
+        // the same definition the rest of the app uses and cannot drift from it.
+        $live = array_values(array_filter($matches, function ($h) {
+            $stage = $h->fundingProposal?->proposal?->stage;
+
+            // array_key_exists, not ??: a terminal stage maps to NULL, and
+            // `?? 'unknown'` turns exactly the value we are looking for into a
+            // miss — every closed process read as live.
+            return $stage !== null
+                && (! array_key_exists($stage, \App\Models\Proposal::STAGE_TO_PENDING_SIDE)
+                    || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$stage] !== null);
+        }));
+
+        if ($live !== [] && count($live) !== count($matches)) {
+            Log::info('WhatsApp inbound: closed processes skipped in favour of a live one', [
+                'wamid_holder_ids' => array_map(fn ($h) => $h->id, $live),
+            ]);
+        }
+
+        if ($live !== []) {
+            $matches = $live;
         }
 
         // More than one titular on the same handset is ordinary — a couple

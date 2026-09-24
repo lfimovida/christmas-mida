@@ -4048,9 +4048,56 @@ class ProcessManagementController extends Controller
             // UI can hint that only approved templates remain available.
             'whatsappMeta' => (function () use ($proposal) {
                 $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                // The OTHER live processes reachable on the same number.
+                //
+                // A phone is not a process identifier: the same client back for
+                // a second credit, or a couple sharing a handset, puts one
+                // number on two open processes. An inbound message is attached
+                // to one of them — by the message the client quoted when there
+                // is one, by the newest live process otherwise — and until now
+                // nothing on the screen said a choice had been made. Answering
+                // about the wrong credit is a real way to lose a client's trust,
+                // and the person reading the thread is the one who can tell.
+                // Not whereHas('proposalDetails…'): proposalDetails is loaded by a
+                // method of its own, not an eager-loadable relation, and a
+                // whereHas on it throws. Walk the chain by ids instead.
+                //
+                // Matching on the stored string, not on E164: the same number
+                // typed differently in two processes will not be caught here.
+                // This is a hint for the person reading the thread, not a
+                // guarantee — the attribution itself is decided server-side.
+                $phones = $proposal->proposalDetails?->accountHolders
+                    ?->pluck('phone_number')->filter()->unique()->values()->all() ?? [];
+
+                $others = [];
+                if ($phones !== []) {
+                    $otherIds = \App\Models\AccountHolder::whereIn('phone_number', $phones)
+                        ->with('fundingProposal')
+                        ->get()
+                        ->pluck('fundingProposal.proposal_id')
+                        ->filter()
+                        ->unique()
+                        ->reject(fn ($id) => (int) $id === (int) $proposal->id)
+                        ->values();
+
+                    $others = $otherIds->isEmpty() ? [] : \App\Models\Proposal::whereIn('id', $otherIds)
+                        ->where('business_sector_id', 2)
+                        ->get(['id', 'number', 'stage'])
+                        // array_key_exists, not ??: a terminal stage maps to NULL.
+                        ->filter(fn ($p) => ! array_key_exists($p->stage, \App\Models\Proposal::STAGE_TO_PENDING_SIDE)
+                            || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$p->stage] !== null)
+                        ->map(fn ($p) => [
+                            'id'     => $p->id,
+                            'number' => $p->number ? ('N° GC ' . $p->number) : ('#' . $p->id),
+                            'stage'  => $p->stage,
+                        ])->values()->all();
+                }
+
                 return [
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
+                    'other_processes_same_phone'  => $others,
                 ];
             })(),
             // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
