@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\Funding;
+use App\Models\FundingProposal;
 use App\Models\InsuranceType;
 use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use Database\Seeders\QaAccountsSeeder;
@@ -256,6 +259,156 @@ class QaAccountsSeederTest extends TestCase
         $this->assertSame('5001', Proposal::generateNumber());
     }
 
+    /**
+     * LF-100332 — cada processo de crédito QA nasce com ficha de financiamento
+     * e 1.º titular, lidos pela MESMA relação que o detalhe usa
+     * (Proposal::proposalDetails), e o RGPD bate certo com a etapa: assinado
+     * depois da fase de RGPD, inexistente dentro dela.
+     */
+    public function test_cada_processo_de_credito_qa_tem_ficha_titular_e_rgpd_coerente_com_a_etapa(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $processes = Proposal::where('business_sector_id', 2)->where('number', 'like', 'QA-C-%')->get();
+        $this->assertNotEmpty($processes);
+
+        $stages = [];
+        foreach ($processes as $process) {
+            $process->loadProposalDetails();
+            $details = $process->proposalDetails;
+            $this->assertInstanceOf(FundingProposal::class, $details, "{$process->number} sem ficha");
+
+            $holders = $details->accountHolders()->get();
+            $this->assertCount(1, $holders, "{$process->number}: um titular");
+            $holder = $holders->first();
+            $this->assertTrue((bool) $holder->first_holder);
+            $this->assertStringStartsWith('[QA] ', $holder->name);
+            $this->assertStringEndsWith('@invalid.example', $holder->email);
+
+            if (in_array($process->stage, Proposal::RGPD_PENDING_STAGES, true)) {
+                // Dentro da fase de RGPD: nenhum consentimento — um pendente
+                // entraria nos lembretes e na recusa automática.
+                $this->assertSame([$holder->name], $process->pendingRgpdHolderNames(), $process->number);
+                $this->assertSame(0, ProposalRgpdConsent::where('proposal_id', $process->id)->count());
+            } else {
+                // Depois dela: a própria gate de RGPD dá o titular como assinado.
+                $this->assertSame([], $process->pendingRgpdHolderNames(), $process->number);
+            }
+
+            $stages[$process->stage] = true;
+        }
+
+        // As três formas que o seeder semeia estão todas cobertas acima.
+        $this->assertEqualsCanonicalizing(['Novo', 'Escrituras Agendada', 'Escriturado'], array_keys($stages));
+    }
+
+    /**
+     * O caso de dev: os 12 processos QA-C-* criados antes da LF-100332 não têm
+     * ficha. Correr o seeder outra vez tem de lha dar, sem duplicar o processo.
+     */
+    public function test_uma_nova_corrida_da_ficha_aos_processos_qa_que_nasceram_sem_ela(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $ids = Proposal::where('number', 'like', 'QA-C-%')->pluck('id');
+        ProposalRgpdConsent::whereIn('proposal_id', $ids)->delete();
+        FundingProposal::whereIn('proposal_id', $ids)->delete();
+        $this->assertSame(0, FundingProposal::whereIn('proposal_id', $ids)->count(), 'precondição: sem fichas');
+
+        (new QaAccountsSeeder())->run();
+
+        $this->assertSame($ids->count(), Proposal::where('number', 'like', 'QA-C-%')->count());
+        foreach (Proposal::whereIn('id', $ids)->get() as $process) {
+            $process->loadProposalDetails();
+            $this->assertSame(1, $process->proposalDetails?->accountHolders()->count(), $process->number);
+        }
+    }
+
+    /**
+     * Revisão do #396 — dev é um dump de PRODUÇÃO. O seeder só pode dar ficha,
+     * titular e RGPD aos processos QA-C-*; um processo real sem ficha (as
+     * linhas antigas que o #284 passou a abrir com a faixa laranja) e uma
+     * ficha real sem titular têm de ficar exactamente como estavam, mesmo
+     * depois de duas corridas. As etapas reais escolhidas são as duas formas
+     * que o seeder trata de maneira diferente («Escriturado» leva RGPD
+     * assinado, «Novo» não), para que um seeder que perdesse o filtro QA
+     * escrevesse nas duas.
+     */
+    public function test_nao_da_ficha_titular_nem_rgpd_a_processos_reais(): void
+    {
+        $real = User::factory()->create(['email' => 'consultor.real@example.test']);
+        $sectorId = BusinessSector::where('slug', 'fundings')->value('id');
+
+        $withoutDetails = Proposal::create([
+            'number' => 'LFS.09.901',
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => 8,
+            'creator_id' => $real->id,
+            'stage' => 'Escriturado',
+        ]);
+        $withEmptyDetails = Proposal::create([
+            'number' => 'LFS.09.902',
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => 8,
+            'creator_id' => $real->id,
+            'stage' => 'Novo',
+        ]);
+        $realDetails = FundingProposal::create([
+            'proposal_id' => $withEmptyDetails->id,
+            'financing_type' => 'Transferência',
+            'requested_capital' => 90000,
+            'down_payment' => 0,
+            'loan_capital' => 90000,
+        ]);
+
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        // Âncora: o seeder correu e deu ficha e titular aos seus processos.
+        $qaIds = Proposal::where('number', 'like', 'QA-C-%')->pluck('id');
+        $this->assertNotEmpty($qaIds);
+        $this->assertSame($qaIds->count(), FundingProposal::whereIn('proposal_id', $qaIds)->count());
+
+        $this->assertSame(0, FundingProposal::where('proposal_id', $withoutDetails->id)->count(), 'processo real ganhou ficha');
+        $this->assertSame(1, FundingProposal::where('proposal_id', $withEmptyDetails->id)->count());
+        $this->assertSame(0, AccountHolder::where('funding_proposal_id', $realDetails->id)->count(), 'ficha real ganhou titular');
+        $this->assertSame(0, ProposalRgpdConsent::whereIn('proposal_id', [$withoutDetails->id, $withEmptyDetails->id])->count(), 'processo real ganhou RGPD');
+        $this->assertSame('Transferência', $realDetails->fresh()->financing_type);
+        $this->assertSame(['Escriturado', 'Novo'], [$withoutDetails->fresh()->stage, $withEmptyDetails->fresh()->stage]);
+    }
+
+    /**
+     * Revisão do #396 — o cartão da ficha reenvia o tipo de financiamento
+     * guardado em CADA gravação (updateFundingDetails, Rule::in). Um tipo que
+     * o seeder escrevesse fora dessa lista tornava a ficha QA inteira
+     * impossível de gravar — notas, valores, tudo. Prova-se pelo próprio
+     * endpoint, como o cartão o chama, e não comparando com uma lista copiada.
+     */
+    public function test_a_ficha_qa_grava_pelo_cartao_com_o_tipo_que_o_seeder_escreveu(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        Role::findOrCreate('CEO', 'web');
+        $ceo = User::factory()->create(['email' => 'ceo.qa-review@invalid.example']);
+        $ceo->assignRole('CEO');
+
+        $process = Proposal::where('number', 'like', 'QA-C-%')->where('stage', 'Novo')->firstOrFail();
+        $process->loadProposalDetails();
+        $details = $process->proposalDetails;
+
+        $response = $this->actingAs($ceo)->patchJson(route('process.update-funding-details', ['id' => $process->id]), [
+            'financing_type' => $details->financing_type,
+            'notes' => 'Nota gravada pelo cartão (revisão #396).',
+            'down_payment' => $details->down_payment,
+            'loan_capital' => $details->loan_capital,
+            'acquisition_value' => $details->acquisition_value,
+        ]);
+
+        $response->assertJsonMissingValidationErrors('financing_type');
+        $response->assertOk();
+        $this->assertSame('Nota gravada pelo cartão (revisão #396).', $details->fresh()->notes);
+    }
+
     private function qa(string $key): User
     {
         return User::where('email', "qa+{$key}@invalid.example")->firstOrFail();
@@ -272,6 +425,9 @@ class QaAccountsSeederTest extends TestCase
             'insurance_proposals' => \App\Models\InsuranceProposal::count(),
             'policyholders' => \App\Models\Policyholder::count(),
             'roles' => \Illuminate\Support\Facades\DB::table('model_has_roles')->count(),
+            'funding_proposals' => FundingProposal::count(),
+            'account_holders' => AccountHolder::count(),
+            'rgpd_consents' => ProposalRgpdConsent::count(),
         ];
     }
 }
