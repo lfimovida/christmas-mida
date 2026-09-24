@@ -32,7 +32,9 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {<DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" />}
+            {/* LF-100338 — /painel/equipa só abre a quem tem o separador Equipa
+                (DashboardController::canOpenTeamTab); os outros eram mandados para /painel. */}
+            <DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" accessKey="dashboardTeam" />
             <SimulateCard />
             <SimulationsCard />
             <LeadCenterCard />
