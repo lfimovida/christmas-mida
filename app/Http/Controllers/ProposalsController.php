@@ -271,10 +271,13 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Credit-only users (e.g. the Gestor(a) de Crédito structure) are walled
-        // off from the insurance side. Defaults to true for every pre-existing
-        // user, so this only blocks accounts explicitly flagged credit-only.
-        if (!$user->can_access_insurance) {
+        // LF-100272 — quem entra aqui é decidido num só sítio, o mesmo que
+        // decide se a página inicial desenha o cartão «Rever Propostas»
+        // (inclui o muro dos utilizadores só-crédito, can_access_insurance).
+        // Os ramos abaixo continuam a escolher O QUE cada papel vê; o `else`
+        // com abort(404) fica como rede, e ReviewProposalsAccess::ROLES tem de
+        // ter exatamente os papéis que têm ramo.
+        if (! \App\Support\ReviewProposalsAccess::allows($user)) {
             abort(404);
         }
 
@@ -355,6 +358,11 @@ class ProposalsController extends Controller
         } else {
             abort(404);
         }
+
+        // LF-100272 — definida antes do `if`: o ramo Trainee salta o bloco onde
+        // era atribuída e o payload (selectedUserIds, teamFilter) lê-a no fim.
+        // Sem isto o Formando via o cartão «Rever Propostas» e levava um 500.
+        $effectiveUserIds = null;
 
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {

@@ -2603,7 +2603,6 @@ class SimulateController extends Controller
                     'phone' => $phone ?? $fresh->phone,
                     'wants_contact' => true,
                 ])->save();
-                $simulation->setRawAttributes($fresh->getAttributes(), true);
 
                 \App\Models\MarketingConsent::record(
                     \App\Models\MarketingConsent::SOURCE_SIMULATOR,
@@ -2615,11 +2614,18 @@ class SimulateController extends Controller
                 // A lead nasce aqui quando ainda não existe (fluxo novo: o
                 // quote correu sem contacto) — espelha o que saveSimulation()
                 // fazia no passo 1. Sem contacto continua a não haver lead.
-                if (!$fresh->lead_id && ($fresh->email || $fresh->phone)) {
-                    return $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone);
-                }
+                $lead = (!$fresh->lead_id && ($fresh->email || $fresh->phone))
+                    ? $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone)
+                    : $fresh->lead;
 
-                return $fresh->lead;
+                // A cópia para $simulation vem DEPOIS de a lead ficar gravada:
+                // copiada antes, levava lead_id a null e o resto do pedido
+                // (nota «Pediu para ser contactado», aviso ao consultor) não
+                // via a lead criada pelo modal.
+                $simulation->setRawAttributes($fresh->getAttributes(), true);
+                $simulation->setRelation('lead', $lead);
+
+                return $lead;
             });
             if ($lead) {
                 $alert = [
