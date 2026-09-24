@@ -52,7 +52,7 @@ export default function VouchersCreate({ auth, users }) {
                 }, 1500);
             },
             onError: (errors) => {
-                console.error("Form errors:", errors);
+                console.error("Form errors:", Object.keys(errors ?? {}).join(', '));
                 handleToast({
                     type: 'error',
                     message: 'Erro ao criar voucher',
