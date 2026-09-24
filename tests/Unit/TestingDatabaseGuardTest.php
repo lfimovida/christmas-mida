@@ -19,8 +19,27 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
     /** @var list<string> */
     private array $tempDirs = [];
 
+    private ?\Illuminate\Contracts\Container\Container $previousContainer = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Higiene: o harness abaixo chama Container::setInstance() com uma
+        // Application fabricada para conduzir a guarda. É um GLOBAL, e sem o repor
+        // os testes seguintes no processo herdam um contentor com quatro bindings
+        // e um base path temporário. Repõe-se aqui o contentor anterior, aconteça
+        // o que acontecer. Não corrige nenhum defeito conhecido: os testes Feature
+        // recriam o contentor no createApplication(). O «colapso» Unit→Feature da
+        // LF-100306 era ambiente (a DB de testes inacessível), não isto.
+        $this->previousContainer = Container::getInstance();
+    }
+
     protected function tearDown(): void
     {
+        Container::setInstance($this->previousContainer);
+        $this->previousContainer = null;
+
         foreach ($this->tempDirs as $dir) {
             @unlink($dir.'/.env');
             @unlink($dir.'/.env.testing');
