@@ -2531,8 +2531,29 @@ class SimulateController extends Controller
             })
             ->firstOrFail();
 
+        // LF-100331 — uma simulação feita a partir de um microsite guarda o
+        // slug do consultor no form_data (?consultor={slug}, LF-100313). O
+        // slug não é um dado do cliente nem se lê: sai da lista de campos e
+        // volta como o NOME do consultor. Esta vista é um registo interno:
+        // quem pediu a simulação foi aquele consultor, por isso o nome
+        // resolve-se SÓ pelo slug (único na tabela), mesmo que ele já não
+        // venda; micrositeConsultorActive diz se o microsite ainda está vivo
+        // (hasLiveMicrosite, a regra da página pública). Slug desconhecido →
+        // sem linha. Só a resposta muda; a BD fica como está.
+        $formData = is_array($simulation->form_data) ? $simulation->form_data : [];
+        $slug = $formData['consultor'] ?? null;
+        $micrositeAgent = is_string($slug) && $slug !== ''
+            ? \App\Models\User::where('microsite_slug', $slug)->first()
+            : null;
+        if (array_key_exists('consultor', $formData)) {
+            unset($formData['consultor']);
+            $simulation->form_data = $formData;
+        }
+
         return Inertia::render('Simulations/View', [
             'simulation' => $simulation,
+            'micrositeConsultorName' => $micrositeAgent?->name,
+            'micrositeConsultorActive' => (bool) $micrositeAgent?->hasLiveMicrosite(),
         ]);
     }
 
