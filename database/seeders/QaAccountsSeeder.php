@@ -613,7 +613,12 @@ class QaAccountsSeeder extends Seeder
                 'loan_capital' => 125000,
                 'acquisition_value' => 160000,
                 'acquisition_value_submitted' => 160000,
-                'financing_type' => 'Crédito Habitação',
+                // Um dos valores de FINANCING_TYPES / Rule::in de
+                // updateFundingDetails: o cartão da ficha reenvia o tipo guardado
+                // em cada gravação, e um valor fora da lista tornava a ficha
+                // inteira impossível de gravar. É também a chave do conjunto de
+                // documentos pedidos (FundingRequiredDocument::forType).
+                'financing_type' => 'Nova Aquisição',
                 'notes' => 'Ficha sintética criada por QaAccountsSeeder (LF-100332).',
                 'created_at' => $createdAt,
                 'updated_at' => $createdAt,

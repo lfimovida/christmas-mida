@@ -324,6 +324,91 @@ class QaAccountsSeederTest extends TestCase
         }
     }
 
+    /**
+     * Revisão do #396 — dev é um dump de PRODUÇÃO. O seeder só pode dar ficha,
+     * titular e RGPD aos processos QA-C-*; um processo real sem ficha (as
+     * linhas antigas que o #284 passou a abrir com a faixa laranja) e uma
+     * ficha real sem titular têm de ficar exactamente como estavam, mesmo
+     * depois de duas corridas. As etapas reais escolhidas são as duas formas
+     * que o seeder trata de maneira diferente («Escriturado» leva RGPD
+     * assinado, «Novo» não), para que um seeder que perdesse o filtro QA
+     * escrevesse nas duas.
+     */
+    public function test_nao_da_ficha_titular_nem_rgpd_a_processos_reais(): void
+    {
+        $real = User::factory()->create(['email' => 'consultor.real@example.test']);
+        $sectorId = BusinessSector::where('slug', 'fundings')->value('id');
+
+        $withoutDetails = Proposal::create([
+            'number' => 'LFS.09.901',
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => 8,
+            'creator_id' => $real->id,
+            'stage' => 'Escriturado',
+        ]);
+        $withEmptyDetails = Proposal::create([
+            'number' => 'LFS.09.902',
+            'business_sector_id' => $sectorId,
+            'proposal_status_id' => 8,
+            'creator_id' => $real->id,
+            'stage' => 'Novo',
+        ]);
+        $realDetails = FundingProposal::create([
+            'proposal_id' => $withEmptyDetails->id,
+            'financing_type' => 'Transferência',
+            'requested_capital' => 90000,
+            'down_payment' => 0,
+            'loan_capital' => 90000,
+        ]);
+
+        (new QaAccountsSeeder())->run();
+        (new QaAccountsSeeder())->run();
+
+        // Âncora: o seeder correu e deu ficha e titular aos seus processos.
+        $qaIds = Proposal::where('number', 'like', 'QA-C-%')->pluck('id');
+        $this->assertNotEmpty($qaIds);
+        $this->assertSame($qaIds->count(), FundingProposal::whereIn('proposal_id', $qaIds)->count());
+
+        $this->assertSame(0, FundingProposal::where('proposal_id', $withoutDetails->id)->count(), 'processo real ganhou ficha');
+        $this->assertSame(1, FundingProposal::where('proposal_id', $withEmptyDetails->id)->count());
+        $this->assertSame(0, AccountHolder::where('funding_proposal_id', $realDetails->id)->count(), 'ficha real ganhou titular');
+        $this->assertSame(0, ProposalRgpdConsent::whereIn('proposal_id', [$withoutDetails->id, $withEmptyDetails->id])->count(), 'processo real ganhou RGPD');
+        $this->assertSame('Transferência', $realDetails->fresh()->financing_type);
+        $this->assertSame(['Escriturado', 'Novo'], [$withoutDetails->fresh()->stage, $withEmptyDetails->fresh()->stage]);
+    }
+
+    /**
+     * Revisão do #396 — o cartão da ficha reenvia o tipo de financiamento
+     * guardado em CADA gravação (updateFundingDetails, Rule::in). Um tipo que
+     * o seeder escrevesse fora dessa lista tornava a ficha QA inteira
+     * impossível de gravar — notas, valores, tudo. Prova-se pelo próprio
+     * endpoint, como o cartão o chama, e não comparando com uma lista copiada.
+     */
+    public function test_a_ficha_qa_grava_pelo_cartao_com_o_tipo_que_o_seeder_escreveu(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        Role::findOrCreate('CEO', 'web');
+        $ceo = User::factory()->create(['email' => 'ceo.qa-review@invalid.example']);
+        $ceo->assignRole('CEO');
+
+        $process = Proposal::where('number', 'like', 'QA-C-%')->where('stage', 'Novo')->firstOrFail();
+        $process->loadProposalDetails();
+        $details = $process->proposalDetails;
+
+        $response = $this->actingAs($ceo)->patchJson(route('process.update-funding-details', ['id' => $process->id]), [
+            'financing_type' => $details->financing_type,
+            'notes' => 'Nota gravada pelo cartão (revisão #396).',
+            'down_payment' => $details->down_payment,
+            'loan_capital' => $details->loan_capital,
+            'acquisition_value' => $details->acquisition_value,
+        ]);
+
+        $response->assertJsonMissingValidationErrors('financing_type');
+        $response->assertOk();
+        $this->assertSame('Nota gravada pelo cartão (revisão #396).', $details->fresh()->notes);
+    }
+
     private function qa(string $key): User
     {
         return User::where('email', "qa+{$key}@invalid.example")->firstOrFail();
