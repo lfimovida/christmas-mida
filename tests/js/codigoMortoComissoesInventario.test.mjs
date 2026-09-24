@@ -61,8 +61,9 @@ const APAGADOS_POR_CAMINHO = [
     "services/uploadReceiptGroup/get-receipt.js",
     "services/uploadReceiptGroup/upload-receipt.js",
 ];
-// Especificadores de import que deixaram de ter destino.
-const IMPORTS_MORTOS = /from\s+["'][^"']*\/(SelectCreator|cardCarmission|viewMore|pdfGeneratorSingle|tabContentGroupList|get-all-comission-group|cardGroup|viewMoreGroup|dialogDeleteGroup|delete-comission-group|get-comission-group-by-id|uploadReceiptGroup\/[\w-]+)(\.jsx?)?["']/;
+// Especificadores de import que deixaram de ter destino — nas três formas:
+// `from "…"`, `import "…"` (só efeito) e `import("…")` (dinâmico, lazy).
+const IMPORTS_MORTOS = /(?:\bfrom|\bimport)\s*\(?\s*["'][^"']*\/(SelectCreator|cardCarmission|viewMore|pdfGeneratorSingle|tabContentGroupList|get-all-comission-group|cardGroup|viewMoreGroup|dialogDeleteGroup|delete-comission-group|get-comission-group-by-id|uploadReceiptGroup\/[\w-]+)(\.jsx?)?["']/;
 
 test("âncora: a leitura vê resources/js e os vizinhos vivos existem", () => {
     assert.ok(todos.length >= 500, `esperava centenas de ficheiros em resources/js, vi ${todos.length}`);
@@ -77,7 +78,10 @@ test("âncora: a leitura vê resources/js e os vizinhos vivos existem", () => {
     }
     // A âncora do lado dos imports: a regex apanha um import real.
     assert.equal(IMPORTS_MORTOS.test('import { TabContentGroup } from "./tabContentGroupList";'), true);
+    assert.equal(IMPORTS_MORTOS.test("import './viewMore';"), true);
+    assert.equal(IMPORTS_MORTOS.test('const V = lazy(() => import("@/Components/Comissoes/viewMore.jsx"));'), true);
     assert.equal(IMPORTS_MORTOS.test('import { ViewMoreCommission } from "./viewMoreCommission";'), false);
+    assert.equal(IMPORTS_MORTOS.test('const V = lazy(() => import("./viewMoreCommission"));'), false);
 });
 
 test("os ficheiros apagados no LF-100333 não voltaram a resources/js", () => {
