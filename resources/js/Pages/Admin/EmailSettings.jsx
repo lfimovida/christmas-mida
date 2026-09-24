@@ -207,9 +207,15 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         );
     };
 
-    // «Envio por WhatsApp» — saved on its own, straight away. Partial reload
-    // (only whatsapp + flash) so unsaved edits in the notification list below
-    // are not reset by the notificationTypes prop coming back.
+    // «Envio por WhatsApp» — saved on its own, straight away.
+    //
+    // The partial reload now INCLUDES notificationTypes. It used to exclude them
+    // to protect unsaved edits in the list below, which was right while the
+    // switch only changed itself. Since LF-152 it re-routes every capable type,
+    // so stale props would leave the page — and the list inside this very dialog
+    // — describing channels the server no longer has. And an unsaved edit to a
+    // channel that was just rewritten is itself out of date, so losing it is the
+    // lesser harm.
     const toggleWhatsApp = (enabled) => {
         if (!enabled && !window.confirm("Tem a certeza que quer desligar o envio por WhatsApp? Deixa de sair qualquer mensagem WhatsApp aos clientes.")) {
             return;
@@ -220,7 +226,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             { enabled },
             {
                 preserveScroll: true,
-                only: ["whatsapp", "flash"],
+                only: ["whatsapp", "notificationTypes", "flash"],
                 onError: (errors) => {
                     handleToast({
                         type: "error",
@@ -253,6 +259,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         </button>
     );
 
+    // Os avisos que o interruptor geral arrasta consigo. Derivado dos tipos e
+    // não escrito à mão: no dia em que houver um nono, o diálogo acompanha sem
+    // ninguém se lembrar de o actualizar.
+    const whatsappCapableTypes = notificationTypes.filter((t) => t.has_whatsapp_template);
+    const whatsappCapableCount = whatsappCapableTypes.length;
+
     const whatsAppModal = (
         <Modal show={whatsAppModalOpen} onClose={() => setWhatsAppModalOpen(false)} maxWidth="lg">
             <div className="p-6 space-y-4">
@@ -272,11 +284,60 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         </span>
                     </label>
                 </div>
-                <p className="text-gray-600 text-sm">
-                    Quando está desligado, não sai nenhuma mensagem WhatsApp aos clientes — nem as notificações
-                    configuradas como «Email + WhatsApp», nem as respostas na conversa do processo. O email continua a
-                    ser enviado e as mensagens que os clientes enviarem continuam a aparecer no processo.
-                </p>
+                <div className="text-gray-600 text-sm space-y-3">
+                    <p>
+                        Este é o interruptor geral do canal. <strong>Ao ligar</strong>, {whatsappCapableCount}
+                        {" "}avisos ao cliente passam automaticamente a «Email + WhatsApp» — são todos os que têm
+                        modelo aprovado na Meta. <strong>Ao desligar</strong>, esses mesmos avisos voltam a sair
+                        só por email.
+                    </p>
+                    <p>
+                        Não é preciso mexer em cada aviso: esta decisão chega. E se no futuro o WhatsApp for usado
+                        noutras áreas além da gestão de crédito, os avisos novos entram nesta lista sozinhos.
+                    </p>
+
+                    {/* O alcance da acção, à vista no momento de decidir. Mostra o
+                        estado ACTUAL de cada aviso e não só o nome: a pergunta de
+                        quem está com o dedo no interruptor não é "quais são", é "o
+                        que muda". Altura limitada com scroll para o diálogo
+                        continuar a ser um diálogo quando isto passar de 8 para 20. */}
+                    {whatsappCapableCount > 0 && (
+                        <div className="rounded-lg border border-gray-200 overflow-hidden">
+                            <p className="px-3 py-2 bg-gray-50 text-xs font-semibold text-gray-600 border-b border-gray-200">
+                                Avisos afetados ({whatsappCapableCount}) · estado atual
+                            </p>
+                            {/* O nome NÃO é truncado: era a informação principal a ser
+                                sacrificada pela etiqueta, e "Documentação Rejeitada
+                                (Notificação ao Cli…" pode ser o aviso ao cliente ou ao
+                                consultor. Envolve em duas linhas quando precisa. */}
+                            <ul className="max-h-52 overflow-y-auto divide-y divide-gray-100">
+                                {whatsappCapableTypes.map((type) => {
+                                    const viaWhatsApp = (type.setting?.channel ?? "email") !== "email";
+                                    return (
+                                        <li key={type.id} className="flex items-start justify-between gap-3 px-3 py-2">
+                                            <span className="text-sm text-gray-700 leading-snug">{type.name}</span>
+                                            <span
+                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                                    viaWhatsApp
+                                                        ? "bg-green-100 text-green-700"
+                                                        : "bg-gray-100 text-gray-500"
+                                                }`}
+                                            >
+                                                <span className={`w-1.5 h-1.5 rounded-full ${viaWhatsApp ? "bg-green-500" : "bg-gray-400"}`} />
+                                                {viaWhatsApp ? "WhatsApp" : "Só email"}
+                                            </span>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </div>
+                    )}
+                    <p>
+                        Com o canal desligado <strong>não sai nenhuma mensagem WhatsApp aos clientes</strong>. O
+                        email continua a ser enviado na mesma, e as mensagens que os clientes enviarem continuam a
+                        ficar registadas no processo — só não é possível responder-lhes por WhatsApp.
+                    </p>
+                </div>
                 {whatsapp?.changed_by_name && whatsapp?.changed_at && (
                     <p className="text-xs text-gray-500">
                         Última alteração por {whatsapp.changed_by_name}, em {whatsapp.changed_at}

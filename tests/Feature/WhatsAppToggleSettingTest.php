@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
+use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
 use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
@@ -47,20 +49,35 @@ class WhatsAppToggleSettingTest extends TestCase
         return $user;
     }
 
-    public function test_the_switch_ships_on(): void
+    /**
+     * The channel ships OFF, and so does every type that could carry it.
+     *
+     * An environment without Meta credentials cannot send anything, so a switch
+     * reading "ligado" there described a channel that did not work — next to
+     * eight selectors reading "Email", which is what actually decided the
+     * outcome. Turning it on is now the one deliberate act.
+     */
+    public function test_the_switch_ships_off_and_nothing_claims_otherwise(): void
     {
-        $this->assertTrue(WhatsAppService::enabled());
+        $this->assertFalse(WhatsAppService::enabled());
         $this->assertNull(GeneralSetting::getValue('whatsapp_enabled_changed_by'));
+
+        $this->seedTypes();
+        foreach (array_keys(config('services.whatsapp.templates')) as $key) {
+            $this->assertNotSame('both', $this->channelOf($key), "o tipo {$key} promete WhatsApp com o canal desligado");
+        }
     }
 
     public function test_the_ceo_turns_it_off_and_the_page_says_who_and_when(): void
     {
         $ceo = $this->makeUser('CEO');
+        // Ships off, so there is something to turn OFF only after turning it on.
+        $this->actingAs($ceo)->put(route('admin.email-settings.whatsapp'), ['enabled' => true]);
 
         $this->actingAs($ceo)
             ->put(route('admin.email-settings.whatsapp'), ['enabled' => false])
             ->assertRedirect()
-            ->assertSessionHas('success', 'Envio por WhatsApp desligado.');
+            ->assertSessionHas('success', 'Envio por WhatsApp desligado — os avisos ao cliente voltam a sair só por email.');
 
         $this->assertFalse(WhatsAppService::enabled());
         $this->assertSame($ceo->id, GeneralSetting::getValue('whatsapp_enabled_changed_by'));
@@ -76,7 +93,7 @@ class WhatsAppToggleSettingTest extends TestCase
 
         $this->actingAs($ceo)
             ->put(route('admin.email-settings.whatsapp'), ['enabled' => true])
-            ->assertSessionHas('success', 'Envio por WhatsApp ligado.');
+            ->assertSessionHas('success', 'Envio por WhatsApp ligado — os avisos ao cliente passam a sair por email e WhatsApp.');
 
         $this->assertTrue(WhatsAppService::enabled());
     }
@@ -87,7 +104,7 @@ class WhatsAppToggleSettingTest extends TestCase
         $this->actingAs($this->makeUser('CEO'))
             ->get(route('admin.email-settings.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('whatsapp.enabled', true)
+                ->where('whatsapp.enabled', false)
                 ->where('whatsapp.changed_by_name', null)
                 ->where('whatsapp.changed_at', null));
     }
@@ -95,10 +112,10 @@ class WhatsAppToggleSettingTest extends TestCase
     public function test_someone_without_access_cannot_flip_it(): void
     {
         $this->actingAs($this->makeUser('Consultant'))
-            ->put(route('admin.email-settings.whatsapp'), ['enabled' => false])
+            ->put(route('admin.email-settings.whatsapp'), ['enabled' => true])
             ->assertRedirect(route('homepage'));
 
-        $this->assertTrue(WhatsAppService::enabled());
+        $this->assertFalse(WhatsAppService::enabled());
         $this->assertNull(GeneralSetting::getValue('whatsapp_enabled_changed_by'));
     }
 
@@ -179,5 +196,86 @@ class WhatsAppToggleSettingTest extends TestCase
         $holder->save();
 
         return $holder;
+    }
+
+    // ---- LF-152: one decision instead of nine ----------------------------
+
+    /** Every type that HAS a template, and only those. */
+    private function seedTypes(): void
+    {
+        foreach (array_keys(config('services.whatsapp.templates')) as $key) {
+            $type = EmailNotificationType::updateOrCreate(
+                ['key' => $key],
+                ['name' => $key, 'category' => 'financing', 'is_active' => true]
+            );
+            EmailNotificationSetting::updateOrCreate(
+                ['email_notification_type_id' => $type->id],
+                ['is_enabled' => true, 'channel' => 'email', 'recipient_type' => 'roles']
+            );
+        }
+
+        // An internal alert with no Meta template — it must never be re-routed.
+        $internal = EmailNotificationType::updateOrCreate(
+            ['key' => 'whatsapp_client_replied'],
+            ['name' => 'Cliente respondeu por WhatsApp', 'category' => 'financing', 'is_active' => true]
+        );
+        EmailNotificationSetting::updateOrCreate(
+            ['email_notification_type_id' => $internal->id],
+            ['is_enabled' => true, 'channel' => 'email', 'recipient_type' => 'roles']
+        );
+    }
+
+    private function channelOf(string $key): ?string
+    {
+        return EmailNotificationType::where('key', $key)->first()?->setting?->channel;
+    }
+
+    /**
+     * Turning the channel on routes every capable type through it. Before this,
+     * an admin had to flip eight selectors by hand after flipping the switch —
+     * and a forgotten one fails silently: it simply never sends.
+     */
+    public function test_turning_it_on_routes_every_capable_type_through_whatsapp(): void
+    {
+        $this->seedTypes();
+
+        $this->actingAs($this->makeUser('CEO'))
+            ->put(route('admin.email-settings.whatsapp'), ['enabled' => true])
+            ->assertRedirect();
+
+        foreach (array_keys(config('services.whatsapp.templates')) as $key) {
+            $this->assertSame('both', $this->channelOf($key), "o tipo {$key} ficou por ligar");
+        }
+    }
+
+    /** And turning it off stops the page from promising an envio that cannot happen. */
+    public function test_turning_it_off_puts_every_capable_type_back_on_email(): void
+    {
+        $this->seedTypes();
+        $ceo = $this->makeUser('CEO');
+        $this->actingAs($ceo)->put(route('admin.email-settings.whatsapp'), ['enabled' => true]);
+
+        $this->actingAs($ceo)
+            ->put(route('admin.email-settings.whatsapp'), ['enabled' => false])
+            ->assertRedirect();
+
+        foreach (array_keys(config('services.whatsapp.templates')) as $key) {
+            $this->assertSame('email', $this->channelOf($key), "o tipo {$key} ficou a prometer WhatsApp");
+        }
+    }
+
+    /**
+     * A type without a Meta template is not a client message and must be left
+     * alone — routing the internal "the client replied" alert through WhatsApp
+     * would try to send the team's own alert to the client's phone.
+     */
+    public function test_a_type_without_a_template_is_never_re_routed(): void
+    {
+        $this->seedTypes();
+
+        $this->actingAs($this->makeUser('CEO'))
+            ->put(route('admin.email-settings.whatsapp'), ['enabled' => true]);
+
+        $this->assertSame('email', $this->channelOf('whatsapp_client_replied'));
     }
 }

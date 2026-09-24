@@ -27,13 +27,19 @@ class WhatsAppService
 {
     /**
      * The on/off switch on /admin/definicoes-email (GeneralSetting
-     * `whatsapp_enabled`). On when the row is missing: it replaced an env flag
-     * that was on in production, and an environment without Meta credentials is
-     * still inert through configured().
+     * `whatsapp_enabled`).
+     *
+     * OFF when the row is missing, and off in a fresh environment. An
+     * environment without Meta credentials cannot send anything anyway, so a
+     * switch reading "ligado" there was describing a channel that does not
+     * work — and the page said so next to eight selectors that also said
+     * "Email + WhatsApp". The switch now means what it says: turning it on is
+     * the single deliberate act that opens the channel, and it routes every
+     * capable notification type through it (EmailSettingsController).
      */
     public static function enabled(): bool
     {
-        return (bool) GeneralSetting::getValue('whatsapp_enabled', true);
+        return (bool) GeneralSetting::getValue('whatsapp_enabled', false);
     }
 
     /** Meta credentials present. */

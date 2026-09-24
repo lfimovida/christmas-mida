@@ -45,6 +45,13 @@ class WhatsAppFreeTextContractTest extends TestCase
             'services.whatsapp.token'           => self::TOKEN,
             'services.whatsapp.api_version'     => 'v23.0',
         ]);
+
+        // The channel ships OFF (2026_09_24_120000): a test that exercises a
+        // send has to turn it on, exactly as an admin does.
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
     }
 
     private function sentRequest(): Request

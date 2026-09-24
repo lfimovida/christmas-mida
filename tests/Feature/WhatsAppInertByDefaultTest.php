@@ -89,6 +89,12 @@ class WhatsAppInertByDefaultTest extends TestCase
 
     public function test_with_every_gate_open_exactly_one_request_leaves(): void
     {
+        // "Every gate open" now includes the switch, which ships off.
+        GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+
         $message = $this->attempt();
 
         Http::assertSentCount(1);
@@ -111,17 +117,21 @@ class WhatsAppInertByDefaultTest extends TestCase
     }
 
     /**
-     * The switch defaults to ON — it replaced an env flag that was on in
-     * production — so "ships dark" now rests on the credentials: read
+     * Ships dark, twice over.
+     *
+     * The switch itself defaults to OFF (2026_09_24_120000): a fresh
+     * environment must not read "ligado" while it has no credentials to send
+     * with — the page was describing a channel that could not work. And even
+     * with the switch on, the credentials are a second, independent gate: read
      * config/services.php with no WHATSAPP_* env, as a fresh environment would,
-     * and nothing leaves even with the switch on and its row missing.
+     * and nothing leaves.
      */
-    public function test_the_shipped_default_is_on_but_inert_without_credentials(): void
+    public function test_the_shipped_default_is_off_and_inert_without_credentials(): void
     {
         GeneralSetting::where('key', 'whatsapp_enabled')->delete();
         $this->refreshApplicationWithConfigFromDisk();
 
-        $this->assertTrue(WhatsAppService::enabled());
+        $this->assertFalse(WhatsAppService::enabled());
         $this->assertNull(config('services.whatsapp.phone_number_id'));
         $this->assertNull(config('services.whatsapp.token'));
         $this->assertFalse(WhatsAppService::configured());

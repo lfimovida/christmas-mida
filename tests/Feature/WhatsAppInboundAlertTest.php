@@ -44,6 +44,13 @@ class WhatsAppInboundAlertTest extends TestCase
     {
         parent::setUp();
 
+        // The channel ships OFF (2026_09_24_120000): every test that exercises a
+        // send has to turn it on, exactly as an admin does.
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+
         config(['services.whatsapp.app_secret' => self::APP_SECRET]);
 
         foreach (['Consultant', 'CreditManager'] as $role) {

@@ -32,6 +32,13 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
     {
         parent::setUp();
 
+        // The channel ships OFF (2026_09_24_120000): every test that exercises a
+        // send has to turn it on, exactly as an admin does.
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+
         $this->seed(RolesSeeder::class);
         foreach (['CEO', 'CreditManager', 'Coordinator', 'Consultant'] as $r) {
             Role::findOrCreate($r, 'web');

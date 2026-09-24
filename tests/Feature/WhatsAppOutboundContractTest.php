@@ -43,6 +43,13 @@ class WhatsAppOutboundContractTest extends TestCase
     {
         parent::setUp();
 
+        // The channel ships OFF (2026_09_24_120000): every test that exercises a
+        // send has to turn it on, exactly as an admin does.
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+
         // Any request that is NOT faked blows up instead of leaving the box.
         Http::preventStrayRequests();
 

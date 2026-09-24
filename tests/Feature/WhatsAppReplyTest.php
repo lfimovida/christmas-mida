@@ -35,6 +35,13 @@ class WhatsAppReplyTest extends TestCase
             'services.whatsapp.phone_number_id' => '111222333',
         ]);
 
+        // The channel ships OFF (2026_09_24_120000): a test that exercises a
+        // send has to turn it on, exactly as an admin does.
+        GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+
         foreach (['CEO', 'CreditManager', 'Consultant'] as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }

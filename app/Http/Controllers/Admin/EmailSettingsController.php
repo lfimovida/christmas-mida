@@ -122,10 +122,29 @@ class EmailSettingsController extends Controller
     }
 
     /**
-     * Turn the WhatsApp channel on or off (LF-152). Off stops every outbound
-     * message — notifications and the staff's replies in the process
-     * conversation — through WhatsAppService::enabled(); email is untouched and
-     * inbound messages keep being recorded.
+     * Turn the WhatsApp channel on or off (LF-152).
+     *
+     * Off stops every outbound message — notifications and the free text a note
+     * carries to the client — through WhatsAppService::enabled(); email is
+     * untouched and inbound messages keep being recorded.
+     *
+     * It also RE-ROUTES every WhatsApp-capable notification type: on sets them
+     * to "Email + WhatsApp", off puts them back to "Email". Two reasons. One
+     * decision instead of nine: turning the channel on and then having to flip
+     * eight selectors by hand is how a type gets forgotten, and a forgotten type
+     * fails silently — it simply never sends. And honesty: with the master
+     * switch off, a selector still reading "Email + WhatsApp" was describing an
+     * envio that could not happen.
+     *
+     * Capable means "has a template mapped in services.whatsapp.templates", so a
+     * ninth type added tomorrow is included without touching this code, and the
+     * internal alerts (whatsapp_client_replied) are left alone — they have no
+     * Meta template and are not client messages.
+     *
+     * What this costs: a per-type choice does not survive a round trip through
+     * the switch. Deliberate — the switch is the decision, the selector is the
+     * detail — but worth knowing before someone curates the eight and then
+     * toggles the channel off and on.
      */
     public function updateWhatsApp(Request $request)
     {
@@ -149,18 +168,47 @@ class EmailSettingsController extends Controller
                     ['key' => 'whatsapp_enabled_changed_by'],
                     ['value' => (string) auth()->id(), 'type' => 'integer']
                 );
-            });
 
-            Log::info('WhatsApp channel toggled', [
-                'enabled' => $enabled,
-                'user_id' => auth()->id(),
-            ]);
+                $retuned = self::retuneCapableTypes($enabled);
+
+                Log::info('WhatsApp channel toggled', [
+                    'enabled'       => $enabled,
+                    'user_id'       => auth()->id(),
+                    'types_retuned' => $retuned,
+                ]);
+            });
         }
 
         return redirect()->back()->with(
             'success',
-            $enabled ? 'Envio por WhatsApp ligado.' : 'Envio por WhatsApp desligado.'
+            $enabled
+                ? 'Envio por WhatsApp ligado — os avisos ao cliente passam a sair por email e WhatsApp.'
+                : 'Envio por WhatsApp desligado — os avisos ao cliente voltam a sair só por email.'
         );
+    }
+
+    /**
+     * Point every WhatsApp-capable notification type at the channel the master
+     * switch implies, and return how many were changed.
+     *
+     * Only types with a template mapped are touched: without one the send is
+     * refused anyway, and offering the channel would be describing something
+     * that cannot happen. Rows already on the target channel are left alone, so
+     * the count in the log is the real number of changes.
+     */
+    private static function retuneCapableTypes(bool $enabled): int
+    {
+        $channel = $enabled ? 'both' : 'email';
+        $keys = array_keys(config('services.whatsapp.templates', []));
+
+        if (empty($keys)) {
+            return 0;
+        }
+
+        return EmailNotificationSetting::whereIn(
+            'email_notification_type_id',
+            EmailNotificationType::whereIn('key', $keys)->pluck('id')
+        )->where('channel', '!=', $channel)->update(['channel' => $channel]);
     }
 
     /**
