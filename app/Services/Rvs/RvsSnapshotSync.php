@@ -3,8 +3,11 @@
 namespace App\Services\Rvs;
 
 use App\Models\RvsSync;
+use App\Services\Reminders\AtRiskAlertService;
+use App\Support\ReleaseClientEarly;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -12,9 +15,9 @@ use Illuminate\Support\Facades\Storage;
  *
  * Extracted from RvsSyncController so the monthly commission close can reuse it:
  * both pages receive the same five reports, and there is no reason for the close
- * to leave the dashboard a month behind. Writes ONLY rvs_snapshot_receipts and
- * rvs_syncs — never policy_payments — so calling it from the commission flow
- * cannot influence any commission figure.
+ * to leave the dashboard a month behind. Writes ONLY rvs_snapshot_receipts,
+ * rvs_syncs and rvs_cancelled_receipts (LF-100330) — never policy_payments — so
+ * calling it from the commission flow cannot influence any commission figure.
  */
 class RvsSnapshotSync
 {
@@ -30,6 +33,7 @@ class RvsSnapshotSync
     public function __construct(
         private readonly RvsFileDetector $detector,
         private readonly RvsSnapshotImporter $importer,
+        private readonly AtRiskAlertService $alerts,
     ) {
     }
 
@@ -42,7 +46,7 @@ class RvsSnapshotSync
      * @return array{
      *   imported: array<int,array{label: string, receipts: int, policies: int}>,
      *   unknown: string[], superseded: string[], unmatched: string[],
-     *   receipts: int, policies: int, sync: RvsSync|null
+     *   receipts: int, policies: int, sync: RvsSync|null, risk_alerts: array|null
      * }
      */
     public function fromUploadedFiles(array $files, string $origin, ?int $userId): array
@@ -83,6 +87,7 @@ class RvsSnapshotSync
                 return [
                     'imported' => [], 'unknown' => $unknown, 'superseded' => $superseded,
                     'unmatched' => [], 'receipts' => 0, 'policies' => 0, 'sync' => null,
+                    'risk_alerts' => null,
                 ];
             }
 
@@ -114,6 +119,12 @@ class RvsSnapshotSync
                     $receipts += $result['receipts'];
                 }
 
+                // LF-100330: o recibo anulado dá razão «para sempre» para ver o
+                // contacto do cliente; o snapshot não é para sempre.
+                if (isset($detected['cancelled-receipts'])) {
+                    $this->rememberCancelled($sync->id);
+                }
+
                 $sync->update([
                     'policies_matched' => count($allPolicies),
                     'payments_written' => $receipts,
@@ -123,6 +134,16 @@ class RvsSnapshotSync
 
                 return $sync;
             });
+
+            // LF-100307: depois do commit, nunca dentro da transação — um aviso
+            // não pode desfazer uma sincronização, e uma sincronização desfeita
+            // não pode ter avisado ninguém.
+            // LF-100329: e depois de a resposta sair. A fila é síncrona
+            // (QUEUE_CONNECTION=sync), e o fecho de comissões — que também
+            // chama isto — tem 300 s: os emails de uma rede inteira dentro do
+            // pedido podiam estourar o limite com as comissões já gravadas.
+            $this->deferRiskAlerts($sync->id);
+            $riskAlerts = ['deferred' => true];
         } finally {
             foreach ($tempPaths as $stored) {
                 Storage::delete($stored);
@@ -137,7 +158,74 @@ class RvsSnapshotSync
             'receipts'   => $receipts,
             'policies'   => count($allPolicies),
             'sync'       => $sync,
+            'risk_alerts' => $riskAlerts,
         ];
+    }
+
+    /**
+     * Os avisos de apólices em risco correm quando o pedido termina (callback
+     * «terminating» da aplicação), com o seu próprio limite de tempo. Melhor
+     * esforço: uma falha fica no log e o snapshot novo mantém-se.
+     *
+     * Em Apache mod_php o «terminating» sozinho não liberta o browser (não há
+     * fastcgi_finish_request): ReleaseClientEarly torna a resposta deste
+     * pedido auto-delimitada para o cliente a dar por completa antes de os
+     * avisos começarem.
+     */
+    private function deferRiskAlerts(int $syncId): void
+    {
+        ReleaseClientEarly::afterResponse(function () use ($syncId) {
+            // Um relógio novo para os avisos: o set_time_limit reinicia a
+            // contagem, e o pedido que os agendou já gastou o seu.
+            if (function_exists('set_time_limit')) {
+                @set_time_limit(900);
+            }
+
+            try {
+                $this->alerts->notifyNewlyAtRisk($syncId);
+            } catch (\Throwable $e) {
+                Log::error('LF-100307: avisos de apólices em risco falharam: ' . $e->getMessage(), [
+                    'rvs_sync_id' => $syncId,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * Guarda os recibos anulados desta sincronização em rvs_cancelled_receipts:
+     * a primeira vez que se veem ficam com esta sync como origem; das seguintes
+     * só se atualiza a última sync e, se a plataforma já conhecer a apólice, o
+     * policy_id (nunca se apaga um que já lá esteja).
+     */
+    private function rememberCancelled(int $syncId): void
+    {
+        $now = now();
+
+        DB::table('rvs_snapshot_receipts')
+            ->where('rvs_sync_id', $syncId)
+            ->where('report', 'cancelled')
+            ->whereNotNull('policy_number')
+            ->orderBy('id')
+            ->select(['policy_number', 'receipt_number', 'policy_id'])
+            ->chunk(1000, function ($rows) use ($syncId, $now) {
+                DB::table('rvs_cancelled_receipts')->upsert(
+                    $rows->map(fn ($r) => [
+                        'policy_number'     => trim((string) $r->policy_number),
+                        'receipt_number'    => trim((string) $r->receipt_number),
+                        'policy_id'         => $r->policy_id,
+                        'first_rvs_sync_id' => $syncId,
+                        'last_rvs_sync_id'  => $syncId,
+                        'created_at'        => $now,
+                        'updated_at'        => $now,
+                    ])->unique(fn ($r) => $r['policy_number'] . '|' . $r['receipt_number'])->values()->all(),
+                    ['policy_number', 'receipt_number'],
+                    [
+                        'last_rvs_sync_id' => DB::raw('VALUES(last_rvs_sync_id)'),
+                        'policy_id'        => DB::raw('COALESCE(VALUES(policy_id), rvs_cancelled_receipts.policy_id)'),
+                        'updated_at'       => DB::raw('VALUES(updated_at)'),
+                    ],
+                );
+            });
     }
 
     /** "3 relatórios sincronizados: 3000 recibos em 1265 apólices." */

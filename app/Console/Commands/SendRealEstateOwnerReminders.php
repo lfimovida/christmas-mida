@@ -48,6 +48,11 @@ class SendRealEstateOwnerReminders extends Command
                     continue;
                 }
 
+                // A request email went out today: that is today's nudge.
+                if ($process->ownerRequestSentOn($now)) {
+                    continue;
+                }
+
                 if (! $this->option('force')) {
                     [$h, $m] = array_map('intval', explode(':', $process->reminder_time ?: RealEstateProcess::DEFAULT_REMINDER_TIME) + [0, 0]);
                     if ($now->lt($now->copy()->setTime($h, $m, 0))) {

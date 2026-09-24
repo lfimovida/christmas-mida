@@ -18,7 +18,6 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function JuniorDistrictDirectorResponsibilities({ user }) {
     // The personal follow-up card is only useful for the 30 days right after
@@ -36,7 +35,8 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            {<RecruitmentCard invertColors />}
+            {/* LF-1398: lista de candidatos + adicionar (DDJ recruta DE ou consultores). */}
+            {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
@@ -44,7 +44,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             {/* Beside Aniversários: the two /lembretes lists, both scoped to the
                 viewer's own book plus the team's. */}
             <PoliciesAtRiskCard invertColors />
-            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <StaffRegistrationsCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>

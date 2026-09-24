@@ -17,12 +17,26 @@ class ProcessAssignmentService
     /**
      * Default roles allowed to reassign (insurance sector)
      */
+    /**
+     * LF-1374 — the coordinator roles came OUT of this list.
+     *
+     * A coordinator follows the production of the network but does not manage
+     * a case: "só a leitura é alargada" (LF-100236). They see the proposal with
+     * the client anonymised and no documents, so reassigning it is the one
+     * write they were still offered — together with a company-wide list of
+     * every eligible user's id, name and email, shipped in the page props to
+     * fill the picker.
+     *
+     * This overturns test_coordinator_can_reassign / _national_ (updated in the
+     * same commit): the permission predates the decision of 20/09 that the
+     * coordinator's dashboard is a reading of the network. If L&F does want
+     * coordinators to reassign, it comes back as its own card and this list is
+     * where it goes.
+     */
     private const REASSIGN_ROLES = [
         'CreditManager',
         'CEO',
         'AdministrativeCoordinator',
-        'Coordinator',
-        'NationalCoordinator',
         'JuniorDistrictDirector',
         'TeamDirector',
     ];
@@ -39,12 +53,11 @@ class ProcessAssignmentService
     /**
      * Top-level roles that can assign to all eligible users (insurance sector)
      */
+    /** Who may assign to ANY eligible user — see REASSIGN_ROLES for the coordinators. */
     private const TOP_ROLES = [
         'CreditManager',
         'CEO',
         'AdministrativeCoordinator',
-        'Coordinator',
-        'NationalCoordinator',
     ];
 
     /**

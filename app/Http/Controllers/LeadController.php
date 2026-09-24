@@ -84,7 +84,7 @@ class LeadController extends Controller
     ];
 
     /** XD "Origem da Lead" sub-nav buckets (Todas + the origins). */
-    private const ORIGINS = ['todas', 'pessoais', 'centro_lf', 'microsite', 'simulador', 'resgatadas'];
+    private const ORIGINS = ['todas', 'centro_lf', 'microsite'];
 
     /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
@@ -427,6 +427,9 @@ class LeadController extends Controller
             'origins' => $this->originOptions($originCounts, $origins),
             'assignableUsers' => $this->assignableUsers($user, $scopeIds),
             'filters' => $filters,
+            // O link do microsite do próprio utilizador, para ele o abrir/partilhar
+            // a partir do Centro de Leads. null quando não tem microsite.
+            'micrositeUrl' => $user->micrositeUrl(),
             // #286 validation 17/09 (A9) — the GDPR deletion log the old
             // simulator list showed; only for whoever may delete leads.
             'deletionLog' => $this->canManageLeads($user) ? $this->recentDeletions() : [],
@@ -1454,7 +1457,7 @@ class LeadController extends Controller
         ]);
 
         return redirect()
-            ->route('leads.index', ['origin' => $lead->isFromCreditSimulator() ? 'simulador' : 'todas'])
+            ->route('leads.index', ['origin' => 'todas'])
             ->with('success', 'Lead apagada. O apagamento ficou registado.');
     }
 

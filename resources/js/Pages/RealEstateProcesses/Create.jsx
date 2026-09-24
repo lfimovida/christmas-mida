@@ -28,7 +28,7 @@ function Field({ label, error, children, required = false }) {
 export default function Create({ auth, users = [], houses = [] }) {
     const [userQuery, setUserQuery] = useState("");
     const [houseQuery, setHouseQuery] = useState("");
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, clearErrors } = useForm({
         creator_id: null,
         owner_name: "", owner_email: "", owner_phone: "", owner_nif: "",
         priority: "media",
@@ -44,7 +44,11 @@ export default function Create({ auth, users = [], houses = [] }) {
         return q ? houses.filter((h) => h.label.toLowerCase().includes(q)) : houses;
     }, [houses, houseQuery]);
 
-    const setHouse = (key, value) => setData("house", { ...data.house, [key]: value });
+    // Editing a field clears its server error: the message was about the value
+    // that was there, and a filled field still saying «é obrigatória» is a
+    // sentence about a state that no longer exists.
+    const set = (key, value) => { setData(key, value); clearErrors(key); };
+    const setHouse = (key, value) => { setData("house", { ...data.house, [key]: value }); clearErrors(`house.${key}`); };
     const submit = (e) => { e.preventDefault(); post(route("real-estate.process.store")); };
 
     return (
@@ -75,12 +79,12 @@ export default function Create({ auth, users = [], houses = [] }) {
                                 </div>
                                 <div className="max-h-56 overflow-y-auto border border-gray-200 rounded-lg p-3 space-y-1">
                                     <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
-                                        <input type="radio" name="creator_id" checked={!data.creator_id} onChange={() => setData("creator_id", null)} className="mr-3" />
+                                        <input type="radio" name="creator_id" checked={!data.creator_id} onChange={() => set("creator_id", null)} className="mr-3" />
                                         <span className="text-sm font-medium text-gray-700">Em meu nome</span>
                                     </label>
                                     {filteredUsers.map((u) => (
                                         <label key={u.id} className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
-                                            <input type="radio" name="creator_id" checked={data.creator_id == u.id} onChange={() => setData("creator_id", u.id)} className="mr-3" />
+                                            <input type="radio" name="creator_id" checked={data.creator_id == u.id} onChange={() => set("creator_id", u.id)} className="mr-3" />
                                             <span className="text-sm font-medium text-gray-700">{u.name}</span>{u.email && <span className="text-xs text-gray-500 ml-2">({u.email})</span>}
                                         </label>
                                     ))}
@@ -92,10 +96,10 @@ export default function Create({ auth, users = [], houses = [] }) {
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">Proprietário do Imóvel</h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <Field label="Nome Completo" required error={errors.owner_name}><TextInput value={data.owner_name} onChange={(e) => setData("owner_name", e.target.value)} className="w-full" required /></Field>
-                                <Field label="NIF" error={errors.owner_nif}><TextInput inputMode="numeric" maxLength={9} value={data.owner_nif} onChange={(e) => setData("owner_nif", e.target.value.replace(/\D/g, ""))} className="w-full" /></Field>
-                                <Field label="Contacto" error={errors.owner_phone}><TextInput value={data.owner_phone} onChange={(e) => setData("owner_phone", e.target.value)} className="w-full" /></Field>
-                                <Field label="Email" error={errors.owner_email}><TextInput type="email" value={data.owner_email} onChange={(e) => setData("owner_email", e.target.value)} className="w-full" /></Field>
+                                <Field label="Nome Completo" required error={errors.owner_name}><TextInput value={data.owner_name} onChange={(e) => set("owner_name", e.target.value)} className="w-full" required /></Field>
+                                <Field label="NIF" error={errors.owner_nif}><TextInput inputMode="numeric" maxLength={9} value={data.owner_nif} onChange={(e) => set("owner_nif", e.target.value.replace(/\D/g, ""))} className="w-full" /></Field>
+                                <Field label="Contacto" error={errors.owner_phone}><TextInput value={data.owner_phone} onChange={(e) => set("owner_phone", e.target.value)} className="w-full" /></Field>
+                                <Field label="Email" error={errors.owner_email}><TextInput type="email" value={data.owner_email} onChange={(e) => set("owner_email", e.target.value)} className="w-full" /></Field>
                             </div>
                             <p className="text-xs text-gray-500 mt-2">O email é necessário para enviar o pedido RGPD e os lembretes ao proprietário.</p>
                         </div>
@@ -120,7 +124,7 @@ export default function Create({ auth, users = [], houses = [] }) {
                                         {filteredHouses.length === 0 && <p className="text-gray-500 text-sm text-center py-4">Nenhum imóvel disponível sem processo ativo.</p>}
                                         {filteredHouses.map((h) => (
                                             <label key={h.id} className="flex items-center justify-between cursor-pointer hover:bg-gray-50 p-2 rounded gap-3">
-                                                <span className="flex items-center gap-3 min-w-0"><input type="radio" name="house_id" checked={String(data.house_id) === String(h.id)} onChange={() => setData("house_id", h.id)} /><span className="text-sm text-gray-700 truncate">{h.label}</span></span>
+                                                <span className="flex items-center gap-3 min-w-0"><input type="radio" name="house_id" checked={String(data.house_id) === String(h.id)} onChange={() => set("house_id", h.id)} /><span className="text-sm text-gray-700 truncate">{h.label}</span></span>
                                                 <span className="text-xs text-gray-500 flex-shrink-0">{formatPrice(h.price)}</span>
                                             </label>
                                         ))}
@@ -154,13 +158,13 @@ export default function Create({ auth, users = [], houses = [] }) {
                                 <div className="flex flex-wrap gap-3">
                                     {PRIORITY_ORDER.map((p) => (
                                         <label key={p} className={`flex items-center gap-2 px-3 py-2 rounded-full border cursor-pointer text-sm ${data.priority === p ? "border-primary bg-primary/5 font-bold" : "border-gray-200"}`}>
-                                            <input type="radio" name="priority" className="sr-only" checked={data.priority === p} onChange={() => setData("priority", p)} />
+                                            <input type="radio" name="priority" className="sr-only" checked={data.priority === p} onChange={() => set("priority", p)} />
                                             <span className={`w-3 h-3 rounded-full ${PRIORITY_META[p].bg}`} />{PRIORITY_META[p].label}
                                         </label>
                                     ))}
                                 </div>
                             </Field>
-                            <Field label="Notas sobre o processo" error={errors.notes}><textarea rows={3} value={data.notes} onChange={(e) => setData("notes", e.target.value)} className="rounded-3xl w-full bg-primary-light text-black border-none focus:ring-0 resize-none" placeholder="Insere aqui as tuas observações..." /></Field>
+                            <Field label="Notas sobre o processo" error={errors.notes}><textarea rows={3} value={data.notes} onChange={(e) => set("notes", e.target.value)} className="rounded-3xl w-full bg-primary-light text-black border-none focus:ring-0 resize-none" placeholder="Insere aqui as tuas observações..." /></Field>
                         </div>
 
                         <div className="flex gap-4 pt-2">

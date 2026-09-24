@@ -13,6 +13,7 @@ use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessNote;
 use App\Models\RealEstateProcessStageHistory;
+use App\Models\RealEstatePropertyDocsRequest;
 use App\Models\RealEstateReminderLog;
 use App\Models\RealEstateRgpdConsent;
 use App\Models\Role;
@@ -45,10 +46,19 @@ use Inertia\Response;
 class RealEstateProcessController extends Controller
 {
     /** 403 e não 404 (card LF-1166): quem não tem papel no módulo não entra. */
+    /**
+     * Who may open the module. The route's guard and the homepage card's
+     * `routeAccess.realEstateProcesses` both call this, so the card can never
+     * be drawn for someone the route refuses (LF-100338).
+     */
+    public static function canOpen(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(RealEstateProcess::allowedRoles());
+    }
+
     private function checkAccess(): void
     {
-        $user = Auth::user();
-        if (! $user || ! $user->hasAnyRole(RealEstateProcess::allowedRoles())) {
+        if (! self::canOpen(Auth::user())) {
             abort(403, 'Não tens permissão para aceder aos Processos de Imobiliário.');
         }
     }
@@ -747,6 +757,9 @@ class RealEstateProcessController extends Controller
                 'url' => route('documents.view', ['id' => $doc->id]),
                 'uploaded_by' => $doc->creator?->name,
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+                // Sent by the owner through the link (no account, so no
+                // creator): the line says who validated it instead of «—».
+                'from_owner' => $doc->created_by === null,
             ] : null,
             'complete' => $process->hasListingContract(),
             // The prepared contract the owner downloads and signs.
@@ -885,7 +898,17 @@ class RealEstateProcessController extends Controller
                         'document' => $row['document'] ? array_replace($row['document'], [
                             'url' => route('documents.view', ['id' => $row['document']['id']]),
                         ]) : null,
+                        'received' => $row['received'] ? array_replace($row['received'], [
+                            'url' => route('documents.view', ['id' => $row['received']['id']]),
+                        ]) : null,
                     ]))->values(),
+                // The link that asks the owner for the documents (23/09/2026).
+                'property_documents_request' => ($docsRequest = RealEstatePropertyDocsRequest::activeFor($process)) ? [
+                    'sent_at_formatted' => $docsRequest->sent_at?->format('d-m-Y H:i'),
+                    'email_failed' => $docsRequest->sent_at === null,
+                    'public_url' => $docsRequest->acceptsUploads() ? $docsRequest->publicUrl() : null,
+                ] : null,
+                'property_documents_awaiting_review' => $process->propertyDocumentsAwaitingReview(),
                 'property_documents_complete' => $process->propertyDocumentsComplete(),
                 'property_documents_missing' => $process->propertyDocumentsMissingCount(),
                 // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
@@ -935,6 +958,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->reminders_enabled,
                     'time' => $process->reminder_time ?: RealEstateProcess::DEFAULT_REMINDER_TIME,
                     'due' => $process->ownerRemindersDue(),
+                    // What the owner has to do right now. Empty means there is
+                    // nothing to remind him of, so the manual send is refused.
+                    'owner_pending_items' => $process->ownerPendingItems(),
                     'next_at_formatted' => $next?->format('d-m-Y'),
                     'next_time_formatted' => $next?->format('H:i:s'),
                     'history' => $process->reminderLogs->map(fn ($l) => [
@@ -1045,6 +1071,12 @@ class RealEstateProcessController extends Controller
                 'description' => $validated['notes'] ?? null,
             ]);
         });
+
+        // Entering the documents stage by hand asks the owner for them, as
+        // the automatism does (RealEstateStageAutoAdvance::applyAdvance).
+        if ($new === RealEstatePropertyDocsRequest::STAGE) {
+            RealEstatePropertyDocsRequest::dispatchIfNotSent($process->fresh(), Auth::id());
+        }
 
         // Avanço manual para a frente: se os acontecimentos seguintes já
         // aconteceram, o funil continua sozinho até à paragem.
@@ -1275,7 +1307,12 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate(self::contractTermRules() + [
+        // Partial terms may be saved as a draft; a contract being registered
+        // (or already registered) needs all of them. Nothing is pre-filled in
+        // the form, so an empty type is an unchosen type, never «exclusivo».
+        $complete = $request->hasFile('file') || $process->hasListingContract();
+
+        $validated = $request->validate(self::contractTermRules($complete) + [
             // Both optional. The signed PDF used to be required while there was
             // no contract, which made it impossible to save the terms and the
             // prepared contract alone — the link route was blocked at the door.
@@ -1287,6 +1324,13 @@ class RealEstateProcessController extends Controller
             'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
             'draft.max' => 'O ficheiro não pode exceder 16MB.',
         ]);
+
+        $terms = array_intersect_key($validated, RealEstateProcess::CONTRACT_TERM_LABELS);
+        if (! array_filter($terms, fn ($v) => $v !== null && $v !== '') && ! $request->hasFile('file') && ! $request->hasFile('draft')) {
+            throw ValidationException::withMessages([
+                'contract' => 'Não há nada para guardar — preenche as condições do contrato ou escolhe um ficheiro.',
+            ]);
+        }
 
         $signed = $request->file('file');
         $old = $this->storeContractFiles($process, $validated, $signed, $request->file('draft'));
@@ -1338,7 +1382,7 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $validated = $request->validate(self::contractTermRules() + [
+        $validated = $request->validate(self::contractTermRules(true) + [
             'draft' => 'nullable|file|mimes:pdf|max:' . self::CONTRACT_MAX_KB,
         ], self::contractTermMessages() + [
             'draft.mimes' => 'O contrato preparado tem de ser um ficheiro PDF.',
@@ -1374,13 +1418,15 @@ class RealEstateProcessController extends Controller
     }
 
     /** The contract terms — shared by the paper route and the link route. */
-    private static function contractTermRules(): array
+    private static function contractTermRules(bool $complete = false): array
     {
+        $presence = $complete ? 'required' : 'nullable';
+
         return [
-            'listing_contract_type' => 'required|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
-            'listing_contract_starts_at' => 'nullable|date',
-            'listing_contract_ends_at' => 'nullable|date|after_or_equal:listing_contract_starts_at',
-            'listing_commission_pct' => 'nullable|numeric|min:0|max:100',
+            'listing_contract_type' => $presence . '|in:' . implode(',', RealEstateProcess::CONTRACT_TYPES),
+            'listing_contract_starts_at' => $presence . '|date',
+            'listing_contract_ends_at' => $presence . '|date|after_or_equal:listing_contract_starts_at',
+            'listing_commission_pct' => $presence . '|numeric|min:0|max:100',
         ];
     }
 
@@ -1388,6 +1434,9 @@ class RealEstateProcessController extends Controller
     {
         return [
             'listing_contract_type.required' => 'Indica o tipo de contrato (exclusivo ou aberto).',
+            'listing_commission_pct.required' => 'Indica a comissão do contrato.',
+            'listing_contract_starts_at.required' => 'Indica a data de início do contrato.',
+            'listing_contract_ends_at.required' => 'Indica a data de fim do contrato.',
             'listing_contract_type.in' => 'O tipo de contrato tem de ser exclusivo ou aberto.',
             'listing_contract_ends_at.after_or_equal' => 'O fim do contrato não pode ser anterior ao início.',
             'listing_commission_pct.max' => 'A comissão é uma percentagem (0 a 100).',
@@ -1451,7 +1500,7 @@ class RealEstateProcessController extends Controller
                     $process->listing_contract_draft_document_id = $make($draft, $draftPath, 'listing_contract_draft')->id;
                 }
 
-                $process->listing_contract_type = $validated['listing_contract_type'];
+                $process->listing_contract_type = $validated['listing_contract_type'] ?? null;
                 $process->listing_contract_starts_at = $validated['listing_contract_starts_at'] ?? null;
                 $process->listing_contract_ends_at = $validated['listing_contract_ends_at'] ?? null;
                 $process->listing_commission_pct = $validated['listing_commission_pct'] ?? null;
@@ -1562,6 +1611,15 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // Same condition the daily reminder already honours: with nothing in
+        // the owner's hands the email told him the process «precisa de ti para
+        // continuar» followed by an empty list (Ricardo, 23/09/2026).
+        if ($process->ownerPendingItems() === []) {
+            throw ValidationException::withMessages([
+                'reminder' => 'Não há nada do lado do proprietário para lembrar — o próximo passo é do consultor.',
+            ]);
+        }
+
         $log = RealEstateOwnerReminderService::send($process, RealEstateReminderLog::KIND_MANUAL, Auth::user());
 
         if (! $log) {
@@ -1643,6 +1701,12 @@ class RealEstateProcessController extends Controller
                     'real_estate_process_id' => $process->id,
                     'property_required_document_id' => (int) $validated['property_required_document_id'],
                     'created_by' => Auth::id(),
+                    // The consultant's own upload counts straight away; only
+                    // what the owner sends by link waits for validation.
+                    'review_status' => 'approved',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'submitted_at' => now(),
                 ]);
 
                 // Um ficheiro por linha: o anterior sai depois de o novo entrar.
@@ -1699,6 +1763,126 @@ class RealEstateProcessController extends Controller
         // trocado seria pior que o problema. Pergunta em aberto para a L&F
         // (ver PR): um documento rejeitado faz o processo recuar?
         return redirect()->back()->with('success', 'Documento removido da checklist.');
+    }
+
+    /**
+     * «Reenviar pedido de documentos»: emails the owner the link again (same
+     * token, so a link he already has keeps working).
+     */
+    public function requestPropertyDocuments(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        if ($process->stage !== RealEstatePropertyDocsRequest::STAGE) {
+            throw ValidationException::withMessages([
+                'property_documents' => 'Os documentos só se pedem ao proprietário na etapa «' . RealEstatePropertyDocsRequest::STAGE . '».',
+            ]);
+        }
+
+        $docsRequest = RealEstatePropertyDocsRequest::dispatchForProcess($process, Auth::id());
+
+        return redirect()->back()->with(
+            $docsRequest->sent_at ? 'success' : 'error',
+            $docsRequest->sent_at
+                ? 'Pedido de documentos enviado ao proprietário.'
+                : 'O pedido não saiu. Confirma o email do proprietário e tenta de novo.'
+        );
+    }
+
+    /** The consultant accepts a document the owner sent by link. */
+    public function approvePropertyDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        // Only what the owner SUBMITTED can be reviewed: a draft is still his.
+        $document = $process->propertyDocuments()->whereKey($documentId)->whereNotNull('submitted_at')->firstOrFail();
+        if ($document->review_status === 'approved') {
+            return redirect()->back();
+        }
+
+        $older = DB::transaction(function () use ($process, $document) {
+            $document->update([
+                'review_status' => 'approved',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => null,
+            ]);
+
+            // One file per row: whatever else sits on this row goes.
+            return $process->propertyDocuments()
+                ->where('property_required_document_id', $document->property_required_document_id)
+                ->whereKeyNot($document->id)
+                ->get();
+        });
+
+        foreach ($older as $previous) {
+            DocumentStorageService::deleteDocument($previous);
+        }
+
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
+        return redirect()->back()->with('success', $moved
+            ? 'Documento aceite. A checklist ficou completa e o processo avançou para «' . end($moved) . '».'
+            : 'Documento aceite.');
+    }
+
+    /** The consultant turns a document down; the owner is told why. */
+    public function rejectPropertyDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'note' => 'required|string|min:3|max:500',
+        ], [
+            'note.required' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
+            'note.min' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
+        ]);
+
+        $document = $process->propertyDocuments()
+            ->whereKey($documentId)
+            ->where('review_status', 'pending')
+            ->whereNotNull('submitted_at')
+            ->firstOrFail();
+
+        $document->update([
+            'review_status' => 'rejected',
+            'reviewed_at' => now(),
+            'reviewed_by' => Auth::id(),
+            'review_note' => $validated['note'],
+        ]);
+
+        $docsRequest = RealEstatePropertyDocsRequest::activeFor($process);
+        $sent = $docsRequest && filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)
+            && \App\Services\EmailNotificationService::send(
+                'real_estate_property_document_rejected',
+                [
+                    'client_name' => $process->owner_name,
+                    'client_email' => $process->owner_email,
+                    'process_number' => $process->number,
+                    'property_label' => $process->resolvedHouse()?->location,
+                    'document_title' => $document->propertyRequiredDocument?->title,
+                    'note' => $validated['note'],
+                    'upload_url' => $docsRequest->publicUrl(),
+                ],
+                $process,
+                (string) $process->owner_email
+            );
+
+        return redirect()->back()->with('success', $sent
+            ? 'Documento rejeitado. O proprietário recebeu um email com o motivo.'
+            : 'Documento rejeitado. O email ao proprietário não saiu — avisa-o por outra via.');
     }
 
     // ------------------------------------------- marketing do imóvel (LF-100242)

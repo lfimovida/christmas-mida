@@ -275,7 +275,9 @@ test("SimulatorVP: um único return de validação no handleSubmit, e guarda os 
     assert.match(submit, /const validation = validateVpForm\(formData, \{ validRisk52Codes: getValidRisk52Codes\(\) \}\);\s*setFieldErrors\(validation\.errors\);\s*if \(!validation\.isValid\) \{\s*handleToast\(\{ type: 'warning', \.\.\.validation\.toast \}\);\s*return;\s*\}/);
     assert.equal(count(submit, "Campo obrigatório"), 0, "os toasts inline de campo obrigatório saíram do componente");
     assert.equal(count(src, "'Campo obrigatório'"), 0);
-    assert.match(src, /import \{ validateVpForm, erroredFieldLabels \} from "@\/lib\/vpFormRules"/);
+    // `serverFieldErrors` juntou-se ao import com o LOW-1 da revisão do #337
+    // (os erros por campo do 422 passam a sair debaixo dos campos).
+    assert.match(src, /import \{ validateVpForm, erroredFieldLabels, serverFieldErrors \} from "@\/lib\/vpFormRules"/);
 });
 
 test("SimulatorVP: cada campo validado recebe o seu erro no JSX", () => {

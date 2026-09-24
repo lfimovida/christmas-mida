@@ -68,6 +68,7 @@ export default function FinancialDirectorResponsibilities() {
                 title="Financiamentos Escriturados"
                 invertColors
                 specificRoute="financial.escriturados"
+                    accessKey="financialEscriturados"
             />}
             <ConsultantPaymentsCard
                 title={getConsultantPaymentsTitle()}

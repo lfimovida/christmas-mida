@@ -26,6 +26,40 @@ export function hasStaffManagementAccess(user) {
 	});
 }
 
+// LF-1398 — quem pode entrar em Recrutamento (lista + adicionar candidato).
+// Espelha o grupo de rotas «candidatos» em routes/academy.php e os três níveis
+// da AcademyCandidatePolicy; o que cada papel pode fazer lá dentro (só recrutar
+// para baixo, nunca converter em formando) é decidido pelo servidor.
+export function hasRecruitmentAccess(user) {
+	if (!user || !user.roles) {
+		return false;
+	}
+
+	const allowedRoles = [
+		'CEO',
+		'SuperAdmin',
+		'AcademyDirector',
+		'OperationsDirector',
+		'NationalCoordinator',
+		'Coordinator',
+		'NorthCoordinator', // LF-100326
+		'SouthCoordinator',
+		'AdministrativeCoordinator',
+		'JuniorDistrictDirector',
+		'TeamDirector',
+	];
+
+	return user.roles.some((role) => {
+		if (typeof role === 'string') {
+			return allowedRoles.includes(role);
+		}
+		if (role && typeof role === 'object' && 'name' in role) {
+			return allowedRoles.includes(role.name);
+		}
+		return false;
+	});
+}
+
 // Helper function to check if user has news management access
 export function hasNewsManagementAccess(user) {
 	if (!user || !user.roles) {
@@ -107,35 +141,6 @@ export function hasHousingManagementAccess(user) {
 	});
 }
 
-// Quem entra nos Processos de Imobiliário (LF-1166). Espelha
-// RealEstateProcess::allowedRoles() no backend — o servidor é quem decide,
-// isto só decide se o cartão aparece.
-export function hasRealEstateProcessesAccess(user) {
-	if (!user || !user.roles) {
-		return false;
-	}
-
-	const allowedRoles = [
-		'RealEstateManager',
-		'CEO',
-		'SuperAdmin',
-		'OperationsDirector',
-		'FinancialDirector',
-		'Consultant',
-		'RealEstateAgent',
-		'AdministrativeCoordinator',
-		'TeamDirector',
-		'JuniorDistrictDirector',
-		'Coordinator',
-		'NationalCoordinator',
-	];
-
-	return user.roles.some((role) => {
-		const name = typeof role === 'string' ? role : role?.name;
-		return allowedRoles.includes(name);
-	});
-}
-
 // True only for the CEO role itself. The CEO homepage is also rendered for
 // SuperAdmin and (without the financial area) for the OperationsDirector, and
 // not every page reachable by the CEO lets those two in — so cards that exist
@@ -156,4 +161,3 @@ export function isCEO(user) {
 		return false;
 	});
 }
-

@@ -14,7 +14,9 @@ export default function PolicyStatusCounter({
     hint,
 }) {
     return (
-        <div className="flex flex-col gap-1.5 min-w-0 w-full">
+        // data-dashboard-card: marks the card for the tooltip-coverage test
+        // (tests/js/consultantDashboardTooltips.test.mjs).
+        <div className="flex flex-col gap-1.5 min-w-0 w-full" data-dashboard-card={status}>
             <div className="flex justify-between items-center gap-2">
                 <span className="flex items-center gap-1 min-w-0">
                     {/* truncate, not just nowrap. The label sits next to a fixed

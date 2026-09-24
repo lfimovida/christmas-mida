@@ -70,7 +70,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
             <div className="py-10 flex gap-x-5">
                 <div className="flex flex-col gap-y-10">
                     <MonthlyCalendar
-                        onDateSelected={(date) => console.log(date)}
+                        onDateSelected={() => {}}
                         className="rounded-xl"
                     ></MonthlyCalendar>
                     <div className="p-5 flex flex-col gap-y-2 bg-accent text-white text-lg rounded-xl">

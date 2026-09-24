@@ -1,10 +1,11 @@
 // LF-1152 — regras do formulário do simulador de saúde (Multicare e RVS).
 //
 // Vivem aqui, fora dos componentes, para terem teste JS: até agora o
-// `validateForm()` de SimulatorHealth.jsx / SimulatorHealthRVS.jsx não tinha
-// cobertura nenhuma — reverter o `parseInt` da comparação do cônjuge só era
-// apanhado pelo servidor (LF-100177). Os dois componentes chamam estas funções
-// e limitam-se a guardar o resultado no estado.
+// `validateForm()` de SimulatorHealth.jsx não tinha cobertura nenhuma —
+// reverter o `parseInt` da comparação do cônjuge só era apanhado pelo servidor
+// (LF-100177). O componente chama estas funções e limita-se a guardar o
+// resultado no estado. (Havia um segundo componente, SimulatorHealthRVS.jsx,
+// que também as chamava; foi retirado pelo LF-100175.)
 //
 // Sem dependências: corre em node puro (`tests/js/healthFormRules.test.mjs`).
 

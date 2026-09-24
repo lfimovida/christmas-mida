@@ -1,6 +1,8 @@
 import React from "react";
 import { Button } from "@headlessui/react";
+import { ContactRequestButton } from "./ContactPreferenceModal";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
+import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
 
 // LF-285 — resultado do simulador Vida Habitação num componente próprio, com
 // `forwardRef`, para o `useReactToPrint` imprimir SÓ este bloco (o Vida Pleno
@@ -51,7 +53,12 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
         numPessoas = 1,
         paymentCode = "",
         onPrint,
+        // LF-1154 — aviso de capital ajustado pela seguradora; fica dentro do
+        // bloco para sair também na impressão.
+        capitalAdjustment = null,
         onNewSimulation,
+        // LF-100310 — o pedido de contacto (só o simulador público o passa).
+        contact = null,
     } = props;
 
     const annualPremium = parseFloat((resultData && resultData.premioTotalAnual) || 0);
@@ -88,6 +95,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             ref={ref}
             className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue print:bg-none print:bg-white print:pt-4 print:px-4 print:mt-0"
         >
+            <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mb-4" />
             <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
                 <div className="w-full flex justify-between items-center">
                     <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
@@ -366,6 +374,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             </section>
 
             <div className="mt-4 pb-8 md:pb-12 text-center px-4 print:hidden">
+                <ContactRequestButton contact={contact} />
                 <Button
                     type="button"
                     // Sem o evento do clique: o react-to-print trata o 1.º
