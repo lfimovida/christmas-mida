@@ -63,6 +63,8 @@ class HandleInertiaRequests extends Middleware
             // um `can` delas), e um prop partilhado substituído desaparece.
             'routeAccess' => [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário.
+                'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
             ],
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
