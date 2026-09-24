@@ -36,6 +36,17 @@ class HomepageCardRouteCoherenceTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * Papéis do RolesSeeder sem página inicial própria: o percurso salta-os.
+     * Lista fechada e ordenada — ver o fim do percurso.
+     */
+    private const ROLES_WITHOUT_HOMEPAGE = [
+        'Inactive',
+        'NorthCoordinator',
+        'RealEstateManager',
+        'SouthCoordinator',
+    ];
+
     /** Entrada de `routeAccess` → a rota que o cartão abre. */
     private const ROUTE_FOR = [
         'reviewProposals' => 'proposal.review',
@@ -124,9 +135,13 @@ class HomepageCardRouteCoherenceTest extends TestCase
             }
         }
 
-        // Os papéis em causa neste card têm página inicial: não podem ter sido saltados.
-        $this->assertNotContains('OperationsDirector', $withoutHomepage);
-        $this->assertNotContains('SuperAdmin', $withoutHomepage);
+        // Os saltados são EXATAMENTE estes (a página inicial rebenta-lhes à
+        // parte, fora deste card). Um papel novo sem página, ou um destes que
+        // ganhe página, muda a lista e o teste pára: o salto nunca é silencioso.
+        sort($withoutHomepage);
+        $this->assertSame(self::ROLES_WITHOUT_HOMEPAGE, $withoutHomepage,
+            'mudou o conjunto de papéis sem resources/js/Pages/Homepage/<Papel>.jsx — '
+            .'um papel sem página não é percorrido; atualize ROLES_WITHOUT_HOMEPAGE só depois de decidir o que ele vê');
 
         $this->assertSame([], $divergences);
 
@@ -199,5 +214,78 @@ class HomepageCardRouteCoherenceTest extends TestCase
             $this->assertSame(200, $status, "{$role} está em ROLES mas a rota não abre ({$status})");
         }
         $this->assertContains('CEO', ReviewProposalsAccess::ROLES);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function twoRolePairs(): array
+    {
+        return [
+            // Um papel que a rota serve + um que não serve, nos dois sentidos
+            // de id (OperationsDirector tem id menor que CEO; NationalCoordinator
+            // tem id menor que OperationsDirector no RolesSeeder).
+            'Diretor de Operações + CEO' => ['OperationsDirector', 'CEO'],
+            'Diretor de Operações + Coordenador Nacional' => ['OperationsDirector', 'NationalCoordinator'],
+            // Dois papéis que a rota serve, com ramos de dados diferentes.
+            'Diretor de Equipa + Coordenador Nacional' => ['TeamDirector', 'NationalCoordinator'],
+        ];
+    }
+
+    /**
+     * A regra lê o primeiro papel (é o que o controlador usa para o ramo de
+     * dados). O risco medido na revisão: a resposta mudar com a ORDEM em que os
+     * papéis foram atribuídos. Não muda — o «primeiro» é o de menor id —, e o
+     * cartão e a rota têm de concordar nas duas ordens.
+     *
+     * @dataProvider twoRolePairs
+     */
+    public function test_two_roles_card_and_route_agree_in_either_assignment_order(string $a, string $b): void
+    {
+        $seen = [];
+        foreach ([[$a, $b], [$b, $a]] as $order) {
+            $user = User::factory()->create(['email_verified_at' => now(), 'can_access_insurance' => true]);
+            foreach ($order as $role) {
+                $user->assignRole($role);
+            }
+            $user = User::find($user->id);
+
+            $drawn = $this->routeAccessOnHomepage($user)['reviewProposals'];
+            $status = $this->visit($user, 'proposal.review')->status();
+            $this->assertSame($drawn ? 200 : 404, $status,
+                implode('+', $order).': cartão '.($drawn ? 'desenhado' : 'escondido')." e rota {$status}");
+            $seen[implode('+', $order)] = $drawn;
+        }
+
+        $this->assertCount(1, array_unique($seen), 'a ordem de atribuição dos papéis mudou o cartão: '.json_encode($seen));
+    }
+
+    /**
+     * LF-100272 — a inicialização `$effectiveUserIds = null` antes do `if`
+     * não pode abrir a rede ao Formando: o ramo Trainee salta a query toda e
+     * só junta dados de demonstração. Âncora: o CEO vê a proposta real.
+     */
+    public function test_trainee_gets_in_but_sees_no_real_proposal(): void
+    {
+        $owner = $this->userWithRole('Consultant');
+        $real = \App\Models\Proposal::factory()->insurance()->create(['creator_id' => $owner->id]);
+
+        $idsFor = function (User $viewer, array $query = []): array {
+            $ids = null;
+            $this->actingAs($viewer)->get(route('proposal.review', $query))
+                ->assertOk()
+                ->assertInertia(function (Assert $page) use (&$ids) {
+                    $ids = collect($page->toArray()['props']['proposals'])
+                        ->reject(fn ($p) => $p['is_mock'] ?? false)
+                        ->pluck('id')->all();
+                });
+
+            return $ids;
+        };
+
+        $this->assertContains($real->id, $idsFor($this->userWithRole('CEO')));
+
+        $trainee = $this->userWithRole('Trainee');
+        $this->assertSame([], $idsFor($trainee));
+        // Nem pedindo explicitamente os ids de outra pessoa.
+        $this->assertSame([], $idsFor($trainee, ['user_ids' => (string) $owner->id]));
     }
 }
