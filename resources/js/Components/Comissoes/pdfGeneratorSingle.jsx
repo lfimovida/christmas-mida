@@ -328,11 +328,11 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
             <Text style={styles.policyLabel}>Número da Apólice:</Text>
             <View>
               <Text style={styles.policyValue}>{commission?.policy_number || 'N/A'}</Text>
-              {commission?.policy_creator && commission?.policy_creator.name && (
+              {commission?.policy_creator?.name ? (
                 <Text style={[styles.policyValue, { fontSize: 10, color: '#666', marginTop: 2 }]}>
                   Gerado por: {commission.policy_creator.name}
                 </Text>
-              )}
+              ) : null}
             </View>
           </View>
 
@@ -351,12 +351,12 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
             <Text style={styles.policyValue}>{formatDatePt(commission?.start_date || new Date())}</Text>
           </View>
 
-          {commission?.cancel_date && (
+          {commission?.cancel_date ? (
             <View style={styles.policyRow}>
               <Text style={styles.policyLabel}>Data de Cancelamento:</Text>
               <Text style={styles.policyValue}>{formatDatePt(commission.cancel_date)}</Text>
             </View>
-          )}
+          ) : null}
 
           <View style={styles.policyRow}>
             <Text style={styles.policyLabel}>NIF:</Text>
@@ -396,11 +396,11 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
             <Text style={[styles.tableRowText, styles.tableCol1]}>{commission?.id || '-'}</Text>
             <View style={styles.tableCol2}>
               <Text style={styles.tableRowText}>{commission?.policy_number || '-'}</Text>
-              {commission?.policy_creator && commission?.policy_creator.name && (
+              {commission?.policy_creator?.name ? (
                 <Text style={[styles.tableRowText, { fontSize: 9, color: '#AAA', marginTop: 1 }]}>
                   Gerado por: {commission.policy_creator.name}
                 </Text>
-              )}
+              ) : null}
             </View>
             <Text style={[styles.tableRowText, styles.tableCol3]}>{translateStatus(commission?.status) || '-'}</Text>
             <Text style={[styles.tableRowText, styles.tableCol2]}>{commission?.start_date ? formatDatePt(commission.start_date, 'dd/MM/yyyy') : '-'}</Text>
@@ -502,7 +502,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
         description: 'A fatura foi gerada e aberta em uma nova aba.'
       });
     } catch (error) {
-      console.error('Erro ao gerar a fatura:', error);
+      console.error('Erro ao gerar a fatura:', error?.message);
 
       handleToast({
         message: 'Erro ao gerar a fatura',
@@ -533,7 +533,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       try {
         saveAs(blob, filename);
       } catch (saveError) {
-        console.warn('FileSaver falhou, tentando método nativo:', saveError);
+        console.warn('FileSaver falhou, tentando método nativo:', saveError?.message);
         // Fallback para método nativo
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -551,7 +551,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
         description: 'A fatura foi baixada para o seu dispositivo.'
       });
     } catch (error) {
-      console.error('Erro ao baixar a fatura:', error);
+      console.error('Erro ao baixar a fatura:', error?.message);
 
       handleToast({
         message: 'Erro ao baixar a fatura',
