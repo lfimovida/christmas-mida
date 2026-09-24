@@ -13,6 +13,25 @@ import { Button } from "@headlessui/react";
 // depois de respondido, só o botão «Quero ser contactado» o reabre.
 export const CONTACT_PROMPT_DELAY_MS = 20_000;
 
+// LF-100328 — as mensagens de falha do POST, no próprio modal. Antes o passo 1
+// não desenhava erro nenhum: um «Não, obrigado» que falhasse (rede, 419, ou o
+// limite de 10/min da rota) deixava o modal aberto, mudo e sem saída.
+export const CONTACT_ERROR_GENERIC = "Não foi possível registar a sua resposta. Tente novamente.";
+export const CONTACT_ERROR_TOO_MANY = "Demasiadas tentativas. Aguarde um momento e tente novamente.";
+
+// A mensagem para uma falha do axios. 429 = o throttle `public-simulation-contact`
+// (o corpo dele vem em inglês, «Too Many Attempts.», e não se mostra). Um `error`
+// no corpo é uma mensagem nossa, em pt-PT (o 422 «Indique um email ou um
+// telefone…» do SimulateController). Tudo o resto — rede, 419, 500 — é a
+// genérica.
+export function contactErrorMessage(error) {
+    const status = error?.response?.status;
+    if (status === 429) return CONTACT_ERROR_TOO_MANY;
+    const serverMessage = error?.response?.data?.error;
+    if (typeof serverMessage === "string" && serverMessage.trim() !== "") return serverMessage;
+    return CONTACT_ERROR_GENERIC;
+}
+
 // LF-100310 — o estado do pedido de contacto, partilhado entre o modal e o
 // botão «Quero ser contactado» dos resultados. O simulador passa o token da
 // simulação pública (ou `null` fora do público / sem resultados) e recebe:
@@ -55,12 +74,19 @@ export function useContactPreference(simulationToken) {
         setShow(false);
     }, []);
 
+    // LF-100328 — o «Fechar» que aparece depois de uma falha: fecha sem
+    // gravar nada, e por isso sem resposta — o botão «Quero ser contactado»
+    // continua a reabrir o modal.
+    const onDismiss = useCallback(() => {
+        setShow(false);
+    }, []);
+
     return {
         enabled: token !== null,
         show,
         answered,
         requestContact,
-        modalProps: { simulationToken: token, show, onAnswered },
+        modalProps: { simulationToken: token, show, onAnswered, onDismiss },
     };
 }
 
@@ -96,13 +122,20 @@ export function ContactRequestButton({ contact, className = "" }) {
 // há lead nem registo de consentimento — só o booleano fica guardado.
 // LF-100310 — quem abre e fecha é o `useContactPreference` (temporizador ou
 // botão); o modal só sabe responder. Monta-se com `{...contact.modalProps}`.
-export default function ContactPreferenceModal({ simulationToken, show = false, onAnswered }) {
+// LF-100328 — se o POST falhar, a mensagem aparece no passo onde se está, os
+// botões continuam utilizáveis (o `loading` desliga-se no `finally`) e surge um
+// «Fechar» que chama `onDismiss` e não grava nada. O modal continua a não ser
+// fechável sem responder enquanto nada falhou.
+export default function ContactPreferenceModal({ simulationToken, show = false, onAnswered, onDismiss }) {
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
     const [email, setEmail] = useState("");
     const [phone, setPhone] = useState("");
     const [marketingConsent, setMarketingConsent] = useState(false);
     const [error, setError] = useState("");
+    // Só uma falha do POST dá saída sem resposta; o erro de validação local
+    // («Indique um email ou um telefone…») não.
+    const [postFailed, setPostFailed] = useState(false);
 
     // O formulário pertence a UMA simulação: se o token muda com o modal
     // montado (nova simulação sem desmontar os resultados), o passo 2 de há
@@ -114,22 +147,50 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
         setPhone("");
         setMarketingConsent(false);
         setError("");
+        setPostFailed(false);
     }, [simulationToken]);
+
+    // Reaberto depois de um «Fechar»: a mensagem da falha anterior não volta.
+    useEffect(() => {
+        if (show) {
+            setError("");
+            setPostFailed(false);
+        }
+    }, [show]);
 
     const postPreference = async (payload) => {
         setLoading(true);
+        setError("");
+        setPostFailed(false);
         try {
             await window.axios.post(route('simulations.update-contact', simulationToken), payload);
             if (onAnswered) onAnswered(payload.wants_contact);
         } catch (error) {
-            const message = error?.response?.data?.error
-                || 'Não foi possível registar. Tente novamente.';
-            setError(message);
-            console.error('Error updating contact preference:', error);
+            setError(contactErrorMessage(error));
+            setPostFailed(true);
+            // Só o estado HTTP: o objeto de erro do axios leva o corpo do
+            // pedido (email, telefone) e a consola vira breadcrumb no
+            // GlitchTip (tests/js/noConsoleLog.test.mjs).
+            console.error('Falha ao registar a preferência de contacto', error?.response?.status ?? 'sem resposta');
         } finally {
             setLoading(false);
         }
     };
+
+    const errorBlock = error ? (
+        <p role="alert" className="text-red-600 text-sm mt-3">{error}</p>
+    ) : null;
+
+    const closeButton = postFailed && onDismiss ? (
+        <Button
+            type="button"
+            onClick={onDismiss}
+            disabled={loading}
+            className="bg-white border-2 border-gray-300 hover:bg-gray-100 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+        >
+            Fechar
+        </Button>
+    ) : null;
 
     const handleResponse = async (wantsContact) => {
         if (!wantsContact) {
@@ -138,6 +199,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
         }
 
         setError("");
+        setPostFailed(false);
         setStep(2);
     };
 
@@ -168,7 +230,9 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                         <p className="text-primary mb-6 text-base md:text-lg">
                             Gostaria que um dos nossos especialistas entrasse em contacto consigo para esclarecer dúvidas sobre esta simulação?
                         </p>
-                        <div className="flex flex-col sm:flex-row gap-4 justify-end">
+                        {errorBlock}
+                        <div className={`flex flex-col sm:flex-row gap-4 justify-end ${error ? "mt-6" : ""}`}>
+                            {closeButton}
                             <Button
                                 onClick={() => handleResponse(false)}
                                 disabled={loading}
@@ -215,12 +279,11 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             checked={marketingConsent}
                             onChange={setMarketingConsent}
                         />
-                        {error && (
-                            <p className="text-red-600 text-sm mt-3">{error}</p>
-                        )}
+                        {errorBlock}
                         <div className="flex flex-col sm:flex-row gap-4 justify-end mt-6">
+                            {closeButton}
                             <Button
-                                onClick={() => { setStep(1); setError(""); }}
+                                onClick={() => { setStep(1); setError(""); setPostFailed(false); }}
                                 disabled={loading}
                                 className="bg-gray-200 hover:bg-gray-300 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
