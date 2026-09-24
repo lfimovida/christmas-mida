@@ -170,7 +170,11 @@ test("comentários não contam, mas código depois de um fecho de bloco conta", 
 
 // Identificadores que, por convenção deste código, seguram um erro ou uma
 // resposta inteira. O sufixo apanha `saveError`, `axiosError`, `apiResponse`.
-const ERRO_CRU = /^(e|ex|exc|err|errs|error|errors|exception|reason|res|resp|response|[A-Za-z_$][\w$]*(Error|Err|Exception|Response))$/;
+// Revisão do #389: `isError`/`hasError`/`showError`… são booleanos, não erros —
+// ficavam vermelhos à toa (falso positivo medido); o prefixo tira-os.
+const NOME_ERRO = /^(e|ex|exc|err|errs|error|errors|exception|reason|res|resp|response|[A-Za-z_$][\w$]*(Error|Err|Exception|Response))$/;
+const BOOLEANO = /^(is|has|show|should|did|was|had)[A-Z]/;
+const ERRO_CRU = { test: (a) => NOME_ERRO.test(a) && !BOOLEANO.test(a) };
 // Membros do erro do axios que levam o pedido e a resposta completos.
 const MEMBRO_PERIGOSO = /(\?\.|\.)\s*(response|config|request)$/;
 
@@ -209,7 +213,97 @@ function chamadasErroWarn(texto) {
     return out;
 }
 
-const argumentoCru = (a) => ERRO_CRU.test(a) || MEMBRO_PERIGOSO.test(a);
+/**
+ * Revisão do #389: a regra só olhava para o argumento INTEIRO. Deixava passar
+ * o próprio corpo que o LF-100321 descreve — `error.response.data`,
+ * `err.config.data` — e o erro embrulhado: `{ error }`, `[err]`,
+ * `JSON.stringify(error)` (o AxiosError tem `toJSON()` com o `config`),
+ * `err.toJSON()`. Medido: 9 de 11 formas perigosas passavam. Agora, além do
+ * argumento cru:
+ *   (a) uma cadeia que passe por `.response`/`.config`/`.request` só passa se
+ *       acabar num escalar: `status`, `statusText`, `message`, `code`, `name`,
+ *       `length` (`error?.response?.status` passa; `…response.data` não);
+ *   (b) um identificador de erro usado cru (sem `.membro` a seguir) dentro de
+ *       um literal `{…}`/`[…]` ou de `JSON.stringify(…)` é vermelho;
+ *   (c) `.toJSON(` em qualquer argumento é vermelho.
+ * Texto entre aspas não conta; num template, só as expressões `${…}` contam.
+ * `String(err)` passa de propósito: dá «AxiosError: Request failed with status
+ * code 500» — o mesmo que `.message` com o nome da classe.
+ */
+const TERMINAL_ESCALAR = new Set(["status", "statusText", "message", "code", "name", "length"]);
+
+function semTexto(a) {
+    let out = "";
+    for (let i = 0; i < a.length; ) {
+        const c = a[i];
+        if (c === "'" || c === '"') {
+            let j = i + 1;
+            while (j < a.length && a[j] !== c) j += a[j] === "\\" ? 2 : 1;
+            out += "''";
+            i = j + 1;
+        } else if (c === "`") {
+            let j = i + 1;
+            const exprs = [];
+            while (j < a.length && a[j] !== "`") {
+                if (a[j] === "\\") { j += 2; continue; }
+                if (a[j] === "$" && a[j + 1] === "{") {
+                    let k = j + 2, nivel = 1;
+                    while (k < a.length && nivel > 0) {
+                        if (a[k] === "{") nivel++;
+                        if (a[k] === "}") nivel--;
+                        k++;
+                    }
+                    exprs.push(a.slice(j + 2, k - 1));
+                    j = k;
+                    continue;
+                }
+                j++;
+            }
+            out += exprs.length ? `String(${exprs.join(", ")})` : "''";
+            i = j + 1;
+        } else { out += c; i++; }
+    }
+    return out;
+}
+
+function cadeiaPerigosa(a) {
+    const re = /(?:\?\.|\.)\s*(?:response|config|request)\b((?:\s*(?:\?\.|\.)\s*[\w$]+)*)/g;
+    let m;
+    while ((m = re.exec(a))) {
+        const resto = m[1].match(/[\w$]+/g);
+        if (!resto || !TERMINAL_ESCALAR.has(resto[resto.length - 1])) return true;
+    }
+    return false;
+}
+
+function erroEmbrulhado(a) {
+    const re = /[A-Za-z_$][\w$]*/g;
+    let m;
+    while ((m = re.exec(a))) {
+        const nome = m[0];
+        const antes = a.slice(0, m.index);
+        if (/(\?\.|\.)\s*$/.test(antes) || !ERRO_CRU.test(nome)) continue;
+        if (/^\s*(\?\.|\.|\[|\()/.test(a.slice(m.index + nome.length))) continue; // membro ou chamada
+        if (/^\s*:/.test(a.slice(m.index + nome.length)) && /[{,]\s*$/.test(antes)) continue; // chave de objeto
+        // Que parêntese/chaveta está aberto à volta do identificador?
+        const pilha = [];
+        for (let i = 0; i < antes.length; i++) {
+            if ("([{".includes(antes[i])) pilha.push({ c: antes[i], i });
+            if (")]}".includes(antes[i])) pilha.pop();
+        }
+        for (const { c, i } of pilha) {
+            if (c === "{" || c === "[") return true;
+            if (c === "(" && /JSON\s*\.\s*stringify\s*$|structuredClone\s*$/.test(antes.slice(0, i))) return true;
+        }
+    }
+    return false;
+}
+
+const argumentoCru = (a) => {
+    const codigo = semTexto(a);
+    return ERRO_CRU.test(a) || MEMBRO_PERIGOSO.test(a)
+        || cadeiaPerigosa(codigo) || erroEmbrulhado(codigo) || /\.\s*toJSON\s*\(/.test(codigo);
+};
 
 function ofensasErroWarn(ficheiro) {
     const texto = readFileSync(ficheiro, "utf8").split("\n").map(codigoDaLinha).join("\n");
@@ -258,6 +352,18 @@ test("segunda regra: identificador de erro cru fica vermelho, texto e .message p
         "console.error('x', error?.config);",
         "console.error('x', err.request);",
         "console.error(\n  'Erro, (com vírgulas):',\n  error\n);",
+        // Revisão do #389: o corpo e o erro embrulhado (passavam todos).
+        "console.warn('Pedido rejeitado:', reason);",
+        "console.error('x', error.response.data);",
+        "console.error('x', error?.response?.data);",
+        "console.error('x', err.config.data);",
+        "console.error('x', err.response.data.errors);",
+        "console.error('x', { error });",
+        "console.error('x', { erro: err, id });",
+        "console.error('x', [err]);",
+        "console.error('x', JSON.stringify(error));",
+        "console.error(`x ${JSON.stringify(error)}`);",
+        "console.error('x', err.toJSON());",
     ]) {
         assert.equal(apanha(vermelho), true, `devia ficar vermelho: ${vermelho}`);
     }
@@ -269,6 +375,17 @@ test("segunda regra: identificador de erro cru fica vermelho, texto e .message p
         "console.error('Form errors:', Object.keys(errors ?? {}).join(', '));",
         "console.error('Missing ids:', Boolean(property.id), Boolean(property.agent_id));",
         "console.error('Failed:', result.error);",
+        // Revisão do #389: formas legítimas que não podem acender.
+        "console.error('Falhou:', response.status);",
+        "console.error('Falhou:', res.statusText);",
+        "console.warn('Pedido rejeitado:', reason?.message);",
+        "console.error('x', err.name, err.code);",
+        "console.error('x', errors.length);",
+        "console.warn('x', isError);",
+        "console.error(`Falhou: ${error.message}`);",
+        "console.error('x', String(err));",
+        "console.error('x', { status: err.response?.status, id });",
+        "console.error('Erro: {error} (response.data)');",
     ]) {
         assert.equal(apanha(verde), false, `devia passar: ${verde}`);
     }
