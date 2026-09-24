@@ -17,8 +17,10 @@ use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -46,6 +48,14 @@ class DocsFlowPackageBTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // Relógio fixo para a classe inteira (LF-100337): os fixtures contam
+        // dias com now()->subDays(), em instantes UTC, e o comando conta-os no
+        // calendário de Lisboa. Perto da meia-noite de Lisboa — e no mês a seguir
+        // à mudança para a hora de verão — as duas contas podem divergir num
+        // dia. Meio-dia de Lisboa fica longe de qualquer fronteira; os testes
+        // que exercitam a fronteira fixam o seu próprio instante.
+        $this->freezeLisbon('2026-09-24 12:00');
 
         $this->seed(RolesSeeder::class);
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
@@ -334,22 +344,80 @@ class DocsFlowPackageBTest extends TestCase
         $this->assertSame('Cancelado', $this->runExpiry($proposal)->stage);
     }
 
-    public function test_not_before_holds_a_window_that_closed_before_the_cutoff(): void
+    /**
+     * Instantes em que o corte «hoje» é posto à prova. O corte é uma data do
+     * calendário de Lisboa (o comando lê-a em Europe/Lisbon), e a app corre em
+     * UTC: entre as 00:00 e as 01:00 de Lisboa no horário de verão, a data UTC
+     * ainda é a de ontem — e ontem é precisamente o dia 30 deste processo.
+     * Foi nessa hora que o teste antigo, com o corte escrito em UTC, falhava
+     * (LF-100337).
+     */
+    public static function cutoffInstants(): array
     {
+        return [
+            'verão, 00:30 Lisboa (UTC ainda é ontem)' => ['2026-09-24 00:30'],
+            'verão, 00:59 Lisboa (último minuto da hora)' => ['2026-09-24 00:59'],
+            'verão, 01:07 Lisboa (UTC já é hoje)'      => ['2026-09-24 01:07'],
+            'verão, 23:30 Lisboa'                       => ['2026-09-24 23:30'],
+            'inverno, 00:30 Lisboa (UTC = Lisboa)'      => ['2026-12-15 00:30'],
+        ];
+    }
+
+    /**
+     * Fixa o relógio num instante de Lisboa, expresso no fuso da app. Tem de ir
+     * no fuso da app: com um instante em Europe/Lisbon, o
+     * Carbon::createFromFormat dos casts herda esse fuso e as datas lidas da
+     * base de dados mudam de dia.
+     */
+    private function freezeLisbon(string $lisbon): void
+    {
+        Carbon::setTestNow(
+            Carbon::parse($lisbon, Proposal::DOCS_WINDOW_TIMEZONE)->setTimezone(config('app.timezone'))
+        );
+    }
+
+    #[DataProvider('cutoffInstants')]
+    public function test_not_before_holds_a_window_that_closed_before_the_cutoff(string $lisbonNow): void
+    {
+        $this->freezeLisbon($lisbonNow);
+        $todayLisbon = Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE);
         $proposal = $this->makeProcess(day: 31);
 
+        // Âncora: o processo está mesmo no dia 31 e o dia 30 foi ontem, em Lisboa.
+        $this->assertSame(31, $proposal->docsWindowDay());
+        $this->assertSame(
+            $todayLisbon->copy()->subDay()->format('Y-m-d'),
+            $proposal->docsWindowDeadline()->format('Y-m-d')
+        );
+
         // O dia 30 deste processo foi ontem; um corte de vigência marcado para
-        // hoje deixa-o de fora.
+        // hoje (o hoje do cliente, em Lisboa) deixa-o de fora.
         Artisan::call('docs:check-expired', [
             '--proposal'   => $proposal->id,
-            '--not-before' => now()->format('Y-m-d'),
+            '--not-before' => $todayLisbon->format('Y-m-d'),
         ]);
         $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
 
         // Com o corte antes do prazo, o mesmo processo é cancelado.
         Artisan::call('docs:check-expired', [
             '--proposal'   => $proposal->id,
-            '--not-before' => now()->subDays(10)->format('Y-m-d'),
+            '--not-before' => $todayLisbon->copy()->subDays(10)->format('Y-m-d'),
+        ]);
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
+    }
+
+    #[DataProvider('cutoffInstants')]
+    public function test_a_cutoff_on_the_deadline_day_itself_still_cancels(string $lisbonNow): void
+    {
+        // «Só cancela janelas cujo dia 30 caia NESSE dia ou depois»: um corte
+        // igual ao dia 30 não retém o processo. É a fronteira que o corte
+        // escrito em UTC atravessava à meia-noite de Lisboa.
+        $this->freezeLisbon($lisbonNow);
+        $proposal = $this->makeProcess(day: 31);
+
+        Artisan::call('docs:check-expired', [
+            '--proposal'   => $proposal->id,
+            '--not-before' => $proposal->docsWindowDeadline()->format('Y-m-d'),
         ]);
         $this->assertSame('Cancelado', $proposal->fresh()->stage);
     }
