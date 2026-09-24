@@ -17,14 +17,32 @@ use LogicException;
  * lista daí: mudar os papéis em routes/web.php muda o cartão ao mesmo tempo.
  *
  * Mesma semântica que RoleMiddleware: hasAnyRole (união de papéis). Uma rota
- * com dois `role:` exige os dois. Uma rota sem `role:` é um erro de quem chama
- * (a guarda dela é outra) — nunca um «deixa entrar» silencioso.
+ * com dois `role:` exige os dois. As duas grafias da lista valem: `role:A|B`
+ * (o Spatie parte no `|`) e `role:A,B` (o Laravel parte no `,` e passa cada
+ * papel como argumento). Uma rota sem `role:` é um erro de quem chama (a
+ * guarda dela é outra) — nunca um «deixa entrar» silencioso.
+ *
+ * Onde rebenta: isto corre em HandleInertiaRequests::share(), ou seja, em TODAS
+ * as páginas Inertia (incluindo o login). Nos testes e em local o erro é
+ * lançado — HomepageCardRouteCoherenceTest abre a página inicial com todos os
+ * papéis e fica vermelho. Noutro ambiente (dev, staging, prod) o erro é
+ * reportado (GlitchTip) e o cartão fica escondido: um cartão a menos, nunca um
+ * 500 em todas as páginas.
  */
 final class RouteRoleGate
 {
     public static function allows(?User $user, string $routeName): bool
     {
-        $lists = self::roleLists($routeName);
+        try {
+            $lists = self::roleLists($routeName);
+        } catch (LogicException $e) {
+            if (app()->runningUnitTests() || app()->isLocal()) {
+                throw $e;
+            }
+            report($e);
+
+            return false;
+        }
 
         if ($user === null) {
             return false;
@@ -54,7 +72,7 @@ final class RouteRoleGate
             }
             foreach (['role:', RoleMiddleware::class.':'] as $prefix) {
                 if (str_starts_with($middleware, $prefix)) {
-                    $lists[] = explode('|', substr($middleware, strlen($prefix)));
+                    $lists[] = preg_split('/[|,]/', substr($middleware, strlen($prefix)), -1, PREG_SPLIT_NO_EMPTY);
                 }
             }
         }

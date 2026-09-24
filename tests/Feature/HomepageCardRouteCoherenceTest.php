@@ -455,4 +455,49 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $this->expectException(\LogicException::class);
         \App\Support\RouteRoleGate::allows($ceo, 'processes');
     }
+
+    /**
+     * Revisão do #405 — `role:A,B` (vírgulas) é a outra grafia em routes/*.php:
+     * o Laravel parte no `,` e o RoleMiddleware recebe cada papel à parte. Lida
+     * só no `|`, a lista virava um papel «A,B» que ninguém tem, e o cartão
+     * esconder-se-ia a TODOS, CEO incluído.
+     */
+    public function test_route_role_gate_reads_comma_separated_role_lists(): void
+    {
+        $this->assertSame(
+            [['CreditManager', 'CEO', 'JuniorDistrictDirector']],
+            \App\Support\RouteRoleGate::roleLists('process.update-credit-manager'),
+        );
+
+        // Âncora: o CEO, a meio da lista, passa — com a lista partida só no `|` não passava.
+        $this->assertTrue(\App\Support\RouteRoleGate::allows($this->userWithRole('CEO'), 'process.update-credit-manager'));
+        $this->assertTrue(\App\Support\RouteRoleGate::allows($this->userWithRole('JuniorDistrictDirector'), 'process.update-credit-manager'));
+        $this->assertFalse(\App\Support\RouteRoleGate::allows($this->userWithRole('Consultant'), 'process.update-credit-manager'));
+    }
+
+    /**
+     * Revisão do #405 — o gate corre no share() de TODAS as páginas Inertia.
+     * Fora dos testes/local, uma rota sem `role:` (ou renomeada) não pode dar
+     * 500 a toda a gente: reporta e esconde o cartão. Nos testes lança (o teste
+     * acima), e o percurso de cima fica vermelho.
+     */
+    public function test_route_role_gate_fails_closed_and_reports_outside_tests(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        \Illuminate\Support\Facades\Exceptions::fake();
+        $env = $this->app['env'];
+        $this->app['env'] = 'production';
+        try {
+            // Âncora: em produção o gate continua a deixar entrar quem a rota deixa.
+            $this->assertTrue(\App\Support\RouteRoleGate::allows($ceo, 'rvs.sync'));
+
+            $this->assertFalse(\App\Support\RouteRoleGate::allows($ceo, 'processes'));
+            $this->assertFalse(\App\Support\RouteRoleGate::allows($ceo, 'rota.que.nao.existe'));
+        } finally {
+            $this->app['env'] = $env;
+        }
+
+        \Illuminate\Support\Facades\Exceptions::assertReported(fn (\LogicException $e) => str_contains($e->getMessage(), 'processes'));
+        \Illuminate\Support\Facades\Exceptions::assertReported(fn (\LogicException $e) => str_contains($e->getMessage(), 'rota.que.nao.existe'));
+    }
 }
