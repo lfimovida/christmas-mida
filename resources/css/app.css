@@ -389,7 +389,9 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
    até 600 px o sonner estica os toasts à largura toda. Enquanto o botão está à
    vista (a marca `lf-mida-fab-open` e a altura `--lf-mida-fab-height` são
    postas pelo MidaWidget) a pilha de toasts sobe por cima dele, com 0,75 rem
-   de folga, somando também o aviso de cookies se estiver aberto.
+   de folga, somando também o aviso de cookies se estiver aberto. Soma-se a
+   `safe-area-inset-bottom` porque a base do botão também a soma (MidaWidget):
+   sem ela, num iPhone com barra inferior o botão subia e os toasts não.
 
    Porquê subir os toasts e não mudar-lhes o canto: a 390 px o sonner ocupa a
    largura toda em QUALQUER posição (bottom-center incluído), por isso só a
@@ -404,7 +406,8 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
 @media (min-width: 601px) {
     html.lf-mida-fab-open [data-sonner-toaster][data-y-position='bottom'][data-x-position='right'] {
         bottom: calc(
-            var(--offset-bottom, 24px) + var(--lf-mida-fab-height, 0px) + 0.75rem + var(--lf-cookie-notice-height, 0px)
+            var(--offset-bottom, 24px) + env(safe-area-inset-bottom, 0px) + var(--lf-mida-fab-height, 0px) + 0.75rem +
+                var(--lf-cookie-notice-height, 0px)
         );
     }
 }
@@ -412,7 +415,8 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
 @media (max-width: 600px) {
     html.lf-mida-fab-open [data-sonner-toaster][data-y-position='bottom'] {
         bottom: calc(
-            var(--mobile-offset-bottom, 16px) + var(--lf-mida-fab-height, 0px) + 0.75rem +
+            var(--mobile-offset-bottom, 16px) + env(safe-area-inset-bottom, 0px) + var(--lf-mida-fab-height, 0px) +
+                0.75rem +
                 var(--lf-cookie-notice-height, 0px)
         );
     }
