@@ -1,6 +1,7 @@
 // LF-100330 — os dois modais do pop-up de apólices em risco são diálogos
 // acessíveis: role="dialog" + aria-modal com o título como nome, foco no título
-// ao abrir e Esc a fechar (uma apólice → «Fechar»; lista → «Fechar tudo»).
+// ao abrir e Esc a fechar SÓ nesta visita (não grava «fechado hoje»: um Esc por
+// engano não esconde avisos de risco até amanhã; os botões é que gravam).
 //
 // Usa o reactHarness (render real com estado e efeitos). O `document` é um
 // stub que guarda os listeners de teclado, para a tecla ser despachada como o
@@ -115,21 +116,25 @@ for (const [label, list] of [['uma apólice', [policy(1)]], ['lista', [policy(1)
     });
 }
 
-test('uma apólice: Esc fecha-a e guarda-a como fechada hoje', () => {
+test('uma apólice: Esc fecha-a nesta visita sem a guardar; volta na próxima', () => {
     const tree = mount([policy(7)]);
     assert.strictEqual(dialogs(tree).length, 1, 'âncora: aberto');
     press('Escape');
     assert.strictEqual(tree.children.length, 0, 'o modal saiu');
-    assert.deepStrictEqual(JSON.parse(store.get(todayKey())), ['7/100007']);
+    assert.strictEqual(store.get(todayKey()), undefined, 'Esc não grava «fechado hoje»');
+    listeners.clear();
+    assert.strictEqual(dialogs(mount([policy(7)])).length, 1, 'na próxima visita à página inicial, volta');
 });
 
-test('lista: Esc fecha tudo; outra tecla não fecha nada', () => {
+test('lista: Esc fecha-a nesta visita sem gravar; outra tecla não fecha nada', () => {
     const tree = mount([policy(1), policy(2), policy(3)]);
     press('Enter');
     assert.strictEqual(rows(tree).length, 3, 'Enter não é Esc');
     press('Escape');
-    assert.strictEqual(tree.children.length, 0);
-    assert.deepStrictEqual(JSON.parse(store.get(todayKey())).sort(), ['7/100001', '7/100002', '7/100003']);
+    assert.strictEqual(tree.children.length, 0, 'o modal saiu');
+    assert.strictEqual(store.get(todayKey()), undefined, 'Esc não grava as três como vistas');
+    listeners.clear();
+    assert.strictEqual(rows(mount([policy(1), policy(2), policy(3)])).length, 3, 'as três voltam na próxima visita');
 });
 
 test('fechado, o listener sai: um Esc depois não mexe no que se guardou', () => {

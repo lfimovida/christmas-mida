@@ -14,9 +14,10 @@ import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 //
 // Acessibilidade (LF-100330): os dois modais são `role="dialog"` com
 // `aria-modal` e o título como nome acessível; ao abrir, o foco vai para o
-// título (o leitor de ecrã lê-o e o Tab começa dentro do modal); Esc fecha —
-// no de uma apólice é o «Fechar», na lista é o «Fechar tudo», que é o único
-// botão que fecha a lista inteira.
+// título (o leitor de ecrã lê-o e o Tab começa dentro do modal); Esc fecha o
+// modal SÓ nesta visita, sem o guardar como «fechado hoje»: um Esc por engano
+// (ou por reflexo) não pode esconder avisos de risco até amanhã. Os botões
+// «Fechar» e «Fechar tudo» continuam a ser a forma de os dar por vistos.
 
 const eur = (v) => {
     if (v === null || v === undefined || v === '') return '—';
@@ -156,21 +157,20 @@ export default function AtRiskPopup() {
         try { localStorage.setItem(todayKey, JSON.stringify([...next])); } catch { /* noop */ }
     };
 
-    // O que o Esc fecha, lido no momento da tecla: com uma só é essa, com
-    // várias são todas. Numa ref para o listener não ser recriado a cada render.
-    const escRef = useRef(null);
-    escRef.current = pending.length ? () => dismiss(pending) : null;
+    // Esc esconde o modal nesta visita, sem gravar nada (ver o topo): volta na
+    // próxima visita à página inicial com as mesmas apólices por ver.
+    const [hiddenNow, setHiddenNow] = useState(false);
 
     const titleRef = useRef(null);
-    const open = pending.length > 0;
+    const open = pending.length > 0 && !hiddenNow;
     const mode = pending.length === 1 ? `one:${idOf(pending[0])}` : `list`;
 
     useEffect(() => {
         if (!open || typeof document === 'undefined') return undefined;
         const onKey = (e) => {
-            if (e.key === 'Escape' && escRef.current) {
+            if (e.key === 'Escape') {
                 e.preventDefault?.();
-                escRef.current();
+                setHiddenNow(true);
             }
         };
         document.addEventListener('keydown', onKey);
