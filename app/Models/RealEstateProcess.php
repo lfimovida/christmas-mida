@@ -563,8 +563,9 @@ class RealEstateProcess extends Model
         [$h, $m] = array_map('intval', explode(':', $this->reminder_time ?: self::DEFAULT_REMINDER_TIME) + [0, 0]);
 
         $candidate = $now->copy()->setTime($h, $m, 0);
-        $sentToday = $this->last_reminder_sent_on
-            && $this->last_reminder_sent_on->toDateString() === $now->toDateString();
+        $sentToday = ($this->last_reminder_sent_on
+            && $this->last_reminder_sent_on->toDateString() === $now->toDateString())
+            || $this->ownerRequestSentOn($now);
 
         if ($sentToday || $candidate->lte($now)) {
             $candidate->addDay();
@@ -587,6 +588,24 @@ class RealEstateProcess extends Model
             && filter_var($this->owner_email, FILTER_VALIDATE_EMAIL) !== false
             && $this->rgpdRequested()
             && $this->ownerPendingItems() !== [];
+    }
+
+    /**
+     * Whether the owner already got a request email for this process on that
+     * (Lisbon) day: the RGPD consent, the listing contract or the property
+     * documents, first send or resend. The daily reminder then has nothing to
+     * add — sending it minutes after the request is two emails for one ask —
+     * so it skips that day and picks up again the next one.
+     */
+    public function ownerRequestSentOn(Carbon $day): bool
+    {
+        $appTz = config('app.timezone');
+        $start = $day->copy()->setTimezone(self::OFFICE_TIMEZONE)->startOfDay()->setTimezone($appTz);
+        $end = $day->copy()->setTimezone(self::OFFICE_TIMEZONE)->endOfDay()->setTimezone($appTz);
+
+        return $this->rgpdConsents()->whereBetween('sent_at', [$start, $end])->exists()
+            || RealEstateListingContractRequest::where('real_estate_process_id', $this->id)->whereBetween('sent_at', [$start, $end])->exists()
+            || RealEstatePropertyDocsRequest::where('real_estate_process_id', $this->id)->whereBetween('sent_at', [$start, $end])->exists();
     }
 
     /** O RGPD já foi assinado ou, pelo menos, pedido (email saiu) alguma vez. */

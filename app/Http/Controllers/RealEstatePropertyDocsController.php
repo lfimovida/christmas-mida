@@ -205,7 +205,9 @@ class RealEstatePropertyDocsController extends Controller
 
         return redirect()
             ->route('public.real-estate-property-docs.show', ['token' => $token])
-            ->with('success', 'Documentos submetidos. O teu consultor foi avisado e vai confirmá-los.');
+            ->with('success', $drafts->count() === 1
+                ? 'Documento submetido. O teu consultor foi avisado e vai confirmá-lo.'
+                : 'Documentos submetidos. O teu consultor foi avisado e vai confirmá-los.');
     }
 
     /** The checklist as the owner sees it: title, whether required, state. */

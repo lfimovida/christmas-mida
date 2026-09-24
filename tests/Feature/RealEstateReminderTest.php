@@ -231,9 +231,10 @@ class RealEstateReminderTest extends TestCase
         // contract. Nothing is in the owner's hands, so nothing to remind.
         $this->assertSame([], $this->process->fresh()->ownerPendingItems());
 
+        // Asked yesterday: a request sent today already is today's nudge.
         $request = RealEstateListingContractRequest::create([
             'real_estate_process_id' => $this->process->id,
-            'sent_at' => now(),
+            'sent_at' => now()->subDay(),
         ]);
 
         $this->assertSame(
@@ -250,6 +251,45 @@ class RealEstateReminderTest extends TestCase
             return $data['signing_url'] === null
                 && $data['contract_url'] === $request->publicUrl();
         });
+    }
+
+    public function test_no_reminder_on_the_day_a_request_went_out(): void
+    {
+        // Seen on dev (24/09): the RGPD request left at 12:00 and the «daily»
+        // reminder followed a minute later — two emails for the same ask.
+        $this->lisbon('2026-09-09 12:00');
+        $this->process->rgpdConsents()->update(['sent_at' => now()]);
+
+        $this->lisbon('2026-09-09 12:01');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+        $this->assertSame(0, RealEstateReminderLog::count());
+        $this->assertSame('10-09-2026 12:00', $this->process->fresh()->nextReminderAt()->format('d-m-Y H:i'), 'the detail announces tomorrow, not today');
+
+        $this->lisbon('2026-09-10 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+    }
+
+    public function test_a_resent_request_also_counts_as_that_days_email(): void
+    {
+        // The RGPD is signed and the contract was first asked for days ago; the
+        // consultant resends it at 11:00, so the 12:00 reminder stays quiet.
+        $this->lisbon('2026-09-09 11:00');
+        $this->process->rgpdConsents()->update(['signed_at' => now()->subDays(3)]);
+        RealEstateListingContractRequest::create([
+            'real_estate_process_id' => $this->process->id,
+            'sent_at' => now(),
+            'created_at' => now()->subDays(3),
+        ]);
+
+        $this->lisbon('2026-09-09 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->lisbon('2026-09-10 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
     }
 
     public function test_no_contract_reminder_once_the_owner_has_sent_it(): void
