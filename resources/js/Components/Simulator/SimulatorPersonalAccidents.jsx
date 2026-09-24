@@ -730,7 +730,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <ContactRequestButton contact={contact} />
+                            {/* LF-100328 — em MAIÚSCULAS como os vizinhos deste
+                                simulador («IMPRIMIR SIMULAÇÃO», «NOVA SIMULAÇÃO»),
+                                que as escrevem no próprio texto; nos outros três
+                                simuladores os vizinhos estão em «Título». */}
+                            <ContactRequestButton contact={contact} className="uppercase" />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
