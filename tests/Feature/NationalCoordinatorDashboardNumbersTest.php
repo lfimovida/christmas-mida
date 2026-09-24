@@ -965,6 +965,12 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         $this->assertSame($plain['policies']['aprovadas'], $swept['policies']['aprovadas']);
         $this->assertSame($plain['team']['scope_ids'], $swept['team']['scope_ids']);
+        // LF-100336 — as duas igualdades acima só provam que o parâmetro é
+        // ignorado: se o separador de rede passasse a somar subárvores, plain
+        // e swept alargavam JUNTOS e continuavam iguais. Âncora pelo conteúdo:
+        // o C1 está no âmbito, o DDJ pendurado debaixo dele não.
+        $this->assertContains($this->c1->id, $swept['team']['scope_ids']);
+        $this->assertNotContains($this->ddj->id, $swept['team']['scope_ids']);
         // The toggle is not offered either, so nothing on screen promises it.
         $this->assertFalse($swept['team']['scope_available']);
         $this->assertSame('personal', $swept['team']['scope']);

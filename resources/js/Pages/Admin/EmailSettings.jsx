@@ -629,7 +629,11 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                 {/* Fixed Save Button at Bottom */}
                 {hasChanges && (
-                    <div className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+                    <div
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50"
+                        // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
+                        style={{ "--lf-lift-base": "0px" }}
+                    >
                         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                             <div>
                                 <p className="text-sm font-medium text-gray-700">

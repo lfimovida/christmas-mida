@@ -1199,43 +1199,17 @@ class DashboardController extends Controller
      * $teamDirector->subordinates(). The same route serves both levels, so a DE
      * gets consultants here and a DDJ gets the DEs below them.
      *
-     * The RAIL is direct reports; the NUMBERS are not necessarily. See
-     * defaultTeamScope(): for a DE / DDJ the tab opens in "Com equipa", where
-     * each card on the rail stands for that person plus everyone under them, so
-     * the counters cover the whole subtree without the rail growing a second
-     * row of faces for people the viewer does not manage directly.
+     * The RAIL is direct reports; the NUMBERS are not. On the Equipa tab each
+     * card on the rail stands for that person plus everyone under them (always,
+     * since the #367 retired the Individual / Com equipa switch — see
+     * buildTeamPayload()), so the counters cover the whole subtree without the
+     * rail growing a second row of faces for people the viewer does not manage
+     * directly.
      */
     private function teamMembers(User $user)
     {
         return $user->subordinates()->with('roles')->orderBy('name')->get();
     }
-
-    /**
-     * Roles whose Equipa tab is about their HIERARCHY, not just their direct
-     * reports — so it opens already counting it.
-     *
-     * LF-1391 (decisão do cliente de 20/09): o DE e o DDJ têm o dashboard do
-     * consultor MAIS a vista da sua hierarquia. "Hierarquia" is the subtree:
-     * a DDJ's Diretores de Equipa AND their consultants.
-     *
-     * Until here the tab opened in "Individual", where each card on the rail
-     * counted only that person's own sales, so anyone deeper than a direct
-     * report was in no number on the tab at all. On dev the DDJ has 8 direct
-     * consultants and one of them has a consultant of their own: 9 people in
-     * the structure, 8 in every counter, and nothing on screen said so. The
-     * switch was there — one click away, defaulted off, and by definition
-     * invisible to whoever did not already know the number was short.
-     *
-     * "Individual" stays available and is now written into the query string
-     * explicitly (Team.jsx), so the choice survives this default.
-     *
-     * Only these two roles: the CEO and the Coordenadora Administrativa reach
-     * the same tab and their dashboards are validated under their own cards
-     * (LF-1378, LF-1375). When nobody on the rail has people under them the
-     * two modes return the same numbers and the switch is not even offered
-     * (team.scope_available), so for a DE with a flat team nothing moves.
-     */
-    private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
 
     /**
      * Roles for which the "Mais >>" warning can ever be due.
@@ -1270,14 +1244,6 @@ class DashboardController extends Controller
      * the document claims. See LF-100264.)
      */
     private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
-
-    /** Which scope the Equipa tab opens in when the query string says nothing. */
-    private function defaultTeamScope(): string
-    {
-        $role = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
-
-        return in_array($role, self::TEAM_TAB_SUBTREE_ROLES, true) ? 'team' : 'personal';
-    }
 
     /**
      * Each of these people plus everyone under them, kept apart by branch:
@@ -1886,9 +1852,10 @@ class DashboardController extends Controller
                     'name' => $member->name,
                     'photo' => $member->photo,
                     'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
-                    // How many people this card is carrying in "Com equipa", so
-                    // the rail shows what the switch above it does instead of
-                    // asking to be taken on faith.
+                    // How many people this card is carrying on the Equipa tab
+                    // (null on the branch and network tabs, which count each
+                    // person alone), so the «Inclui a estrutura» chip is not
+                    // taken on faith.
                     'team_size' => $teamScope
                         ? max(0, count($cardBranches[$member->id] ?? [$member->id]) - 1)
                         : null,
