@@ -7,6 +7,7 @@ import DocumentsManagementCard from "../ResponsibilityCards/DocumentsManagement"
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import ModulesCard from "../ResponsibilityCards/Modules";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
@@ -30,6 +31,7 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <StaffRegistrationsCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}

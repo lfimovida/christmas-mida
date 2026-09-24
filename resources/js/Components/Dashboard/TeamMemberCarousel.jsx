@@ -1,9 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { IoIosArrowBack, IoIosArrowForward } from "react-icons/io";
-import { IoPerson, IoPeople } from "react-icons/io5";
+import { IoPeople } from "react-icons/io5";
 import { FiSearch } from "react-icons/fi";
 import UserAvatar from "@/Components/UserAvatar";
-import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
 
 /**
  * The team picker that opens the Equipa tab.
@@ -25,14 +24,9 @@ export default function TeamMemberCarousel({
     hint = "Seleciona o membro da equipa que queres analisar",
     searchPlaceholder = "Procura aqui um membro da equipa...",
     emptyMessage = "Ainda não há ninguém para analisar aqui.",
-    scope = "personal",
-    scopeAvailable = false,
     // True when the lists opened from "Mais >>" are NARROWER than the counters
-    // on this tab — see team.drilldown_limited in DashboardController. The
-    // switch used to promise the opposite in writing; now the promise is only
-    // made when it holds, and the exception is said out loud when it does not.
+    // on this tab — see team.drilldown_limited in DashboardController.
     drilldownLimited = false,
-    onScopeChange,
 }) {
     const [search, setSearch] = useState("");
     const trackRef = useRef(null);
@@ -88,56 +82,6 @@ export default function TeamMemberCarousel({
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    {/* Whether each card stands for the person or for the person
-                        AND everyone under them. It lives here, on the rail it
-                        changes, and the cards below answer it back: in "Com
-                        equipa" each one shows how many people it is carrying. */}
-                    {scopeAvailable && (
-                        <SegmentedToggle
-                            value={scope === "team" ? "team" : "personal"}
-                            onChange={onScopeChange}
-                            hintLabel="O que muda entre Individual e Com equipa"
-                            options={[
-                                {
-                                    value: "personal",
-                                    label: "Individual",
-                                    Icon: IoPerson,
-                                    title: "Considera apenas a produção de cada pessoa",
-                                },
-                                {
-                                    value: "team",
-                                    label: "Com equipa",
-                                    Icon: IoPeople,
-                                    title: "Inclui a produção da equipa de cada pessoa",
-                                },
-                            ]}
-                            hint={
-                                <>
-                                    <strong>Individual</strong> — considera apenas a produção de
-                                    cada pessoa.
-                                    <br />
-                                    <strong>Com equipa</strong> — inclui também a produção da
-                                    respetiva equipa. Cada cartão indica quantas pessoas estão a ser
-                                    somadas.
-                                    <br />
-                                    A opção aplica-se a todos os indicadores desta página.
-                                    {drilldownLimited ? (
-                                        <>
-                                            {" "}
-                                            <strong>Exceto</strong> as listas abertas em "Mais
-                                            &gt;&gt;": essas mostram apenas os teus subordinados
-                                            diretos, por isso podem abrir com menos apólices do que
-                                            o cartão conta. É uma limitação conhecida (LF-100264);
-                                            o número do cartão é o correto.
-                                        </>
-                                    ) : (
-                                        " Aplica-se também às listas abertas em \"Mais >>\"."
-                                    )}
-                                </>
-                            }
-                        />
-                    )}
-
                 {/* Searching a handful of names is pointless; the box only earns
                     its place once the rail needs scrolling. */}
                 {members.length > 4 && (
@@ -185,7 +129,7 @@ export default function TeamMemberCarousel({
                             name={member.name}
                             role={member.role}
                             photo={member.photo}
-                            teamSize={scope === "team" ? member.team_size : null}
+                            teamSize={member.team_size ?? null}
                             active={selected === member.id}
                             onClick={() => onSelect(member.id)}
                         />
@@ -245,9 +189,9 @@ function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick })
                         textClass="text-base"
                     />
 
-                    {/* In "Com equipa" the card says how many people it is
-                        carrying, so the switch above it does not have to be taken
-                        on faith. A drawn "stack" of rings behind the avatar was
+                    {/* On the Equipa tab the card says how many people it is
+                        carrying, so the «Inclui a estrutura» chip does not have
+                        to be taken on faith. A drawn "stack" of rings behind the avatar was
                         tried first and read as a rendering fault. */}
                     {teamSize > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-accent-light/60 px-2 py-0.5 text-[10px] font-bold text-primary">

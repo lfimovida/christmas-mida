@@ -1,6 +1,7 @@
 import UserAvatar from "../UserAvatar";
-import { IoPerson, IoPeople } from "react-icons/io5";
+import { IoPeople } from "react-icons/io5";
 import InfoTip from "@/Components/InfoTip";
+import { structureChip } from "./structureChip";
 
 /**
  * The team, ordered by production — a sub-section of the counter block it lives
@@ -52,14 +53,13 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
     // team is idle.
     const inProgress = resultados?.teamProduction?.funding_in_progress ?? 0;
 
-    // Mirrors the "Individual / Com equipa" switch at the top of the tab, in the
-    // same words and with the same icon — in "Com equipa" each row stands for a
-    // whole structure and the figures jump an order of magnitude. Named only
-    // when the switch is on screen: on a Diretor de Equipa's tab the carousel is
-    // consultants, none of whom has a team, so there is nothing to switch to.
+    // LF-100336 — o chip diz se cada linha traz a estrutura da pessoa (só no
+    // separador Equipa, e só quando alguém do carrossel tem pessoas abaixo).
+    // Era o espelho do interruptor «Individual / Com equipa» que o #367 tirou;
+    // ver structureChip.js.
     const scope = resultados?.teamProduction?.scope;
     const scopeAvailable = resultados?.teamProduction?.scope_available ?? false;
-    const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
+    const chip = structureChip(scope, scopeAvailable);
 
     // Which counter block this breaks down. Standing on its own beside the
     // chart, it has to name the block by hand — it is no longer sitting under
@@ -73,9 +73,13 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
     const hint = `Reparte a produção de «${sourceBlock}» ${
         network ? `de todos os ${memberPlural} da L&F` : "da equipa (as pessoas do carrossel)"
     }, pessoa a pessoa, da maior para a menor. Segue o período escolhido nesse bloco, não o da página.${
-        scopeAvailable
-            ? ' Em "Com equipa", cada pessoa conta também com a produção da respetiva equipa.'
-            : ""
+        // Só quando há estrutura abaixo de alguém: sem isso as duas leituras
+        // dão o mesmo número e a frase não diria nada.
+        !scopeAvailable
+            ? ""
+            : chip
+                ? " Cada pessoa conta também com a produção da estrutura abaixo dela."
+                : " Cada pessoa conta só a própria produção, sem a de quem está abaixo dela."
     }`;
 
     const title = `Produção por ${memberSingular}`;
@@ -94,10 +98,10 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                 >
                     {hint}
                 </InfoTip>
-                {scope && scopeAvailable && (
+                {chip && (
                     <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
-                        <ScopeIcon size={10} className="text-accent" />
-                        {scope === "team" ? "Com equipa" : "Individual"}
+                        <IoPeople size={10} className="text-accent" />
+                        {chip}
                     </span>
                 )}
             </div>

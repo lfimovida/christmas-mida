@@ -572,7 +572,7 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };

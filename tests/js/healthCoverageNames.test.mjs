@@ -259,27 +259,61 @@ for (const nome of [
 assert(texto.includes("Cobertura 99"), "o código sem correspondência aparece como «Cobertura 99»");
 assert(texto.includes("Cmp Saude 4"), "…com a etiqueta da API por baixo, para se poder perguntar à Real Vida");
 const caixas = (html.match(/<input\b[^>]*type="checkbox"/g) || []).length;
-const opcionaisNoFixture = planos.reduce((n, p) => n + p.coberturasOpcionais.length, 0);
-assert(caixas === opcionaisNoFixture,
-    `continua a haver uma caixa por cobertura opcional, incluindo a desconhecida (${opcionaisNoFixture}; vi ${caixas})`);
-
-// D4. Uma cobertura da API = UMA caixa, mesmo quando são 4 linhas comerciais.
-const labels = html.match(/<label\b[^>]*>[\s\S]*?<\/label>/g) || [];
-assert(labels.length === opcionaisNoFixture, `${opcionaisNoFixture} linhas selecionáveis (vi ${labels.length})`);
-const labelInternacional = labels.map(plain).find((t) => t.includes("Segunda Opinião Médica Internacional"));
-assert(
-    labelInternacional &&
-        ["Acesso à Rede Ibérica", "Acesso à Rede Bem-Estar", "Programa de Acompanhamento de Doentes"].every((n) =>
-            labelInternacional.includes(n),
-        ),
-    "as quatro linhas do código 23 vivem dentro da MESMA caixa de seleção",
+// Uma caixa por cobertura OFERECIDA — que já não é o mesmo que «por cobertura
+// que a API devolve». No Total, os códigos 4, 17, 23, 36, 42 e 46 vêm no prémio
+// do plano e deixaram de estar à venda (LF-100173 §8 pergunta 4); sobram lá as
+// três de Estomatologia/Dentinet. Nos planos 40 e 41 não mudou nada.
+const INCLUIDAS_NO_TOTAL = [4, 17, 23, 36, 42, 46];
+const oferecidas = planos.reduce(
+    (n, p) => n + p.coberturasOpcionais.filter((c) => !(p.tipo === 42 && INCLUIDAS_NO_TOTAL.includes(c.codigo))).length,
+    0,
 );
+assert(oferecidas === 21, `8 + 10 + 3 = 21 coberturas oferecidas no fixture (contei ${oferecidas})`);
+assert(
+    planos.find((p) => p.tipo === 42).coberturasOpcionais.length === 10,
+    "e o fixture continua a mandar ao ecrã as DEZ que a API devolve no Total — é o componente que tira as oito",
+);
+// Desde o LF-100303 uma cobertura de VÁRIAS linhas comerciais tem uma caixa
+// por linha (todas a mesma opção — ver `healthCoverageLinesGrouped.test.mjs`).
+// Por isso o que se conta aqui são LINHAS oferecidas, não coberturas: no
+// fixture, o código 4 são 2 linhas e o 23 são 4, nos planos 40 e 41 (no Total
+// não estão à venda).
+const linhasOferecidas = planos.reduce(
+    (n, p) =>
+        n +
+        p.coberturasOpcionais
+            .filter((c) => !(p.tipo === 42 && INCLUIDAS_NO_TOTAL.includes(c.codigo)))
+            .reduce((m, c) => m + healthCoverageLines(p.tipo, c).linhas.length, 0),
+    0,
+);
+assert(linhasOferecidas === 29, `21 coberturas = 29 linhas comerciais oferecidas (contei ${linhasOferecidas})`);
+assert(caixas === linhasOferecidas,
+    `continua a haver uma caixa por linha oferecida, incluindo a desconhecida (${linhasOferecidas}; vi ${caixas})`);
+
+// D4. Uma cobertura da API = UMA opção, mesmo quando são 4 linhas comerciais:
+// as quatro linhas do código 23 vivem no MESMO <fieldset>, cada uma com a sua
+// caixa, e as quatro caixas têm o `id` da MESMA chave de opção (`41-23-0`).
+const labels = html.match(/<label\b[^>]*>[\s\S]*?<\/label>/g) || [];
+assert(labels.length === linhasOferecidas, `${linhasOferecidas} linhas selecionáveis (vi ${labels.length})`);
+const fieldsets = html.match(/<fieldset\b[^>]*>[\s\S]*?<\/fieldset>/g) || [];
+const grupoInternacional = fieldsets.map(plain).find((t) => t.includes("Segunda Opinião Médica Internacional"));
+assert(
+    grupoInternacional &&
+        ["Acesso à Rede Ibérica", "Acesso à Rede Bem-Estar", "Programa de Acompanhamento de Doentes"].every((n) =>
+            grupoInternacional.includes(n),
+        ),
+    "as quatro linhas do código 23 vivem dentro do MESMO grupo (fieldset)",
+);
+const fieldsetInternacional = fieldsets.find((f) => f.includes("Segunda Opinião Médica Internacional"));
+const chavesInternacional = [...fieldsetInternacional.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1].replace(/-linha-\d+$/, ""));
+assert(chavesInternacional.length === 4, `o código 23 tem 4 caixas (vi ${chavesInternacional.length})`);
+assert(new Set(chavesInternacional).size === 1, `…todas da MESMA opção (${[...new Set(chavesInternacional)].join(", ")})`);
 
 // D5. Os capitais errados desapareceram do ecrã.
-const labelMorte = labels.map(plain).find((t) => t.includes("Morte por Acidente"));
-assert(labelMorte.includes("25.000 €"), `Morte por Acidente mostra 25.000 € (linha: «${labelMorte}»)`);
-assert(!labelMorte.includes("Sem limite"), "Morte por Acidente já não diz «Sem limite»");
-assert(labelMorte.includes("Ambulatório em Caso de Acidente") && labelMorte.includes("2.500 €"),
+const grupoMorte = fieldsets.map(plain).find((t) => t.includes("Morte por Acidente"));
+assert(grupoMorte.includes("25.000 €"), `Morte por Acidente mostra 25.000 € (grupo: «${grupoMorte}»)`);
+assert(!grupoMorte.includes("Sem limite"), "Morte por Acidente já não diz «Sem limite»");
+assert(grupoMorte.includes("Ambulatório em Caso de Acidente") && grupoMorte.includes("2.500 €"),
     "…e traz a segunda linha comercial, de subscrição cumulativa");
 
 const ambulatorios = labels.map(plain).filter((t) => t.startsWith("Ambulatório Capital"));
@@ -291,10 +325,10 @@ assert(!ambulatorios.some((t) => t.includes("Sem limite")), "nenhum Ambulatório
 // ===========================================================================
 // O código 19 é a única entrada deduzida (ver o catálogo). A bandeira existe
 // para quem reabrir o ficheiro depois de a Real Vida responder à pergunta 5 do
-// LF-100173 §8 — não para quem está a comprar: estas cinco linhas já estão
-// publicadas hoje, com estes nomes, na `/publico/simular/saude-rvs` que este
-// ecrã substitui, por isso um «(a confirmar)» ao lado delas assustava sobre uma
-// coisa que está no site há meses.
+// LF-100173 §8 — não para quem está a comprar: estas cinco linhas estiveram
+// publicadas, com estes nomes, na `/publico/simular/saude-rvs` que este ecrã
+// substituiu (retirada pelo LF-100175), por isso um «(a confirmar)» ao lado
+// delas assustava sobre uma coisa que esteve no site meses.
 //
 // Este bloco existe para o silêncio ser DELIBERADO e não acidental: a bandeira
 // continua posta (e vermelho se alguém a apagar sem resposta da seguradora) e o
@@ -322,14 +356,17 @@ for (const hedge of ["a confirmar", "por confirmar", "não confirmado"]) {
 // no sítio de topo DE PROPÓSITO: não é uma resposta que se tenha observado aí,
 // é a pergunta «se a API mudar o código de lista, o ecrã aguenta?».
 //
-// Qual das formas chega a um cliente não se determina a partir de staging —
-// precisa da repetição com as credenciais de DEV, e é a pergunta 4 do
-// LF-100173 §8.
+// A pergunta 4 do LF-100173 §8 fechou a 23/09: as duas formas passaram a dar o
+// MESMO ecrã, porque o componente deixou de oferecer no Total o que o Total já
+// inclui (`healthIncludedCoverages`; prova em `healthTotalIncluidas.test.mjs`).
+// A resposta vinda do topo com as dez opcionais e esta, com quatro delas entre
+// as obrigatórias, produzem as mesmas três caixas e a mesma lista de incluídas.
 //
-// O que se decide aqui é que o catálogo não pode depender dessa resposta: dá o
-// nome e o capital de um código NUM PLANO, venha ele na lista que vier. Este
-// bloco corre a mesma tabela contra a forma nova, para que um dia em que a
-// resposta mude de lista o ecrã não volte aos códigos crus em silêncio.
+// O que se decide aqui continua a ser o mesmo: o catálogo não depende da forma
+// da resposta — dá o nome e o capital de um código NUM PLANO, venha ele na
+// lista que vier. Este bloco corre a mesma tabela contra a forma nova, para que
+// um dia em que a API mude de lista o ecrã não volte aos códigos crus em
+// silêncio.
 console.log("\n-- E. Total com as coberturas na lista de obrigatórias --");
 
 const totalObrigatorias = {
@@ -376,6 +413,14 @@ assert(!textoTotal.includes("25.000 € Reforço"), "Total: o reforço de Hospit
 // E só Estomatologia/Dentinet continuam selecionáveis nesta forma.
 const caixasTotal = (htmlTotal.match(/<input\b[^>]*type="checkbox"/g) || []).length;
 assert(caixasTotal === 3, `Total: 3 caixas de seleção nesta forma da resposta (vi ${caixasTotal})`);
+// E é o MESMO número que a outra forma dá (bloco D, plano 42): as duas leituras
+// da API convergem no mesmo ecrã — que é o que tira o cliente do meio da
+// contradição.
+assert(
+    [...html.matchAll(/ id="cobertura-(42-[^"]+)"/g)].map((m) => m[1]).sort().join(" ") ===
+        [...htmlTotal.matchAll(/ id="cobertura-(42-[^"]+)"/g)].map((m) => m[1]).sort().join(" "),
+    "as duas formas da resposta dão exatamente as mesmas caixas no Total",
+);
 
 if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed`);

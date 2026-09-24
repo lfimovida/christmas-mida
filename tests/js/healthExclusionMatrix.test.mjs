@@ -33,12 +33,25 @@ function assert(cond, msg) {
 const sorted = (set) => Array.from(set).sort();
 const pick = (...keys) => keys.reduce((s, k) => toggleHealthOption(s, k), new Set());
 
-// As opcionais REAIS de cada plano, do inventário de respostas da API
-// (LF-100173 §2.1). O Simples não oferece 17 nem 36; o Total devolve as mesmas
-// 10 do Completo.
+// As opcionais que cada plano OFERECE. Nos planos 40 e 41 são as do inventário
+// de respostas da API (LF-100173 §2.1); o Simples não traz 17 nem 36.
+//
+// O TOTAL É A EXCEÇÃO, e é uma correção, não uma omissão: a API devolve lá as
+// mesmas 10 do Completo, mas oito delas já estão pagas pelo prémio do Total e
+// deixaram de ser oferecidas (LF-100173 §8 pergunta 4;
+// `healthIncludedCoverages`, e a prova em `healthTotalIncluidas.test.mjs`).
+// Escrever aqui as 10 punha este ficheiro a testar exclusões entre linhas que
+// ninguém pode marcar.
 const OPCIONAIS = {
     40: ["40-4-0", "40-23-0", "40-42-0", "40-46-0", "40-43-250", "40-43-500", "40-45-0"],
     41: ["41-4-0", "41-23-0", "41-17-0", "41-36-0", "41-42-1000", "41-42-2000", "41-46-0", "41-43-250", "41-43-500", "41-45-0"],
+    42: ["42-43-250", "42-43-500", "42-45-0"],
+};
+
+// E o que a API DEVOLVE, que no Total não é a mesma coisa. O fixture do ecrã, lá
+// em baixo, usa esta lista: é ela que põe o componente perante o problema real.
+const OPCIONAIS_DA_API = {
+    ...OPCIONAIS,
     42: ["42-4-0", "42-23-0", "42-17-0", "42-36-0", "42-42-1000", "42-42-2000", "42-46-0", "42-43-250", "42-43-500", "42-45-0"],
 };
 
@@ -83,8 +96,9 @@ assert(sorted(legal40).join(",") === "40-23-0,40-42-0,40-43-500", "Simples: Inte
 const legal41 = pick("41-17-0", "41-23-0", "41-42-2000", "41-36-0", "41-45-0");
 assert(legal41.size === 5, `Completo: as cinco coberturas compatíveis coexistem (vi ${sorted(legal41).join(",")})`);
 
-const legal42 = pick("42-4-0", "42-23-0", "42-17-0", "42-36-0", "42-42-2000", "42-46-0", "42-43-250");
-assert(legal42.size === 7, `Total: sete coberturas coexistem (vi ${sorted(legal42).join(",")})`);
+// No Total só há duas escolhas e são exclusivas entre si — a última ganha.
+const legal42 = pick("42-43-250");
+assert(legal42.size === 1 && legal42.has("42-43-250"), `Total: Estomatologia 250 marca-se (vi ${sorted(legal42).join(",")})`);
 
 // Varredura: para cada plano, QUALQUER par que a matriz não proíba tem de
 // coexistir. (36 fica de fora — arrasta uma dependência e tem secção própria.)
@@ -140,12 +154,13 @@ assert(
     "planos diferentes não se limpam um ao outro",
 );
 
-// Total: a matriz deles NÃO tem este grupo no Total (ver a nota aberta no fim
-// de healthOptionSelection.js). Fica assim, por escrito, para não passar
-// despercebido a quem ler os testes.
+// Total: FECHADO a 23/09/2026. A matriz deles não tinha este grupo no Total
+// porque o ecrã deles nunca desenha estas linhas lá — e agora o nosso também
+// não: já vêm no prémio. A pergunta não era «que exclusões faltam no Total»,
+// era «porque é que estas coberturas estão à venda no Total».
 assert(
-    pick("42-42-2000", "42-46-0").size === 2,
-    "ABERTO — no Total, Ambulatório 2.000 e Consultas ainda coexistem (a matriz da RVS não cobre o Total; LF-100173 §8 pergunta 4)",
+    pick("42-42-2000", "42-46-0").size === 0,
+    "FECHADO — no Total, nem Ambulatório nem Consultas se marcam: já estão incluídas",
 );
 
 // ---------------------------------------------------------------------------
@@ -196,10 +211,10 @@ assert(
     sorted(toggleHealthOption(pick("41-17-0", "41-23-0", "41-36-0"), "41-4-0")).join(",") === "41-17-0,41-23-0,41-4-0",
     "a queda do Reforço não arrasta coberturas sem relação com ele",
 );
-// O Reforço do Total não tem dependência na matriz deles — registado, não inventado.
+// O Reforço do Total não precisa de dependência nenhuma: não se compra lá.
 assert(
-    sorted(pick("42-36-0")).join(",") === "42-36-0",
-    "ABERTO — no Total o Reforço marca-se sozinho (a matriz da RVS não o cobre aí)",
+    pick("42-36-0").size === 0,
+    "FECHADO — no Total o Reforço não se marca de todo: vem no prémio (1.500 €)",
 );
 
 // ---------------------------------------------------------------------------
@@ -218,6 +233,48 @@ assert(entrada.size === 1 && entrada.has("41-45-0"), "o conjunto de entrada não
 assert(saida !== entrada, "devolve um conjunto novo");
 
 // ---------------------------------------------------------------------------
+console.log("\n# Regra 1 (uma capital por cobertura): redundante hoje, indispensável amanhã");
+// O ficheiro de regras afirma que a regra 1 fica POR CIMA da matriz e não se
+// apaga. A afirmação é fácil de ler como zelo — mede-se aqui, nos dois sentidos.
+//
+// Veio à baila com o Total: com só duas linhas à venda lá, o grupo
+// [45, 43_250, 43_500] é o único que se pode aplicar, e a regra 1 não apanha
+// nada que ele já não apanhe. A tentação seria «então já não é precisa».
+// ---------------------------------------------------------------------------
+let redundantes = 0;
+for (const [plano, chaves] of Object.entries(OPCIONAIS)) {
+    const grupos = healthExclusionGroups[plano] || [];
+    for (let i = 0; i < chaves.length; i++) {
+        for (let j = i + 1; j < chaves.length; j++) {
+            const [a, b] = [chaves[i], chaves[j]];
+            if (optionCategory(a) !== optionCategory(b)) continue;
+            redundantes++;
+            assert(
+                grupos.some((g) => g.includes(a) && g.includes(b)),
+                `${a} + ${b}: a regra 1 apanha-os, e a matriz TAMBÉM (por isso é redundante hoje)`,
+            );
+        }
+    }
+}
+assert(redundantes > 0, `medido: ${redundantes} pares que a regra 1 apanha e a matriz já apanhava — em TODOS os planos, não só no Total`);
+
+// E o sentido que importa: uma capital que a matriz NÃO enumera. Se a Real Vida
+// passar a vender Estomatologia a 1.000 €, a matriz fica calada e só a regra 1
+// impede o ecrã de vender dois capitais da mesma cobertura ao mesmo tempo.
+const CAPITAL_NOVA = "41-43-1000";
+assert(
+    !(healthExclusionGroups[41] || []).some((g) => g.includes(CAPITAL_NOVA)),
+    `controlo: a matriz nunca ouviu falar de ${CAPITAL_NOVA}`,
+);
+const comCapitalNova = pick("41-43-500", CAPITAL_NOVA);
+assert(
+    comCapitalNova.size === 1 && comCapitalNova.has(CAPITAL_NOVA),
+    `${CAPITAL_NOVA} continua a limpar 41-43-500 — é a regra 1 sozinha a segurar (deu ${sorted(comCapitalNova).join(",")})`,
+);
+// …e não se torna exclusiva com o que não é dela: a regra 1 é por CATEGORIA.
+assert(pick("41-17-0", CAPITAL_NOVA).size === 2, `${CAPITAL_NOVA} coexiste com o Reforço de Hospitalização`);
+
+// ---------------------------------------------------------------------------
 console.log("\n# As chaves da matriz são as que o ecrã produz de facto");
 // Uma matriz correta escrita com chaves de outro formato não protege nada. Isto
 // renderiza o componente real com a resposta da API e confronta os `id` das
@@ -225,7 +282,7 @@ console.log("\n# As chaves da matriz são as que o ecrã produz de facto");
 // ---------------------------------------------------------------------------
 const codigos = { 4: ["MORTE POR ACIDENTE", 0], 23: ["INTERNACIONAL", 0], 17: ["CMP SAUDE 1", 0], 36: ["CMP SAUDE 2", 0], 46: ["CONSULTAS", 0], 45: ["DENTINET", 0] };
 const opcionaisDaApi = (tipo) =>
-    OPCIONAIS[tipo].map((chave) => {
+    OPCIONAIS_DA_API[tipo].map((chave) => {
         const [, codigo, capital] = chave.split("-");
         return {
             codigo: Number(codigo),
@@ -246,8 +303,22 @@ const html = renderPage(SimulatorHealthResult, {
         })),
     },
 });
-const idsNoEcra = new Set([...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1]));
-assert(idsNoEcra.size === 27, `o ecrã renderiza as 27 opcionais dos três planos (vi ${idsNoEcra.size})`);
+// As chaves da matriz são OPÇÕES. Uma cobertura de várias linhas comerciais
+// (4, 23) tem uma caixa por linha desde o LF-100303 — `cobertura-40-4-0-linha-1`,
+// `-linha-2` — todas a mesma opção; o sufixo da linha cai antes de comparar.
+const idsNoEcra = new Set([...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1].replace(/-linha-\d+$/, "")));
+const esperadasNoEcra = OPCIONAIS[40].length + OPCIONAIS[41].length + OPCIONAIS[42].length; // 7 + 10 + 3
+assert(
+    idsNoEcra.size === esperadasNoEcra,
+    `o ecrã renderiza as ${esperadasNoEcra} opcionais dos três planos, 3 delas no Total (vi ${idsNoEcra.size})`,
+);
+// E o que o fixture manda ao ecrã para o Total continuam a ser as DEZ da API:
+// é o componente que tira as oito, não o fixture que as omite. Sem esta
+// asserção, um fixture encolhido dava o mesmo número e não provava nada.
+assert(
+    opcionaisDaApi(42).length === 10,
+    `o Total chega ao ecrã com as 10 opcionais da API (vi ${opcionaisDaApi(42).length}) e sai com ${[...idsNoEcra].filter((k) => k.startsWith("42-")).length} caixas`,
+);
 for (const [plano, grupos] of Object.entries(healthExclusionGroups)) {
     for (const grupo of grupos) {
         for (const chave of grupo) {

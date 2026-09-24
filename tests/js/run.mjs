@@ -57,6 +57,14 @@ const HELPERS = new Set([
     // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
     // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
     'fixtures/cookieNoticePage.jsx',
+    // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
+    // a corre é o avisoCookiesFixosAoFundo.
+    'fixtures/cookieNoticeFixedPage.jsx',
+    // LF-100327 — a página real das notificações com o aviso por cima, e o
+    // stub do Inertia para páginas montadas no browser; quem as corre é o
+    // sininhoAvisoCookies.
+    'fixtures/notificationsPage.jsx',
+    'fixtures/inertiaBrowserStub.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

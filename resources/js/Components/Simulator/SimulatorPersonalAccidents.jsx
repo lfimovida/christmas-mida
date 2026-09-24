@@ -3,7 +3,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import DateInput from "../DateInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
@@ -11,14 +11,14 @@ import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
 // the same bounds the server enforces before calling Real Vida (LF-1153).
-export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null }) {
+export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null, consultor = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -36,6 +36,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): the result here is a white card with a small h2
     // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
     // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap
@@ -164,7 +169,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 });
             }
         } catch (error) {
-            console.error("Error fetching professions:", error);
+            console.error("Error fetching professions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar profissões',
@@ -185,7 +190,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
             if (professionCode) {
                 await fetchQuestions(professionCode);
             } else {
-                console.warn("No profession code found in profession object:", profession);
+                console.warn("No profession code found in profession object");
             }
         }
     };
@@ -219,7 +224,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 });
             }
         } catch (error) {
-            console.error("Error fetching questions:", error);
+            console.error("Error fetching questions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar questões',
@@ -320,7 +325,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
         try {
             const routeName = isPublic ? "simulate-personal-accidents-public" : "simulate-personal-accidents";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {
@@ -386,7 +391,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
         } catch (error) {
             setLoading(false);
             setSimulationFailed(true);
-            console.error("Simulation error:", error);
+            console.error("Simulation error:", error?.message, error?.response?.status);
             setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
             handleToast({
                 type: 'error',
@@ -725,6 +730,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                            {/* LF-100328 — em MAIÚSCULAS como os vizinhos deste
+                                simulador («IMPRIMIR SIMULAÇÃO», «NOVA SIMULAÇÃO»),
+                                que as escrevem no próprio texto; nos outros três
+                                simuladores os vizinhos estão em «Título». */}
+                            <ContactRequestButton contact={contact} className="uppercase" />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
@@ -752,9 +762,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

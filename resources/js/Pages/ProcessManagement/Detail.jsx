@@ -18,6 +18,7 @@ import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
+import { holdersIntegrityBanner, holderDocsStatusLine, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -1588,7 +1589,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1618,6 +1619,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     // Resumo do estado dos documentos pedidos (para a barra no card).
     const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
     const docsTotal = (requiredDocuments || []).length;
+    // LF-100332: sem ficha de financiamento a linha verde não se desenha.
+    const docsLine = holderDocsStatusLine({ fundingProposal, docsSubmitted, docsMissing });
 
     const handleResendDocsRequest = () => {
         if (!proposalId) return;
@@ -1910,10 +1913,10 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 It carries the whole story so nothing is duplicated elsewhere: waiting
                 on the client, returned to the client, or missing pieces to validate.
                 Validation itself happens in the panel further down. */}
-            {canViewDocuments && docsRequestHasToken && (
+            {canViewDocuments && docsRequestHasToken && docsLine !== null && (
                 <div className="mb-2">
                     <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
-                    {docsMissing > 0 || !docsSubmitted ? (
+                    {docsLine === DOCS_LINE_PENDING ? (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
                             <span className="flex items-center gap-2">
                                 <span>{docsReturnedAt ? '↩️' : '⚠️'}</span>
@@ -6328,6 +6331,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // inside the message are rendered as clickable links that smooth-scroll to
     // the matching card. Returns null when the proposal is in a terminal state.
     const proposalStatusBanner = (() => {
+        // LF-100125: um processo de crédito sem ficha de financiamento (sem
+        // linha em funding_proposals) ou sem titulares abre em vez de dar 500 —
+        // mas tem de o dizer em voz alta, antes de qualquer estado de RGPD/
+        // documentos (que, sem titulares, seria mudo) e mesmo numa etapa
+        // terminal: é um problema de dados, não de fluxo.
+        const integrity = holdersIntegrityBanner({ fundingProposal: proposal?.fundingProposal });
+        if (integrity) return integrity;
+
         const terminalStages = ['Recusado RGPD', 'Escriturado', 'Cancelado', 'Descontinuado'];
         if (terminalStages.includes(proposal?.stage)) return null;
 
@@ -7136,7 +7147,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 setCancelReason('');
             },
             onError: (errors) => {
-                console.error('Error saving stage:', errors);
+                console.error('Error saving stage:', Object.keys(errors ?? {}).join(', '));
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {
@@ -7751,6 +7762,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
                                             docsRequestHasToken={docsRequest.has_token}
+                                            fundingProposal={proposal?.fundingProposal}
                                             rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
                                             onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
                                             rgpdResending={!!rgpdResending[holder1Data.id]}
@@ -7784,6 +7796,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 canEdit={effectivePermissions.canEditAccountHolder}
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
                                                 docsRequestHasToken={docsRequest.has_token}
+                                                fundingProposal={proposal?.fundingProposal}
                                                 rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
                                                 rgpdResending={!!rgpdResending[holder2Data.id]}

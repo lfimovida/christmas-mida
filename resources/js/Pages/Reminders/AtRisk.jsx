@@ -19,6 +19,22 @@ const CARD_STYLES = {
     cancelled: { bg: "bg-rose-50", badge: "bg-rose-100 text-rose-800" },
 };
 
+// LF-100324 — o que os Coordenadores (ClientContactVisibility::NEVER_ROLES)
+// veem no lugar do cliente. O rótulo do nome é o mesmo da lista de propostas.
+export const ANONYMOUS_CLIENT = "Cliente (Anónimo)";
+export const ROLE_HIDES_CLIENT = "O seu cargo não vê dados do cliente";
+const ROLE_HIDES_CLIENT_TITLE =
+    "O seu cargo acompanha a produção da rede, mas não tem acesso ao nome, NIF nem contacto do cliente.";
+
+// O servidor só pesquisa pelo que o cargo pode ver: sem cliente/NIF para quem
+// não vê o cliente, sem consultor para quem só vê a própria carteira.
+export function searchPlaceholder(showOwner, clientDataHidden) {
+    if (clientDataHidden) {
+        return showOwner ? "Apólice ou consultor..." : "Apólice...";
+    }
+    return showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF...";
+}
+
 // Labels for the ?priority= filter (the "Por Prioridade" cards on the
 // Cobranças dashboard tab). Buckets defined by AtRiskPolicyService::priorityBucket.
 const PRIORITY_META = {
@@ -176,6 +192,7 @@ export default function AtRisk({
     canSeeAll = false,
     showOwner = false,
     canSync = false,
+    clientDataHidden = false,
 }) {
     const [query, setQuery] = useState(search);
     const [loadingCard, setLoadingCard] = useState(null);
@@ -508,7 +525,7 @@ export default function AtRisk({
                                     type="text"
                                     value={query}
                                     onChange={(e) => setQuery(e.target.value)}
-                                    placeholder={showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF..."}
+                                    placeholder={searchPlaceholder(showOwner, clientDataHidden)}
                                     className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
                                 />
                             </div>
@@ -595,8 +612,14 @@ export default function AtRisk({
                                         <td className="p-2 border">
                                             {/* Do not invent a name: "Cliente (NIF …)"
                                                 in italics passed for a real one. */}
-                                            {p.holder_name || (
-                                                <span className="text-gray-400 italic">Nome não disponível</span>
+                                            {clientDataHidden ? (
+                                                // LF-100324 — o nome nem chega ao browser; dizer
+                                                // «não disponível» sugeria que faltava na Real Vida.
+                                                <span className="text-gray-400 italic">{ANONYMOUS_CLIENT}</span>
+                                            ) : (
+                                                p.holder_name || (
+                                                    <span className="text-gray-400 italic">Nome não disponível</span>
+                                                )
                                             )}
                                         </td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
@@ -605,6 +628,25 @@ export default function AtRisk({
                                                 <a href={`tel:${String(p.client_phone).replace(/[^\d+]/g, "")}`} className="text-primary hover:underline">
                                                     {formatPhone(p.client_phone)}
                                                 </a>
+                                            ) : clientDataHidden ? (
+                                                // LF-100324 — para os Coordenadores a razão é o
+                                                // cargo, não o estado da apólice: «só com atraso»
+                                                // numa linha em atraso não fazia sentido.
+                                                <span
+                                                    className="text-gray-400 italic font-sans"
+                                                    title={ROLE_HIDES_CLIENT_TITLE}
+                                                >
+                                                    {ROLE_HIDES_CLIENT}
+                                                </span>
+                                            ) : p.client_contact_withheld ? (
+                                                // LF-100307 — escondido pela regra: só há contacto
+                                                // com atraso, anulação ou recibo anulado.
+                                                <span
+                                                    className="text-gray-400 italic font-sans"
+                                                    title="O contacto do cliente só aparece em apólices com atraso de pagamento, em anulação ou com recibos anulados."
+                                                >
+                                                    Só com atraso ou anulação
+                                                </span>
                                             ) : (
                                                 <span className="text-gray-400 italic font-sans">Sem contacto registado</span>
                                             )}

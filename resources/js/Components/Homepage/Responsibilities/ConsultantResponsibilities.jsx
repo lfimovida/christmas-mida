@@ -11,6 +11,7 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
@@ -32,6 +33,7 @@ export default function ConsultantResponsibilities() {
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}

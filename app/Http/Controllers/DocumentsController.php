@@ -98,6 +98,16 @@ class DocumentsController extends Controller
             'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
         ])) return true;
 
+        // O contrato de angariação (e, mais tarde, os documentos do imóvel) de
+        // um processo de imobiliário (LF-1166): quem vê o processo vê o
+        // ficheiro — o mesmo scope que serve as listas e o detalhe.
+        if ($document->real_estate_process_id) {
+            return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+                && \App\Models\RealEstateProcess::query()->visibleTo($user)
+                    ->whereKey($document->real_estate_process_id)
+                    ->exists();
+        }
+
         // Documents attached to an academy candidate (CC, certidão de registo
         // criminal, IBAN…). These moved to the private disk (LF-100089 / Package
         // U), so this endpoint is now the only way to read them. Gated on the
@@ -198,9 +208,12 @@ class DocumentsController extends Controller
      */
     public function view($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -255,9 +268,12 @@ class DocumentsController extends Controller
      */
     public function download($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');

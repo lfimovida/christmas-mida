@@ -56,6 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simular/vida-pleno',
             'publico/simular/vida-habitacao',
             'publico/simular/saude',
+            // LF-100175 — a morada já só serve o redireccionamento 308 para
+            // `publico/simular/saude`. Fica na lista porque o CSRF corre ANTES
+            // do redireccionamento: tirá-la daqui daria 419 a um separador
+            // antigo, em vez de o levar ao simulador que ficou.
             'publico/simular/saude-rvs',
             'publico/simular/acidentes-pessoais',
             'publico/simulacoes',
@@ -65,6 +69,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'simular/vida-pleno',
             'simular/vida-habitacao',
             'simular/saude',
+            // LF-100175 — idem, o par autenticado.
             'simular/saude-rvs',
             'simular/acidentes-pessoais',
 

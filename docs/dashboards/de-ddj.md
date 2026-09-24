@@ -24,7 +24,7 @@ Os textos dos tooltips vivem em `HINTS` (Personal.jsx), `CHART_HINTS` e os
 de produção), correndo o próprio controlador autenticado como o DE **id 14** e
 como o DDJ **id 7** — os únicos dois com hierarquia ligada — e recomputando
 cada contador com SQL independente, no mês atual e em «Desde sempre», nos dois
-modos do interruptor da Equipa. Só se transcreveram contagens e somas; nunca
+modos do interruptor da Equipa (o interruptor saiu depois, no #367). Só se transcreveram contagens e somas; nunca
 dados pessoais. Testes automáticos: `tests/Feature/TeamDashboardNumbersTest.php`
 (números, subárvore, equipa vazia, âmbitos) e
 `tests/js/teamDashboardTooltips.test.mjs` (todos os cartões dos dois dashboards
@@ -43,6 +43,22 @@ têm tooltip, nos quatro separadores).
 a maior diferença face ao dashboard do consultor, onde os quatro números falam
 todos da mesma pessoa, e é a origem da correção 2 abaixo.
 
+### Âmbito de visibilidade por cargo (LF-100309)
+
+Quem o separador **Equipa** mostra ao DE e ao DDJ é decidido por uma definição
+de backoffice — Definições Gerais → «Âmbito de visibilidade por cargo»
+(`visibility_scope_by_role`, lida só por `App\Support\VisibilityScope`). A
+mesma definição governa o organograma e a lista/ficha de candidatos do
+Recrutamento.
+
+| Valor | Separador Equipa |
+|---|---|
+| `propria_estrutura` (omissão) | O que está descrito acima: os subordinados diretos no carrossel, a subárvore nos números. |
+| `rede_inteira` | O nível abaixo em **toda a empresa** — DE → todos os consultores, DDJ → todos os DE — pelo mesmo caminho de rede dos separadores do Coordenador Nacional (LF-1374). As listas do «Mais >>» continuam limitadas à estrutura (LF-100264) e o separador avisa (`drilldown_limited`). |
+
+Leads e Cobranças **não** são governados pela definição: espelham o CRM de
+leads e as Apólices em Risco, que são fronteiras de autorização próprias.
+
 ### ⚠️ «A tua equipa» quer dizer três coisas diferentes no mesmo dashboard
 
 Não assumas que os âmbitos batem certo — **não batem**, e não é um descuido
@@ -52,7 +68,7 @@ leads e da página Apólices em Risco, que não são deste card).
 
 | Separador | Função | Inclui o próprio? | Profundidade |
 |---|---|---|---|
-| **Equipa** | `teamMembers()` = `users.supervisor_id` | **Não** | Diretos no carrossel; a subárvore nos números (modo «Com equipa», que é o que abre para DE/DDJ) |
+| **Equipa** | `teamMembers()` = `users.supervisor_id` | **Não** | Diretos no carrossel; a subárvore nos números, sempre (desde o #367 não há interruptor; chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo, LF-100336) |
 | **Leads** | `leadsScopeIds()` = `User::getAllSubordinates()` | **Sim** | Subárvore completa, para os dois papéis |
 | **Cobranças** | `AtRiskPolicyService::scopeFor()` = `User::getTeamMembers()` | **Sim** | **Depende do papel**: `TeamDirector` → só os **diretos**; `JuniorDistrictDirector` → subárvore completa |
 
@@ -226,7 +242,7 @@ tooltips de cada cartão e são as do consultor com o sujeito mudado.
 | Número | Definição | Verificado (DE 14 · DDJ 7) | Observações |
 |---|---|---|---|
 | Carrossel «Equipa» | `users.supervisor_id = observador`, ordenado por nome. O próprio não entra. | 7 consultores · 8 consultores | O DDJ de dev **não tem DE nenhum abaixo**: os 4 DE reportam ao CEO. Ver perguntas de produto. |
-| Interruptor Individual / Com equipa | «Com equipa» faz cada cartão do carrossel valer por si **mais** toda a gente abaixo dele (`subtreeByRoot`, um `SELECT` por nível, com guarda de ciclos e limite de 10 níveis). Só é oferecido quando alguém do carrossel tem gente abaixo. | não oferecido (nenhum dos 7 tem equipa) · oferecido | **Corrigido neste PR**: passa a abrir em «Com equipa» para estes dois papéis. |
+| Chip «Inclui a estrutura» (ex-interruptor Individual / Com equipa) | O interruptor saiu no #367: o separador Equipa conta SEMPRE cada cartão do carrossel por si **mais** toda a gente abaixo dele (`subtreeByRoot`, um `SELECT` por nível, com guarda de ciclos e limite de 10 níveis). O gráfico e a lista mostram o chip «Inclui a estrutura» só quando alguém do carrossel tem gente abaixo (`scope_available`); nos separadores de ramo e de rede não há chip (LF-100336). | sem chip (nenhum dos 7 tem equipa) · com chip | Antes do LF-100336 os separadores de ramo de um Coordenador mostravam «Individual», um modo que já não se escolhe. |
 | Apólices · Ativas | `policies` · `user_id IN (ids)` · estado «Ativa» · `cancel_date IS NULL` · por `start_date` · período. | 0 / 75 · 0 / 102 (mês / desde sempre) | |
 | Apólices · Canceladas | `policies` · `user_id IN (ids)` · `cancel_date IS NOT NULL` · por `cancel_date` · período. | 0 / 6 · 0 / 7 | |
 | Propostas · Recusadas / Pendentes | `proposals` · `creator_id IN (ids)` · setor seguros · estado · por `created_at` · período. | 0/0 · 0/0 | As 95 propostas de seguro de dev estão «Aprovada». |
@@ -234,7 +250,7 @@ tooltips de cada cartão e são as do consultor com o sujeito mudado.
 | Escrituras · Por registar | processos de crédito dos ids na fase «Escriturado» sem `Funding` · por `escriturado_at` · período. | 0 · 0 | **Tooltip corrigido**: dizia «Período pela data da escritura», que é precisamente a data que ainda não existe. |
 | Escrituras · Agendadas | fase «Escrituras Agendada» · por `created_at` · período. | 0 / 1 · 0 / 1 | **Tooltip corrigido**: não dizia qual era o período. |
 | Intermediação · Escriturados / Descontinuados / Cancelados / RGPD recusado / Pendentes | `stage` · por `created_at` · período. | 0/7/1/0/2 · 2/9/0/1/5 (desde sempre) | As cinco cobrem todos os processos dos ids. |
-| Produção por consultor (lista) | Reparte o bloco «Apólices» / «Escrituras» pelas pessoas do carrossel, da maior para a menor; em «Com equipa» cada linha traz a estrutura dela. Segue o período **desse bloco**, não o da página. | soma = 26 750,51 = SQL sobre os `scope_ids` · soma = 54 441,56 (seguros) e 283 500,00 (financiamentos) = SQL | **A invariante do cartão**: totais = soma dos membros mostrados, em ambos os modos, nos dois utilizadores. Quem não produziu é contado («outros N sem produção»), não listado. |
+| Produção por consultor (lista) | Reparte o bloco «Apólices» / «Escrituras» pelas pessoas do carrossel, da maior para a menor; no separador Equipa cada linha traz a estrutura dela (chip «Inclui a estrutura»). Segue o período **desse bloco**, não o da página. | soma = 26 750,51 = SQL sobre os `scope_ids` · soma = 54 441,56 (seguros) e 283 500,00 (financiamentos) = SQL | **A invariante do cartão**: totais = soma dos membros mostrados, nos dois utilizadores. Quem não produziu é contado («outros N sem produção»), não listado. |
 | Produção · Seguros (gráfico) | API das apólices dos ids, estado «Ativa», sem `cancel_date`, por mês de `start_date`, no ano escolhido. | DE: 630,53 / 250,56 / 441,48 / 777,78 / 0 / 2 138,04 · DDJ: 0 / 795,72 / 1 185,22 / 3 510,09 / 2 138,40 / 143,16 / 1 008,61 | **Passou a ter tooltip neste PR.** O ano do gráfico é independente do período dos blocos. |
 | Produção · Financiamentos (gráfico) | `fundings.deed_amount` dos ids, por mês de `deed_date`, no ano escolhido. | — | **Passou a ter tooltip neste PR.** |
 
@@ -285,7 +301,10 @@ do ⓘ. O consultor continua a ler o que lia.
 
 ## Correções neste PR
 
-1. **A Equipa abre na hierarquia.** `defaultTeamScope()`: para `TeamDirector` e
+1. **A Equipa abre na hierarquia.** *(Superado: o #367 tirou o interruptor e
+   o separador Equipa passou a somar SEMPRE a estrutura, para qualquer papel; o
+   `defaultTeamScope()` foi apagado no LF-100336. Fica o registo do que se
+   corrigiu na altura.)* `defaultTeamScope()`: para `TeamDirector` e
    `JuniorDistrictDirector` o separador Equipa abre em «Com equipa», ou seja com
    cada pessoa do carrossel a valer pela sua estrutura, o que é o mesmo que
    dizer que os contadores cobrem a **subárvore inteira**. Antes abria em
@@ -299,7 +318,8 @@ do ⓘ. O consultor continua a ler o que lia.
    no carrossel (o caso do DE 14) não mudam um único número: os dois modos dão o
    mesmo e o interruptor nem é oferecido.
 2. **Cobranças diz de quem são os números** — ver acima.
-3. **A promessa do interruptor passou a ser verdade.** O tooltip dizia que a
+3. **A promessa do interruptor passou a ser verdade.** *(O interruptor saiu
+   no #367; o aviso sobre as listas de «Mais >>» continua.)* O tooltip dizia que a
    escolha Individual / Com equipa se aplicava «às listas abertas em "Mais
    >>"». Para um DE com dois níveis não se aplica — ver o aviso dos três
    âmbitos. Agora o separador diz o contrário, e só quando é o caso
@@ -337,8 +357,9 @@ do ⓘ. O consultor continua a ler o que lia.
    dos três âmbitos acima. Qual das três é a definição que a L&F quer, para as
    outras duas irem atrás?
 7. **A Equipa de um DE deve, por defeito, incluir a gente de outro diretor
-   abaixo dele?** É o que a correção 1 faz quando a hierarquia tem um diretor
-   sob outro: «Com equipa» soma a estrutura de cada pessoa do carrossel. Em dev
+   abaixo dele?** É o que o separador Equipa faz desde o #367 quando a
+   hierarquia tem um diretor sob outro: soma sempre a estrutura de cada pessoa
+   do carrossel. Em dev
    não acontece (nenhum consultor do DE 14 tem equipa), mas acontecerá assim
    que a `supervisor_id` for ligada a sério.
 8. Mantêm-se todas as perguntas do consultor (`docs/dashboards/consultor.md`),

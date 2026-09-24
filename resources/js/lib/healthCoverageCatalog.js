@@ -6,17 +6,20 @@
  * da seguradora: «Cmp Saude 1», «Cmp Saude 2», «Internacional», «Consultas».
  * Quem está a comprar lê «Cmp Saude 2 — 4,85 €» e não tem como saber o que está
  * a comprar. O André decidiu que este ecrã passa a ser a página pública, em vez
- * da `/publico/simular/saude-rvs`, que é estática e tem os nomes comerciais
+ * da `/publico/simular/saude-rvs`, que era estática e tinha os nomes comerciais
  * escritos à mão — trocar uma pela outra sem isto MELHORAVA o que o cliente pode
- * fazer e PIORAVA o que ele consegue ler.
+ * fazer e PIORAVA o que ele consegue ler. Essa troca está feita: o LF-100175
+ * retirou a página estática e a morada antiga redirecciona para aqui.
  *
  * DE ONDE VÊM OS NOMES — e de onde NÃO vêm. Duas fontes, as duas reais:
  *   1. `ProjectsTasks/lf-seguros/LF-100173.md` §2.1 — inventário levantado das
  *      respostas reais da API, com a coluna «linha comercial correspondente»
  *      lida do simulador da própria Real Vida (`simulador.realvidaseguros.pt`);
- *   2. `resources/js/Components/Simulator/SimulatorHealthResultRVS.jsx` — a
- *      página estática que se vai retirar, que traz os nomes comerciais e os
- *      capitais por plano escritos à mão a partir do site da RVS.
+ *   2. `SimulatorHealthResultRVS.jsx` — a página estática, que trazia os nomes
+ *      comerciais e os capitais por plano escritos à mão a partir do site da
+ *      RVS. Foi APAGADA pelo LF-100175; o ficheiro está no histórico do git
+ *      (`git show <commit>^:resources/js/Components/Simulator/SimulatorHealthResultRVS.jsx`),
+ *      e foi de lá que estes nomes vieram.
  * Nenhum nome aqui foi inventado: cada um está numa das duas (e quase sempre nas
  * duas). Onde as fontes não dizem, este ficheiro NÃO diz — ver `detalhes: ['']`.
  *
@@ -44,20 +47,18 @@
  *
  * A validação em browser de 23/09 viu os códigos 4, 17, 36 e 42 na lista de
  * OBRIGATÓRIAS do Total em `opcoesPlanoAgregado[0].opcoesPlano[tipo=42]` — o
- * ramo do AGREGADO. No `opcoesPlano` de topo, que é o único que este ecrã lê
- * (`SimulatorHealthResult.jsx` só conhece `data.opcoesPlano`), o Total vinha
- * com obrigatórias `{0, 19, 22}` e as dez opcionais todas, incluindo o código
- * 42 com capital 1000 e 2000. Ou seja: na forma que o componente consome hoje,
- * o capital do Ambulatório VEM DA API e ganha à tabela.
+ * ramo do AGREGADO — e como OPCIONAIS no `opcoesPlano` de topo, que é o único
+ * que este ecrã lê. A mesma resposta, a dizer as duas coisas.
  *
- * Qual das formas chega a um cliente não se determina a partir de staging —
- * precisa da repetição com as credenciais de DEV, e é a mesma pergunta 4 do
- * LF-100173 §8. Por isso o catálogo dá o NOME e o CAPITAL de um código NUM
- * PLANO, seja qual for a lista em que a API o mande, e os capitais do Total
- * aqui escritos são os da coluna «incluídas» da tabela comercial, que é a mesma
- * posição. Se um dia for preciso distinguir «opcional aqui» de «já incluído
- * aqui», a entrada já está dividida por plano e chega acrescentar-lhe um campo
- * — mas isso é aquela pergunta 4 e NÃO se decide neste cartão.
+ * ISSO JÁ NÃO PRECISA DE SER DECIDIDO AQUI, e é o que fechou a pergunta 4 do
+ * LF-100173 §8: em qualquer das duas leituras o cliente do Total NÃO compra
+ * essas coberturas, porque já as tem. Quem decide se um código é vendável num
+ * plano é o `healthIncludedCoverages` em `healthOptionSelection.js` — uma
+ * regra de SELEÇÃO, que é onde vivem as outras. Este catálogo continua a fazer
+ * só o que sempre fez: dar o NOME e o CAPITAL de um código NUM PLANO, venha ele
+ * na lista que vier. Os capitais do Total aqui escritos são os da coluna
+ * «incluídas» da tabela comercial — e é agora essa a posição em que o ecrã os
+ * mostra.
  */
 
 /** 40 Simples · 41 Completo · 42 Total — os `tipo` que a API devolve. */
@@ -93,9 +94,9 @@ export const HEALTH_COVERAGE_CATALOG = {
         // as `linhas` — quem vier a seguir merece saber que esse silêncio foi
         // decidido e não esquecido.
         //
-        //   PORQUE não se mostra: estas cinco linhas JÁ ESTÃO PUBLICADAS hoje,
+        //   PORQUE não se mostra: estas cinco linhas ESTIVERAM PUBLICADAS,
         //   com estes nomes, na `/publico/simular/saude-rvs` — a página estática
-        //   que este ecrã vem substituir. Mostrá-las aqui é levar connosco uma
+        //   que este ecrã substituiu. Mostrá-las aqui é levar connosco uma
         //   afirmação que a L&F já faz há meses, não uma nova. Um «(a confirmar)»
         //   ao lado do nome de uma cobertura assustava quem está a comprar por
         //   causa de uma coisa que está no site desde sempre — o aviso seria
@@ -155,12 +156,15 @@ export const HEALTH_COVERAGE_CATALOG = {
         // No Simples vem 0 e o capital real, que a página estática traz, é
         // 1.000 € — era um dos dois «Sem limite» errados do cartão.
         //
-        // Os 3.000 € do Total são LATENTES, não é o que se vê hoje: na resposta
-        // que este ecrã consome (`opcoesPlano` de topo) o código 42 vem com
-        // capital 1000/2000 e é esse que ganha. Ficam aqui para a outra forma da
-        // resposta — o Total com o 42 entre as obrigatórias e capital 0, que é
-        // como o ramo do agregado o mandou a 23/09. São o valor da coluna
-        // «incluídas» da tabela comercial, que é essa posição.
+        // Os 3.000 € do Total DEIXARAM DE SER LATENTES a 23/09/2026. Escreveram-se
+        // aqui à espera de uma forma de resposta que o ecrã nunca recebia (o
+        // Total com o 42 entre as obrigatórias e capital 0); o que fechou o
+        // LF-100173 §8 pergunta 4 foi perceber que a forma da resposta é
+        // indiferente — o Total inclui o Ambulatório, venha ele em que lista
+        // vier. O `splitHealthOptionals` passa as incluídas com `capital: 0`
+        // exatamente para que o `usaCapitalDaApi` não ganhe com os 1.000/2.000 €
+        // da COMPRA e esta linha diga o que o cliente tem de facto. É o valor da
+        // coluna «incluídas» da tabela comercial, que é essa posição.
         detalhes: [''],
         porPlano: { 40: ['1.000 €'], 42: ['3.000 €'] },
     },
@@ -205,12 +209,39 @@ export const HEALTH_COVERAGE_CATALOG = {
  * cobertura, uma por cima da outra.
  */
 export function formatHealthCapital(capital) {
-    const n = Number(capital);
+    return formatarEuros(capital, false);
+}
+
+/**
+ * O prémio no cabeçalho de cada cartão: sempre com cêntimos, e agrupado como
+ * os capitais da mesma página — «1.205,34 €», «1.028.806,58 €» (LF-100328).
+ * Com o `Intl.NumberFormat('pt-PT')` que lá estava, o Total anual aparecia
+ * «1205,34 €» (quatro casas não agrupam) e um prémio de 7 dígitos
+ * «1 028 806,58 €» (agrupado a espaços) — por baixo de «1.000 €».
+ */
+export function formatHealthPremium(value) {
+    const n = Number(value);
+    return formatarEuros(Number.isFinite(n) ? n : 0, true);
+}
+
+function formatarEuros(valor, sempreComCentimos) {
+    const n = Number(valor);
     if (!Number.isFinite(n)) return '';
-    const [inteiro, decimal] = Math.abs(n).toFixed(2).split('.');
+    // Arredonda como o `round($x, 2)` do PHP (HealthPlanPremium::summary, que
+    // grava o prémio da simulação): primeiro a 15 algarismos significativos,
+    // depois a meio cêntimo para cima. 38,105 € (o Completo com duas opcionais,
+    // a dividir por 12) é «38,11»; o `toFixed(2)` arredonda o binário
+    // (38,10499…) e dava «38,10». Sem os 15 algarismos, 223,67499999999998
+    // (a soma de valores com meio cêntimo) dava «223,67» e o PHP «223,68».
+    const curto = Number(Math.abs(n).toPrecision(15));
+    let emCentimos = Math.round(Number(`${curto}e2`));
+    if (!Number.isFinite(emCentimos)) emCentimos = Math.round(Math.abs(n) * 100);
+    const inteiro = String(Math.floor(emCentimos / 100));
+    const decimal = String(emCentimos % 100).padStart(2, '0');
     const agrupado = inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const sinal = n < 0 ? '-' : '';
-    return `${sinal}${agrupado}${decimal === '00' ? '' : ',' + decimal} €`;
+    const centimos = sempreComCentimos || decimal !== '00' ? ',' + decimal : '';
+    return `${sinal}${agrupado}${centimos} €`;
 }
 
 /** «CMP SAUDE 4» → «Cmp Saude 4» (só para o que não conhecemos). */

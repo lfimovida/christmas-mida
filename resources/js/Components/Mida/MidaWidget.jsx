@@ -554,6 +554,29 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         cancelSpeech();
     };
 
+    // LF-100327 — o botão da Mida e os toasts (sonner) vivem os dois no canto
+    // inferior direito, e até 600 px de largura os toasts ocupam a largura toda:
+    // um toast tapava o botão. Enquanto o botão está à vista marca-se o <html>
+    // e publica-se a altura REAL do botão; `resources/css/app.css` sobe a pilha
+    // de toasts por cima dele (a mesma ideia do aviso de cookies, LF-100298).
+    // Com a Sheet aberta o botão sai, a marca sai e os toasts voltam ao fundo.
+    const fabRef = useRef(null);
+    const fabVisible = enabled && !open;
+
+    useEffect(() => {
+        if (!fabVisible) return undefined;
+
+        const root = document.documentElement;
+        const altura = fabRef.current ? Math.ceil(fabRef.current.getBoundingClientRect().height) : 0;
+        root.style.setProperty("--lf-mida-fab-height", `${altura}px`);
+        root.classList.add("lf-mida-fab-open");
+
+        return () => {
+            root.classList.remove("lf-mida-fab-open");
+            root.style.removeProperty("--lf-mida-fab-height");
+        };
+    }, [fabVisible]);
+
     const onKeyDown = (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -618,9 +641,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         <>
             {!open && (
                 <div
-                    className="fixed z-40"
+                    // LF-100298 — o `bottom` vem da regra partilhada em app.css
+                    // (sobe acima do aviso de cookies enquanto ele está à vista);
+                    // aqui só se declara a distância base ao fundo. Um `bottom`
+                    // inline ganharia à regra e a Mida voltava a ficar tapada.
+                    ref={fabRef}
+                    className="fixed z-40 lf-lift-above-cookies"
                     style={{
-                        bottom: "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
+                        "--lf-lift-base": "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
                         right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
                     }}
                 >
@@ -761,9 +789,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // Tab a partir do compositor do palco chegava aos botões da Sheet escondida
                     // por trás. `inert` tira-a da ordem de tabulação sem a desmontar.
                     {...(stage ? { inert: "" } : {})}
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20"
+                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20 lf-fit-above-cookies"
                 >
-                    <SheetHeader className="p-0 gap-0 border-b text-left">
+                    {/* LF-100298 — `lf-shrink-above-cookies`: com o aviso de cookies à vista o
+                        cabeçalho cede altura para o compositor não sair da Sheet (app.css). */}
+                    <SheetHeader className="p-0 gap-0 border-b text-left lf-shrink-above-cookies">
                         <div
                             className="relative px-4 pt-3 pb-2"
                             style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
@@ -848,9 +878,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         </div>
                     </SheetHeader>
 
+                    {/* LF-100327 — `lf-keep-above-cookies`: com o aviso à vista esta área
+                        guarda pelo menos 40 % da altura da Sheet (app.css). */}
                     <div
                         ref={scrollRef}
-                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-secondary"
+                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-secondary lf-keep-above-cookies"
                     >
                         {messages.length === 0 && (
                             <div className="text-center text-sm text-neutral-500 mt-10 px-6">

@@ -114,14 +114,16 @@ class HouseController extends Controller
             'is_highlighted' => 'boolean',
             'highlight_message' => 'nullable|string|max:255',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:16384',
+            'agent_photo' => 'nullable|image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:16384', // 16MB max
+            // LF-1422: `image` alone lets an SVG through, and these go to the
+            // public disk — an SVG is XML that can carry a <script>.
+            'images.*' => 'image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384', // 16MB max
             'documents' => 'nullable|array',
             'documents.*' => 'file|max:16384', // 16MB max
             'document_names' => 'nullable|array',
@@ -314,14 +316,16 @@ class HouseController extends Controller
             'highlight_message' => 'nullable|string|max:255',
             'is_active' => 'boolean',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:16384',
+            'agent_photo' => 'nullable|image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:16384', // 16MB max
+            // LF-1422: `image` alone lets an SVG through, and these go to the
+            // public disk — an SVG is XML that can carry a <script>.
+            'images.*' => 'image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384', // 16MB max
             'deleted_images' => 'nullable|array',
             'deleted_images.*' => 'integer|exists:house_images,id',
             'image_orders' => 'nullable|array',

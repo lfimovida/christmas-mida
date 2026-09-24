@@ -384,6 +384,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             leads: "Leads e Simulações",
             proposals: "Propostas",
             financing: "Financiamentos",
+            real_estate: "Imobiliário",
             policies: "Apólices",
             commissions: "Comissões",
             system: "Sistema",
@@ -673,7 +674,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 )}
 
                                                                 {/* Responsável Hierárquico — só nas notificações de processo (Financiamentos, Propostas, Apólices) */}
-                                                                {["financing", "proposals", "policies"].includes(type.category) && (
+                                                                {["financing", "proposals", "policies", "real_estate"].includes(type.category) && (
                                                                     setting.user_related_field === "form_email" ? (
                                                                     <div className="border-t pt-4">
                                                                         <p className="text-xs text-gray-500 italic">
@@ -708,7 +709,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 ))}
 
                                                                 {/* Responsável atribuído — só nas notificações de processo */}
-                                                                {["financing", "proposals", "policies"].includes(type.category) && setting.user_related_field !== "form_email" && (
+                                                                {["financing", "proposals", "policies", "real_estate"].includes(type.category) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -758,7 +759,11 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                 {/* Fixed Save Button at Bottom */}
                 {hasChanges && (
-                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+                    <div
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50"
+                        // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
+                        style={{ "--lf-lift-base": "0px" }}
+                    >
                         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                             <div>
                                 <p className="text-sm font-medium text-gray-700">

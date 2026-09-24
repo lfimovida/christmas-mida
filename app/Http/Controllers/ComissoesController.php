@@ -12,6 +12,18 @@ use App\Services\MockModeService;
 
 class ComissoesController extends Controller
 {
+    /**
+     * LF-100338 — quem entra em «Comissões» (financeira). A mesma regra
+     * decide se o cartão da página inicial é desenhado (routeAccess.
+     * commissionsFinancial): o SuperAdmin via o cartão e levava 403.
+     */
+    public const FINANCIAL_ROLES = ['FinancialDirector', 'CEO'];
+
+    public static function canOpenFinancial(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::FINANCIAL_ROLES);
+    }
+
     public function __invoke()
     {
         $user = Auth::user();
@@ -214,7 +226,7 @@ class ComissoesController extends Controller
         $user = Auth::user();
         
         // Financial role and CEO can access
-        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+        if (! self::canOpenFinancial($user)) {
             abort(403, 'Only financial role and CEO can access this page');
         }
 

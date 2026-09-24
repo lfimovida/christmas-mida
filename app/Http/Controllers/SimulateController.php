@@ -669,8 +669,8 @@ class SimulateController extends Controller
     /**
      * Server-side rules for the health simulator (LF-100177).
      *
-     * These mirror the rules `SimulatorHealth.jsx` / `SimulatorHealthRVS.jsx`
-     * already enforce in the browser — the Real Vida API itself validates
+     * These mirror the rules `SimulatorHealth.jsx`
+     * already enforces in the browser — the Real Vida API itself validates
      * nothing (it quoted a 70-year-old policyholder and two spouses during the
      * LF-100173 review), so without this any direct POST got a quote the
      * commercial table does not allow.
@@ -1372,16 +1372,36 @@ class SimulateController extends Controller
                 $note .= ' · capital ' . $simulation->capital;
             }
 
-            $lead = LeadCaptureService::capture([
-                // Public website, no login → Centro de Leads da L&F (not the
-                // per-agent microsite).
-                'source' => 'centro_lf',
-                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
-                'interest' => 'seguro',
-                'email' => $email,
-                'phone' => $phone,
-                'notes' => $note,
-            ]);
+            // LF-100313 — uma simulação aberta a partir de um microsite
+            // (?consultor={slug}, guardado no form_data) é do dono dele, como
+            // o formulário do microsite: source=microsite, owner e consultor
+            // = o agente, fora do pool. O slug é resolvido aqui, com a mesma
+            // guarda da página do microsite; inválido ou de quem já não vende
+            // → a lead vai para o Centro de Leads como qualquer outra.
+            $agent = \App\Models\User::findMicrositeAgent($simulation->form_data['consultor'] ?? null);
+
+            $lead = LeadCaptureService::capture($agent
+                ? [
+                    // Sem capture_channel: o canal restringe o dedupe às leads
+                    // do centro sem dono (LF-100248), e esta tem dono — o
+                    // dedupe é o do microsite, por dono.
+                    'source' => 'microsite',
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                    'owner_id' => $agent->id,
+                    'assigned_consultant_id' => $agent->id,
+                ]
+                : [
+                    // Public website, no login → Centro de Leads da L&F.
+                    'source' => 'centro_lf',
+                    'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                ]);
 
             if ($lead) {
                 $simulation->forceFill(['lead_id' => $lead->id])->save();
@@ -1403,11 +1423,40 @@ class SimulateController extends Controller
      */
     private function leadAssignee(?Lead $lead): ?\App\Models\User
     {
-        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+        if (! $lead || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+        // LF-100313 — uma lead acabada de criar só tem consultor quando veio
+        // de um microsite (as do centro nascem no pool, sem ninguém): esse
+        // consultor é o dono e é ele quem tem de saber.
+        if ($lead->wasRecentlyCreated && $lead->source !== 'microsite') {
             return null;
         }
 
         return \App\Models\User::find($lead->assigned_consultant_id);
+    }
+
+    /**
+     * Revisão do #381 — avisos ao consultor da lead (lead nova, «quer ser
+     * contactado»). Estas notificações vão por mail E database
+     * (BaseNotification::via), e o notify() directo saltava o interruptor do
+     * tipo nas Definições de Email. Com o LF-100313 toda a lead de microsite
+     * nasce com consultor e passa por aqui, por isso o email obedece ao
+     * interruptor; o sino (database) fica sempre, porque não é email.
+     */
+    private function notifyLeadAssignee(?\App\Models\User $assignee, \App\Notifications\BaseNotification $notification, string $typeKey): void
+    {
+        if (! $assignee) {
+            return;
+        }
+
+        if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+            $assignee->notify($notification);
+
+            return;
+        }
+
+        \Illuminate\Support\Facades\Notification::sendNow($assignee, $notification, ['database']);
     }
 
     // Public route methods
@@ -1963,7 +2012,7 @@ class SimulateController extends Controller
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
                     \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -1975,6 +2024,19 @@ class SimulateController extends Controller
             // Don't throw - simulation should still work even if saving fails
             return null;
         }
+    }
+
+    /**
+     * LF-100313 — o consultor do microsite de onde o visitante veio
+     * (?consultor={slug}), para o simulador o levar no POST. Só o slug e o
+     * nome — o que a página pública do microsite já mostra. Slug inválido ou
+     * de quem já não vende → null, e a simulação segue para o centro.
+     */
+    private function micrositeConsultorProp(): ?array
+    {
+        $agent = \App\Models\User::findMicrositeAgent(request()->query('consultor'));
+
+        return $agent ? ['slug' => $agent->microsite_slug, 'name' => $agent->name] : null;
     }
 
     // Public route methods
@@ -1993,6 +2055,8 @@ class SimulateController extends Controller
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
         ] + $this->vpLimitsProps(withMinCapital: true);
 
+        $props['consultor'] = $this->micrositeConsultorProp();
+
         return Inertia::render('Simulate/Index', $props);
     }
 
@@ -2009,6 +2073,8 @@ class SimulateController extends Controller
             'defaultEuribor' => $defaultEuribor,
         ];
 
+        $props['consultor'] = $this->micrositeConsultorProp();
+
         return Inertia::render('Simulate/Index', $props);
     }
 
@@ -2021,28 +2087,7 @@ class SimulateController extends Controller
             'familyRelationships' => FamilyRelationship::all()
         ];
 
-        return Inertia::render('Simulate/Index', $props);
-    }
-
-    public function healthRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'familyRelationships' => FamilyRelationship::all()
-        ];
-
-        return Inertia::render('Simulate/Index', $props);
-    }
-
-    public function healthPublicRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'isPublic' => true,
-            'familyRelationships' => FamilyRelationship::all()
-        ];
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -2054,6 +2099,8 @@ class SimulateController extends Controller
             'type' => 'personal-accidents',
             'isPublic' => true,
         ] + $this->personalAccidentsLimitsProps();
+
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -2210,90 +2257,6 @@ class SimulateController extends Controller
             ], 200);
         } catch (\Throwable $e) {
             return $this->simulationFailure($e, 'Health Public Simulation Error');
-        }
-    }
-
-    public function simulateHealthRVS(Request $request)
-    {
-        Log::info("Health RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation('health', $request->all(), $result, false);
-
-            $response = is_array($result) ? $result : ['data' => $result];
-            $response['simulation_id'] = $simulation ? $simulation->id : null;
-
-            return response()->json($response, 200);
-        } catch (\Throwable $e) {
-            return $this->simulationFailure($e, 'Health RVS Simulation Error');
-        }
-    }
-
-    public function simulateHealthPublicRVS(Request $request)
-    {
-        Log::info("Health Public RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation(
-                'health',
-                $request->all(),
-                $result,
-                true,
-                $request->input('email'),
-                $request->input('phone'),
-                $request->boolean('marketing_consent')
-            );
-
-            return response()->json([
-                'success' => true,
-                'data' => $result,
-                'simulation_token' => $simulation ? $simulation->public_token : null,
-                'simulation_id' => $simulation ? $simulation->id : null,
-            ], 200);
-        } catch (\Throwable $e) {
-            return $this->simulationFailure($e, 'Health Public RVS Simulation Error');
         }
     }
 
@@ -2568,8 +2531,29 @@ class SimulateController extends Controller
             })
             ->firstOrFail();
 
+        // LF-100331 — uma simulação feita a partir de um microsite guarda o
+        // slug do consultor no form_data (?consultor={slug}, LF-100313). O
+        // slug não é um dado do cliente nem se lê: sai da lista de campos e
+        // volta como o NOME do consultor. Esta vista é um registo interno:
+        // quem pediu a simulação foi aquele consultor, por isso o nome
+        // resolve-se SÓ pelo slug (único na tabela), mesmo que ele já não
+        // venda; micrositeConsultorActive diz se o microsite ainda está vivo
+        // (hasLiveMicrosite, a regra da página pública). Slug desconhecido →
+        // sem linha. Só a resposta muda; a BD fica como está.
+        $formData = is_array($simulation->form_data) ? $simulation->form_data : [];
+        $slug = $formData['consultor'] ?? null;
+        $micrositeAgent = is_string($slug) && $slug !== ''
+            ? \App\Models\User::where('microsite_slug', $slug)->first()
+            : null;
+        if (array_key_exists('consultor', $formData)) {
+            unset($formData['consultor']);
+            $simulation->form_data = $formData;
+        }
+
         return Inertia::render('Simulations/View', [
             'simulation' => $simulation,
+            'micrositeConsultorName' => $micrositeAgent?->name,
+            'micrositeConsultorActive' => (bool) $micrositeAgent?->hasLiveMicrosite(),
         ]);
     }
 
@@ -2640,7 +2624,6 @@ class SimulateController extends Controller
                     'phone' => $phone ?? $fresh->phone,
                     'wants_contact' => true,
                 ])->save();
-                $simulation->setRawAttributes($fresh->getAttributes(), true);
 
                 \App\Models\MarketingConsent::record(
                     \App\Models\MarketingConsent::SOURCE_SIMULATOR,
@@ -2652,11 +2635,18 @@ class SimulateController extends Controller
                 // A lead nasce aqui quando ainda não existe (fluxo novo: o
                 // quote correu sem contacto) — espelha o que saveSimulation()
                 // fazia no passo 1. Sem contacto continua a não haver lead.
-                if (!$fresh->lead_id && ($fresh->email || $fresh->phone)) {
-                    return $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone);
-                }
+                $lead = (!$fresh->lead_id && ($fresh->email || $fresh->phone))
+                    ? $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone)
+                    : $fresh->lead;
 
-                return $fresh->lead;
+                // A cópia para $simulation vem DEPOIS de a lead ficar gravada:
+                // copiada antes, levava lead_id a null e o resto do pedido
+                // (nota «Pediu para ser contactado», aviso ao consultor) não
+                // via a lead criada pelo modal.
+                $simulation->setRawAttributes($fresh->getAttributes(), true);
+                $simulation->setRelation('lead', $lead);
+
+                return $lead;
             });
             if ($lead) {
                 $alert = [
@@ -2670,7 +2660,7 @@ class SimulateController extends Controller
                 $assignee = $this->leadAssignee($lead);
                 \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
                 try {
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Throwable $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -2692,7 +2682,8 @@ class SimulateController extends Controller
                     'note',
                     null,
                     'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
-                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
+                    // LF-100313 — a origem é a da lead (microsite ou centro).
+                    ['source' => $simulation->lead?->source ?? 'centro_lf', 'simulation_id' => $simulation->id],
                 );
             } catch (\Throwable $e) {
                 Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
@@ -2713,7 +2704,7 @@ class SimulateController extends Controller
                     ? \App\Models\User::find($lead->assigned_consultant_id)
                     : null;
                 \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
-                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
+                $this->notifyLeadAssignee($assignee, new \App\Notifications\LeadWantsContactNotification($alert, $simulation), 'lead_wants_contact');
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

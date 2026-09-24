@@ -1,0 +1,988 @@
+<?php
+
+namespace App\Models;
+
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Processo de Imobiliário (LF-1166 — F0/F1/F2 do épico LF-1148).
+ *
+ * O irmão imobiliário do processo de crédito (Proposal, sector 2): um funil por
+ * imóvel/proprietário, pendências automáticas por etapa com override manual,
+ * histórico de etapa, notas, lembretes diários ao proprietário e RGPD por link
+ * público. As constantes desta classe são a única fonte das etapas, das
+ * prioridades e da regra «de que lado está a pendência» — o frontend recebe-as
+ * como props em vez de as repetir.
+ */
+class RealEstateProcess extends Model
+{
+    use HasFactory;
+
+    protected $guarded = [];
+
+    protected $casts = [
+        'business_sector_id' => 'integer',
+        'house_id' => 'integer',
+        'creator_id' => 'integer',
+        'assigned_user_id' => 'integer',
+        'supervisor_id' => 'integer',
+        'listing_contract_document_id' => 'integer',
+        'listing_contract_draft_document_id' => 'integer',
+        'listing_contract_registered_by' => 'integer',
+        'pending_side_manual' => 'boolean',
+        'reminders_enabled' => 'boolean',
+        'issued_at' => 'datetime',
+        'listing_contract_starts_at' => 'date',
+        'listing_contract_ends_at' => 'date',
+        'listing_contract_registered_at' => 'datetime',
+        'listing_commission_pct' => 'decimal:2',
+        'last_reminder_sent_on' => 'date',
+        'escriturado_at' => 'datetime',
+        'closed_at' => 'datetime',
+        // LF-100242 — marketing do imóvel e avanço automático das etapas.
+        'marketing_listing_text_updated_by' => 'integer',
+        'marketing_listing_text_updated_at' => 'datetime',
+        'auto_advance_enabled' => 'boolean',
+    ];
+
+    /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
+    public const SECTOR_SLUG = 'real-estate';
+
+    /** O funil, pela ordem da secção 1 da spec (LF-1148). */
+    public const STAGES = [
+        'Novo',
+        // Entre «Novo» e «Angariação»: o pedido saiu e a bola é do
+        // proprietário. Sem ela, «Angariação do Imóvel» cobria dois estados
+        // que se chateiam de maneira diferente — à espera da assinatura, e
+        // assinado mas à espera do contrato — e o contador do funil não
+        // distinguia um do outro (Ricardo, 22/09/2026).
+        'Consentimento RGPD',
+        'Angariação do Imóvel',
+        'Requisição de Documentos do Imóvel',
+        'Marketing do Imóvel',
+        'Anúncio do Imóvel',
+        'Propostas Recebidas',
+        'CPCV',
+        'Processo em Análise de Crédito',
+        'Escriturado',
+    ];
+
+    /** Estados terminais do cartão «Em que etapa se encontra…». */
+    public const TERMINAL_STAGES = ['Não Qualificado', 'Recusado', 'Expirado'];
+
+    /**
+     * Etapas que fecham o processo. «Escriturado» é simultaneamente a última
+     * etapa do funil e o estado concluído — o agrupador chama-se sempre
+     * «Escriturados» (Margarida, 09/09; nunca «Convertidas»).
+     */
+    public const COMPLETED_STAGES = ['Escriturado', 'Não Qualificado', 'Recusado', 'Expirado'];
+
+    /** slug da rota «concluídos» => etapa. */
+    public const COMPLETED_SLUGS = [
+        'escriturados' => 'Escriturado',
+        'nao-qualificados' => 'Não Qualificado',
+        'recusados' => 'Recusado',
+        'expirados' => 'Expirado',
+    ];
+
+    /** Prioridades, com as cores do XD (ecrã 47/48). */
+    public const PRIORITIES = ['muito_alta', 'alta', 'media', 'baixa'];
+
+    public const PRIORITY_LABELS = [
+        'muito_alta' => 'Muito Alta',
+        'alta' => 'Alta',
+        'media' => 'Média',
+        'baixa' => 'Baixa',
+    ];
+
+    /** Lados da pendência: L&F (gestão/back-office), C (consultor), Proprietário. */
+    public const PENDING_SIDES = ['LF', 'C', 'Proprietário'];
+
+    /**
+     * De que lado está a pendência em cada etapa. Decisão do agente (LF-1166):
+     * o proprietário tem a bola quando lhe falta assinar (RGPD/contrato),
+     * entregar os documentos do imóvel ou decidir sobre propostas; o consultor
+     * quando o processo acaba de nascer; a L&F no marketing, anúncio, CPCV e
+     * análise de crédito. Terminais mapeiam para null — o lado fica congelado.
+     */
+    public const STAGE_TO_PENDING_SIDE = [
+        'Novo' => 'C',
+        'Consentimento RGPD' => 'Proprietário',
+        'Angariação do Imóvel' => 'Proprietário',
+        'Requisição de Documentos do Imóvel' => 'Proprietário',
+        'Marketing do Imóvel' => 'LF',
+        'Anúncio do Imóvel' => 'LF',
+        'Propostas Recebidas' => 'Proprietário',
+        'CPCV' => 'LF',
+        'Processo em Análise de Crédito' => 'LF',
+        'Escriturado' => null,
+        'Não Qualificado' => null,
+        'Recusado' => null,
+        'Expirado' => null,
+    ];
+
+    /**
+     * Última etapa alcançável sem RGPD assinado e contrato de angariação
+     * carregado. Tudo o que vem a seguir no funil exige os dois (F2).
+     */
+    public const GATE_STAGE = 'Angariação do Imóvel';
+
+    public const CONTRACT_TYPES = ['exclusivo', 'aberto'];
+
+    public const CONTRACT_TYPE_LABELS = ['exclusivo' => 'Exclusivo', 'aberto' => 'Aberto'];
+
+    /**
+     * The terms a listing contract cannot go out or be registered without:
+     * the fee, the duration and whether it is exclusive (Lei 15/2013, art.
+     * 16.º). Exclusivity in particular is never implied — it binds the owner
+     * to pay the fee even when the sale happens elsewhere.
+     */
+    public const CONTRACT_TERM_LABELS = [
+        'listing_contract_type' => 'o tipo (exclusivo ou aberto)',
+        'listing_commission_pct' => 'a comissão',
+        'listing_contract_starts_at' => 'a data de início',
+        'listing_contract_ends_at' => 'a data de fim',
+    ];
+
+    public const DEFAULT_REMINDER_TIME = '12:00';
+
+    public const OFFICE_TIMEZONE = 'Europe/Lisbon';
+
+    public static function pendingSideForStage(?string $stage): ?string
+    {
+        return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
+    }
+
+    public static function isTerminalStage(?string $stage): bool
+    {
+        return in_array($stage, self::TERMINAL_STAGES, true);
+    }
+
+    public static function isCompletedStage(?string $stage): bool
+    {
+        return in_array($stage, self::COMPLETED_STAGES, true);
+    }
+
+    /** As 12 opções do cartão de etapa, pela ordem do XD. */
+    public static function allStages(): array
+    {
+        return array_merge(self::STAGES, self::TERMINAL_STAGES);
+    }
+
+    /**
+     * Etapas que exigem o portão F2 (RGPD + contrato): as do funil depois de
+     * «Angariação do Imóvel». Fechar o processo (terminais) nunca exige.
+     */
+    public static function stagesBehindGate(): array
+    {
+        $gateIndex = array_search(self::GATE_STAGE, self::STAGES, true);
+
+        return array_values(array_slice(self::STAGES, $gateIndex + 1));
+    }
+
+    public static function stageRequiresGate(?string $stage): bool
+    {
+        return in_array($stage, self::stagesBehindGate(), true);
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (RealEstateProcess $process) {
+            // Mesma regra do crédito: a etapa arrasta o lado da pendência,
+            // excepto quando alguém o fixou à mão.
+            if ($process->isDirty('stage') && ! $process->pending_side_manual) {
+                $side = self::pendingSideForStage($process->stage);
+                if ($side !== null) {
+                    $process->pending_side = $side;
+                }
+            }
+
+            if (! $process->pending_side) {
+                $process->pending_side = self::pendingSideForStage($process->stage) ?? 'C';
+            }
+
+            if (! $process->number) {
+                $process->number = self::generateNumber();
+            }
+
+            if (! $process->issued_at) {
+                $process->issued_at = now();
+            }
+
+            if (! $process->business_sector_id) {
+                $process->business_sector_id = BusinessSector::where('slug', self::SECTOR_SLUG)->value('id');
+            }
+        });
+    }
+
+    /**
+     * LFI.MM.NNN — o padrão que o card pede, decalcado do LFS.MM.NNN histórico
+     * do crédito: prefixo fixo, mês corrente a dois dígitos, sequência do mês a
+     * três. Dentro de uma transação a leitura do máximo é bloqueada; fora dela
+     * uma colisão é apanhada pelo índice único e repetida em performInsert().
+     */
+    public static function generateNumber(?Carbon $when = null): string
+    {
+        $when = $when ?: now();
+        $prefix = 'LFI.' . $when->format('m') . '.';
+
+        $query = self::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
+
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+
+        $last = $query->value('number');
+        $lastSeq = $last ? (int) Str::afterLast($last, '.') : 0;
+
+        return $prefix . str_pad((string) ($lastSeq + 1), 3, '0', STR_PAD_LEFT);
+    }
+
+    private const NUMBER_COLLISION_RETRIES = 3;
+
+    protected function performInsert(Builder $query)
+    {
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                return parent::performInsert($query);
+            } catch (\Illuminate\Database\QueryException $e) {
+                $isCollision = (string) ($e->errorInfo[1] ?? '') === '1062'
+                    && str_contains($e->getMessage(), 'real_estate_processes_number_unique');
+                if ($attempt >= self::NUMBER_COLLISION_RETRIES || ! $isCollision) {
+                    throw $e;
+                }
+                $this->number = self::generateNumber();
+                $this->exists = false;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ relações
+
+    public function businessSector(): BelongsTo
+    {
+        return $this->belongsTo(BusinessSector::class);
+    }
+
+    public function house(): BelongsTo
+    {
+        return $this->belongsTo(House::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'creator_id');
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_user_id');
+    }
+
+    public function supervisor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'supervisor_id');
+    }
+
+    public function listingContractDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'listing_contract_document_id');
+    }
+
+    /**
+     * The prepared contract the owner downloads, signs and returns — not the
+     * signed one. The agency drafts it; the owner only signs.
+     */
+    public function listingContractDraftDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'listing_contract_draft_document_id');
+    }
+
+    public function listingContractRegistrar(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'listing_contract_registered_by');
+    }
+
+    public function stageHistories(): HasMany
+    {
+        return $this->hasMany(RealEstateProcessStageHistory::class)->orderByDesc('id');
+    }
+
+    public function notes(): HasMany
+    {
+        return $this->hasMany(RealEstateProcessNote::class)->orderByDesc('id');
+    }
+
+    public function reminderLogs(): HasMany
+    {
+        return $this->hasMany(RealEstateReminderLog::class)->orderByDesc('sent_at');
+    }
+
+    public function rgpdConsents(): HasMany
+    {
+        return $this->hasMany(RealEstateRgpdConsent::class);
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id');
+    }
+
+    /** Os ficheiros carregados para as linhas da checklist do imóvel (LF-100242). */
+    public function propertyDocuments(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id')
+            ->whereNotNull('property_required_document_id');
+    }
+
+    /** O material de marketing carregado no processo (flyers, plantas comerciais, vídeos). */
+    public function marketingDocuments(): HasMany
+    {
+        return $this->hasMany(Document::class, 'real_estate_process_id')
+            ->where('document_type', self::MARKETING_DOCUMENT_TYPE);
+    }
+
+    public function marketingTextAuthor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'marketing_listing_text_updated_by');
+    }
+
+    // ------------------------------------------------------------------- scopes
+
+    /**
+     * Quem vê o quê (decisão 06/09, igual ao crédito): consultor/agente só os
+     * seus; papéis de estrutura a sua estrutura (getTeamMembers); direção e o
+     * Gestor(a) de Imobiliário tudo. Os restantes papéis não veem nada — o
+     * controlador já os travou com 403 antes de chegar aqui.
+     */
+    public function scopeVisibleTo(Builder $query, ?User $user): Builder
+    {
+        if (! $user) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->hasAnyRole(self::SEE_ALL_ROLES)) {
+            return $query;
+        }
+
+        if ($user->hasAnyRole(self::OWN_ONLY_ROLES)) {
+            return $query->where(function ($q) use ($user) {
+                $q->where('creator_id', $user->id)->orWhere('assigned_user_id', $user->id);
+            });
+        }
+
+        if ($user->hasAnyRole(self::STRUCTURE_ROLES)) {
+            $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->unique()->all();
+
+            return $query->where(function ($q) use ($ids) {
+                $q->whereIn('creator_id', $ids)->orWhereIn('assigned_user_id', $ids);
+            });
+        }
+
+        return $query->whereRaw('1 = 0');
+    }
+
+    /** Vê e gere o módulo todo. */
+    public const SEE_ALL_ROLES = ['RealEstateManager', 'CEO', 'SuperAdmin', 'OperationsDirector', 'FinancialDirector'];
+
+    /** Só os seus. O RealEstateAgent (papel já existente) conta como consultor. */
+    public const OWN_ONLY_ROLES = ['Consultant', 'RealEstateAgent', 'AdministrativeCoordinator'];
+
+    /** A sua estrutura (User::getTeamMembers). */
+    public const STRUCTURE_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'];
+
+    /** Quem pode fechar um processo (etapas terminais e Escriturado). */
+    public const CLOSE_ROLES = ['RealEstateManager', 'CEO', 'SuperAdmin'];
+
+    public static function allowedRoles(): array
+    {
+        return array_merge(self::SEE_ALL_ROLES, self::OWN_ONLY_ROLES, self::STRUCTURE_ROLES);
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNotIn('stage', self::COMPLETED_STAGES);
+    }
+
+    // ------------------------------------------------------------------ estado
+
+    public function isCompleted(): bool
+    {
+        return self::isCompletedStage($this->stage);
+    }
+
+    /**
+     * O lado a MOSTRAR — a mesma derivação do crédito (Proposal::effectivePendingSide):
+     * automático segue a etapa; manual ou terminal devolve a coluna.
+     */
+    public function effectivePendingSide(): ?string
+    {
+        if (! $this->pending_side_manual) {
+            if ($this->stage === self::GATE_STAGE) {
+                return $this->listingContractPendingSide();
+            }
+
+            // Same idea inside «Requisição de Documentos»: the ball is the
+            // owner's while he still owes documents, and the consultant's when
+            // everything missing is waiting for validation.
+            if ($this->stage === RealEstatePropertyDocsRequest::STAGE) {
+                return $this->propertyDocumentsPendingSide();
+            }
+
+            $auto = self::pendingSideForStage($this->stage);
+            if ($auto !== null) {
+                return $auto;
+            }
+        }
+
+        return $this->pending_side;
+    }
+
+    /**
+     * Who holds the ball inside «Angariação do Imóvel». A per-stage map cannot
+     * answer this: since the contract became something we send and get back,
+     * the ball changes hands three times within this one stage.
+     *
+     *   RGPD not signed (manual move)   → owner if asked, else C
+     *   RGPD signed, nothing sent yet   → C             (prepare the contract)
+     *   request out, not returned yet   → Proprietário  (sign and return it)
+     *   returned, not validated yet     → C             (validate it)
+     *
+     * Before, the map said «Proprietário» throughout — while the consultant
+     * still had to prepare the contract, the page named the owner, and the
+     * reminders card beside it said the ball was NOT with the owner.
+     *
+     * Only the automatic side: a side pinned by hand still wins.
+     */
+    private function listingContractPendingSide(): string
+    {
+        // The auto-advance never leaves a process here unsigned, but a manual
+        // move can (this stage is not behind the gate). Then the RGPD comes
+        // first: with a request out, the owner has to sign it; without one,
+        // the consultant has to send it. Measured — the reminder tests park a
+        // process here with a pending RGPD, and the owner must get reminded.
+        if (! $this->rgpdSigned()) {
+            return $this->hasPendingRgpdRequest() ? 'Proprietário' : 'C';
+        }
+
+        $request = RealEstateListingContractRequest::activeFor($this);
+
+        $inOwnersHands = $request
+            && $request->sent_at !== null
+            && $request->document_id === null;
+
+        return $inOwnersHands ? 'Proprietário' : 'C';
+    }
+
+    /** O consentimento que conta: o mais recente não substituído. */
+    public function activeRgpdConsent(): ?RealEstateRgpdConsent
+    {
+        return $this->rgpdConsents()->whereNull('superseded_at')->latest('id')->first();
+    }
+
+    public function rgpdSigned(): bool
+    {
+        return $this->rgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
+            ->whereNull('rejected_at')
+            ->exists();
+    }
+
+    /** Labels of the contract terms still empty, in CONTRACT_TERM_LABELS order. */
+    public function missingListingContractTerms(): array
+    {
+        $missing = [];
+        foreach (self::CONTRACT_TERM_LABELS as $field => $label) {
+            $value = $this->{$field};
+            $filled = $field === 'listing_contract_type'
+                ? in_array($value, self::CONTRACT_TYPES, true)
+                : $value !== null && $value !== '';
+            if (! $filled) {
+                $missing[] = $label;
+            }
+        }
+
+        return $missing;
+    }
+
+    public function hasListingContract(): bool
+    {
+        return $this->listing_contract_document_id !== null
+            && in_array($this->listing_contract_type, self::CONTRACT_TYPES, true);
+    }
+
+    /**
+     * Porque é que o processo não pode passar de «Angariação do Imóvel» —
+     * null quando pode. A mesma frase serve o 422 do servidor e o tooltip.
+     */
+    public function gateBlockReason(): ?string
+    {
+        // UMA COISA DE CADA VEZ, e por esta ordem. O consentimento e o contrato
+        // não são um par de condições simultâneas: é o consentimento que nos
+        // autoriza a tratar os dados do proprietário, e pedir-lhe o contrato é
+        // tratá-los. Enquanto ele não assinar, o contrato não está «em falta» —
+        // ainda não é altura de o pedir, e dizer que falta era dar como
+        // pendente uma coisa sobre a qual não há nada a fazer.
+        //
+        // O portão continua a exigir OS DOIS para se passar de GATE_STAGE: o
+        // que muda é o que se diz a quem está a meio, não o que se permite.
+        if (! $this->rgpdSigned()) {
+            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
+                . '» sem o consentimento RGPD assinado pelo proprietário.';
+        }
+
+        if (! $this->hasListingContract()) {
+            return 'O processo não pode avançar para além de «' . self::GATE_STAGE
+                . '» sem o contrato de angariação assinado (PDF carregado).';
+        }
+
+        return null;
+    }
+
+    /**
+     * Data/hora (Lisboa) do próximo lembrete automático ao proprietário, ou
+     * null quando não há lembrete a sair: processo fechado, lembretes
+     * desligados, pendência do lado da L&F/consultor ou proprietário sem email.
+     */
+    public function nextReminderAt(?Carbon $now = null): ?Carbon
+    {
+        if (! $this->ownerRemindersDue()) {
+            return null;
+        }
+
+        $now = ($now ?: now())->copy()->setTimezone(self::OFFICE_TIMEZONE);
+        [$h, $m] = array_map('intval', explode(':', $this->reminder_time ?: self::DEFAULT_REMINDER_TIME) + [0, 0]);
+
+        $candidate = $now->copy()->setTime($h, $m, 0);
+        $sentToday = ($this->last_reminder_sent_on
+            && $this->last_reminder_sent_on->toDateString() === $now->toDateString())
+            || $this->ownerRequestSentOn($now);
+
+        if ($sentToday || $candidate->lte($now)) {
+            $candidate->addDay();
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Há motivo para lembrar o proprietário todos os dias? Só quando há algo
+     * que ele possa de facto fazer (ownerPendingItems) e depois de lhe ter sido
+     * pedido o RGPD pelo menos uma vez: um lembrete diário antes de qualquer
+     * pedido seria um email a alguém a quem ainda nada foi pedido (M3).
+     */
+    public function ownerRemindersDue(): bool
+    {
+        return $this->reminders_enabled
+            && ! $this->isCompleted()
+            && $this->effectivePendingSide() === 'Proprietário'
+            && filter_var($this->owner_email, FILTER_VALIDATE_EMAIL) !== false
+            && $this->rgpdRequested()
+            && $this->ownerPendingItems() !== [];
+    }
+
+    /**
+     * Whether the owner already got a request email for this process on that
+     * (Lisbon) day: the RGPD consent, the listing contract or the property
+     * documents, first send or resend. The daily reminder then has nothing to
+     * add — sending it minutes after the request is two emails for one ask —
+     * so it skips that day and picks up again the next one.
+     */
+    public function ownerRequestSentOn(Carbon $day): bool
+    {
+        $appTz = config('app.timezone');
+        $start = $day->copy()->setTimezone(self::OFFICE_TIMEZONE)->startOfDay()->setTimezone($appTz);
+        $end = $day->copy()->setTimezone(self::OFFICE_TIMEZONE)->endOfDay()->setTimezone($appTz);
+
+        return $this->rgpdConsents()->whereBetween('sent_at', [$start, $end])->exists()
+            || RealEstateListingContractRequest::where('real_estate_process_id', $this->id)->whereBetween('sent_at', [$start, $end])->exists()
+            || RealEstatePropertyDocsRequest::where('real_estate_process_id', $this->id)->whereBetween('sent_at', [$start, $end])->exists();
+    }
+
+    /** O RGPD já foi assinado ou, pelo menos, pedido (email saiu) alguma vez. */
+    public function rgpdRequested(): bool
+    {
+        return $this->rgpdSigned()
+            || $this->rgpdConsents()->whereNotNull('sent_at')->exists();
+    }
+
+    /** Há um pedido RGPD pendente que o proprietário pode assinar (link válido). */
+    public function hasPendingRgpdRequest(): bool
+    {
+        return $this->rgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNotNull('sent_at')
+            ->exists();
+    }
+
+    /** O que o proprietário tem em mãos — as linhas do email de lembrete. */
+    public function ownerPendingItems(): array
+    {
+        $items = [];
+        // Só se lembra de assinar o que foi pedido: sem pedido enviado não há
+        // link para assinar e a linha seria um beco sem saída.
+        if (! $this->rgpdSigned() && $this->hasPendingRgpdRequest()) {
+            $items[] = 'Assinar o consentimento para o tratamento dos dados (RGPD).';
+        }
+        // The same rule as the RGPD line above: only remind him of what was
+        // actually asked. The contract is only in his hands once a request went
+        // out (which itself needs the signed RGPD and a prepared contract), and
+        // only until he sends it back — after that it waits for the consultant.
+        // Before the request, the reminder was asking him to sign and return a
+        // contract nobody had given him, with no link to do it.
+        $contractRequest = RealEstateListingContractRequest::activeFor($this);
+        $contractInHisHands = $contractRequest
+            && $contractRequest->sent_at !== null
+            && $contractRequest->document_id === null;
+        if ($this->rgpdSigned() && ! $this->hasListingContract() && $contractInHisHands) {
+            $items[] = 'Assinar e devolver o contrato de angariação do imóvel.';
+        }
+        // By name, not «os documentos pedidos pelo consultor»: that line told
+        // the owner every day that something was missing without saying what
+        // (Ricardo, 23/09/2026).
+        if ($this->stage === RealEstatePropertyDocsRequest::STAGE) {
+            $owed = $this->propertyDocumentsOwedByOwner();
+            $missing = array_column(array_filter($owed, fn ($d) => $d['rejected_note'] === null && ! $d['draft']), 'title');
+            if ($missing) {
+                $items[] = 'Enviar os documentos do imóvel em falta: ' . implode(', ', $missing) . '.';
+            }
+            if (array_filter($owed, fn ($d) => $d['draft'])) {
+                $items[] = 'Submeter os documentos que já carregaste.';
+            }
+            foreach (array_filter($owed, fn ($d) => $d['rejected_note'] !== null) as $rejected) {
+                $items[] = 'Voltar a enviar «' . $rejected['title'] . '» — ' . $rejected['rejected_note'];
+            }
+        }
+        if ($this->stage === 'Propostas Recebidas') {
+            $items[] = 'Analisar as propostas recebidas e dar resposta ao consultor.';
+        }
+
+        return $items;
+    }
+
+    /** Consultor responsável: o atribuído, senão quem criou. */
+    public function responsibleConsultant(): ?User
+    {
+        return $this->assignee ?? $this->creator;
+    }
+
+    // ------------------------------------------- documentos do imóvel (F3)
+
+    /** `documents.document_type` do material de marketing do imóvel. */
+    public const MARKETING_DOCUMENT_TYPE = 'real_estate_marketing';
+
+    /** `documents.document_type` de um documento da checklist do imóvel. */
+    public const PROPERTY_DOCUMENT_TYPE = 'property_document';
+
+    /** Origens possíveis do texto do anúncio (Margarida, 09/09). */
+    public const LISTING_TEXT_SOURCES = ['mida', 'consultor'];
+
+    public const LISTING_TEXT_SOURCE_LABELS = [
+        'mida' => 'Escrito pela Mida',
+        'consultor' => 'Escrito pelo consultor',
+    ];
+
+    /**
+     * O imóvel do processo sem depender de quem o carregou.
+     *
+     * `preventLazyLoading` está ligado fora de produção, e estes caminhos
+     * (avanço automático, checklist, texto do anúncio) correm tanto a partir do
+     * detalhe — que faz eager load — como de endpoints que só têm o processo.
+     * Uma query explícita quando a relação não está carregada é o idioma da
+     * casa (ver Document::fieldLabel).
+     */
+    public function resolvedHouse(): ?House
+    {
+        if ($this->relationLoaded('house')) {
+            return $this->house;
+        }
+
+        return $this->house_id ? House::find($this->house_id) : null;
+    }
+
+    /**
+     * A checklist deste processo, já com o estado de cada linha: a lista que se
+     * aplica ao tipo de imóvel (PropertyRequiredDocument::forProperty) cruzada
+     * com os ficheiros já carregados.
+     *
+     * Uma consulta para a lista e uma para os ficheiros — nunca uma por linha.
+     *
+     * **O que já foi entregue nunca desaparece (M1).** A lista que se aplica ao
+     * processo pode mudar por baixo dele — basta alguém criar no backoffice uma
+     * lista própria para o tipo do imóvel, ou mudar o tipo do imóvel — e as
+     * linhas novas têm ids novos. Cruzar só por id fazia os seis documentos que
+     * o proprietário entregou desaparecerem do processo e a etapa voltar a
+     * «incompleta». Por isso o cruzamento é em dois tempos:
+     *
+     *  1. **por id** — o caso normal;
+     *  2. **por título** — um ficheiro entregue para «Caderneta Predial» numa
+     *     lista antiga preenche a «Caderneta Predial» da lista nova. É
+     *     literalmente o mesmo documento, e o título é a identidade que a pessoa
+     *     vê. A linha mostra de onde veio (`delivered_under`), para não haver
+     *     magia escondida.
+     *
+     * O que sobra — entregue e sem correspondência na lista atual — vem no fim,
+     * com `applies_now = false` e `is_required = false`: fica visível e
+     * descarregável, mas não conta para a checklist estar completa, porque a
+     * L&F decidiu que já não é pedido.
+     *
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    public function propertyDocumentChecklist()
+    {
+        $required = PropertyRequiredDocument::forProperty($this->resolvedHouse());
+
+        $uploads = $this->propertyDocuments()
+            ->with(['creator', 'propertyRequiredDocument'])
+            ->orderByDesc('id')
+            ->get();
+
+        $currentIds = $required->pluck('id')->all();
+
+        // Only APPROVED files count (LF-100242, 23/09/2026). What the owner
+        // sends by link waits for the consultant and rides along its row as
+        // `received` — visible, never counted, so a wrong file cannot close the
+        // checklist and push the process to marketing on its own.
+        [$approved, $unreviewed] = $uploads->partition(fn (Document $d) => $d->review_status === 'approved');
+        $uploads = $approved;
+        $receivedByRequiredId = [];
+        foreach ($unreviewed as $doc) {
+            $receivedByRequiredId[(int) $doc->property_required_document_id] ??= $doc;
+        }
+
+        // INVARIANTE: um ficheiro preenche NO MÁXIMO uma linha.
+        //
+        // Não é uma coincidência da normalização — é a regra, e está imposta
+        // pela estrutura: cada ficheiro entra numa fila, e ser atribuído a uma
+        // linha **consome-o** dessa fila. Antes, atribuir só anotava o id num
+        // array que mais ninguém lia durante o `map`, por isso duas linhas com
+        // a mesma chave recebiam o MESMO documento, a checklist dava-se por
+        // completa e o processo avançava sozinho para o marketing com
+        // documentos por entregar (H2). Duas linhas iguais são um erro de
+        // configuração; o que não pode acontecer é esse erro virar uma etapa
+        // concluída em falso.
+        $byRequiredId = [];
+        $byTitle = [];
+
+        foreach ($uploads as $doc) {
+            $requiredId = (int) $doc->property_required_document_id;
+
+            if (in_array($requiredId, $currentIds, true)) {
+                $byRequiredId[$requiredId][] = $doc;
+                continue;
+            }
+
+            // Órfão: a linha por que foi entregue já não faz parte desta lista.
+            $byTitle[PropertyRequiredDocument::titleKey($doc->propertyRequiredDocument?->title)][] = $doc;
+        }
+
+        /** Tira o primeiro ficheiro de uma fila — e tira-o mesmo. */
+        $take = function (array &$queues, string|int $key): ?Document {
+            if (empty($queues[$key])) {
+                return null;
+            }
+
+            return array_shift($queues[$key]);
+        };
+
+        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $take, $receivedByRequiredId) {
+            $doc = $take($byRequiredId, (int) $item->id);
+            $deliveredUnder = null;
+
+            if (! $doc) {
+                $doc = $take($byTitle, PropertyRequiredDocument::titleKey($item->title));
+                if ($doc) {
+                    $deliveredUnder = $doc->propertyRequiredDocument?->property_type;
+                }
+            }
+
+            $received = $doc ? null : ($receivedByRequiredId[(int) $item->id] ?? null);
+
+            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder, null, $received);
+        })->values();
+
+        // O que sobrou nas filas dos órfãos: entregue, já não pedido. Visível e
+        // descarregável, fora da contagem.
+        //
+        // Se o título for quase igual ao de uma linha que ficou por preencher
+        // — «Certidão» entregue contra «Certidao» pedida —, o ecrã assinala-o.
+        // De propósito NÃO se cruzam: dobrar acentos arriscava juntar dois
+        // documentos diferentes, e o erro por defeito é o seguro. Mas quem está
+        // a olhar tem de ver a parecença, senão é o proprietário que paga a
+        // entregar outra vez o que já entregou.
+        $undeliveredLoose = $rows
+            ->filter(fn (array $row) => $row['applies_now'] && $row['document'] === null)
+            ->mapWithKeys(fn (array $row) => [PropertyRequiredDocument::looseTitleKey($row['title']) => $row['title']]);
+
+        $extras = collect($byTitle)
+            ->flatten()
+            ->map(function (Document $d) use ($undeliveredLoose) {
+                $title = $d->propertyRequiredDocument?->title ?? 'Documento entregue';
+                $nearMatch = $undeliveredLoose->get(PropertyRequiredDocument::looseTitleKey($title));
+
+                return self::checklistRow(
+                    $d->property_required_document_id,
+                    $title,
+                    'Entregue pelo proprietário. Já não faz parte da checklist deste imóvel.',
+                    false,
+                    false,
+                    $d,
+                    $d->propertyRequiredDocument?->property_type,
+                    // Só quando os títulos não são MESMO o mesmo (esses já
+                    // teriam sido cruzados acima).
+                    $nearMatch !== $title ? $nearMatch : null
+                );
+            })
+            ->values();
+
+        return $rows->concat($extras)->values();
+    }
+
+    /** Uma linha da checklist, na forma que o ecrã recebe. */
+    private static function checklistRow(
+        $id,
+        string $title,
+        ?string $subtitle,
+        bool $isRequired,
+        bool $appliesNow,
+        ?Document $doc,
+        ?string $deliveredUnder,
+        ?string $nearMatchTitle = null,
+        ?Document $received = null
+    ): array {
+        return [
+            'id' => $id,
+            'title' => $title,
+            'subtitle' => $subtitle,
+            'is_required' => $isRequired,
+            // false = entregue mas já não pedido nesta lista; não conta para a
+            // checklist estar completa e o ecrã mostra-o à parte.
+            'applies_now' => $appliesNow,
+            'delivered_under' => $deliveredUnder,
+            // Título de uma linha por entregar que é quase igual a este (só
+            // difere em acentos). Pista para quem olha, nunca um cruzamento.
+            'near_match_title' => $nearMatchTitle,
+            'document' => $doc ? [
+                'id' => $doc->id,
+                'name' => $doc->name,
+                'uploaded_by' => $doc->creator?->name,
+                'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+            ] : null,
+            // What the owner sent by link and the consultant has not approved:
+            // 'pending' (to validate) or 'rejected' (with the reason he saw).
+            'received' => $received ? [
+                'id' => $received->id,
+                'name' => $received->name,
+                'status' => $received->review_status,
+                // false = the owner uploaded it but has not pressed «Submeter»
+                // yet: a draft the consultant does not see (as in credit).
+                'submitted' => $received->submitted_at !== null,
+                'note' => $received->review_note,
+                'uploaded_at_formatted' => $received->created_at?->format('d-m-Y H:i:s'),
+            ] : null,
+        ];
+    }
+
+    /**
+     * What the owner still has to send: rows asked now, with no approved file
+     * and nothing waiting for validation — missing, or rejected (with the
+     * reason). Feeds the request email, the reminder and the pending side.
+     *
+     * @return array<int, array{id: int, title: string, is_required: bool, draft: bool, rejected_note: ?string}>
+     */
+    public function propertyDocumentsOwedByOwner(): array
+    {
+        return $this->propertyDocumentChecklist()
+            ->filter(fn (array $row) => $row['applies_now']
+                && $row['document'] === null
+                && ($row['received'] === null
+                    || $row['received']['status'] === 'rejected'
+                    || ! $row['received']['submitted']))
+            ->map(fn (array $row) => [
+                'id' => (int) $row['id'],
+                'title' => $row['title'],
+                'is_required' => (bool) $row['is_required'],
+                // Uploaded but not submitted: still his to do (press «Submeter»).
+                'draft' => $row['received'] !== null && ! $row['received']['submitted'] && $row['received']['status'] === 'pending',
+                'rejected_note' => $row['received'] !== null && $row['received']['status'] === 'rejected'
+                    ? ($row['received']['note'] ?: 'rejeitado pelo consultor.')
+                    : null,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** Owner files waiting for the consultant to approve or reject. */
+    public function propertyDocumentsAwaitingReview(): int
+    {
+        return $this->propertyDocumentChecklist()
+            ->filter(fn (array $row) => $row['applies_now']
+                && ($row['received']['status'] ?? null) === 'pending'
+                && ($row['received']['submitted'] ?? false))
+            ->count();
+    }
+
+    private function propertyDocumentsPendingSide(): string
+    {
+        $owesRequired = collect($this->propertyDocumentsOwedByOwner())->contains('is_required', true);
+        if ($owesRequired) {
+            return 'Proprietário';
+        }
+
+        return $this->propertyDocumentsAwaitingReview() > 0 ? 'C' : 'Proprietário';
+    }
+
+    /**
+     * A checklist está completa? Completa = todas as linhas **obrigatórias**
+     * têm ficheiro. É este o acontecimento que leva o processo ao marketing.
+     *
+     * Uma lista vazia NÃO conta como completa: uma instalação sem checklist
+     * semeada empurraria todos os processos para o marketing sem que ninguém
+     * tivesse entregue nada (é o mesmo raciocínio do recurso de segurança do
+     * crédito, que nunca deixa um processo sem lista).
+     */
+    public function propertyDocumentsComplete(): bool
+    {
+        $checklist = $this->propertyDocumentChecklist();
+
+        if ($checklist->isEmpty()) {
+            return false;
+        }
+
+        // `applies_now` exclui o que foi entregue e já não é pedido: essas
+        // linhas existem para não perder o trabalho do proprietário, não para
+        // contar (e `is_required` já é false nelas — a dupla condição é
+        // deliberada, para que acrescentar uma linha dessas nunca possa passar
+        // a contar por engano).
+        $mandatory = $checklist->where('applies_now', true)->where('is_required', true);
+
+        if ($mandatory->isEmpty()) {
+            // Todas opcionais (decisão da L&F no backoffice): a entrega deixa
+            // de ser um acontecimento verificável, por isso a etapa fica manual.
+            return false;
+        }
+
+        return $mandatory->every(fn (array $row) => $row['document'] !== null);
+    }
+
+    /** Quantas linhas obrigatórias faltam — para a frase do detalhe. */
+    public function propertyDocumentsMissingCount(): int
+    {
+        return $this->propertyDocumentChecklist()
+            ->where('applies_now', true)
+            ->where('is_required', true)
+            ->filter(fn (array $row) => $row['document'] === null)
+            ->count();
+    }
+}

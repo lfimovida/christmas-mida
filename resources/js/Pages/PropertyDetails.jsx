@@ -10,6 +10,14 @@ import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 
+// wa.me needs the number in international form with no «+», spaces or «00».
+// Agents' phones are stored as typed (usually 9 digits), which sent the
+// visitor to a non-existent chat. Same normalisation as BirthdayPopup.
+const whatsappNumber = (phone) => {
+    const digits = String(phone ?? "").replace(/\D/g, "").replace(/^00/, "");
+    return digits.length === 9 ? `351${digits}` : digits;
+};
+
 export default function PropertyDetails({ property }) {
     // Load favorites from localStorage
     const [favorites, setFavorites] = useState(() => {
@@ -296,7 +304,7 @@ export default function PropertyDetails({ property }) {
                                             </p>
                                         )}
                                         <a
-                                            href={`https://wa.me/${agent.phone}?text=Olá, gostaria de obter mais informações sobre esta propriedade: ${property.property_type || property.type} em ${property.location}`}
+                                            href={`https://wa.me/${whatsappNumber(agent.phone)}?text=Olá, gostaria de obter mais informações sobre esta propriedade: ${property.property_type || property.type} em ${property.location}`}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="inline-block"
@@ -309,10 +317,10 @@ export default function PropertyDetails({ property }) {
                                                         source: 'whatsapp_contact',
                                                     })
                                                     .catch(error => {
-                                                        console.error('Error tracking lead:', error);
+                                                        console.error('Error tracking lead:', error?.message, error?.response?.status);
                                                     });
                                                 } else {
-                                                    console.warn('Missing property.id or property.agent_id:', { id: property.id, agent_id: property.agent_id });
+                                                    console.warn('Missing property.id or property.agent_id:', Boolean(property.id), Boolean(property.agent_id));
                                                 }
                                             }}
                                         >
@@ -427,7 +435,7 @@ export default function PropertyDetails({ property }) {
                     </section>
                 )}
 
-                <GuestFooter />
+                <GuestFooter variant="real-estate" />
             </div>
 
             {/* Image Lightbox */}
