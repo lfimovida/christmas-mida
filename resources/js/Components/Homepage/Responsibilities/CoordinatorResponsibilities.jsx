@@ -12,7 +12,6 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function CoordinatorResponsibilities({ user }) {
     return (
@@ -26,7 +25,7 @@ export default function CoordinatorResponsibilities({ user }) {
             {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
-            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <StaffRegistrationsCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>

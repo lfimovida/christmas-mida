@@ -36,6 +36,9 @@ class RemindersController extends Controller
         $user = Auth::user();
         [$scope, $canSeeAll, $showOwner] = AtRiskPolicyService::scopeFor($user);
         $ownerIds = is_array($scope) ? $scope : null;
+        // LF-100307 — as linhas trazem o contacto do cliente só quando há razão
+        // para ligar, ou quando o papel de quem vê já o dá (ClientContactVisibility).
+        $service = $service->forViewer($user);
 
         // Every viewer gets the five reports (decision of 11/8, reverting the
         // three-card cut for commercial roles): the screen mirrors the Real Vida

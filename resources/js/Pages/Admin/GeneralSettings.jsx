@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [] }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -34,6 +34,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
             ? settings.mida_visible_roles.value
             : ['CEO', 'SuperAdmin', 'MarketingDirector'],
+        // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
+        // servidor manda o que está em vigor, já com os valores por omissão.
+        visibility_scope: { ...(visibilityScope?.current ?? {}) },
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -307,6 +310,47 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         </div>
                                     </div>
                                 </div>
+
+                                {/* LF-100309 — Âmbito de visibilidade por cargo */}
+                                {visibilityScope && (
+                                    <div className="border border-gray-200 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Âmbito de visibilidade por cargo</h3>
+                                        <p className="text-xs text-gray-500 mb-4">
+                                            O que cada cargo vê da rede no organograma, no separador Equipa do
+                                            dashboard e na lista de candidatos do Recrutamento. Com
+                                            <strong> equipa própria</strong>, vê apenas a sua estrutura (e, no
+                                            organograma, o seu superior direto); com <strong>rede inteira</strong>,
+                                            vê toda a rede. O CEO e os restantes cargos não são afetados.
+                                        </p>
+                                        <div className="space-y-3">
+                                            {visibilityScope.roles.map((role) => (
+                                                <div key={role.name} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                                    <p className="text-sm font-medium text-primary">{role.label}</p>
+                                                    <div className="flex flex-wrap gap-4">
+                                                        {visibilityScope.options.map((option) => (
+                                                            <label key={option.value} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                                <input
+                                                                    type="radio"
+                                                                    name={`visibility_scope_${role.name}`}
+                                                                    value={option.value}
+                                                                    checked={data.visibility_scope?.[role.name] === option.value}
+                                                                    onChange={() => setData('visibility_scope', {
+                                                                        ...data.visibility_scope,
+                                                                        [role.name]: option.value,
+                                                                    })}
+                                                                />
+                                                                {option.label}
+                                                            </label>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        {errors?.visibility_scope && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.visibility_scope}</p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Quem vê a Mida */}
                                 <div className="border border-gray-200 rounded-lg p-4">
