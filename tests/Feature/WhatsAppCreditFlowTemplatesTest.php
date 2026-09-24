@@ -13,6 +13,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\FundingDocumentRequestService;
+use App\Services\WhatsAppService;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
@@ -114,7 +115,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         Http::assertSentCount(1);
         $this->assertSame([
             'Ana Ferreira',
-            'Crédito Habitação',
+            'Crédito Habitação (N° GC ' . $proposal->fresh()->number . ')',
             route('public.docs.show', ['token' => 'TOK-DOCS']),
         ], $this->paramsOfCall(0));
     }
@@ -133,7 +134,7 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         Http::assertSentCount(1);
         $this->assertSame([
             'Ana Ferreira',
-            'Crédito Habitação',
+            'Crédito Habitação (N° GC ' . $proposal->fresh()->number . ')',
             route('public.docs.show', ['token' => 'TOK-DOCS']),
         ], $this->paramsOfCall(0));
     }
@@ -167,7 +168,10 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         FundingDocumentRequestService::approve($proposal->fresh(), $this->consultant);
 
         Http::assertSentCount(1);
-        $this->assertSame(['Ana Ferreira', 'Crédito Habitação'], $this->paramsOfCall(0));
+        $this->assertSame(
+            ['Ana Ferreira', 'Crédito Habitação (N° GC ' . $proposal->fresh()->number . ')'],
+            $this->paramsOfCall(0)
+        );
     }
 
     public function test_the_credit_approval_sends_name_and_process_number(): void
@@ -313,5 +317,88 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         ])->save();
 
         return [$proposal->fresh(), $holder->fresh()];
+    }
+
+    // ---- One client, two credits of the same type -------------------------
+
+    /**
+     * Two processes of the SAME financing type must not produce two identical
+     * messages.
+     *
+     * "o seu processo de Crédito Habitação" says nothing when the client has
+     * two of them: he cannot tell which one is being asked about, and the
+     * gestor reading his reply cannot either — a phone number is not a process
+     * identifier. The process reference is what separates them, and it rides in
+     * the SAME template variable, so the approved Meta text is untouched and no
+     * new review is needed.
+     */
+    public function test_two_credits_of_the_same_type_are_told_apart_by_the_message(): void
+    {
+        [$first]  = $this->makeProcess();
+        [$second] = $this->makeProcess();
+        foreach ([$first, $second] as $p) {
+            $p->forceFill(['docs_request_token' => 'TOK-' . $p->id])->save();
+            $p->loadProposalDetails();
+        }
+
+        SendCreditProcessReminders::sendDocumentsReminderWhatsApp($first->fresh(), $first->proposalDetails->accountHolders->first(), $first->proposalDetails);
+        SendCreditProcessReminders::sendDocumentsReminderWhatsApp($second->fresh(), $second->proposalDetails->accountHolders->first(), $second->proposalDetails);
+
+        $firstSlot  = $this->paramsOfCall(0)[1];
+        $secondSlot = $this->paramsOfCall(1)[1];
+
+        $this->assertNotSame($firstSlot, $secondSlot, 'duas mensagens iguais para dois processos diferentes');
+        $this->assertStringContainsString((string) $first->fresh()->number, $firstSlot);
+        $this->assertStringContainsString((string) $second->fresh()->number, $secondSlot);
+    }
+
+    /**
+     * The stored body is the ledger's record of what the client was sent, and a
+     * send has TWO places to name the process: the template variables that Meta
+     * renders, and the snapshot we write beside them. Updating one and not the
+     * other passes every existing test — the variables were asserted, the
+     * snapshot was not — and leaves the panel showing the gestor a sentence the
+     * client never received. That is worse than showing nothing: it is read as
+     * evidence.
+     *
+     * So: every variable that goes to Meta has to appear in the snapshot.
+     */
+    public function test_the_stored_body_says_what_was_actually_sent(): void
+    {
+        [$proposal, $holder] = $this->makeProcess();
+        $proposal->forceFill(['docs_request_token' => 'TOK-DOCS'])->save();
+        $proposal->loadProposalDetails();
+
+        FundingDocumentRequestService::dispatch($proposal->fresh());
+
+        $params = $this->paramsOfCall(0);
+        $body   = \App\Models\WhatsAppMessage::latest('id')->first()?->body;
+
+        $this->assertNotNull($body, 'o envio não deixou registo');
+        foreach ($params as $param) {
+            $this->assertStringContainsString(
+                $param,
+                $body,
+                'a snapshot não diz o que foi enviado a Meta'
+            );
+        }
+    }
+
+    /**
+     * A process with no number falls back to the bare type rather than an empty
+     * parenthesis. firstEmptyParam refuses a send with ANY blank slot, so a
+     * cosmetic gap would cost the client the whole message.
+     *
+     * Asserted on the helper, not through a saved model: Proposal::saving()
+     * numbers every credit process, so a numberless one cannot be persisted.
+     * The fallback still earns its keep — legacy rows and other sectors reach
+     * processLabel() without a number, and a null proposal reaches it too.
+     */
+    public function test_a_process_without_a_number_keeps_the_bare_type(): void
+    {
+        $this->assertSame('Crédito Habitação', WhatsAppService::processLabel('Crédito Habitação', null));
+
+        $bare = new Proposal();
+        $this->assertSame('Crédito Habitação', WhatsAppService::processLabel('Crédito Habitação', $bare));
     }
 }

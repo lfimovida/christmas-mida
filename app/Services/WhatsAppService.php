@@ -42,6 +42,32 @@ class WhatsAppService
         return (bool) GeneralSetting::getValue('whatsapp_enabled', false);
     }
 
+    /**
+     * What goes in the "{{2}}" slot of the five templates that read
+     * "o seu processo de {{2}}".
+     *
+     * The financing type alone does not identify a process. A client back for a
+     * second credit of the same type receives two identical messages and cannot
+     * tell them apart — and neither can the gestor reading his reply, because a
+     * phone number is not a process identifier either. The process number does
+     * identify it, and it is the reference the app already shows everywhere
+     * else ("N° GC 5064").
+     *
+     * The approved template text is untouched: Meta approves the mould, the
+     * contents of a variable are ours. That is what makes this shippable
+     * without a new review, and without the channel going quiet while one runs.
+     *
+     * Falls back to the bare type when a process has no number yet, rather than
+     * writing an empty parenthesis — firstEmptyParam would refuse the send
+     * outright, and a client would lose a message over a cosmetic detail.
+     */
+    public static function processLabel(string $financingLabel, ?Proposal $proposal): string
+    {
+        $number = $proposal?->number;
+
+        return $number ? "{$financingLabel} (N° GC {$number})" : $financingLabel;
+    }
+
     /** Meta credentials present. */
     public static function configured(): bool
     {

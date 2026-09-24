@@ -107,7 +107,7 @@ class FundingDocumentRequestService
             'funding_documents_request',
             [
                 $firstHolder->name,
-                $financingLabel,
+                WhatsAppService::processLabel($financingLabel, $proposal),
                 $uploadUrl,
             ],
             // Snapshot of the Meta template body, using all THREE variables in
@@ -133,7 +133,9 @@ class FundingDocumentRequestService
             // so every one of ours that ends in a link carries a closing word.
             // The snapshot is the ledger's record of what the client was actually
             // sent, so it has to match.
-            "Olá {$firstHolder->name}, para avançarmos com a análise do seu processo de {$financingLabel} no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
+            "Olá {$firstHolder->name}, para avançarmos com a análise do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
         );
 
         // Audit the RGPD-complete milestone in ProposalStatusHistory. We
@@ -389,8 +391,10 @@ class FundingDocumentRequestService
             $firstHolder,
             $proposal,
             'funding_documents_approved',
-            [$firstHolder?->name, $financingLabel],
-            "Olá {$firstHolder?->name}, a documentação do seu processo de {$financingLabel} foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal)],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
         );
 
         return true;
@@ -501,8 +505,10 @@ class FundingDocumentRequestService
             $firstHolder,
             $proposal,
             'funding_documents_rejected',
-            [$firstHolder?->name, $financingLabel, $uploadUrl],
-            "Olá {$firstHolder?->name}, a documentação do seu processo de {$financingLabel} foi devolvida e precisa de correções. Veja o que corrigir e reenvie aqui: {$uploadUrl} Obrigado.",
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " foi devolvida e precisa de correções. Veja o que corrigir e reenvie aqui: {$uploadUrl} Obrigado.",
         );
 
         // Internal copy for the consultor. Recipient resolved via creator_id

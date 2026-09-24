@@ -154,8 +154,10 @@ class SendCreditProcessReminders extends Command
                     $consent->accountHolder,
                     $proposal,
                     'rgpd_consent_reminder',
-                    [$consent->client_name, $financingLabel, $signingUrl],
-                    "Olá {$consent->client_name}, falta assinar o seu consentimento RGPD no processo de {$financingLabel} no Grupo L&F. Assine aqui: {$signingUrl} Obrigado.",
+                    [$consent->client_name, WhatsAppService::processLabel($financingLabel, $proposal), $signingUrl],
+                    "Olá {$consent->client_name}, falta assinar o seu consentimento RGPD no processo de "
+                        . WhatsAppService::processLabel($financingLabel, $proposal)
+                        . " no Grupo L&F. Assine aqui: {$signingUrl} Obrigado.",
                 );
 
                 if ($ok) {
@@ -323,8 +325,10 @@ class SendCreditProcessReminders extends Command
             $firstHolder,
             $proposal,
             'funding_documents_reminder',
-            [$firstHolder?->name, $financingLabel, $uploadUrl],
-            "Olá {$firstHolder?->name}, continuam em falta documentos no seu processo de {$financingLabel} no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, continuam em falta documentos no seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
         );
     }
 

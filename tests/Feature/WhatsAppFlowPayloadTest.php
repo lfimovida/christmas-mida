@@ -326,7 +326,10 @@ class WhatsAppFlowPayloadTest extends TestCase
         $proposal->refresh();
         $this->assertSame([
             'Ana Ferreira',
-            'Crédito Habitação',
+            // The type AND the process reference: the type alone does not tell
+            // two credits of the same kind apart, and the client cannot know
+            // which one a message is about. See WhatsAppService::processLabel.
+            'Crédito Habitação (N° GC ' . $proposal->number . ')',
             route('public.docs.show', ['token' => $proposal->docs_request_token]),
         ], $this->paramsOfCall(0));
 
@@ -350,7 +353,10 @@ class WhatsAppFlowPayloadTest extends TestCase
         $params = $this->paramsOfCall(0);
 
         $this->assertCount(3, $params);
-        $this->assertSame('financiamento', $params[1]);
+        // Still filled, and still non-empty, which is what firstEmptyParam
+        // refuses a send over. The process reference rides along.
+        $this->assertStringStartsWith('financiamento', $params[1]);
+        $this->assertStringContainsString('N° GC', $params[1]);
     }
 
     // -----------------------------------------------------------------
