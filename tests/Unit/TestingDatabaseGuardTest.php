@@ -23,13 +23,13 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
     {
         parent::setUp();
 
-        // The harness below calls Container::setInstance() with a fabricated
-        // Application so it can drive the guard. That is a GLOBAL: without
-        // restoring it, every test that runs afterwards in this process gets a
-        // stub container with four bindings and a temp base path. It cost a full
-        // Feature suite — 527 Unit tests green, then every Feature class red,
-        // each of them passing when invoked alone. Capture it before, put it back
-        // after, whatever happens.
+        // Higiene: o harness abaixo chama Container::setInstance() com uma
+        // Application fabricada para conduzir a guarda. É um GLOBAL, e sem o repor
+        // os testes seguintes no processo herdam um contentor com quatro bindings
+        // e um base path temporário. Repõe-se aqui o contentor anterior, aconteça
+        // o que acontecer. Não corrige nenhum defeito conhecido: os testes Feature
+        // recriam o contentor no createApplication(). O «colapso» Unit→Feature da
+        // LF-100306 era ambiente (a DB de testes inacessível), não isto.
         $this->previousContainer = Container::getInstance();
     }
 
