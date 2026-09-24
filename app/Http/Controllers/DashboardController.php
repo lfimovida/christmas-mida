@@ -1995,13 +1995,23 @@ class DashboardController extends Controller
      */
     private function guardTeamTab(string $reference)
     {
-        $role = Auth::user()?->getRoleNames()->first();
-
-        if (in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true)) {
+        if (self::canOpenTeamTab(Auth::user(), $reference)) {
             return null;
         }
 
         return redirect()->route('dashboard');
+    }
+
+    /**
+     * LF-100338 — a mesma pergunta que guardTeamTab() faz, para a página
+     * inicial: o cartão «Dashboard Comercial» (/painel/equipa) só é desenhado
+     * a quem o separador abre (routeAccess.dashboardTeam).
+     */
+    public static function canOpenTeamTab(?User $user, string $reference): bool
+    {
+        $role = $user?->getRoleNames()->first();
+
+        return in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true);
     }
 
     /**

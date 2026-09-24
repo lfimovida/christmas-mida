@@ -23,6 +23,7 @@ use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
 use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
+use App\Support\ProcessManagementAccess;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -142,27 +143,9 @@ class ProcessManagementController extends Controller
      */
     private function checkAccess(): void
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        $allowedRoles = [
-            'CreditManager',
-            'CreditTeamManager',
-            'CEO',
-            'Consultant',
-            'TeamDirector',
-            'JuniorDistrictDirector',
-            'Coordinator',
-            'NationalCoordinator',
-            'AdministrativeCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-        ];
-
-        // Allow Trainee users - they're always in mock mode
-        if ($user_role == 'Trainee') {
-            return;
-        }
-
-        if (!in_array($user_role, $allowedRoles)) {
+        // LF-100338 — a lista vive em ProcessManagementAccess, que também
+        // decide se o cartão «Processos de Crédito» é desenhado.
+        if (! ProcessManagementAccess::allows(Auth::user())) {
             abort(404);
         }
     }
