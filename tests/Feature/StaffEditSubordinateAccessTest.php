@@ -215,6 +215,68 @@ class StaffEditSubordinateAccessTest extends TestCase
                 ->where('possibleCreditManagers', fn ($list) => collect($list)->isEmpty()));
     }
 
+    /**
+     * União de papéis no payload: um CEO que também é DE tem edição total e o
+     * formulário completo exige o IBAN (update: iban required). Se o corte do
+     * payload o tirasse, o campo chegava vazio e nenhuma gravação passava.
+     */
+    public function test_team_director_who_is_also_ceo_keeps_the_iban_and_can_save(): void
+    {
+        $viewer = User::factory()->create();
+        $viewer->assignRole('TeamDirector');
+        $viewer->assignRole('CEO');
+        $viewer = $viewer->fresh();
+
+        $page = $this->actingAs($viewer)
+            ->get($this->editUrl($this->outside))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('user.id', $this->outside->id)
+                ->where('readOnly', false)
+                ->where('user.iban', 'PT50000201231234567890156'))
+            ->viewData('page');
+
+        // O que o formulário envia é o que a página recebeu (Edit.jsx: useForm).
+        $user = $page['props']['user'];
+        $this->actingAs($viewer)
+            ->patch(route('staff.update', $this->outside->id), [
+                'role' => (string) Role::where('name', 'Consultant')->value('id'),
+                'birth_date' => '1990-01-01',
+                'iban' => $user['iban'] ?? '',
+                'taxpayer_number' => $user['taxpayer_number'] ?? '',
+                'phone_number' => '912345678',
+                'register_date' => '2024-01-01',
+                'supervisor' => (string) $this->otherDe->id,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('PT50000201231234567890156', $this->outside->fresh()->iban);
+        $this->assertSame('912345678', $this->outside->fresh()->phone_number);
+    }
+
+    // ── Listagem /equipa: também não leva o IBAN ───────────────────────
+
+    public function test_staff_index_lists_the_team_without_any_iban(): void
+    {
+        $response = $this->actingAs($this->de)->get(route('staff'))->assertOk();
+
+        // Âncora: o subordinado está na lista, com o NIF que a ficha lhe mostra.
+        $response->assertInertia(fn ($page) => $page
+            ->component('Staff/Display')
+            ->where('consultants', fn ($list) => collect($list)->pluck('name')->contains('Consultor Dentro')));
+        $this->assertStringContainsString($this->inside->taxpayer_number, $response->getContent());
+        $this->assertStringNotContainsString('PT50000201231234567890154', $response->getContent());
+
+        // E o CEO, que vê toda a gente, também não recebe IBAN na listagem (não a usa).
+        $ceoResponse = $this->actingAs($this->ceo)->get(route('staff'))->assertOk();
+        $ceoResponse->assertInertia(fn ($page) => $page
+            ->where('consultants', fn ($list) => collect($list)->pluck('name')->contains('Consultor Fora')));
+        // (O IBAN do próprio CEO vem em auth.user, que é dele; os dos outros não.)
+        foreach (['ddj', 'de', 'inside', 'otherDe', 'outside'] as $other) {
+            $this->assertStringNotContainsString($this->{$other}->iban, $ceoResponse->getContent(), $other);
+        }
+    }
+
     // ── Escrita: continua fechada fora da equipa ───────────────────────
 
     public function test_team_director_still_cannot_update_outside_the_team(): void

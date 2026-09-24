@@ -114,11 +114,17 @@ class StaffController extends Controller
     private function assertTeamDirectorReachesTarget(User $target, string $message): void
     {
         $authUser = Auth::user();
-        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
-            && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])
+        if ($this->isTeamRestricted($authUser)
             && !$authUser->getTeamMembers()->contains('id', $target->id)) {
             abort(403, $message);
         }
+    }
+
+    /** DE/DDJ sem CEO/SuperAdmin acumulado (união de papéis, hasAnyRole). */
+    private function isTeamRestricted(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
+            && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
     }
 
     /**
@@ -538,6 +544,16 @@ class StaffController extends Controller
         $trainees = $calculateWalletValue($trainees);
         $trainers = $calculateWalletValue($trainers);
 
+        // LF-100320 — a listagem nunca mostra o IBAN; o payload também não o
+        // leva, a nenhum papel (antes ia o de cada linha, para DE/DDJ incluído).
+        foreach ([$consultants, $team_directors, $junior_district_directors, $coordinators,
+            $north_coordinators, $south_coordinators, $ceos, $operations_directors,
+            $national_coordinators, $financial_directors, $administrative_coordinators,
+            $marketing_directors, $academy_directors, $credit_managers, $credit_team_managers,
+            $internal_members, $inactive_members, $trainees, $trainers] as $members) {
+            $members->each(fn ($member) => $member->makeHidden(['iban']));
+        }
+
         return Inertia::render('Staff/Display', [
             'internal_members' => $internal_members,
             'consultants' => $consultants,
@@ -812,11 +828,14 @@ class StaffController extends Controller
                 'is_current' => $s->isCurrent(),
             ]);
 
-        // LF-100320 — quem não vê as Informações Profissionais (DE/DDJ) não
-        // recebe o que só essa secção e os seletores de supervisor/responsável
+        // LF-100320 — o DE/DDJ limitado à equipa não recebe o que só as
+        // Informações Profissionais e os seletores de supervisor/responsável
         // usam: as listas globais de pessoas e o IBAN. A página nunca os mostra
-        // a estes papéis; o payload também não os deve levar.
-        if (!$canViewProfessional) {
+        // a estes papéis; o payload também não os deve levar. Um CEO/SuperAdmin
+        // que acumule DE/DDJ fica de fora do corte: tem edição total e o update
+        // completo exige o IBAN, que o formulário reenvia tal como o recebeu.
+        $restrictedToTeam = $this->isTeamRestricted($authUser);
+        if ($restrictedToTeam) {
             $possibleSupervisors = collect();
             $possibleResponsiblePersons = collect();
             $user->makeHidden(['iban']);
@@ -828,9 +847,9 @@ class StaffController extends Controller
             'allowedRoleNames' => $this->allowedRoleNamesForCurrentUser(),
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
-            'possibleCreditManagers' => $canViewProfessional
-                ? $this->getPossibleCreditManagers()->filter(fn($gc) => (int) $gc->id !== $userId)->values()
-                : collect(),
+            'possibleCreditManagers' => $restrictedToTeam
+                ? collect()
+                : $this->getPossibleCreditManagers()->filter(fn($gc) => (int) $gc->id !== $userId)->values(),
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
             'supervisionHistory' => $supervisionHistory,
@@ -853,7 +872,7 @@ class StaffController extends Controller
         $authUser = Auth::user();
 
         // DDJ and TeamDirector can only change the role of their own subordinates.
-        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector']) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+        if ($this->isTeamRestricted($authUser)) {
             $this->assertTeamDirectorReachesTarget($user, 'Só pode alterar cargos de membros da sua equipa.');
 
             $allowedRolesForChange = $this->getAllowedRolesToRegister();
