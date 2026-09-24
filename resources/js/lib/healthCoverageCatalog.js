@@ -227,10 +227,14 @@ export function formatHealthPremium(value) {
 function formatarEuros(valor, sempreComCentimos) {
     const n = Number(valor);
     if (!Number.isFinite(n)) return '';
-    // Arredonda a partir da forma decimal mais curta do número, como o `Intl`:
-    // 38,105 € (o Completo com duas opcionais, a dividir por 12) é «38,11».
-    // O `toFixed(2)` arredonda o binário (38,10499…) e dava «38,10».
-    let emCentimos = Math.round(Number(`${Math.abs(n)}e2`));
+    // Arredonda como o `round($x, 2)` do PHP (HealthPlanPremium::summary, que
+    // grava o prémio da simulação): primeiro a 15 algarismos significativos,
+    // depois a meio cêntimo para cima. 38,105 € (o Completo com duas opcionais,
+    // a dividir por 12) é «38,11»; o `toFixed(2)` arredonda o binário
+    // (38,10499…) e dava «38,10». Sem os 15 algarismos, 223,67499999999998
+    // (a soma de valores com meio cêntimo) dava «223,67» e o PHP «223,68».
+    const curto = Number(Math.abs(n).toPrecision(15));
+    let emCentimos = Math.round(Number(`${curto}e2`));
     if (!Number.isFinite(emCentimos)) emCentimos = Math.round(Math.abs(n) * 100);
     const inteiro = String(Math.floor(emCentimos / 100));
     const decimal = String(emCentimos % 100).padStart(2, '0');
