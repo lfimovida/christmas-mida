@@ -73,7 +73,7 @@ export async function maybeCompressImage(file) {
         return compressed;
     } catch (err) {
         if (err?.imageTooLarge) throw err; // caller shows error UI
-        console.warn('Compression failed, using original', err);
+        console.warn('Compression failed, using original', err?.message);
         return file;
     }
 }

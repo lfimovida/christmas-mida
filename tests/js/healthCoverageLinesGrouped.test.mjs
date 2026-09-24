@@ -239,9 +239,16 @@ carregar(consultas());
 assert(consultas().props.checked === true, "marcar Consultas marca-a");
 assert(marcadas(doGrupo(4)) === 0, `…e desmarca AS DUAS caixas do código 4 (vi ${marcadas(doGrupo(4))} marcadas)`);
 assert(marcadas(doGrupo(23)) === 4, "…sem tocar no Internacional, que não está no grupo");
+// O esperado parte do valor EXATO de antes (o do fim de D), não do preço já
+// arredondado no ecrã: somar 10,7125 € a um valor arredondado junta dois meios
+// cêntimos de erro. Aqui o exato é 731,34 / 12 = 60,945 €, que se escreve
+// «60,95» como o round() do PHP (LF-100328, revisão do PR #391).
+const antesExato = ambos + PREMIO_ESTOMATOLOGIA / 12;
+assert(Math.abs(antesDaExclusao - antesExato) <= 0.005 + 1e-9, `âncora: o preço de antes é o do fim de D (${antesDaExclusao} €)`);
+const depoisExato = antesExato + (PREMIO_CONSULTAS - PREMIO_MORTE) / 12;
 assert(
-    Math.abs(preco() - (antesDaExclusao + (PREMIO_CONSULTAS - PREMIO_MORTE) / 12)) < 0.005,
-    `…e o preço troca a Morte por Acidente pelas Consultas (${preco()} €)`,
+    Math.abs(preco() - depoisExato) <= 0.005 + 1e-9,
+    `…e o preço troca a Morte por Acidente pelas Consultas (${preco()} €, esperado ${depoisExato})`,
 );
 
 carregar(doGrupo(4)[1]); // a linha 2 — a que não tinha caixa antes
