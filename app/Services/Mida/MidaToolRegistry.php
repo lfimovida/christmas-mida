@@ -26,6 +26,7 @@ use App\Models\ProcessNote;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactVisibility;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1038,7 +1039,9 @@ class MidaToolRegistry
             : null;
 
         [$ownerIds, $showOwner] = $this->rvsScope($user);
-        $rows = app(AtRiskPolicyService::class)->list($ownerIds, $card, null, $priority);
+        // LF-100324 — as linhas como ESTE utilizador as vê: sem viewer o serviço
+        // não sabe que é um Coordenador e devolvia o nome do tomador à Mida.
+        $rows = app(AtRiskPolicyService::class)->forViewer($user)->list($ownerIds, $card, null, $priority);
 
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
@@ -1048,7 +1051,7 @@ class MidaToolRegistry
             'returned' => min($rows->count(), $limit),
             'total_matching' => $rows->count(),
             'policies' => $rows->take($limit)->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
-        ]);
+        ] + $this->clientHiddenNote($user));
     }
 
     /** Search a client / policy across every Real Vida card the caller may see. */
@@ -1064,7 +1067,9 @@ class MidaToolRegistry
         }
 
         [$ownerIds, $showOwner] = $this->rvsScope($user);
-        $rows = app(AtRiskPolicyService::class)->search($ownerIds, $term, null, null, $showOwner);
+        // LF-100324 — com o viewer, quem não vê o cliente também não o pesquisa
+        // por nome ou NIF (e as linhas vêm sem ele), como na página.
+        $rows = app(AtRiskPolicyService::class)->forViewer($user)->search($ownerIds, $term, null, null, $showOwner);
 
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
@@ -1072,7 +1077,9 @@ class MidaToolRegistry
             'returned' => min($rows->count(), $limit),
             'total_matching' => $rows->count(),
             'results' => $rows->take($limit)->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
-            'note' => 'Pesquisa sobre o snapshot da Real Vida (nome do titular, NIF ou número de apólice).',
+            'note' => ClientContactVisibility::hidesClientIdentity($user)
+                ? 'Pesquisa sobre o snapshot da Real Vida, só por número de apólice'.($showOwner ? ' ou consultor' : '').': o cargo do utilizador não vê dados do cliente (nome, NIF, contacto).'
+                : 'Pesquisa sobre o snapshot da Real Vida (nome do titular, NIF ou número de apólice).',
         ]);
     }
 
@@ -2426,6 +2433,19 @@ class MidaToolRegistry
         [$scope, , $showOwner] = AtRiskPolicyService::scopeFor($user);
 
         return [$scope === 'all' ? null : $scope, (bool) $showOwner];
+    }
+
+    /**
+     * LF-100324 — diz ao modelo porque é que `holder` vem vazio, para não o
+     * apresentar como «nome em falta na Real Vida».
+     *
+     * @return array<string,string>
+     */
+    private function clientHiddenNote(User $user): array
+    {
+        return ClientContactVisibility::hidesClientIdentity($user)
+            ? ['client_data' => 'O cargo do utilizador não vê dados do cliente (nome, NIF, contacto): o titular não é indicado.']
+            : [];
     }
 
     /** Trim an AtRiskPolicyService row down to what the model needs. */

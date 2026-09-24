@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\Mida\MidaToolRegistry;
+use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactVisibility;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
@@ -34,7 +37,8 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant', 'Coordinator', 'NationalCoordinator'] as $role) {
+        $roles = ['CEO', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'Consultant'];
+        foreach ([...$roles, ...ClientContactVisibility::NEVER_ROLES] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -108,10 +112,25 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
     /** Um coordenador com o consultor debaixo dele, para que a linha lhe caia no âmbito. */
     private function coordinator(string $role): User
     {
-        $coordinator = $this->user($role);
-        $this->consultant->forceFill(['supervisor_id' => $coordinator->id])->save();
+        return $this->withRowInScope($this->user($role));
+    }
 
-        return $coordinator;
+    /**
+     * Põe a linha no âmbito de quem vê. Coordenador/Nacional (e DE/DDJ) chegam
+     * a ela pela estrutura; Norte, Sul e a Administrativa não têm equipa em
+     * User::getTeamMembers e só veem a própria carteira — aí a apólice passa a
+     * ser deles. Sem isto a lista vinha vazia e a âncora em atRisk() falhava.
+     */
+    private function withRowInScope(User $viewer): User
+    {
+        $this->consultant->forceFill(['supervisor_id' => $viewer->id])->save();
+        [$scope] = AtRiskPolicyService::scopeFor($viewer->fresh());
+        if ($scope !== 'all' && ! in_array($this->consultant->id, $scope, true)) {
+            DB::table('rvs_snapshot_receipts')->where('policy_number', self::NUMBER)
+                ->update(['owner_user_id' => $viewer->id]);
+        }
+
+        return $viewer;
     }
 
     /** @return array{0: array, 1: array} [props, linha da apólice] */
@@ -140,12 +159,39 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
         }
     }
 
+    /**
+     * Lida da constante, não copiada: um papel acrescentado a NEVER_ROLES ganha
+     * aqui um caso sozinho, e o caso só passa se a lista de risco, a pesquisa e
+     * a Mida lhe tirarem o cliente — é a prova de que há UMA lista.
+     */
     public static function neverRoles(): array
     {
-        return [
-            'Coordenador' => ['Coordinator'],
-            'Coordenador Nacional' => ['NationalCoordinator'],
-        ];
+        $cases = [];
+        foreach (ClientContactVisibility::NEVER_ROLES as $role) {
+            $cases[$role] = [$role];
+        }
+
+        return $cases;
+    }
+
+    public function test_a_lista_de_quem_nunca_ve_o_cliente_tem_os_quatro_coordenadores(): void
+    {
+        // Âncora do provider acima: se a constante ficasse vazia, os casos
+        // por papel desapareciam e nada ficava vermelho.
+        foreach (['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+            $this->assertContains($role, ClientContactVisibility::NEVER_ROLES);
+        }
+    }
+
+    /** O scrubber segue a lista: um papel fora dela não é limpo, um dentro é. */
+    public function test_quem_esconde_o_cliente_e_decidido_so_pela_lista(): void
+    {
+        foreach (ClientContactVisibility::NEVER_ROLES as $role) {
+            $this->assertTrue(ClientContactVisibility::hidesClientIdentity($this->user($role)), $role);
+        }
+        foreach (['CEO', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'Consultant'] as $role) {
+            $this->assertFalse(ClientContactVisibility::hidesClientIdentity($this->user($role)), $role);
+        }
     }
 
     /** @dataProvider neverRoles */
@@ -207,5 +253,81 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
         $this->assertSame(self::HOLDER, $row['client_name']);
         $this->assertSame(self::PHONE, $row['client_phone']);
         $this->assertFalse($props['clientDataHidden']);
+    }
+
+    /** Diretora Financeira e Coordenadora Administrativa veem o cliente como antes. */
+    public function test_financeira_e_administrativa_continuam_a_receber_nome_e_nif(): void
+    {
+        foreach (['FinancialDirector', 'AdministrativeCoordinator'] as $role) {
+            // A Administrativa não está em SEE_ALL_ROLES nem tem equipa: a linha entra-lhe pela carteira.
+            $viewer = $this->withRowInScope($this->user($role));
+            [$props, $row] = $this->atRisk($viewer);
+
+            $this->assertSame(self::HOLDER, $row['holder_name'], $role);
+            $this->assertSame(self::NIF, $row['nif'], $role);
+            $this->assertSame(self::PHONE, $row['client_phone'], $role);
+            $this->assertFalse($props['clientDataHidden'], $role);
+        }
+    }
+
+    /** DE e DDJ (chefias de estrutura, fora de NEVER_ROLES) ficam iguais. */
+    public function test_de_e_ddj_continuam_a_receber_nome_e_nif_e_a_pesquisar_por_nif(): void
+    {
+        foreach (['TeamDirector', 'JuniorDistrictDirector'] as $role) {
+            $viewer = $this->withRowInScope($this->user($role));
+            [$props, $row] = $this->atRisk($viewer, ['search' => self::NIF]);
+
+            $this->assertSame(self::HOLDER, $row['holder_name'], $role);
+            $this->assertSame(self::NIF, $row['nif'], $role);
+            $this->assertFalse($props['clientDataHidden'], $role);
+        }
+    }
+
+    /** @return array{0: array, 1: ?array} [resultado da ferramenta, linha da apólice] */
+    private function mida(User $viewer, string $tool, array $args): array
+    {
+        $raw = app(MidaToolRegistry::class)->execute($tool, $args, $viewer);
+        $this->assertTrue($raw['ok'], $raw['content'] ?? '');
+        // O que o modelo lê é a string `content`; é essa que se varre.
+        $result = ['content' => $raw['content'], 'data' => json_decode($raw['content'], true)];
+        $rows = $result['data']['policies'] ?? $result['data']['results'] ?? [];
+
+        return [$result, collect($rows)->firstWhere('policy_number', self::NUMBER)];
+    }
+
+    /**
+     * A regra do repo: a Mida segue o que a plataforma oferece. A página já não
+     * dá o tomador a um Coordenador; as ferramentas de risco também não.
+     *
+     * @dataProvider neverRoles
+     */
+    public function test_mida_nao_da_o_tomador_a_quem_nao_ve_o_cliente(string $role): void
+    {
+        $coordinator = $this->coordinator($role);
+
+        // Âncora: a mesma ferramenta, ao CEO, dá o tomador e encontra-o pelo NIF.
+        [, $ceoRow] = $this->mida($this->ceo, 'list_at_risk_policies', ['card' => 'overdue']);
+        $this->assertSame(self::HOLDER, $ceoRow['holder']);
+        [, $ceoHit] = $this->mida($this->ceo, 'search_policy_holder', ['query' => self::NIF]);
+        $this->assertSame(self::HOLDER, $ceoHit['holder']);
+
+        [$list, $row] = $this->mida($coordinator, 'list_at_risk_policies', ['card' => 'overdue']);
+        $this->assertIsArray($row, 'a apólice tem de chegar à lista da Mida');
+        $this->assertSame(45, $row['days_overdue']);
+        $this->assertNull($row['holder']);
+        $this->assertArrayHasKey('client_data', $list['data']);
+
+        foreach ([self::NIF, 'QUINTELAX'] as $term) {
+            [$search] = $this->mida($coordinator, 'search_policy_holder', ['query' => $term]);
+            $this->assertSame(0, $search['data']['total_matching'], "a pesquisa da Mida por «{$term}» não pode casar");
+        }
+        [$byNumber, $hit] = $this->mida($coordinator, 'search_policy_holder', ['query' => self::NUMBER]);
+        $this->assertIsArray($hit, 'o número da apólice continua a ser pesquisável');
+
+        foreach ([$list, $byNumber] as $result) {
+            foreach ([self::HOLDER, self::NIF, self::PHONE] as $planted) {
+                $this->assertStringNotContainsString($planted, $result['content'], "«{$planted}» saiu pela Mida");
+            }
+        }
     }
 }
