@@ -126,6 +126,20 @@ test('«Fechar» numa linha tira só essa; com uma só volta ao pop-up em destaq
     assert.strictEqual(buttons(tree, 'Fechar').length, 1);
 });
 
+test('cada linha tem a cor do seu nível; a caixa não herda o vermelho do cancelado', () => {
+    const RED = '#E5382F';
+    const tree = mount([policy(1, { level: 5 }), policy(2, { level: 3 }), policy(3, { level: 1 })]);
+    const [cancelled, late21, late] = rows(tree);
+
+    assert.ok(cancelled.props.style.background.includes(RED), 'o cancelado é vermelho');
+    assert.ok(!late21.props.style.background.includes(RED), 'o atraso ≥21 dias não é vermelho');
+    assert.ok(!late.props.style.background.includes(RED), 'o atraso inicial não é vermelho');
+    assert.notStrictEqual(late21.props.style.background, late.props.style.background, 'níveis diferentes, cores diferentes');
+
+    const dialog = all(tree, (n) => n.props?.role === 'dialog')[0];
+    assert.ok(!dialog.props.style.background.includes(RED), 'a caixa da lista é neutra');
+});
+
 test('as fechadas hoje não voltam', () => {
     const d = new Date();
     store.set(`atrisk-popup-dismissed-${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`, JSON.stringify(['7/100001']));

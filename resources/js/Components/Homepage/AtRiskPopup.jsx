@@ -106,18 +106,24 @@ function MbBox({ amount, entity, reference }) {
     );
 }
 
-// Uma linha da lista: o mesmo conteúdo do pop-up de uma apólice, compacto.
+// Fundo da caixa da lista: branco (neutro), porque cada linha já traz a cor do seu nível.
+// Antes a caixa levava a cor da pior apólice e, com um cancelado na lista, as
+// linhas de atraso (brancas translúcidas por cima) ficavam todas vermelhas.
+const LIST_BACKGROUND = '#FFFFFF';
+
+// Uma linha da lista: o mesmo conteúdo do pop-up de uma apólice, compacto, com
+// o fundo do seu nível — só o cancelado é vermelho, os atrasos são laranja.
 function PolicyRow({ policy, onClose }) {
     const cfg = levelConfig(policy);
     return (
         <li
             data-testid="at-risk-row"
-            className="rounded-2xl bg-white/15 px-4 py-4 text-center"
-            style={{ boxShadow: 'inset 6px 0 0 0 rgba(0,0,0,0.12)' }}
+            data-level={Number(policy.level) || 1}
+            className="rounded-2xl px-4 py-4 text-center text-white shadow-md"
+            style={{ background: cfg.gradient }}
         >
             <span
-                className="inline-block rounded-full px-3 py-1 text-xs font-black text-white"
-                style={{ background: cfg.gradient }}
+                className="inline-block rounded-full bg-black/20 px-3 py-1 text-xs font-black text-white"
             >
                 {cfg.title}
             </span>
@@ -221,22 +227,20 @@ export default function AtRiskPopup() {
         );
     }
 
-    // Várias: uma lista num só pop-up, com a cor da pior (o servidor ordena do
-    // pior para o menos grave).
-    const header = levelConfig(pending[0]);
-
+    // Várias: uma lista num só pop-up, em fundo branco; a cor está em cada linha
+    // (o servidor ordena do pior para o menos grave).
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="at-risk-popup-title"
-                className="relative flex max-h-[92vh] w-full max-w-xl flex-col rounded-[36px] px-5 sm:px-10 py-8 sm:py-10 text-center text-white shadow-2xl"
-                style={{ background: header.gradient }}
+                className="relative flex max-h-[92vh] w-full max-w-xl flex-col rounded-[36px] px-5 sm:px-10 py-8 sm:py-10 text-center text-gray-900 shadow-2xl"
+                style={{ background: LIST_BACKGROUND }}
             >
-                <p className="text-base sm:text-lg font-semibold">{pending.length} apólices</p>
+                <p className="text-base sm:text-lg font-semibold text-gray-500">{pending.length} apólices</p>
                 <h2 id="at-risk-popup-title" ref={titleRef} tabIndex={-1} className="mt-1 text-3xl sm:text-4xl font-black leading-tight outline-none">Clientes em risco</h2>
-                <p className="mt-2 text-sm opacity-95 max-w-md mx-auto">
+                <p className="mt-2 text-sm text-gray-600 max-w-md mx-auto">
                     Apólices da sua carteira com atraso de pagamento, em anulação ou canceladas.
                 </p>
 
