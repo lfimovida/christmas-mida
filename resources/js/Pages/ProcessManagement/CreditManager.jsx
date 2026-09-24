@@ -574,7 +574,7 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };

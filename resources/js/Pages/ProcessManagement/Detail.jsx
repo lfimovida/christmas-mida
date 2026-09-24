@@ -6696,7 +6696,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 setCancelReason('');
             },
             onError: (errors) => {
-                console.error('Error saving stage:', errors);
+                console.error('Error saving stage:', Object.keys(errors ?? {}).join(', '));
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {

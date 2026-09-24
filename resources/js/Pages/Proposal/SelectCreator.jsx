@@ -44,7 +44,7 @@ export default function SelectCreator({ auth, users, currentUser }) {
         // Controller handles redirect, so we don't need manual redirect here
         post(route("proposal.select-creator-post"), {
             onError: (errors) => {
-                console.error('Error submitting creator selection:', errors);
+                console.error('Error submitting creator selection:', Object.keys(errors ?? {}).join(', '));
             },
         });
     };

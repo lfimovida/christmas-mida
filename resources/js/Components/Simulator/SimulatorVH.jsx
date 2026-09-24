@@ -661,7 +661,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 } catch (error) {
                                     setLoading(false);
                                     setSimulationFailed(true);
-                                    console.error("Simulation error:", error);
+                                    console.error("Simulation error:", error?.message);
                                     handleToast({
                                         type: 'error',
                                         message: 'Erro ao enviar simulação',

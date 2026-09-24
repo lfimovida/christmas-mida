@@ -81,7 +81,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                         handleToast({ message: 'Candidato inscrito com sucesso!', type: 'success' });
                     },
                     onError: (errors) => {
-                        console.error('Registration error:', errors);
+                        console.error('Registration error:', Object.keys(errors ?? {}).join(', '));
                         handleToast({
                             message: 'Erro ao registar candidato',
                             type: 'error',
@@ -105,7 +105,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                         handleToast({ message: 'Candidato recusado com sucesso.', type: 'success' });
                     },
                     onError: (errors) => {
-                        console.error('Rejection error:', errors);
+                        console.error('Rejection error:', Object.keys(errors ?? {}).join(', '));
                         handleToast({
                             message: 'Erro ao recusar candidato',
                             type: 'error',
@@ -130,7 +130,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                         router.visit(route('academy.candidates.index'));
                     },
                     onError: (errors) => {
-                        console.error('Delete error:', errors);
+                        console.error('Delete error:', Object.keys(errors ?? {}).join(', '));
                         handleToast({
                             message: 'Erro ao eliminar candidato',
                             type: 'error',
@@ -342,7 +342,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
             },
             onError: (errors) => {
                 setUploadingDoc(null);
-                console.error('Upload error:', errors);
+                console.error('Upload error:', Object.keys(errors ?? {}).join(', '));
 
                 // Extract error message
                 let errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
@@ -405,7 +405,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                     handleToast({ message: 'Nota adicionada com sucesso!', type: 'success' });
                 },
                 onError: (errors) => {
-                    console.error('Error adding note:', errors);
+                    console.error('Error adding note:', Object.keys(errors ?? {}).join(', '));
                     handleToast({ message: 'Erro ao adicionar nota', type: 'error' });
                 },
                 onFinish: () => {
@@ -413,7 +413,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 }
             });
         } catch (error) {
-            console.error('Error adding note:', error);
+            console.error('Error adding note:', error?.message);
             handleToast({ message: 'Erro ao adicionar nota', type: 'error' });
             setIsSavingNote(false);
         }

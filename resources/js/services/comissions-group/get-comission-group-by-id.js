@@ -21,7 +21,7 @@ export async function getCommissionGroupWithDetails(groupId) {
     };
     
   } catch (error) {
-    console.error('Error fetching commission summary:', error);
+    console.error('Error fetching commission summary:', error?.message, error?.response?.status);
     throw error;
   }
 }
