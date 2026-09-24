@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 
@@ -11,6 +11,12 @@ import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 // fechava N. Cada linha fecha-se sozinha («Fechar») ou abre a apólice; «Fechar
 // tudo» fecha as que faltam. O que se fecha não reaparece no mesmo dia
 // (localStorage, por apólice).
+//
+// Acessibilidade (LF-100330): os dois modais são `role="dialog"` com
+// `aria-modal` e o título como nome acessível; ao abrir, o foco vai para o
+// título (o leitor de ecrã lê-o e o Tab começa dentro do modal); Esc fecha —
+// no de uma apólice é o «Fechar», na lista é o «Fechar tudo», que é o único
+// botão que fecha a lista inteira.
 
 const eur = (v) => {
     if (v === null || v === undefined || v === '') return '—';
@@ -143,14 +149,40 @@ export default function AtRiskPopup() {
     const idOf = (p) => String(p.number || all.indexOf(p));
     const pending = all.filter((p) => !dismissed.has(idOf(p)));
 
-    if (!pending.length) return null;
-
     const dismiss = (policies) => {
         const next = new Set(dismissed);
         policies.forEach((p) => next.add(idOf(p)));
         setDismissed(next);
         try { localStorage.setItem(todayKey, JSON.stringify([...next])); } catch { /* noop */ }
     };
+
+    // O que o Esc fecha, lido no momento da tecla: com uma só é essa, com
+    // várias são todas. Numa ref para o listener não ser recriado a cada render.
+    const escRef = useRef(null);
+    escRef.current = pending.length ? () => dismiss(pending) : null;
+
+    const titleRef = useRef(null);
+    const open = pending.length > 0;
+    const mode = pending.length === 1 ? `one:${idOf(pending[0])}` : `list`;
+
+    useEffect(() => {
+        if (!open || typeof document === 'undefined') return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape' && escRef.current) {
+                e.preventDefault?.();
+                escRef.current();
+            }
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open]);
+
+    // Foco no título quando o modal abre e quando muda de forma (lista → uma).
+    useEffect(() => {
+        if (open) titleRef.current?.focus?.();
+    }, [open, mode]);
+
+    if (!open) return null;
 
     // Uma só: o pop-up de sempre, em destaque.
     if (pending.length === 1) {
@@ -161,10 +193,13 @@ export default function AtRiskPopup() {
         return (
             <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
                 <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="at-risk-popup-title"
                     className="relative w-full max-w-xl rounded-[36px] px-8 sm:px-12 py-12 text-center text-white shadow-2xl"
                     style={{ background: cfg.gradient }}
                 >
-                    <h2 className="text-4xl sm:text-5xl font-black leading-tight">{cfg.title}</h2>
+                    <h2 id="at-risk-popup-title" ref={titleRef} tabIndex={-1} className="text-4xl sm:text-5xl font-black leading-tight outline-none">{cfg.title}</h2>
 
                     <PopupClientDetails number={current.number} name={current.name} phone={current.phone} />
 
@@ -193,11 +228,14 @@ export default function AtRiskPopup() {
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
             <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="at-risk-popup-title"
                 className="relative flex max-h-[92vh] w-full max-w-xl flex-col rounded-[36px] px-5 sm:px-10 py-8 sm:py-10 text-center text-white shadow-2xl"
                 style={{ background: header.gradient }}
             >
                 <p className="text-base sm:text-lg font-semibold">{pending.length} apólices</p>
-                <h2 className="mt-1 text-3xl sm:text-4xl font-black leading-tight">Clientes em risco</h2>
+                <h2 id="at-risk-popup-title" ref={titleRef} tabIndex={-1} className="mt-1 text-3xl sm:text-4xl font-black leading-tight outline-none">Clientes em risco</h2>
                 <p className="mt-2 text-sm opacity-95 max-w-md mx-auto">
                     Apólices da sua carteira com atraso de pagamento, em anulação ou canceladas.
                 </p>
