@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\CreditSimulationLead;
+use App\Models\Lead;
 use App\Models\CreditSimulatorSetting;
 use App\Models\CreditSimulatorSettingAudit;
 use App\Models\User;
@@ -1257,7 +1257,7 @@ class CreditSimulatorSettingsTest extends TestCase
 
         $this->post(route('credit-simulator.public.store'), $this->publicPayload())
             ->assertRedirect(route('credit-simulator.public'));
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
         $this->assertNull(session('credit_simulator_public'));
 
         // O simulador interno não é afetado pelo valor de fábrica.
@@ -1294,8 +1294,11 @@ class CreditSimulatorSettingsTest extends TestCase
 
         $this->post(route('credit-simulator.public.store'), $this->publicPayload())
             ->assertRedirect(route('credit-simulator.public'));
+        // LF-100171 — e o passo de contacto, que e o que grava a lead, tambem.
+        $this->post(route('credit-simulator.public.contact'), $this->publicPayload(['request_call' => true]))
+            ->assertRedirect(route('credit-simulator.public'));
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
         $this->assertNull(session('credit_simulator_public'));
     }
 
@@ -1362,7 +1365,7 @@ class CreditSimulatorSettingsTest extends TestCase
             'term_years' => 1,
         ]))->assertSessionHasErrors(['loan_amount', 'term_years']);
 
-        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertSame(0, Lead::count());
     }
 
     /** A mensagem explica a razao, nao so o numero. */
@@ -1402,5 +1405,205 @@ class CreditSimulatorSettingsTest extends TestCase
                 ->where('limits.minLoanAmount', fn ($v) => (float) $v === 25000.0)
                 ->where('limits.minTermYears', 5)
             );
+    }
+
+    // ------------------------------------------------------------- LF-100281
+    // «A resposta ao gravar traz os valores antigos.» Todos os testes acima
+    // afirmam sobre um GET a seguir — e é por isso que este defeito era
+    // invisível à suite. Estes afirmam sobre a RESPOSTA À GRAVAÇÃO, que é o que
+    // quem verifica (uma pessoa, um agente, um teste) tem à frente.
+
+    /**
+     * A página Inertia que uma resposta transporta, venha ela como JSON (visita
+     * Inertia) ou embrulhada no HTML da raiz (primeiro carregamento).
+     */
+    private function inertiaPage($response): array
+    {
+        $body = $response->getContent();
+
+        $json = json_decode($body, true);
+        if (is_array($json) && isset($json['props'])) {
+            return $json;
+        }
+
+        if (preg_match('/data-page="([^"]*)"/', $body, $matches)) {
+            return json_decode(html_entity_decode($matches[1], ENT_QUOTES), true) ?? [];
+        }
+
+        $this->fail('A resposta não transporta uma página Inertia.');
+    }
+
+    /**
+     * A resposta a uma gravação como o browser a recebe: o redireccionamento já
+     * seguido.
+     *
+     * Sem o cabeçalho `X-Inertia` de propósito. Com ele o Inertia compara a
+     * versão dos assets e, quando há `public/build/manifest.json` no disco (há,
+     * depois de um `npm run build`), devolve 409 a pedir um recarregamento
+     * completo. A página vem na mesma — embrulhada no HTML da raiz, em
+     * `data-page` — e é dela que estas asserções falam.
+     */
+    private function saveAndFollow(User $admin, array $payload): array
+    {
+        $response = $this->actingAs($admin)
+            ->withHeaders(['Referer' => route('admin.credit-simulator-settings.index')])
+            ->followingRedirects()
+            ->post(route('admin.credit-simulator-settings.update'), $payload);
+
+        $response->assertOk();
+
+        return $this->inertiaPage($response);
+    }
+
+    /** A `version` que a página carregou, como o `useForm` a fixa. */
+    private function versionFromIndex(User $admin): string
+    {
+        $response = $this->actingAs($admin)->get(route('admin.credit-simulator-settings.index'));
+
+        return $this->inertiaPage($response)['props']['version'];
+    }
+
+    /**
+     * A resposta ao `update` traz os valores PERSISTIDOS.
+     *
+     * Quem grava e confirma pela resposta tem de ver o que ficou gravado. Sem
+     * esta asserção, o backoffice podia passar a montar os props a partir dos
+     * valores submetidos (ou dos de fábrica) sem a suite dar por nada.
+     */
+    public function test_the_update_response_carries_the_persisted_values(): void
+    {
+        $admin = $this->admin();
+
+        $page = $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => true,
+            'simulador_publico_ativo' => true,
+            'version' => CreditSimulatorSettings::version(),
+        ]));
+
+        $this->assertSame([], $page['props']['errors'] ?? []);
+        $this->assertTrue($page['props']['settings']['taeg_enabled'], 'a resposta tem de trazer o valor gravado');
+        $this->assertTrue($page['props']['settings']['simulador_publico_ativo']);
+        $this->assertTrue(CreditSimulatorSettings::all()['taeg_enabled']);
+
+        // E agora ao contrário, que é o caso do card: desligar e a resposta
+        // continuar a dizer «ligado».
+        $page = $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => false,
+            'simulador_publico_ativo' => true,
+            'version' => CreditSimulatorSettings::version(),
+        ]));
+
+        $this->assertSame([], $page['props']['errors'] ?? []);
+        $this->assertFalse($page['props']['settings']['taeg_enabled'], 'desligar e a resposta dizer «ligado» é o defeito');
+        $this->assertFalse(CreditSimulatorSettings::all()['taeg_enabled']);
+    }
+
+    /**
+     * O contrato de que a página depende: a `version` que a resposta traz é a
+     * que a gravação SEGUINTE precisa de mandar.
+     *
+     * É isto que permite gravar duas vezes seguidas sem recarregar. Se o
+     * `index()` devolvesse uma versão velha (ou nenhuma), a segunda gravação
+     * voltava a ser recusada e a resposta voltava a trazer os valores anteriores.
+     */
+    public function test_the_version_the_response_carries_is_the_one_the_next_save_needs(): void
+    {
+        $admin = $this->admin();
+
+        $first = $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => true,
+            'version' => $this->versionFromIndex($admin),
+        ]));
+        $this->assertSame([], $first['props']['errors'] ?? []);
+
+        // A segunda gravação usa SÓ o que a primeira resposta trouxe — nunca
+        // uma leitura nova da base de dados, que é o que a página não tem.
+        $second = $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => false,
+            'version' => $first['props']['version'],
+        ]));
+
+        $this->assertSame([], $second['props']['errors'] ?? [], 'a segunda gravação seguida não pode ser recusada');
+        $this->assertFalse($second['props']['settings']['taeg_enabled']);
+        $this->assertFalse(CreditSimulatorSettings::all()['taeg_enabled']);
+    }
+
+    /**
+     * A página lê a BASE DE DADOS, não a config já hidratada.
+     *
+     * Os dois testes acima afirmam sobre a resposta à gravação e, sozinhos, não
+     * conseguem ver isto: o `put()` termina em `apply()`, que despeja os valores
+     * gravados dentro da `config()`, e no processo de teste a config é a mesma
+     * para todos os pedidos. Uma página que servisse `defaults()` — os valores
+     * de FÁBRICA — passava, porque encontrava a config já com os valores certos
+     * lá dentro. Em produção cada pedido é um processo novo e a mesma página
+     * serviria a tabela de fábrica a toda a gente.
+     *
+     * O `freshProcess()` entre a escrita e a leitura é o que modela isso. É por
+     * isso — e só por isso — que este afirma sobre um `GET`: a pergunta não é «o
+     * que traz a resposta», é «de onde é que a página lê».
+     */
+    public function test_the_settings_page_reads_the_database_not_the_hydrated_config(): void
+    {
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->post(
+            route('admin.credit-simulator-settings.update'),
+            $this->settingsPayload([
+                'taeg_enabled' => true,
+                'simulador_publico_ativo' => true,
+                'version' => CreditSimulatorSettings::version(),
+            ])
+        )->assertRedirect();
+
+        // Cada pedido serve a config lida de novo do ficheiro, como em produção.
+        $this->freshProcess();
+
+        $page = $this->inertiaPage(
+            $this->actingAs($admin)->get(route('admin.credit-simulator-settings.index'))
+        );
+
+        $this->assertTrue($page['props']['settings']['taeg_enabled'], 'a página serviu os valores de fábrica em vez dos gravados');
+        $this->assertTrue($page['props']['settings']['simulador_publico_ativo']);
+        // E os `defaults` continuam a ser os de fábrica — é deles que a página
+        // distingue os valores em vigor, e confundir os dois apagava a diferença.
+        $this->assertFalse($page['props']['defaults']['taeg_enabled']);
+    }
+
+    /**
+     * E o bloqueio otimista continua a morder: reenviar a versão de ANTES da
+     * primeira gravação é recusado, sem gravar nada.
+     *
+     * Era exactamente isto que acontecia em cada segunda gravação (o `useForm`
+     * nunca relia a `version`), e o sintoma era o do card: a resposta traz os
+     * valores anteriores. A forma preguiçosa de o resolver — deixar de mandar a
+     * versão — está fechada aqui.
+     */
+    public function test_a_save_with_the_version_from_before_the_previous_save_is_refused(): void
+    {
+        $admin = $this->admin();
+
+        $pageVersion = $this->versionFromIndex($admin);
+
+        $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => true,
+            'version' => $pageVersion,
+        ]));
+        $this->assertTrue(CreditSimulatorSettings::all()['taeg_enabled']);
+
+        $stale = $this->saveAndFollow($admin, $this->settingsPayload([
+            'taeg_enabled' => false,
+            'version' => $pageVersion,
+        ]));
+
+        $this->assertArrayHasKey('version', $stale['props']['errors'] ?? []);
+        $this->assertTrue(
+            CreditSimulatorSettings::all()['taeg_enabled'],
+            'a submissão desactualizada não pode ter gravado nada'
+        );
+        // A armadilha do card: a resposta a uma gravação RECUSADA traz os
+        // valores anteriores porque são eles os que estão em vigor. É verdade —
+        // e é por isso que o erro tem de vir com ela.
+        $this->assertTrue($stale['props']['settings']['taeg_enabled']);
     }
 }

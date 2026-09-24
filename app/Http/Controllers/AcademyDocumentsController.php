@@ -20,6 +20,9 @@ class AcademyDocumentsController extends Controller
 {
     protected $categories = [
         'Formações',
+        'Formação de Diretor',
+        'Marketing',
+        'Carrosseis',
         'Acompanhamento',
         'Diverso',
         'Campanhas Ativas',
@@ -393,12 +396,25 @@ class AcademyDocumentsController extends Controller
                 ->with('assignedUsers')
                 ->findOrFail($id);
 
+            // Candidate identity documents (CC, certidão de registo criminal…) also
+            // carry academy_specific=true but are NOT academy training material.
+            // They are served only through the scoped documents.view path
+            // (DocumentsController → AcademyCandidatePolicy::viewDocuments); refusing
+            // them here keeps this route from becoming a policy-free back door for
+            // the "top management" tier below — and for a formando guessing ids
+            // (AcademyTraineeDocumentAccessTest expects 403, same as the
+            // traineeCanAccessDocument() scope). Mirrors index()/traineeDocuments().
+            if ($document->candidate_id !== null) {
+                abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
             // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
             $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
             $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
             $hasAccess = $isTopManagement
                 || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
-                || $document->assignedUsers->contains('id', $user->id);
+                || $document->assignedUsers->contains('id', $user->id)
+                || ($user->hasRole('Trainee') && $this->traineeCanAccessDocument($document));
 
             if (!$hasAccess) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -435,6 +451,9 @@ class AcademyDocumentsController extends Controller
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            // No such academy document — a genuine 404, not a server error.
+            abort(404, 'Documento não encontrado.');
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -455,12 +474,19 @@ class AcademyDocumentsController extends Controller
             ->with('assignedUsers')
             ->findOrFail($id);
 
+        // See view(): candidate identity documents are refused here so they are
+        // served only through the scoped documents.download path, never this one.
+        if ($document->candidate_id !== null) {
+            abort(403, 'Não tem permissão para descarregar este documento.');
+        }
+
         // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
         $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
         $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
         $hasAccess = $isTopManagement
             || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
-            || $document->assignedUsers->contains('id', $user->id);
+            || $document->assignedUsers->contains('id', $user->id)
+            || ($user->hasRole('Trainee') && $this->traineeCanAccessDocument($document));
 
         if (!$hasAccess) {
             abort(403, 'Não tem permissão para descarregar este documento.');
@@ -477,6 +503,18 @@ class AcademyDocumentsController extends Controller
         }
 
         return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
+    }
+
+    /**
+     * Documento de biblioteca visível a qualquer formando: pertence à
+     * biblioteca da academia (não é de um candidato) e é para o perfil
+     * "Trainee" ou para "Todos" (assigned_role null). Documentos atribuídos
+     * diretamente ao utilizador já passam pelo check de assignedUsers.
+     */
+    private function traineeCanAccessDocument(Document $document): bool
+    {
+        return $document->candidate_id === null
+            && ($document->assigned_role === null || $document->assigned_role === 'Trainee');
     }
 
     /**
@@ -523,21 +561,38 @@ class AcademyDocumentsController extends Controller
         return redirect()->route($redirectRoute)->with('success', 'Documento eliminado com sucesso.');
     }
 
+    /**
+     * "Documentos" da Área do Formando — biblioteca por categoria (XD:
+     * Formações / Formação de Diretor / Marketing / Carrosseis / …).
+     *
+     * Visíveis para o formando: documentos da biblioteca da academia
+     * (candidate_id null) com perfil "Trainee" ou "Todos" (assigned_role
+     * null), mais os documentos atribuídos diretamente a ele (ex.: diplomas).
+     */
     public function traineeDocuments()
     {
         $user = Auth::user();
 
         $documents = Document::where('academy_specific', true)
-            ->whereHas('assignedUsers', function ($q) use ($user) {
-                // Only show documents specifically assigned to this trainee
-                $q->where('users.id', $user->id);
+            ->where(function ($q) use ($user) {
+                $q->whereHas('assignedUsers', function ($subQ) use ($user) {
+                    $subQ->where('users.id', $user->id);
+                })
+                ->orWhere(function ($subQ) {
+                    $subQ->whereNull('candidate_id')
+                        ->where(function ($roleQ) {
+                            $roleQ->where('assigned_role', 'Trainee')
+                                ->orWhereNull('assigned_role');
+                        });
+                });
             })
-            ->with(['creator', 'assignedUsers'])
+            ->with(['creator'])
             ->orderBy('created_at', 'desc')
             ->get();
 
         return Inertia::render('Academy/Trainee/Documents', [
             'documents' => $documents,
+            'categories' => $this->categories,
         ]);
     }
 

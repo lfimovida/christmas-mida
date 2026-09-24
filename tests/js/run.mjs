@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+// LF-100279 — corredor dos testes de JS: DESCOBRE os ficheiros na pasta em vez
+// de os enumerar à mão.
+//
+// PORQUE EXISTE: o `npm run test:js` era uma cadeia de `&&` com os nomes dos
+// ficheiros escritos um a um. Um ficheiro fora dessa lista nunca corria — e um
+// ficheiro que ninguém corre é indistinguível de um ficheiro que passa: a pasta
+// mostrava 31 testes, a cadeia corria 12, e o comando dizia VERDE sobre os
+// outros 19. Foi assim que o `bankChoiceMissingValues` e o `simulationMap`
+// ficaram escondidos (LF-1423) e o `realEstateProcess` antes deles. A mesma
+// doença do [[LF-100277]] pelo outro lado: ali o vermelho deixou de ser lido,
+// aqui nem chegava a existir.
+//
+// DOIS MODELOS DE EXECUÇÃO convivem nesta pasta e o corredor tem de dar com os
+// dois:
+//   • ficheiros que importam `node:test` — imprimem TAP e têm casos contáveis;
+//   • scripts de asserções — correm de cima a baixo e imprimem as suas próprias
+//     linhas `ok`, abortando na primeira asserção falhada.
+// Correr só um dos modelos deixaria o outro por correr e continuaria verde, que
+// é exatamente o defeito que se está a corrigir. Por isso o resumo final conta
+// FICHEIROS, casos `node:test` e linhas `ok` dos scripts: um corredor que
+// silenciosamente corra menos ficheiros também é verde.
+//
+// DUAS CORREÇÕES da revisão adversarial do #352 (o resumo sozinho não chegava):
+//   • a descoberta é RECURSIVA — sem isso, `mkdir arquivo && mv` tirava
+//     ficheiros da rede e o corredor dizia «toda a pasta correu e passou»;
+//   • há um PISO POR FICHEIRO — um ficheiro que sai a 0 sem executar nada
+//     contável deixou de contar como verde, porque é indistinguível de um
+//     ficheiro que passa (a doença inteira do LF-100279, em ponto pequeno).
+//
+// Correr: `npm run test:js` (ou `node tests/js/run.mjs`).
+
+import { spawn } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+// Ficheiros `.mjs` desta pasta que NÃO são testes. Tem de ser uma lista
+// explícita: qualquer outro ficheiro que não termine em `.test.mjs` faz o
+// comando falhar, em vez de ficar calado fora da rede (é o nº 32 do LF-100279).
+// NÃO usar isto como lista de exclusão de testes — um teste que chateia
+// corrige-se ou abre card, nunca se muda de nome para aqui.
+// Caminhos RELATIVOS a tests/js/ (com `/`), não nomes: a descoberta desce a
+// subpastas, por isso um auxiliar dentro de uma subpasta tem de ser declarado
+// com a subpasta.
+const HELPERS = new Set([
+    'run.mjs',        // este corredor
+    'renderPage.mjs', // harness de render SSR partilhado pelos testes de página
+    // LF-100276 — renderizador React mínimo (sobre o react-reconciler), para os
+    // testes que precisam de ver o que acontece ENTRE dois renders: o
+    // `renderPage.mjs` dá HTML estático e não consegue responder a «os props
+    // mudaram E o componente NÃO foi remontado?».
+    'reactHarness.mjs',
+    // LF-100296 — a página de fixture do teste de layout do aviso de cookies
+    // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
+    // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
+    'fixtures/cookieNoticePage.jsx',
+]);
+
+const SUFFIX = '.test.mjs';
+const TIMEOUT_MS = 5 * 60 * 1000;
+
+// RECURSIVO de propósito (revisão do #352, A2). Com `readdirSync(here)` a
+// varredura parava à porta da primeira subpasta: um `mkdir tests/js/arquivo`
+// seguido de `mv` tirava ficheiros da rede sem acender nada — não contavam
+// como testes (não estavam na pasta) nem como *strays* (o filtro `isFile()`
+// ignorava-os). Medido: mover 10 dos 32, incluindo os dois vermelhos, dava
+// «toda a pasta correu e passou» e saída 0. É o nº 32 do LF-100279 a nascer
+// fora da rede outra vez, pela porta do lado.
+//
+// `parentPath` é o campo do Node ≥ 20.12 (aqui: 22.23.1); o `path` antigo fica
+// como alternativa para não depender da versão exata do runtime.
+const entries = readdirSync(here, { withFileTypes: true, recursive: true })
+    .filter((e) => e.isFile())
+    .map((e) => relative(here, join(e.parentPath ?? e.path, e.name)).split(sep).join('/'))
+    .sort();
+
+const testFiles = entries.filter((n) => n.endsWith(SUFFIX));
+const strays = entries.filter((n) => !n.endsWith(SUFFIX) && !HELPERS.has(n));
+
+if (strays.length > 0) {
+    // Dito já aqui (e repetido no resumo) para não se esperar pela suite toda
+    // só para descobrir que há um ficheiro fora da rede.
+    console.error('\n✗ ficheiros em tests/js/ que NINGUÉM corre: ' + strays.join(', '));
+}
+
+if (testFiles.length === 0) {
+    console.error(`\nERRO: nenhum ficheiro ${SUFFIX} encontrado em ${here}. O corredor não está a ver a pasta.`);
+    process.exit(1);
+}
+
+/** `node:test` ou script de asserções? Decide-se pelo que o ficheiro importa. */
+const isNodeTestFile = (name) =>
+    /from\s+['"]node:test['"]/.test(readFileSync(join(here, name), 'utf8'));
+
+const runFile = (name) =>
+    new Promise((resolve) => {
+        const child = spawn(process.execPath, [join(here, name)], {
+            cwd: join(here, '..', '..'),
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let out = '';
+        const timer = setTimeout(() => {
+            out += `\n[run.mjs] TIMEOUT ao fim de ${TIMEOUT_MS / 1000}s — ficheiro morto.\n`;
+            child.kill('SIGKILL');
+        }, TIMEOUT_MS);
+        // O output de cada ficheiro é reemitido tal e qual: as linhas que os
+        // scripts imprimem têm de aparecer, senão não se consegue verificar
+        // pela contagem que correram mesmo.
+        child.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
+        child.stderr.on('data', (d) => { out += d; process.stderr.write(d); });
+        child.on('close', (code) => {
+            clearTimeout(timer);
+            resolve({ code: code ?? 1, out });
+        });
+    });
+
+/** Casos contados no TAP que o `node:test` imprime em fim de execução. */
+const tapCount = (out, field) => {
+    const m = out.match(new RegExp(`^# ${field} (\\d+)`, 'm'));
+    return m ? Number(m[1]) : 0;
+};
+/** Linhas `ok` que os scripts de asserções imprimem (`  ok: …` ou `  ok - …`). */
+const okLines = (out) => (out.match(/^\s*ok[\s:-]/gm) || []).length;
+
+const results = [];
+for (const name of testFiles) {
+    const mode = isNodeTestFile(name) ? 'node:test' : 'script';
+    console.log(`\n── ${name} [${mode}] ──`);
+    const { code, out } = await runFile(name);
+    results.push({
+        name,
+        mode,
+        code,
+        cases: mode === 'node:test' ? tapCount(out, 'tests') : okLines(out),
+        failed: mode === 'node:test' ? tapCount(out, 'fail') : (code === 0 ? 0 : 1),
+    });
+}
+
+const sum = (list, k) => list.reduce((a, r) => a + r[k], 0);
+const nodeTest = results.filter((r) => r.mode === 'node:test');
+const scripts = results.filter((r) => r.mode === 'script');
+const broken = results.filter((r) => r.code !== 0);
+// PISO POR FICHEIRO (revisão do #352, M1). Um ficheiro que sai a 0 sem executar
+// uma única asserção era contado como corrido e verde: somava 0 e não aparecia
+// em lado nenhum. O resumo MOSTRAVA as contagens mas nunca as AFIRMAVA — quem
+// tinha de reparar na descida era um humano a comparar números entre execuções,
+// que é exatamente a disciplina que falhou no LF-100277. Um ficheiro só conta
+// como corrido se deixar prova de que correu.
+const silent = results.filter((r) => r.code === 0 && r.cases === 0);
+
+console.log('\n══ resumo (LF-100279) ══');
+console.log(`ficheiros descobertos : ${testFiles.length}`);
+console.log(`ficheiros corridos    : ${results.length}`);
+console.log(`  node:test  : ${nodeTest.length} ficheiros, ${sum(nodeTest, 'cases')} casos`);
+console.log(`  scripts    : ${scripts.length} ficheiros, ${sum(scripts, 'cases')} asserções impressas`);
+console.log(`ficheiros vermelhos   : ${broken.length}`);
+for (const r of broken) console.log(`  ✗ ${r.name} [${r.mode}] (saída ${r.code})`);
+console.log(`ficheiros sem prova   : ${silent.length}`);
+
+if (silent.length > 0) {
+    console.error('\n✗ ficheiros que saíram a 0 sem executar nada de contável:');
+    for (const r of silent) console.error(`    ${r.name} [${r.mode}] — 0 ${r.mode === 'node:test' ? 'casos' : 'linhas ok'}`);
+    console.error(
+        '  Um ficheiro assim é indistinguível de um ficheiro que passa. Um teste `node:test`\n'
+        + '  tem de declarar pelo menos um `test(...)`; um script de asserções tem de imprimir\n'
+        + '  pelo menos uma linha `  ok - …` (é como o corredor o vê correr).'
+    );
+}
+
+if (strays.length > 0) {
+    console.error('\n✗ ficheiros em tests/js/ que NINGUÉM corre (nem terminam em .test.mjs nem estão declarados como auxiliares):');
+    for (const s of strays) console.error(`    ${s}`);
+    console.error('  Ou lhes dás o sufixo .test.mjs (e passam a correr), ou os declaras em HELPERS aqui.');
+}
+
+if (broken.length > 0 || strays.length > 0 || silent.length > 0) process.exit(1);
+console.log('\n✓ toda a pasta tests/js/ correu e passou.');

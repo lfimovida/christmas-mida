@@ -35,8 +35,12 @@ class FinancingType
         'Financiamento a 100%' => 'Financiamento a 100%',
         'Nova Aquisição'       => 'Nova Aquisição',
         'Transferência'        => 'Transferência',
-        'Crédito Pessoal'      => 'Crédito Pessoal',
-        'Crédito ao Consumo'   => 'Crédito ao Consumo (Novo Banco)',
+        // LF-1142: it is CRÉDITO PESSOAL that is the Novo Banco product. #209 put
+        // the bank on the wrong one; André's correction (03/09/2026) swaps them.
+        // resources/js/lib/financingTypes.js holds the same two labels, and
+        // test_the_php_and_js_financing_type_lists_agree fails if they drift.
+        'Crédito Pessoal'      => 'Crédito Pessoal (Novo Banco)',
+        'Crédito ao Consumo'   => 'Crédito ao Consumo (Empresarial)',
     ];
 
     /**

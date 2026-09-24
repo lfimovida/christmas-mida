@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 
 // Os quatro campos que o titular confirma antes de consentir, na ordem do XD.
 // Fora do componente: uma const dentro do corpo remontava a tabela a cada
@@ -12,7 +13,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -26,6 +27,13 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         // Consentimento de marketing OPCIONAL — separado e nunca obrigatório
         // para o consentimento de intermediação. Começa desmarcado (opt-in).
         marketing_consent: false,
+        // Canal WhatsApp (LF-152), também opcional. Ao contrário do de
+        // marketing, este é ESTADO JÁ GUARDADO no titular, por isso é semeado
+        // com o valor actual em vez de começar sempre desmarcado: uma caixa
+        // desmarcada sobre um `true` guardado faria com que uma assinatura
+        // normal retirasse uma autorização viva sem o cliente dar por isso.
+        // Desmarcá-la de propósito é que é o caminho de retirada.
+        whatsapp_opt_in: whatsappOptIn?.granted === true,
     });
 
     // Entidade responsável pelo tratamento, da fonte única (LF-100167). Estava
@@ -299,6 +307,21 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             (Opcional).
                                         </span>
                                     </label>
+
+                                    {/* Canal WhatsApp (LF-152). Opcional, e
+                                        deliberadamente fora da condição que
+                                        activa o botão — nunca pode condicionar
+                                        a assinatura do RGPD. Aparece para
+                                        AMBOS os titulares: o pedido e os
+                                        lembretes de RGPD são por titular, e a
+                                        equipa já pode picar a caixa de qualquer
+                                        um no backoffice. */}
+                                    <WhatsAppConsentCheckbox
+                                        variant="rgpd"
+                                        checked={data.whatsapp_opt_in}
+                                        onChange={(value) => setData("whatsapp_opt_in", value)}
+                                        priorSource={whatsappOptIn?.granted ? whatsappOptIn?.source : null}
+                                    />
                                 </div>
 
                                 {errors.terms_accepted && (

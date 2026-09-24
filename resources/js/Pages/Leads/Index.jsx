@@ -39,9 +39,11 @@ export default function Index({
     filters,
     pool,
     can,
+    deletionLog = [],
 }) {
     const { flash = {} } = usePage().props;
     const [view, setView] = useState(filters?.view || "board");
+    const [deletionLogOpen, setDeletionLogOpen] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [dragId, setDragId] = useState(null);
     const [search, setSearch] = useState(filters?.search || "");
@@ -128,6 +130,16 @@ export default function Index({
                         >
                             Relatório
                         </Link>
+                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                            LF-1131 para as leads do simulador, agora aqui). */}
+                        {can?.export && (
+                            <a
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Exportar CSV
+                            </a>
+                        )}
                         <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
                     </div>
                 </div>
@@ -255,7 +267,7 @@ export default function Index({
                                                         <div className="flex items-center gap-1.5">
                                                             <StatusDot status={lead.status} />
                                                             <span className="font-semibold text-sm text-gray-900 truncate">
-                                                                {lead.name}
+                                                                {lead.display_name || lead.name}
                                                             </span>
                                                         </div>
                                                         <div className="text-xs text-gray-500 truncate">
@@ -340,7 +352,7 @@ export default function Index({
                                     <tr key={lead.id} className="hover:bg-gray-50">
                                         <td className="px-4 py-3">
                                             <Link href={route("leads.show", lead.id)} className="font-semibold text-primary hover:underline">
-                                                {lead.name}
+                                                {lead.display_name || lead.name}
                                             </Link>
                                         </td>
                                         <td className="px-4 py-3 text-gray-600">{lead.phone || lead.email || "—"}</td>
@@ -365,6 +377,47 @@ export default function Index({
                                 )}
                             </tbody>
                         </table>
+                    </div>
+                )}
+
+                {/* GDPR deletion log — only for lead admins (#286 validation 17/09, A9) */}
+                {can?.delete && (
+                    <div className="mt-6 bg-white rounded-2xl border border-gray-100 p-5">
+                        <button
+                            type="button"
+                            onClick={() => setDeletionLogOpen((open) => !open)}
+                            className="w-full flex items-center justify-between text-left font-bold text-primary uppercase text-sm"
+                        >
+                            Registo de apagamentos ({deletionLog.length})
+                            <span className={`transition-transform ${deletionLogOpen ? "rotate-180" : ""}`}>▾</span>
+                        </button>
+
+                        {deletionLogOpen && (
+                            <>
+                                <p className="mt-3 text-sm text-gray-600">
+                                    Prova de que os pedidos de esquecimento foram cumpridos. O email aparece mascarado de
+                                    propósito: guardá-lo por inteiro aqui desfazia o apagamento.
+                                </p>
+                                {deletionLog.length === 0 ? (
+                                    <p className="mt-4 text-sm text-gray-500">Ainda não foi apagada nenhuma lead.</p>
+                                ) : (
+                                    <ul className="mt-4 space-y-3 max-h-72 overflow-y-auto">
+                                        {deletionLog.map((entry) => (
+                                            <li key={entry.id} className="border-l-2 border-gray-200 pl-3 text-sm">
+                                                <div className="text-gray-900">
+                                                    Lead #{entry.lead_id} — <span className="font-medium">{entry.lead_email_masked || "—"}</span>
+                                                </div>
+                                                <div className="text-xs text-gray-500">
+                                                    {entry.created_at ? new Date(entry.created_at).toLocaleString("pt-PT") : ""}
+                                                    {entry.deleted_by_name ? ` · ${entry.deleted_by_name}` : ""}
+                                                </div>
+                                                {entry.reason ? <div className="text-xs text-gray-500 italic">{entry.reason}</div> : null}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </>
+                        )}
                     </div>
                 )}
             </div>

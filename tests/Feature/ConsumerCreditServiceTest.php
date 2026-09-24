@@ -13,10 +13,12 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Package FF — LF-267: consumer credit (Novo Banco) on the public financing form.
- * Proves the new financing type passes validation AND that it has its own
- * required-document set, so DocumentUploadController / FundingDocumentRequestService
- * don't silently fall back to the Crédito Pessoal list (the H5 finding).
+ * Package FF — LF-267, corrigido pelo LF-1142: «Crédito ao Consumo» é o produto
+ * EMPRESARIAL (o do Novo Banco é o «Crédito Pessoal»).
+ *
+ * Prova que o tipo passa na validação do formulário público e que o backoffice
+ * o consegue gravar. O mapeamento produto → banco / produto → documentos é
+ * coberto por FinancingProductMappingTest.
  */
 class ConsumerCreditServiceTest extends TestCase
 {
@@ -43,20 +45,25 @@ class ConsumerCreditServiceTest extends TestCase
         ])->assertSessionDoesntHaveErrors('financing_type');
     }
 
-    public function test_consumer_credit_has_its_own_required_document_set(): void
+    /**
+     * LF-1142 — o conjunto de 6 documentos que o #209 tinha criado para este
+     * tipo era, afinal, o do produto do Novo Banco («Crédito Pessoal», que já o
+     * tinha). O produto empresarial fica no fallback genérico até a L&F definir
+     * a sua lista, e é isso que a migração deixa em base de dados.
+     */
+    public function test_consumer_credit_falls_back_to_the_generic_document_set(): void
     {
-        // The data migration wires the doc set, so migrate:fresh alone provides it.
-        $docs = FundingRequiredDocument::forType('Crédito ao Consumo')->get();
+        $this->seed(\Database\Seeders\FundingRequiredDocumentsSeeder::class);
 
-        $this->assertNotEmpty(
-            $docs,
-            'Crédito ao Consumo must have its own doc set, not fall back to Crédito Pessoal'
+        $this->assertCount(
+            0,
+            FundingRequiredDocument::forType('Crédito ao Consumo')->get(),
+            'O produto empresarial não tem (ainda) conjunto próprio — TODO L&F.'
         );
 
-        // Assumed = base 6 (unsecured credit), pending L&F confirmation.
-        $this->assertCount(6, $docs);
-        $this->assertTrue($docs->contains('title', 'Cartão de Cidadão'));
-        $this->assertTrue($docs->contains('title', 'Mapa de Responsabilidades do Banco de Portugal'));
+        // O fallback que todas as superfícies usam continua a servir uma lista,
+        // por isso um processo deste tipo nunca fica sem documentos a pedir.
+        $this->assertCount(6, FundingRequiredDocument::forType('Crédito Pessoal')->get());
     }
 
     /**

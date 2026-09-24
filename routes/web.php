@@ -89,8 +89,11 @@ Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('fi
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
 
-// LF-264 — simulador de crédito público: lead ANTES dos resultados (o POST
-// guarda o lead e só então a página de resultados calcula os cenários).
+// LF-264 / LF-100171 — simulador de crédito público: resultados SEM dados do
+// cliente (o POST guarda só os inputs em sessão; a página de resultados
+// calcula os cenários). A lead nasce num passo OPCIONAL, depois dos
+// resultados — /simular-credito/contacto — que é o único que escreve leads:
+// no Centro de Leads (origem «Simulador de Crédito»), LF-1137.
 Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
 Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
     ->middleware('throttle:credit-simulator-store')
@@ -100,6 +103,11 @@ Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController
 Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])
     ->middleware('throttle:credit-simulator-results')
     ->name('credit-simulator.public.results');
+// O passo de contacto pode cotar o seguro (se a sessão ainda não o tiver) e
+// manda email: mesmo balde do POST da simulação.
+Route::post('/simular-credito/contacto', [\App\Http\Controllers\CreditSimulatorController::class, 'publicContact'])
+    ->middleware('throttle:credit-simulator-store')
+    ->name('credit-simulator.public.contact');
 
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
@@ -150,6 +158,20 @@ Route::group(['prefix' => 'simular'], function () {
 });
 
 Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
+
+// DEV-ONLY: simulador dos pop-ups da homepage (aniversários e apólices em
+// risco). Não escreve nada na base de dados — guarda na sessão "por quem" e
+// "em que data" a homepage deve construir os pop-ups, e os serviços reais
+// correm com esses dois valores. Todas as rotas dão 404 em produção; o portão
+// está no controlador e também no HomepageController, não só aqui.
+Route::middleware(['auth', 'verified'])->prefix('dev/popups')->group(function () {
+    Route::post('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'apply'])
+        ->name('dev.popups.apply');
+    Route::delete('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'clear'])
+        ->name('dev.popups.clear');
+    Route::get('/ajuda', [\App\Http\Controllers\DevPopupSimulatorController::class, 'help'])
+        ->name('dev.popups.help');
+});
 
 // Public simulator routes (no auth required)
 Route::group(['prefix' => 'publico'], function () {
@@ -229,6 +251,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
+        // LF-262 — Diretor(a) de Academia records an acompanhamento during a call (XD screens 08/05/09)
+        Route::get('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordCreate'])->name('record.create');
+        Route::post('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordStore'])->name('record.store');
         Route::get('/submissao/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'showSubmission'])->name('submission.show');
         Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show');
         Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update');
@@ -262,10 +287,17 @@ Route::middleware('auth')->group(function () {
         // Mida — internal AI agent. Each route is scoped to the current user's
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
+            Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->name('speech.token');
+            // O único sítio onde a Mida fala primeiro: o resumo do dia,
+            // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
+            Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
             Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->name('conversations.messages');
+            // Streaming twin of the line above (SSE: tool / delta / done / error).
+            // Same session auth, same persistence — only the latency differs.
+            Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->name('conversations.destroy');
         });
@@ -313,6 +345,10 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'leads', 'middleware' => ['verified']], function () {
         Route::get('/', [\App\Http\Controllers\LeadController::class, 'index'])->name('leads.index');
         Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
+        // LF-1137 — exportação CSV (a do LF-1131, agora por origem) e apagamento
+        // RGPD; ambos reservados a quem gere a base de contactos (ver o
+        // controlador). Antes de /{id}: "exportar" nunca pode ser lido como id.
+        Route::get('/exportar', [\App\Http\Controllers\LeadController::class, 'export'])->name('leads.export');
         Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
         Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
         Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
@@ -325,6 +361,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
+        Route::delete('/{id}', [\App\Http\Controllers\LeadController::class, 'destroy'])->whereNumber('id')->name('leads.destroy');
     });
 
     // Commission generation is a company-wide financial close — restricted to
@@ -502,7 +539,13 @@ Route::middleware('auth')->group(function () {
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');
 
+        // Throttled since LF-152: a note addressed to the client can now carry a
+        // free-text WhatsApp, which is the one action on this page that puts a
+        // message on a client's personal handset. Nothing else bounds free text
+        // — the 60s dedupe only catches the SAME text twice. 20/min is far above
+        // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->middleware('throttle:20,1')
             ->name('process.add-note');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
@@ -547,6 +590,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
+        // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
+        // GC para seguir no relatório em vez da que geramos a partir do mapa.
+        // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
+        // nunca um /storage/… público.
+        Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
+            ->name('process.client-report.insurance.upload');
+        Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
+            ->name('process.client-report.insurance.view');
+        Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
+            ->name('process.client-report.insurance.delete');
+
         // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
         // nunca por cima do body) a partir do mapa de simulações aprovado. Não
         // envia nada; o "Enviar" da GC continua a ser o portão humano.
@@ -559,10 +613,12 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
-        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
-        // only issue POST and cannot set headers, so the last-second flush of the
-        // Mapa de Simulações hits the same controller through this route with the
-        // CSRF token carried in the JSON body.
+        // POST alias for the on-unload beacon (HIGH-3): the last-second flush of
+        // the Mapa de Simulações hits the same controller through this route.
+        // It started life as a navigator.sendBeacon (POST-only, no headers, CSRF
+        // token in the JSON body); LF-1149 moved it to a keepalive fetch that
+        // sends X-XSRF-TOKEN from the cookie, but the alias stays — the flush
+        // still POSTs here and the URL is baked into the shipped ziggy routes.
         Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map.beacon');
 
@@ -780,17 +836,35 @@ Route::middleware('auth')->group(function () {
 // last registration silently won, which made the endpoint's real middleware
 // hard to read. Removed — the single public registration above is the live one.
 
-// WhatsApp delivery-status webhook (LF-152, public — Meta signs its POSTs and we
-// verify the signature; the GET handshake echoes a verify-token challenge). CSRF
-// is excepted in bootstrap/app.php. Phase 2 inbound is out of scope here.
-Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify']);
-Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle']);
+// WhatsApp webhook (LF-152, public — Meta signs its POSTs and we verify the
+// signature; the GET handshake echoes a verify-token challenge). CSRF is
+// excepted in bootstrap/app.php. Phase 2 ingests inbound client messages here
+// as well as the delivery statuses of Phase 1.
+//
+// Both routes are throttled because both are reachable by anyone on the
+// internet and both do work before they can refuse: the POST hashes the whole
+// request body to check the signature, and the GET compares a token. Without a
+// limiter, a stranger could pin a worker per request all day for free.
+//
+// The sizes are set from Meta's real behaviour, not from caution. Meta batches
+// several messages into one POST and the L&F volume is a handful of credit
+// processes a day, so 300 requests/minute (5/s) is orders of magnitude above
+// anything Meta will ever send while still capping a flood; the GET handshake
+// happens a few times in a webhook's whole lifetime, so 30/minute is generous.
+// A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
+// then redelivers it, so nothing is lost even if the ceiling is ever touched.
+Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
+    ->middleware('throttle:30,1');
+Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
+    ->middleware('throttle:300,1');
 
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
     Route::group(['prefix' => 'admin/definicoes-email', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
+        // Before PUT /{id}, or that route would take "whatsapp" as an id.
+        Route::put('/whatsapp', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsApp'])->name('admin.email-settings.whatsapp');
         Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
@@ -843,20 +917,20 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
     });
 
-    // LF-1131 — leads do simulador de crédito público. Sem estas rotas a tabela
-    // credit_simulation_leads é write-only e um pedido de acesso/apagamento
-    // (RGPD) não é servível. Papéis autorizados: CreditLeadsManagementAccess.
-    Route::group(['prefix' => 'admin/leads-simulador', 'middleware' => [\App\Http\Middleware\CreditLeadsManagementAccess::class]], function () {
-        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'index'])->name('admin.credit-leads.index');
-        // Antes de /{lead} — "exportar" nunca pode ser lido como um id.
-        Route::get('/exportar', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'export'])->name('admin.credit-leads.export');
-        Route::get('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'show'])->whereNumber('lead')->name('admin.credit-leads.show');
-        // Atribuição (decisão do Francisco, 29/08): a Super Gestor(a) de Crédito
-        // distribui as leads. O acesso total é reconfirmado no controlador —
-        // este grupo também deixa passar quem só tem leads atribuídas.
-        Route::patch('/{lead}/atribuir', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'assign'])->whereNumber('lead')->name('admin.credit-leads.assign');
-        Route::delete('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'destroy'])->whereNumber('lead')->name('admin.credit-leads.destroy');
-    });
+    // LF-1137 — a listagem própria das leads do simulador (/admin/leads-simulador,
+    // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
+    // antigos ficam como redirecionamentos porque há emails internos já
+    // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
+    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // antigo (lead_credit_simulations.legacy_id).
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
+        $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
+
+        return $leadId
+            ? redirect()->route('leads.show', $leadId)
+            : redirect()->route('leads.index', ['origin' => 'simulador']);
+    })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
     Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');

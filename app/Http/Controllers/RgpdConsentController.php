@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AccountHolder;
 use App\Models\MarketingConsent;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -74,6 +75,16 @@ class RgpdConsentController extends Controller
             // confirmação lha poder devolver: até aqui o cliente nunca via, em
             // lado nenhum, o que tinha respondido.
             'marketingConsent' => $consent->marketing_consent,
+            // Estado actual do consentimento WhatsApp deste titular (LF-152). A
+            // caixa é semeada com o `granted` — se aparecesse desmarcada com o
+            // valor guardado a true, uma assinatura normal retirava em silêncio
+            // uma autorização viva. A `source` escolhe a nota por baixo: dizer
+            // «autorizaste nesta página» a quem nunca a abriu seria uma
+            // afirmação que ele consegue desmentir.
+            'whatsappOptIn' => [
+                'granted' => (bool) $holder?->whatsapp_opt_in,
+                'source'  => $holder?->whatsapp_opt_in_source,
+            ],
         ]);
     }
 
@@ -102,6 +113,22 @@ class RgpdConsentController extends Controller
                 // the whole mandatory form down. It is read below via
                 // $request->boolean(), which coerces "on"/1/true and a missing
                 // field without ever failing.
+                //
+                // whatsapp_opt_in is the OPPOSITE case and must be validated.
+                // Unlike marketing_consent — which writes to a virgin column on
+                // this consent row — it is pre-existing STORED state on the
+                // holder, so an unconditional $request->boolean() would read a
+                // missing field (a cached page, a non-browser POST) as false and
+                // silently WITHDRAW a consent already recorded. 'sometimes' makes
+                // an absent field mean "leave alone"; 'boolean' makes an explicit
+                // null fail instead of being coerced into that same withdrawal —
+                // the exact trap ProcessManagementController::updateAccountHolder
+                // documents and WhatsAppReviewFixesTest guards.
+                //
+                // (The "plain HTML checkbox submits 'on'" reasoning above is now
+                // stale: this page posts through Inertia's useForm, which
+                // serialises real JSON booleans.)
+                'whatsapp_opt_in' => ['sometimes', 'boolean'],
             ], [
                 'name.required'  => 'Indica o teu nome.',
                 'email.required' => 'Indica o teu email.',
@@ -142,6 +169,28 @@ class RgpdConsentController extends Controller
                 $holder->email        = $validated['email'];
                 $holder->phone_number = $validated['phone'];
                 $holder->nif          = $validated['nif'];
+
+                // WhatsApp consent, given (or withdrawn) by the titular himself
+                // on this page — LF-152.
+                //
+                // Only ever acted on when the field is actually PRESENT: absent
+                // has to mean "leave alone", never "withdraw". See the validation
+                // note above for why that distinction is load-bearing here and
+                // not for marketing_consent.
+                //
+                // Deliberately AFTER the phone write: the authorisation then
+                // applies to the number the client has just confirmed, which is
+                // the number the channel will actually message.
+                if (array_key_exists('whatsapp_opt_in', $validated)) {
+                    $holder->recordWhatsAppOptIn(
+                        (bool) $validated['whatsapp_opt_in'],
+                        AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+                        AccountHolder::WHATSAPP_CONSENT_TEXT,
+                        null,
+                        $request->ip(),
+                    );
+                }
+
                 $holder->save();
             }
 

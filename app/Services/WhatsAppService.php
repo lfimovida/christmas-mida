@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\EmailNotificationType;
+use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\WhatsAppMessage;
 use App\Support\PhoneNumber;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * WhatsApp outbound transactional channel — Meta Cloud API (LF-152 Phase 1).
  *
  * INERT by default. A message is only ever sent when ALL of these hold:
- *   1. the feature flag is on   (config services.whatsapp.enabled)
+ *   1. the channel is switched on (admin toggle on /admin/definicoes-email)
  *   2. the admin routed the type through WhatsApp (channel = whatsapp|both)
  *   3. the client has opted in AND has a normalisable phone   (RGPD gate)
  *   4. the Meta credentials are configured
@@ -24,10 +25,15 @@ use Illuminate\Support\Facades\Log;
  */
 class WhatsAppService
 {
-    /** Feature flag — on only when explicitly enabled for the environment. */
+    /**
+     * The on/off switch on /admin/definicoes-email (GeneralSetting
+     * `whatsapp_enabled`). On when the row is missing: it replaced an env flag
+     * that was on in production, and an environment without Meta credentials is
+     * still inert through configured().
+     */
     public static function enabled(): bool
     {
-        return (bool) config('services.whatsapp.enabled', false);
+        return (bool) GeneralSetting::getValue('whatsapp_enabled', true);
     }
 
     /** Meta credentials present. */
@@ -72,6 +78,52 @@ class WhatsAppService
     public static function templateName(string $typeKey): ?string
     {
         return config("services.whatsapp.templates.{$typeKey}");
+    }
+
+    /**
+     * Would a notification of this type actually reach this holder on WhatsApp?
+     *
+     * The "Reenviar" buttons fire email AND WhatsApp, but whether the WhatsApp
+     * half goes out depends on all five gates below — so the SAME button does
+     * different things on different processes, and staff had no way to tell
+     * which. This is what lets the page say so before the click.
+     *
+     * It exists so the prediction is computed HERE, from the very gates the send
+     * itself uses, and never re-derived in the frontend: a second copy of this
+     * logic diverges the first time one of the gates moves, and a label that
+     * lies about what was sent to a client is worse than no label at all.
+     *
+     * The reason is only ever set for the two causes a gestor can act on. A
+     * disabled channel, missing Meta credentials or an unmapped template are
+     * real reasons for the answer to be "email only", but they are configuration
+     * and not this person's business — naming them in the UI would be noise on
+     * every single process.
+     *
+     * @return array{whatsapp: bool, reason: string|null}
+     */
+    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder): array
+    {
+        if (! $holder
+            || ! self::enabled()
+            || ! self::channelAllows($typeKey)
+            || ! self::configured()
+            || ! self::templateName($typeKey)
+        ) {
+            return ['whatsapp' => false, 'reason' => null];
+        }
+
+        if (! $holder->whatsapp_opt_in) {
+            return ['whatsapp' => false, 'reason' => 'no_opt_in'];
+        }
+
+        // Authorised, but the channel could not write to the number. Kept apart
+        // from no_opt_in because the fix is a different one: correct the
+        // contact, not ask the client for permission he has already given.
+        if (PhoneNumber::toE164($holder->phone_number) === null) {
+            return ['whatsapp' => false, 'reason' => 'no_usable_phone'];
+        }
+
+        return ['whatsapp' => true, 'reason' => null];
     }
 
     /**
@@ -181,6 +233,253 @@ class WhatsAppService
             return $message;
         } catch (\Throwable $e) {
             Log::warning("Error sending WhatsApp '{$typeKey}': " . $e->getMessage());
+
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    /**
+     * Send a template to one account holder of a process — the shape EVERY
+     * client-facing notification in the credit flow has.
+     *
+     * sendTemplateForType() is the transport and stays deliberately dumb about
+     * where its arguments come from. This is the layer above it, and it exists
+     * because the two original call sites were ~24 lines each of which ~18 were
+     * identical: read the holder's opt-in and phone, pass the holder and the
+     * consultant ids through, and wrap the whole thing in a try/catch so a
+     * WhatsApp problem can never take down the email or the stage transition it
+     * sits next to. Only the ordered parameters and the body snapshot genuinely
+     * differ per notification type, and those stay at the call site, next to the
+     * business code that computes them.
+     *
+     * The try/catch is the part that matters most. It is not defensive padding:
+     * every one of these sends happens beside an email dispatch or a stage
+     * change that MUST complete. Leaving it to be remembered at each new call
+     * site is how one of them eventually ships without it.
+     *
+     * A null holder is a no-op, not an error — a process can legitimately be
+     * missing the titular this message would go to, and that is the email
+     * flow's problem to report, not this one's.
+     *
+     * @param  array<int, mixed>  $templateParams  Positional body variables ({{1}}, {{2}}…).
+     */
+    public static function sendToHolder(
+        ?\App\Models\AccountHolder $holder,
+        ?Proposal $proposal,
+        string $typeKey,
+        array $templateParams,
+        string $bodySnapshot
+    ): ?WhatsAppMessage {
+        if (! $holder) {
+            return null;
+        }
+
+        try {
+            return self::sendTemplateForType(
+                $typeKey,
+                (bool) $holder->whatsapp_opt_in,
+                $holder->phone_number,
+                $templateParams,
+                $bodySnapshot,
+                $proposal,
+                $holder->id,
+                $proposal?->creator_id,
+            );
+        } catch (\Throwable $e) {
+            Log::warning("Failed to send '{$typeKey}' WhatsApp to holder", [
+                'proposal_id' => $proposal?->id,
+                'holder_id'   => $holder->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 2 (LF-152) — two-way conversation
+    // ------------------------------------------------------------------
+
+    /**
+     * Type key recorded on manual free-text replies sent from the process
+     * detail (as opposed to the template sends mapped to notification types).
+     */
+    public const MANUAL_REPLY_TYPE = 'manual_reply';
+
+    /**
+     * Meta's 24h customer-service-window rule: free-text messages may only be
+     * sent within 24 hours of the client's LAST inbound message; outside that
+     * window only pre-approved templates are accepted. Pure and unit-testable.
+     */
+    public static function windowOpen(?\DateTimeInterface $lastInboundAt): bool
+    {
+        return $lastInboundAt !== null
+            && \Illuminate\Support\Carbon::parse($lastInboundAt)->gt(now()->subHours(24));
+    }
+
+    /** Latest inbound message of a process — the anchor of the 24h window. */
+    public static function lastInboundFor(Proposal $proposal): ?WhatsAppMessage
+    {
+        return WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * The number a reply on this process must be delivered to: the titular's
+     * CURRENT phone on file, normalised.
+     *
+     * Never the inbound message's own sender number. The two are normally the
+     * same, and when they are not, the difference is the whole problem: the
+     * inbound number is whatever a stranger typed us from, or a number the
+     * client has since had corrected on the process by the credit team. Sending
+     * the reply back down the inbound number means a staff answer about a real
+     * credit process — amounts, documents, names — is delivered to whoever
+     * holds that handset today. The process record is the authority.
+     */
+    public static function replyPhoneFor(?\App\Models\AccountHolder $holder): ?string
+    {
+        return PhoneNumber::toE164($holder?->phone_number);
+    }
+
+    /**
+     * Can the staff reply with free text right now, and if not, why not?
+     * Returns ['state' => ..., 'window_expires_at' => ?Carbon]. States:
+     *   ok | disabled | not_configured | no_conversation | window_closed
+     *   | no_opt_in | phone_mismatch
+     */
+    public static function replyStateFor(Proposal $proposal): array
+    {
+        if (! self::enabled()) {
+            return ['state' => 'disabled', 'window_expires_at' => null];
+        }
+        if (! self::configured()) {
+            return ['state' => 'not_configured', 'window_expires_at' => null];
+        }
+
+        $lastInbound = self::lastInboundFor($proposal);
+        if (! $lastInbound) {
+            return ['state' => 'no_conversation', 'window_expires_at' => null];
+        }
+
+        $expiresAt = $lastInbound->created_at?->copy()->addHours(24);
+        if (! self::windowOpen($lastInbound->created_at)) {
+            return ['state' => 'window_closed', 'window_expires_at' => $expiresAt];
+        }
+
+        // The RGPD opt-in gate applies to replies exactly as to template sends,
+        // and it is asked about the holder's OWN phone — the number we would
+        // actually write to — not about whatever number wrote in.
+        $holder = $lastInbound->account_holder_id
+            ? \App\Models\AccountHolder::find($lastInbound->account_holder_id)
+            : null;
+        if (! $holder || ! self::optInSatisfied((bool) $holder->whatsapp_opt_in, $holder->phone_number)) {
+            return ['state' => 'no_opt_in', 'window_expires_at' => $expiresAt];
+        }
+
+        // The conversation was opened from a number that is no longer (or was
+        // never) the titular's. Replying is refused outright rather than
+        // quietly redirected: either the phone-matching attached a stranger to
+        // this process, or the team corrected the contact after the client
+        // wrote in — and in the second case Meta's 24h window belongs to the
+        // OLD number, so there is no lawful free-text channel to the new one
+        // either. A template send is the way back in.
+        if (self::replyPhoneFor($holder) !== PhoneNumber::toE164($lastInbound->phone)) {
+            return ['state' => 'phone_mismatch', 'window_expires_at' => $expiresAt];
+        }
+
+        return ['state' => 'ok', 'window_expires_at' => $expiresAt];
+    }
+
+    /**
+     * Send a free-text message (staff reply inside the 24h window). Same gates
+     * as the template path — feature flag, RGPD opt-in, credentials — except
+     * the admin channel toggle (a manual reply is not a notification type) and
+     * the template mapping (free text needs none). The 24h-window rule is the
+     * CALLER's gate (replyStateFor) because only the caller knows the process
+     * context; this method stays a dumb, fully-gated transport.
+     *
+     * Returns the ledger row (sent/failed) or null when a gate refused.
+     */
+    public static function sendText(
+        ?bool $optIn,
+        ?string $rawPhone,
+        string $body,
+        ?Proposal $proposal = null,
+        ?int $accountHolderId = null,
+        ?int $userId = null
+    ): ?WhatsAppMessage {
+        try {
+            if (! self::enabled()) {
+                return null;
+            }
+
+            if (! self::optInSatisfied($optIn, $rawPhone)) {
+                Log::debug('WhatsApp free-text not sent — opt-in/phone gate not satisfied');
+
+                return null;
+            }
+
+            if (! self::configured()) {
+                Log::warning('WhatsApp enabled but credentials missing — free-text not sent');
+
+                return null;
+            }
+
+            $phone = PhoneNumber::toE164($rawPhone);
+
+            $message = WhatsAppMessage::create([
+                'direction'         => 'outbound',
+                'phone'             => $phone,
+                'type_key'          => self::MANUAL_REPLY_TYPE,
+                'template_name'     => null,
+                'body'              => $body,
+                'status'            => 'queued',
+                'proposal_id'       => $proposal?->id,
+                'account_holder_id' => $accountHolderId,
+                'user_id'           => $userId,
+            ]);
+
+            $version = config('services.whatsapp.api_version', 'v21.0');
+            $phoneNumberId = config('services.whatsapp.phone_number_id');
+
+            $response = Http::withToken(config('services.whatsapp.token'))
+                ->timeout(15)
+                ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    // Stated rather than left to Meta's default, exactly as on
+                    // the template path (see buildTemplatePayload).
+                    'recipient_type'    => 'individual',
+                    'to'                => $phone,
+                    'type'              => 'text',
+                    // preview_url stays false on purpose: a staff reply about a
+                    // credit process must not make Meta fetch and render a
+                    // preview card of whatever URL happens to be in the text.
+                    'text'              => ['preview_url' => false, 'body' => $body],
+                ]);
+
+            if ($response->successful()) {
+                $message->update([
+                    'wa_message_id' => data_get($response->json(), 'messages.0.id'),
+                    'status'        => 'sent',
+                ]);
+            } else {
+                $message->update([
+                    'status' => 'failed',
+                    'error'  => substr($response->body(), 0, 2000),
+                ]);
+                Log::warning('WhatsApp free-text send failed', [
+                    'status' => $response->status(),
+                    'body'   => $response->body(),
+                ]);
+            }
+
+            return $message;
+        } catch (\Throwable $e) {
+            Log::warning('Error sending WhatsApp free-text: ' . $e->getMessage());
 
             return null;
         }

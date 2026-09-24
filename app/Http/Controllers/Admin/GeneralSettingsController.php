@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
+use App\Models\Role;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -37,6 +38,14 @@ class GeneralSettingsController extends Controller
 
         return Inertia::render('Admin/GeneralSettings', [
             'settings' => $settings,
+            // Catalogue for the Mida voice picker: value => label + the emotions it accepts.
+            'midaVoices' => config('services.mida.speech.voices', []),
+            // Cargos da plataforma para o seletor «Quem vê a Mida». Lidos da BD
+            // (e não de uma lista fixa) para que um papel novo apareça aqui sem
+            // mais um deploy.
+            'roles' => Role::orderBy('display_name')->get(['name', 'display_name'])
+                ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
+                ->values(),
         ]);
     }
 
@@ -51,13 +60,57 @@ class GeneralSettingsController extends Controller
             'cc_upload_mandatory' => 'required|boolean',
             'cc_upload_mandatory_funding' => 'required|boolean',
             'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
+            // LF-1145 — covers of the map's life-insurance quote.
+            'life_quote_itp60' => 'required|boolean',
+            'life_quote_doencas_graves' => 'required|boolean',
+            'life_quote_update_capital' => 'required|boolean',
             'homepage_simulate_url_normal' => 'nullable|string|max:500',
             'homepage_simulate_url_god' => 'nullable|string|max:500',
             'credit_intermediation_civil_liability_policy_number' => 'nullable|string|max:255',
             'credit_intermediation_civil_liability_policy_valid_until' => 'nullable|string|max:255',
             'credit_intermediation_insurance_contracts_number' => 'nullable|string|max:255',
             'credit_intermediation_insurance_contracts_validity_period' => 'nullable|string|max:255',
+            'mida_speech_voice' => 'nullable|string|max:120',
+            'mida_speech_style' => 'nullable|string|max:60',
+            'mida_speech_rate' => 'nullable|string|max:8',
+            'mida_visible_roles' => 'nullable|array',
+            'mida_visible_roles.*' => 'string|max:120',
         ]);
+
+        // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
+        if (array_key_exists('mida_speech_voice', $validated)) {
+            $voices = (array) config('services.mida.speech.voices', []);
+            $voice = (string) ($validated['mida_speech_voice'] ?? '');
+            if ($voice !== '' && isset($voices[$voice])) {
+                GeneralSetting::setValue('mida_speech_voice', $voice);
+                $style = (string) ($validated['mida_speech_style'] ?? '');
+                $allowed = $voices[$voice]['styles'] ?? [];
+                GeneralSetting::setValue('mida_speech_style', in_array($style, $allowed, true) ? $style : '');
+            }
+        }
+
+        if (array_key_exists('mida_speech_rate', $validated)) {
+            $rate = (string) ($validated['mida_speech_rate'] ?? '');
+            // '' means "use the voice's own pace"; anything else must be a percentage Azure accepts.
+            if ($rate === '' || preg_match('/^[+-]?\d{1,2}%$/', $rate)) {
+                GeneralSetting::setValue('mida_speech_rate', $rate);
+            }
+        }
+        // Quem vê a Mida: uma lista de cargos e mais nada. Lista vazia = ninguém,
+        // e é gravada como tal — é assim que se desliga. Os cargos só são
+        // gravados depois de validados contra a tabela de roles: um nome
+        // inventado no pedido não pode criar um cargo fantasma que depois
+        // ninguém percebe porque está na lista.
+        // Gravado sem guarda de presença de propósito: uma lista vazia é uma
+        // escolha ("ninguém"), e é a única forma de a desligar. Com um
+        // array_key_exists() à frente, desmarcar o último cargo não gravava nada
+        // — a chave desaparece do pedido quando o array vai vazio — e o ecrã
+        // dizia "guardado" com a Mida na mesma à vista de toda a gente.
+        // O endpoint valida campos obrigatórios, por isso qualquer chamada que
+        // chegue aqui é uma submissão completa do formulário, não um patch.
+        $known = Role::pluck('name')->all();
+        $midaRoles = array_values(array_intersect((array) ($validated['mida_visible_roles'] ?? []), $known));
+        GeneralSetting::setValue('mida_visible_roles', $midaRoles);
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
@@ -66,8 +119,15 @@ class GeneralSettingsController extends Controller
             GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
         }
 
-        if (isset($validated['homepage_simulate_url_normal'])) {
-            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal']);
+        foreach (['life_quote_itp60', 'life_quote_doencas_graves', 'life_quote_update_capital'] as $lifeKey) {
+            GeneralSetting::setValue($lifeKey, (bool) $validated[$lifeKey]);
+        }
+
+        // LF-100246 — the Real Vida portal fallback on the Simuladores page. An
+        // emptied field arrives as null (ConvertEmptyStringsToNull) and must be
+        // saved, or the link could never be removed.
+        if (array_key_exists('homepage_simulate_url_normal', $validated)) {
+            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal'] ?? '');
         }
 
         if (isset($validated['homepage_simulate_url_god'])) {

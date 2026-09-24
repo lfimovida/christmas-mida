@@ -14,6 +14,7 @@ Welcome to the L&F Seguros Documentation!
     - [Plans & Gameplans](./plans/)
     - [Status/Reports](./reports/)
     - [API Reference](./reference/)
+    - [WhatsApp — Meta account access](./features/whatsapp-meta-access.md)
 - **How to Contribute:** See [CONTRIBUTING.md](./CONTRIBUTING.md)
 - **Contact:** geral@lfimovida.pt
 

@@ -75,8 +75,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 // LF-1131 — aviso de que entrou uma lead pelo simulador de
-                // crédito público. Destinatários por defeito: CEO (que vê a
-                // listagem) + CreditManager, que já recebe o
+                // crédito público (no Centro de Leads, LF-1137). Destinatários
+                // por defeito: CEO + CreditManager, que já recebe o
                 // new_funding_proposal das leads de crédito vindas do site.
                 'key' => 'new_credit_simulation_lead',
                 'name' => 'Nova Lead do Simulador de Crédito',
@@ -92,12 +92,46 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
-                // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
-                // alguém. O destinatário muda a cada atribuição, por isso é
-                // user_related sobre assigned_user_id e não uma lista de papéis.
+                // LF-100171 — a pessoa pediu, no passo opcional de contacto do
+                // simulador público, para receber a sua simulação por email.
+                // Vai para o endereço do formulário (form_email).
+                'key' => 'credit_simulation_sent',
+                'name' => 'Simulação de Crédito Enviada ao Cliente',
+                'description' => 'Quando alguém pede, no simulador de crédito público, para receber a sua simulação por email.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                // LF-100248 — the public financing form creates a lead, not a
+                // process; this is its internal alert to management.
+                'key' => 'new_financing_request_lead',
+                'name' => 'Novo Pedido de Financiamento (site)',
+                'description' => 'Quando alguém envia o formulário de financiamento do site. Entra como lead no Centro de Leads.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-1131 / LF-1137 — uma lead do simulador de crédito foi
+                // atribuída a alguém no Centro de Leads. O destinatário muda a
+                // cada atribuição, por isso é user_related sobre
+                // assigned_consultant_id (a coluna da Lead) e não uma lista de papéis.
                 'key' => 'credit_simulation_lead_assigned',
                 'name' => 'Lead do Simulador Atribuída',
-                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador, avisa quem a recebeu.',
+                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador no Centro de Leads, avisa quem a recebeu.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -105,7 +139,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => [],
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    'user_related_field' => 'assigned_consultant_id',
                 ],
             ],
             [
@@ -525,6 +559,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-152 — recipients are resolved in code (the assigned GC AND the
+            // responsible consultant, two fields), so this row exists for the
+            // on/off switch in Definições de Email. Empty roles on purpose:
+            // filled roles would send a second, duplicate copy.
+            [
+                'key' => 'whatsapp_client_replied',
+                'name' => 'Cliente respondeu por WhatsApp',
+                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
             [

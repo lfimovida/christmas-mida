@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\EmailNotificationType;
 use App\Models\EmailNotificationSetting;
+use App\Models\GeneralSetting;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -96,7 +99,68 @@ class EmailSettingsController extends Controller
             'roles' => $roles,
             'userRelatedFields' => $userRelatedFields,
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
+            'whatsapp' => $this->whatsAppSwitchState(),
         ]);
+    }
+
+    /**
+     * The «Envio por WhatsApp» switch and who flipped it last. The date is the
+     * value row's updated_at, only meaningful once someone has changed it — the
+     * migration that seeded the row is not a change anyone made.
+     */
+    private function whatsAppSwitchState(): array
+    {
+        $row = GeneralSetting::where('key', 'whatsapp_enabled')->first();
+        $changedBy = GeneralSetting::getValue('whatsapp_enabled_changed_by');
+        $changedByName = $changedBy ? User::find($changedBy)?->name : null;
+
+        return [
+            'enabled' => WhatsAppService::enabled(),
+            'changed_by_name' => $changedByName,
+            'changed_at' => $changedBy && $row?->updated_at ? $row->updated_at->format('d-m-Y H:i') : null,
+        ];
+    }
+
+    /**
+     * Turn the WhatsApp channel on or off (LF-152). Off stops every outbound
+     * message — notifications and the staff's replies in the process
+     * conversation — through WhatsAppService::enabled(); email is untouched and
+     * inbound messages keep being recorded.
+     */
+    public function updateWhatsApp(Request $request)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'enabled' => 'required|boolean',
+        ]);
+        $enabled = (bool) $validated['enabled'];
+
+        if ($enabled !== WhatsAppService::enabled()) {
+            DB::transaction(function () use ($enabled) {
+                // updateOrCreate rather than setValue: setValue silently does
+                // nothing when the row is missing, and the screen would then say
+                // "desligado" while the channel stays on.
+                GeneralSetting::updateOrCreate(
+                    ['key' => 'whatsapp_enabled'],
+                    ['value' => $enabled ? 'true' : 'false', 'type' => 'boolean']
+                )->touch();
+                GeneralSetting::updateOrCreate(
+                    ['key' => 'whatsapp_enabled_changed_by'],
+                    ['value' => (string) auth()->id(), 'type' => 'integer']
+                );
+            });
+
+            Log::info('WhatsApp channel toggled', [
+                'enabled' => $enabled,
+                'user_id' => auth()->id(),
+            ]);
+        }
+
+        return redirect()->back()->with(
+            'success',
+            $enabled ? 'Envio por WhatsApp ligado.' : 'Envio por WhatsApp desligado.'
+        );
     }
 
     /**
@@ -108,7 +172,17 @@ class EmailSettingsController extends Controller
 
         $validated = $request->validate([
             'is_enabled' => 'required|boolean',
-            'channel' => 'nullable|in:email,whatsapp,both',
+            // 'whatsapp' sozinho NÃO é aceite (LF-152). O EmailNotificationService
+            // não lê esta coluna — só o is_enabled — por isso o email sai sempre, e
+            // guardar 'whatsapp' comportar-se-ia exatamente como 'both' enquanto
+            // prometia a quem o escolhesse que os emails deixavam de sair.
+            //
+            // O seletor no admin já só oferece duas opções por esta razão, mas a
+            // guarda vivia apenas no JSX: repor a terceira <option>, ou escrever o
+            // valor por seeder ou por um POST à mão, trazia o problema de volta em
+            // silêncio. Recusar aqui põe a regra onde não depende de ninguém se
+            // lembrar de um comentário no frontend.
+            'channel' => 'nullable|in:email,both',
             'recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'recipient_roles' => 'nullable|array',
             'recipient_roles.*' => 'string',
@@ -370,7 +444,8 @@ class EmailSettingsController extends Controller
             'settings' => 'required|array',
             'settings.*.id' => 'required|exists:email_notification_types,id',
             'settings.*.is_enabled' => 'required|boolean',
-            'settings.*.channel' => 'nullable|in:email,whatsapp,both',
+            // Mesma regra do update() individual acima.
+            'settings.*.channel' => 'nullable|in:email,both',
             'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',

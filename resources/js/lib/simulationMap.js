@@ -66,6 +66,24 @@ export function simScenarioTypeLabel(type) {
     return SIM_SCENARIO_TYPES.find(t => t.key === type)?.label || null;
 }
 
+// Rótulo do cenário de uma FINE submetida (LF-100181). Cada PDF de FINE traz um
+// só cenário; sem tipo significa "não identificado" — nunca "serve todos", que
+// era a leitura errada. Usado na lista "FINES submetidas" e nos seletores.
+export const SIM_FINE_SCENARIO_NONE_LABEL = "Sem cenário (não identificado)";
+
+export function simFineScenarioLabel(type) {
+    return simScenarioTypeLabel(type) || SIM_FINE_SCENARIO_NONE_LABEL;
+}
+
+// Opções do seletor de cenário de uma FINE: os cinco tipos + "não identificado"
+// (valor ""), que é o que o backend guarda como NULL.
+export function simFineScenarioOptions() {
+    return [
+        ...SIM_SCENARIO_TYPES.map(t => ({ value: t.key, label: t.label })),
+        { value: "", label: SIM_FINE_SCENARIO_NONE_LABEL },
+    ];
+}
+
 // Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
 export function simScenarioLabel(scenario, index = 0) {
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
@@ -99,23 +117,142 @@ export function simScenarioLabels(scenarios = []) {
 // (PHP): as duas respondem à mesma pergunta em superfícies diferentes (projeção
 // do servidor vs editor/PDF), e listas diferentes faziam a regra do LF-1090
 // disparar numa e não na outra.
+/**
+ * Índice, em `scenarios`, do cenário que corresponde a `previous` — o que
+ * estava aberto antes de os cenários serem reconstruídos a partir do servidor.
+ * Por TIPO quando o tem (é o identificador dos cinco cenários de taxa), senão
+ * por nome; sem correspondência, a posição anterior (`fallbackIdx`) limitada
+ * ao tamanho da lista. É o que mantém a GC no separador em que estava quando o
+ * auto-save do cenário acabado de criar volta como props (08/09).
+ */
+export function simMatchingScenarioIndex(scenarios = [], previous = null, fallbackIdx = 0) {
+    const n = scenarios.length;
+    const clamp = (i) => Math.min(Math.max(i, 0), Math.max(n - 1, 0));
+    if (!previous || n === 0) return clamp(fallbackIdx);
+    if (previous.type) {
+        const byType = scenarios.findIndex(s => s.type === previous.type);
+        if (byType >= 0) return byType;
+    }
+    const prevName = (previous.name || "").trim();
+    if (prevName !== "") {
+        const byName = scenarios.findIndex(s => !s.type && (s.name || "").trim() === prevName);
+        if (byName >= 0) return byName;
+    }
+    return clamp(fallbackIdx);
+}
+
+// Linhas que não contam como "valor preenchido": as herdadas do processo e os
+// metadados de cada coluna.
+const SIM_NOT_OFFER_EXPENSES = [
+    "valorAquisicao",
+    "valorEmprestimo",
+    "seguroVidaFonte", // proveniência, não um valor
+    // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
+    // impostosEscritura, que já conta.
+    "impostosEscrituraProprio",
+];
+
 export function simScenarioIsFilled(scenario) {
     if (!scenario) return false;
-    const ignoredExpenses = [
-        "valorAquisicao",
-        "valorEmprestimo",
-        "seguroVidaFonte", // proveniência, não um valor
-    ];
     const anyValue = (bucket, ignored = []) =>
         Object.entries(bucket || {}).some(([key, values]) =>
             !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
         );
-    return anyValue(scenario.expenses, ignoredExpenses) || anyValue(scenario.rates);
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// LF-100211 (U2): a COLUNA `col` do cenário já tem valores? Mesma regra do
+// simScenarioIsFilled, só para uma coluna — o aviso «substituíram os valores»
+// de uma FINE media o separador inteiro e aparecia numa coluna nova.
+export function simColumnIsFilled(scenario, col) {
+    if (!scenario || col == null || col < 0) return false;
+    const anyValue = (bucket, ignored = []) =>
+        Object.entries(bucket || {}).some(([key, values]) => {
+            const v = ignored.includes(key) ? null : values?.[col];
+            return v != null && String(v).trim() !== "";
+        });
+    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+}
+
+// Um cenário novo do mesmo processo: as colunas de banco do `source` (todas,
+// ou só as que `keepColumn(nome, i)` aceita) com os valores herdados do
+// processo (aquisição / empréstimo); tudo o resto vazio.
+//
+// LF-100211 (B1): uma FINE que cria um separador passa só as colunas do
+// empréstimo ATUAL — copiar todas as colunas VAZIAS dos outros bancos fazia o
+// relatório desse cenário anunciar 6 bancos para 1 oferta.
+export function simScenarioLike(source, type, keepColumn = null) {
+    const cols = (source?.banks || [])
+        .map((_, i) => i)
+        .filter(i => !keepColumn || keepColumn(source.banks[i], i));
+    return {
+        name: "",
+        type,
+        // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
+        // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
+        impostosEscrituraComum: "",
+        banks: cols.map(i => source.banks[i]),
+        expenses: Object.fromEntries(Object.keys(source.expenses || {}).map(key => [
+            key,
+            cols.map(i => (
+                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key]?.[i] || "") : ""
+            )),
+        ])),
+        rates: Object.fromEntries(Object.keys(source.rates || {}).map(key => [key, cols.map(() => "")])),
+    };
 }
 
 export function simFilledScenarioCount(scenarios = []) {
     return scenarios.filter(simScenarioIsFilled).length;
 }
+
+// Impostos de escritura (IMT + Imposto do Selo) — UM VALOR POR COLUNA.
+//
+// LF-1150 (04/09) tinha-os posto ao nível do cenário, iguais em todas as
+// colunas. A 08/09 o Francisco reverteu a regra: cada banco pode aprovar um
+// montante diferente (a CGD 210k, o BPI 300k) e o Imposto do Selo sobre o
+// crédito (0,6 % do empréstimo) muda com ele — logo a simulação e os impostos
+// são diferentes de banco para banco. A linha volta a ser de cada coluna, como
+// os Custos Contratuais e o DPA; o que fica do LF-1150 é a comodidade de copiar
+// um valor às outras colunas com um clique (simTaxCopyToOthers).
+//
+// `expenses.impostosEscritura[i]` continua a ser o valor EFETIVO da coluna —
+// é o que a grelha, os totais, o PDF e a página do cliente leem. As chaves
+// `impostosEscrituraComum` / `impostosEscrituraProprio` mantêm-se no modelo
+// por compatibilidade com mapas gravados entre 04/09 e 08/09 (o servidor
+// materializa sempre o efetivo por linha), mas já não governam nada: o comum
+// vai sempre vazio na gravação, para o servidor guardar cada coluna tal e qual.
+export const SIM_TAX_KEY = "impostosEscritura";
+export const SIM_TAX_OWN_KEY = "impostosEscrituraProprio";
+
+/**
+ * Escrever NUMA célula escreve só nessa célula. Muta o cenário (é sempre
+ * chamado sobre um clone).
+ */
+export function simTaxSetCell(scenario, bankIdx, value) {
+    if (!scenario?.expenses) return scenario;
+    if (!scenario.expenses[SIM_TAX_KEY]) {
+        scenario.expenses[SIM_TAX_KEY] = (scenario.banks || []).map(() => "");
+    }
+    scenario.expenses[SIM_TAX_KEY][bankIdx] = value == null ? "" : String(value);
+    return scenario;
+}
+
+/**
+ * Copiar o valor da coluna `bankIdx` para TODAS as outras colunas do cenário —
+ * ação explícita da GC, nunca automática. Devolve o cenário mutado.
+ */
+export function simTaxCopyToOthers(scenario, bankIdx) {
+    if (!scenario?.expenses) return scenario;
+    const cells = scenario.expenses[SIM_TAX_KEY] || [];
+    const value = cells[bankIdx];
+    if (value == null || String(value).trim() === "") return scenario;
+    for (let i = 0; i < (scenario.banks || []).length; i++) {
+        if (i !== bankIdx) cells[i] = String(value);
+    }
+    return scenario;
+}
+
 // Títulos das vistas. São CUSTOS, não poupanças: cada tabela mostra o que o
 // cliente PAGA em cada banco (prestação + seguros, e os custos únicos da
 // escritura). Chamar-lhes "Poupança Mensal" era um erro de rótulo com
@@ -293,7 +430,15 @@ export function simTotalValue(scenario, bankIdx, view) {
 }
 
 // Build a fully-computed, string-formatted table for one view (used by the PDF).
-export function simBuildView(scenario, viewKey) {
+/**
+ * @param {object} [opts]
+ * @param {(bankName: string) => boolean} [opts.hasFine] — diz se o banco da
+ *   coluna já entregou a FINE. Com esta função, a nota do total incompleto
+ *   distingue "o banco ainda não enviou a FINE" (não há nada para a GC
+ *   completar) de "a FINE veio mas faltam campos" (a GC completa-os). Sem ela,
+ *   a nota lista sempre os campos em falta.
+ */
+export function simBuildView(scenario, viewKey, opts = {}) {
     const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
     const rows = simRowsForView(viewKey);
     const expenseRows = rows.map(row => ({
@@ -351,11 +496,30 @@ export function simBuildView(scenario, viewKey) {
     const incomplete = scenario.banks
         .map((bank, i) => ({ bank, missing: highlightRow.missing[i] }))
         .filter(entry => entry.missing.length > 0);
+    // 08/09 (Francisco): a nota dizia "falta Custos Contratuais, DPA — a tua
+    // Gestora de Crédito completa-a" a bancos que simplesmente ainda não tinham
+    // entregue a FINE. Quando se sabe que não há FINE, é isso que se diz.
+    const hasFine = typeof opts.hasFine === "function" ? opts.hasFine : null;
+    const withoutFine = hasFine ? incomplete.filter(e => !hasFine(e.bank)) : [];
+    const missingFields = hasFine ? incomplete.filter(e => hasFine(e.bank)) : incomplete;
+    const joinBanks = (list) => list.length <= 1
+        ? list.join("")
+        : list.slice(0, -1).join(", ") + " e " + list[list.length - 1];
+    const noteParts = [];
+    if (withoutFine.length > 0) {
+        noteParts.push(
+            `${joinBanks(withoutFine.map(e => e.bank))} ${withoutFine.length === 1 ? "ainda não enviou" : "ainda não enviaram"} a FINE`
+        );
+    }
+    if (missingFields.length > 0) {
+        noteParts.push(
+            missingFields.map(e => `${e.bank} — falta ${e.missing.join(", ")}`).join("; ")
+            + ", que a tua Gestora de Crédito completa"
+        );
+    }
     const incompleteNote = incomplete.length > 0
-        ? "Total incompleto: " + incomplete
-            .map(e => `${e.bank} — falta ${e.missing.join(", ")}`)
-            .join("; ")
-            + ". Sem estes valores a comparação com os outros bancos não é possível; a tua Gestora de Crédito completa-a."
+        ? "Total incompleto: " + noteParts.join(". ")
+            + ". Sem estes valores a comparação com os outros bancos não é possível."
         : null;
     // #190 review H-2 — a vista "Até fim do empréstimo" multiplica a mensalidade
     // do PERÍODO INICIAL por todo o prazo. Num cenário misto ou variável isso é
@@ -386,6 +550,9 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
         name: sc.name || "",
         // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
         type: sc.type || null,
+        // LF-1150: IMT + Imposto do Selo do cenário. "" num mapa gravado antes
+        // desta funcionalidade — cada coluna vale o que já lá estava.
+        impostosEscrituraComum: sc.impostos_escritura_comum || "",
         banks,
         expenses: {
             // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
@@ -403,7 +570,10 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
+            // Valor EFETIVO da coluna (já materializado pelo servidor).
             impostosEscritura: col(b => b.impostos_escritura),
+            // Colunas que DIVERGEM do valor comum do cenário (LF-1150).
+            impostosEscrituraProprio: col(b => (b.impostos_escritura_proprio ? "1" : "")),
         },
         rates: {
             spread: col(b => b.spread),
@@ -432,6 +602,8 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
     return {
         name: type ? "" : `Cenário ${indexForName + 1}`,
         type,
+        // LF-1150: valor comum dos impostos da escritura, ainda por preencher.
+        impostosEscrituraComum: "",
         banks,
         expenses: {
             valorAquisicao: Array(n).fill(acq),
@@ -444,6 +616,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
             impostosEscritura: Array(n).fill(""),
+            impostosEscrituraProprio: Array(n).fill(""),
         },
         rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };
@@ -549,6 +722,26 @@ export function simBankIsCurrentLoan(name) {
     return /\batual\b/.test(simBankNormalize(name));
 }
 
+// ---- LF-100232: composição da linha DPA por banco ----
+//
+// Cada banco compõe a despesa DPA de forma diferente (UCI: solicitadoria + Casa
+// Pronta; Santander: cinco registos…). A lista vem das definições do simulador
+// (CreditSimulatorSettings::dpaCompositionsByBank), já indexada pelo código
+// canónico do banco. Um banco sem entrada devolve [] — linha DPA genérica.
+
+/** Parcelas do DPA do banco da coluna, ou [] quando não há composição conhecida. */
+export function simDpaCompositionFor(compositions, bankName) {
+    if (!compositions || simBankIsCurrentLoan(bankName)) return [];
+    const code = simBankCanonical(bankName);
+    const parts = code === '' ? null : compositions[code];
+    return Array.isArray(parts) ? parts : [];
+}
+
+/** ["Registos prediais", "Documentos particulares"] → "Registos prediais + Documentos particulares" (split back on the server). */
+export function simDpaPartsToText(parts) {
+    return (parts || []).join(' + ');
+}
+
 /**
  * Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá.
  * A coluna do empréstimo ATUAL nunca responde por um banco (nem o contrário):
@@ -567,10 +760,17 @@ export function simBankColumnIndex(scenario, bankName) {
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */
-export function simAppendBankColumn(scenario, bankName) {
+// Revisão L-17: `seeds` ({ valorAquisicao, valorEmprestimo }) semeia a coluna
+// nova com os valores do processo, como qualquer outra coluna do mapa.
+export function simAppendBankColumn(scenario, bankName, seeds = null) {
     scenario.banks.push(bankName || "");
-    for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
+    for (const key of Object.keys(scenario.expenses)) {
+        const seed = seeds && Object.prototype.hasOwnProperty.call(seeds, key) ? seeds[key] : "";
+        scenario.expenses[key].push(seed || "");
+    }
     for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
+    // Uma coluna nova nasce vazia em TODAS as linhas — também nos impostos de
+    // escritura, que desde 08/09 voltaram a ser de cada banco.
     return scenario.banks.length - 1;
 }
 

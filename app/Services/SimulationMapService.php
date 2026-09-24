@@ -40,6 +40,14 @@ class SimulationMapService
                     'type' => $first->scenario_type,
                     'type_label' => SimulationScenarioType::label($first->scenario_type),
                     'loan_amount' => $first->loan_amount,
+                    // LF-1150: IMT + Imposto do Selo do CENÁRIO. Gravado igual em
+                    // todas as linhas (o mapa não tem tabela de cenários), mas
+                    // lido da primeira linha que o traga — um mapa gravado antes
+                    // do LF-1150 não o tem em lado nenhum e devolve null, que é
+                    // "sem valor comum": cada coluna continua a valer o seu.
+                    'impostos_escritura_comum' => $rows
+                        ->map(fn ($m) => $m->impostos_escritura_comum)
+                        ->first(fn ($v) => $v !== null && trim((string) $v) !== ''),
                     'banks' => $rows->map(fn ($m) => [
                         'bank_name' => $m->bank_name,
                         // "Valor do empréstimo" por banco (loan_amount da linha).
@@ -60,7 +68,14 @@ class SimulationMapService
                         // IMT + Imposto do Selo numa linha própria: não dependem
                         // do banco, e somados à escritura escondiam a diferença
                         // entre colunas, que é o que o mapa serve para mostrar.
+                        // Valor EFETIVO da coluna (o comum do cenário, ou o
+                        // próprio quando a coluna diverge — LF-1150): quem lê o
+                        // mapa (PDF, página do cliente, FineReportWriter) lê esta
+                        // chave e não precisa de saber da regra.
                         'impostos_escritura' => $m->impostos_escritura,
+                        // Metadado do editor, não um valor: esta coluna deixou de
+                        // seguir o valor comum do cenário.
+                        'impostos_escritura_proprio' => (bool) $m->impostos_escritura_proprio,
                         // Total das despesas RECORRENTES mensais (prestação +
                         // seguro de vida + multirriscos), gravado em "mensal"
                         // (Detail.jsx = simTotalValue(...,"mensal")). É o número
@@ -97,6 +112,9 @@ class SimulationMapService
             'loan_amount',
             'valor_credito',      // espelha loan_amount na coluna legada
             'seguro_vida_fonte',  // proveniência, não um valor
+            // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
+            // o valor está em impostos_escritura, que já conta acima.
+            'impostos_escritura_proprio',
         ];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
@@ -130,7 +148,7 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
@@ -231,6 +249,20 @@ class SimulationMapService
      * says "CGD" — so the match goes through BankNameMatcher instead of the
      * exact upper-case compare that silently dropped FINEs (LF-1092).
      *
+     * Scenario-aware since LF-100181. A bank sends one FINE per rate scenario,
+     * so each scenario of the map must offer the FINE of ITS scenario:
+     *
+     *  1. the bank's FINE whose `scenario_type` equals this scenario's type;
+     *  2. failing that, the bank's FINE with NO scenario ("não identificado") —
+     *     which is every FINE submitted before LF-100181, so existing processes
+     *     and the free "multiopções" scenarios of LF-303 (type NULL) keep
+     *     resolving exactly as they did;
+     *  3. never another scenario's FINE. Handing the client the fixed-rate FINE
+     *     under the variable-rate tab is worse than handing them none.
+     *
+     * "Most recent wins" (MED-1 of the #190 review) still applies, but WITHIN a
+     * bucket: a bank reissuing its mixed-rate FINE replaces that offer only.
+     *
      * @return array<string, int> map bank column name => bank_fine id
      */
     public static function finesForScenario(Proposal $proposal, ?array $scenario): array
@@ -246,13 +278,23 @@ class SimulationMapService
         $fines = BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name']);
+            ->get(['id', 'bank_name', 'scenario_type']);
 
-        $byCanonical = [];
+        // Two indexes, both "first seen wins" over an id-descending list, i.e.
+        // most recent wins: the FINEs of THIS scenario, and the ones whose
+        // scenario was never identified (the fallback).
+        $scenarioType = $scenario['type'] ?? null;
+        $exact = [];
+        $untyped = [];
         foreach ($fines as $fine) {
             $key = BankNameMatcher::canonical($fine->bank_name);
-            if ($key !== '' && ! isset($byCanonical[$key])) {
-                $byCanonical[$key] = $fine->id;
+            if ($key === '') {
+                continue;
+            }
+            if ($fine->scenario_type === null) {
+                $untyped[$key] ??= $fine->id;
+            } elseif ($scenarioType !== null && $fine->scenario_type === $scenarioType) {
+                $exact[$key] ??= $fine->id;
             }
         }
 
@@ -263,8 +305,9 @@ class SimulationMapService
             if ($key === '' || $key === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (isset($byCanonical[$key])) {
-                $out[$column] = $byCanonical[$key];
+            $id = $exact[$key] ?? $untyped[$key] ?? null;
+            if ($id !== null) {
+                $out[$column] = $id;
             }
         }
 
@@ -369,7 +412,7 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($bank as $key => $value) {
             if (in_array($key, $inherited, true)) {
@@ -387,20 +430,35 @@ class SimulationMapService
      * The bank columns of ONE scenario the client may legitimately pick,
      * upper-cased. Excludes the pseudo-bank (however it is spelled — matched
      * canonically, so "ATUAL." or "atual" are caught, not just the exact
-     * string) and any value-less column (a bank with no comparison numbers is
-     * shown for context but is not an option — LF-303/HIGH review).
+     * string), any value-less column (a bank with no comparison numbers is
+     * shown for context but is not an option — LF-303/HIGH review), and any
+     * bank with no FINE submitted (LF-100234) — the client's warning note
+     * already names these banks; the client must not be able to confirm one
+     * of them anyway. Relies on `$scenario['finesByBank']`, already populated
+     * by clientScenarios() for every scenario this is called with.
      *
      * @return array<int, string>
      */
     public static function selectableBanksInScenario(array $scenario): array
     {
+        // finesByBank is keyed by the RAW (untrimmed) bank_name column
+        // (finesForScenario() never trims it), so an exact-key lookup here
+        // would wrongly drop a fully-fined bank over incidental whitespace.
+        // Canonicalise both sides instead — the same comparison BankChoice.jsx
+        // already uses (simBankMatches) to build the warning note, so the two
+        // never disagree on which bank has a FINE.
+        $financedCanonical = [];
+        foreach (array_keys($scenario['finesByBank'] ?? []) as $financedBank) {
+            $financedCanonical[BankNameMatcher::canonical((string) $financedBank)] = true;
+        }
         $names = [];
         foreach ($scenario['banks'] ?? [] as $bank) {
             $raw = trim((string) ($bank['bank_name'] ?? ''));
-            if ($raw === '' || BankNameMatcher::canonical($raw) === BankNameMatcher::PSEUDO_BANK) {
+            $canonical = BankNameMatcher::canonical($raw);
+            if ($raw === '' || $canonical === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (self::bankColumnHasValue($bank)) {
+            if (self::bankColumnHasValue($bank) && isset($financedCanonical[$canonical])) {
                 $names[mb_strtoupper($raw)] = true;
             }
         }
