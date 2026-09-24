@@ -20,7 +20,8 @@
 // tinham um `console.log(formData)` no submit. A guarda nasceu estreita porque
 // o backoffice tinha ~21 chamadas e uma rede larga vermelha seria desligada.
 // O LF-100300 tirou essas chamadas na origem — entre elas o registo de comissão
-// inteiro despejado em cada render (pdfGeneratorSingle.jsx) e dois
+// inteiro despejado em cada render (pdfGeneratorSingle.jsx, apagado depois
+// como código morto no LF-100333) e dois
 // `console.log(error)` de axios, cujo objeto de erro transporta `config.data`
 // (o corpo do pedido) — e só DEPOIS alargou a guarda a resources/js inteiro.
 //
@@ -118,12 +119,17 @@ test("a guarda está mesmo a ler resources/js inteiro, público e backoffice", (
         "Components/Simulator/SimulatorVH.jsx",
         "Pages/Recrutamento.jsx",
         "Pages/PropertyDetails.jsx",
-        "Components/Comissoes/pdfGeneratorSingle.jsx",
+        "Components/Comissoes/pdfGenerator.jsx",
         "services/comissions/get-all-comissions.js",
-        "services/comissions-group/get-all-comission-group.js",
+        "services/comissions-group/create-comission-group.js",
         "Pages/Academy/Quizzes/Results.jsx",
-        "Pages/Proposal/SelectCreator.jsx",
+        "Pages/Proposal/BusinessSector.jsx",
         "lib/fetchWithCsrfRetry.js",
+        // LF-100333: pdfGeneratorSingle.jsx, get-all-comission-group.js e
+        // SelectCreator.jsx eram âncoras mas eram código morto e saíram; as
+        // âncoras passaram para o vizinho vivo de cada um (o PDF de comissão
+        // que a app gera, o serviço de grupos que o ComissaoMonth ainda
+        // importa, e a página onde a escolha do criador vive hoje).
     ]) {
         assert.ok(vigiadosRel.has(ancora), `${ancora} saiu da superfície vigiada — se mudou de sítio, corrigir o caminho aqui`);
     }
