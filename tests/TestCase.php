@@ -5,7 +5,6 @@ namespace Tests;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
-use Throwable;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -143,40 +142,53 @@ abstract class TestCase extends BaseTestCase
         try {
             return parent::setUpTraits();
         } catch (QueryException $exception) {
-            throw $this->explainUnreachableTestDatabase($exception);
+            $message = $this->unreachableTestDatabaseMessage($exception);
+
+            if ($message === null) {
+                throw $exception;
+            }
+
+            $this->abortRun($message);
         }
     }
 
     /**
      * LF-100306: quando a base de dados de testes não responde, cada teste que a usa
-     * rebenta no RefreshDatabase com o mesmo «Connection refused». Numa suite inteira
-     * isso tem a forma de um colapso: os testes Unit (que não tocam a DB) passam todos,
-     * e depois todas as classes Feature ficam vermelhas em bloco — o que foi lido como
-     * estado deixado pelos Unit no processo. Não era: era o `.env` da aplicação (que não
-     * diz DB_HOST/DB_PORT) a mandar a ligação mysql para 127.0.0.1:3306, onde não há nada.
+     * rebentava no RefreshDatabase com o mesmo «Connection refused». Numa suite inteira
+     * isso tinha a forma de um colapso: os testes Unit (que não tocam a DB) passavam
+     * todos, e depois todas as classes Feature ficavam vermelhas em bloco — 1907 falhas
+     * iguais, lidas como estado deixado pelos Unit no processo. Não era: era a ligação
+     * mysql a ir para um host:porta onde não há nada.
      *
-     * Só as falhas de LIGAÇÃO são reescritas (o servidor não responde, recusa as
-     * credenciais, ou a base não existe); qualquer outro erro de SQL sai intacto, porque
-     * esse é do teste e não do ambiente.
+     * Só as falhas de LIGAÇÃO contam (o servidor não responde, recusa as credenciais, ou
+     * a base não existe); qualquer outro erro de SQL é do teste e sai intacto (null).
      */
-    protected function explainUnreachableTestDatabase(QueryException $exception): Throwable
+    protected function unreachableTestDatabaseMessage(QueryException $exception): ?string
     {
         if (! preg_match('/\[(1045|1049|2002|2005)\]/', $exception->getMessage(), $code)) {
-            return $exception;
+            return null;
         }
 
         $connection = $exception->getConnectionName();
         $config = $this->app['config']->get("database.connections.{$connection}", []);
         $where = ($config['host'] ?? '?').':'.($config['port'] ?? '?').'/'.($config['database'] ?? '?');
 
-        return new RuntimeException(
-            "A base de dados de testes não está acessível em [{$connection}] {$where} (erro {$code[1]}). "
-            .'Isto é ambiente, não o teste: exporta DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD e '
-            .'DB_DATABASE da DB de testes antes de php artisan test — o .env da aplicação não os '
-            .'traz. Numa suite inteira este erro repete-se em todas as classes que usam a DB '
-            .'(LF-100306).',
-            0,
-            $exception
-        );
+        return "A base de dados de testes não está acessível em [{$connection}] {$where} (erro {$code[1]}).\n"
+            ."Isto é ambiente, não um teste: a suite parou aqui em vez de falhar em todas as classes que usam a DB.\n"
+            ."Receita (MariaDB de testes mida-test-db neste servidor):\n"
+            ."  DB_HOST=127.0.0.1 DB_PORT=33306 DB_USERNAME=mida DB_PASSWORD=<pass> DB_DATABASE=<a tua DB> php artisan test\n"
+            ."Para parar no primeiro erro de outra natureza usa --stop-on-error (--stop-on-failure não pára em excepções).\n";
+    }
+
+    /**
+     * Pára o processo inteiro com UMA mensagem. Uma excepção aqui só falharia este
+     * teste, e os seguintes repetiriam a mesma falha de ligação. Os testes da guarda
+     * substituem isto para poderem observar a mensagem.
+     */
+    protected function abortRun(string $message): never
+    {
+        fwrite(STDERR, "\n".$message);
+
+        exit(2);
     }
 }

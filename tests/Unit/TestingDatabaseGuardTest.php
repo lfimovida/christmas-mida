@@ -254,12 +254,12 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         try {
             $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 't306', 'port' => 33306], 'lf_seguros'));
             $this->fail('A falha de ligação não chegou ao setUpTraits.');
-        } catch (RuntimeException $exception) {
+        } catch (RunAborted $exception) {
             // Âncora positiva: o refreshDatabase correu mesmo (a guarda deixou passar t306).
             $this->assertTrue($case->refreshDatabaseCalled);
             $this->assertStringContainsString('127.0.0.1:33306/t306', $exception->getMessage());
             $this->assertStringContainsString('DB_PORT', $exception->getMessage());
-            $this->assertSame($case->failure, $exception->getPrevious());
+            $this->assertSame(1, $case->aborts);
         }
     }
 
@@ -277,6 +277,7 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         } catch (QueryException $exception) {
             $this->assertTrue($case->refreshDatabaseCalled);
             $this->assertSame($case->failure, $exception);
+            $this->assertSame(0, $case->aborts);
         }
     }
 
@@ -384,10 +385,24 @@ class UnreachableDatabaseHarness extends TestingDatabaseGuardHarness
 {
     public ?QueryException $failure = null;
 
+    public int $aborts = 0;
+
     public function refreshDatabase(): void
     {
         $this->refreshDatabaseCalled = true;
 
         throw $this->failure;
     }
+
+    // O verdadeiro termina o processo; aqui lança, para o teste ver a mensagem.
+    protected function abortRun(string $message): never
+    {
+        $this->aborts++;
+
+        throw new RunAborted($message);
+    }
+}
+
+class RunAborted extends RuntimeException
+{
 }
