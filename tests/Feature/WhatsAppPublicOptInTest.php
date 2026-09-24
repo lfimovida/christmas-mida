@@ -251,4 +251,68 @@ class WhatsAppPublicOptInTest extends TestCase
 
         return [$consent->fresh(), $holder->fresh()];
     }
+
+    // ---- Art. 7(3): retirar tem de ser tão fácil como dar -----------------
+
+    /**
+     * After signing, the client can drop the WhatsApp permission on its own.
+     *
+     * The only withdrawal this page offered cancelled the whole RGPD consent —
+     * and with it the financing process. Someone who simply did not want the
+     * messages any more had to blow up his own application to stop them. This
+     * pins that the narrow withdrawal exists, clears the evidence with it, and
+     * leaves the process and the signed consent alone.
+     */
+    public function test_the_client_can_withdraw_only_the_whatsapp_permission(): void
+    {
+        [$consent, $holder] = $this->makePendingConsent();
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), $this->acceptPayload([
+            'whatsapp_opt_in' => true,
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $consent->token]), ['whatsapp_opt_in' => false])
+            ->assertRedirect(route('public.rgpd.show', ['token' => $consent->token]));
+
+        $holder->refresh();
+        $this->assertFalse((bool) $holder->whatsapp_opt_in);
+        // Nothing may survive that still reads as a permission.
+        $this->assertNull($holder->whatsapp_opt_in_at);
+        $this->assertNull($holder->whatsapp_opt_in_source);
+        $this->assertNull($holder->whatsapp_opt_in_text);
+        $this->assertNull($holder->whatsapp_opt_in_ip);
+
+        // The consent itself, and therefore the process, is untouched.
+        $this->assertNotNull($consent->fresh()->signed_at);
+    }
+
+    /** And can grant it again later — the same control, the other way. */
+    public function test_the_client_can_grant_it_again_after_withdrawing(): void
+    {
+        [$consent, $holder] = $this->makePendingConsent();
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), $this->acceptPayload());
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $consent->token]), ['whatsapp_opt_in' => true])
+            ->assertRedirect();
+
+        $holder->refresh();
+        $this->assertTrue((bool) $holder->whatsapp_opt_in);
+        $this->assertSame(AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, $holder->whatsapp_opt_in_source);
+        $this->assertNotNull($holder->whatsapp_opt_in_at);
+    }
+
+    /**
+     * A consent that was never signed has no channel to speak of, and a page
+     * showing that state must not be able to turn one on.
+     */
+    public function test_an_unsigned_consent_cannot_have_its_whatsapp_changed(): void
+    {
+        [$consent, $holder] = $this->makePendingConsent();
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $consent->token]), ['whatsapp_opt_in' => true])
+            ->assertNotFound();
+
+        $this->assertFalse((bool) $holder->fresh()->whatsapp_opt_in);
+    }
 }

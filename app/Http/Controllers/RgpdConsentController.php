@@ -517,4 +517,52 @@ class RgpdConsentController extends Controller
 
         return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
     }
+
+    /**
+     * Change JUST the WhatsApp permission, after the RGPD consent is signed.
+     *
+     * Article 7(3): withdrawing a consent has to be as easy as giving it. Until
+     * now the only thing this page offered was withdrawing the RGPD consent
+     * ITSELF, which cancels the financing process — a client who simply did not
+     * want WhatsApp any more had to blow up his own application to stop it, or
+     * phone someone. That is not a withdrawal mechanism, it is a deterrent.
+     *
+     * Deliberately NOT gated on isPending(): the whole point is that it works
+     * after signing. It touches nothing but the five opt-in columns, so the
+     * process, the consent and its evidence are untouched either way.
+     */
+    public function updateWhatsAppConsent(Request $request, string $token)
+    {
+        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+
+        // A refused or expired consent has no channel to speak of, and a page
+        // showing that state must not be able to turn one on.
+        if (! $consent->isSigned()) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'whatsapp_opt_in' => 'required|boolean',
+        ]);
+
+        $holder = $consent->accountHolder;
+        if ($holder) {
+            // recordWhatsAppOptIn owns the transition: it stamps the evidence on
+            // a grant and clears all five columns on a withdrawal, so a retired
+            // permission leaves nothing behind that still reads as one.
+            $holder->recordWhatsAppOptIn(
+                (bool) $validated['whatsapp_opt_in'],
+                AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+                AccountHolder::WHATSAPP_CONSENT_TEXT,
+                null,
+                $request->ip(),
+            );
+            // recordWhatsAppOptIn only assigns — every caller saves. accept()
+            // does it as part of saving the holder's corrected contact details;
+            // here there is nothing else to write, so it has to be explicit.
+            $holder->save();
+        }
+
+        return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
+    }
 }

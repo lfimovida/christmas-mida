@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useForm, usePage } from "@inertiajs/react";
+import { router, useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 
@@ -45,6 +45,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
     // confirmation factor to mitigate token-via-email leak vectors.
     const withdrawForm = useForm({ nif: "" });
     const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
+    const [whatsappSaving, setWhatsappSaving] = useState(false);
 
     // Validação no cliente em JS (sem validação nativa do HTML), para
     // mostrarmos as mensagens com o nosso próprio estilo em vez do popup do browser.
@@ -401,6 +402,43 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         {marketingConsent ? "autorizadas" : "não autorizadas"}.
                                     </p>
                                 )}
+
+                                {/* A autorização de WhatsApp, e a forma de a mudar.
+                                    Faltavam as duas: a pessoa picava a caixa e a
+                                    confirmação não a mencionava, e depois só podia
+                                    desfazê-la retirando o consentimento INTEIRO — o
+                                    que cancela o processo de financiamento. O Art.
+                                    7.3 do RGPD pede que retirar seja tão fácil como
+                                    dar; cancelar a candidatura para deixar de receber
+                                    mensagens não é uma forma de retirar, é um
+                                    dissuasor. */}
+                                <div className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                    <span className="font-bold">Contacto por WhatsApp: </span>
+                                    {whatsappOptIn?.granted ? "autorizado" : "não autorizado"}.
+                                    <button
+                                        type="button"
+                                        disabled={whatsappSaving}
+                                        onClick={() => {
+                                            setWhatsappSaving(true);
+                                            router.post(
+                                                route("public.rgpd.whatsapp", { token }),
+                                                { whatsapp_opt_in: !whatsappOptIn?.granted },
+                                                { preserveScroll: true, onFinish: () => setWhatsappSaving(false) },
+                                            );
+                                        }}
+                                        className="ml-2 font-bold text-[#8a6a00] underline underline-offset-2 hover:text-black disabled:opacity-50"
+                                    >
+                                        {whatsappSaving
+                                            ? "A guardar…"
+                                            : whatsappOptIn?.granted
+                                                ? "Retirar"
+                                                : "Autorizar"}
+                                    </button>
+                                    <span className="mt-1 block text-xs text-neutral-600">
+                                        Isto muda apenas o WhatsApp. O teu processo e o restante consentimento
+                                        mantêm-se, e continuas a receber tudo por email.
+                                    </span>
+                                </div>
 
                                 {/* Documentos como item explícito da prova — fica claro
                                     que o consentimento abrange também os documentos. */}

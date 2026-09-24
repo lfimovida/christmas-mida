@@ -242,6 +242,12 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
+    // withdrawing has to be as easy as giving, and the only withdrawal this page
+    // offered cancelled the financing process along with it.
+    Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
+        ->middleware('throttle:10,1')
+        ->name('public.rgpd.whatsapp');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
