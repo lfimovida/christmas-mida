@@ -338,6 +338,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
+    // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
+    // Lists every consultant and holds one contract file per consultant.
+    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
+    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+        ->prefix('painel/consulta-contratos')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
+            Route::get('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'show'])->whereNumber('userId')->name('consultant-contracts.show');
+            Route::post('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'store'])->whereNumber('userId')->name('consultant-contracts.store');
+            Route::patch('/{userId}/estado', [\App\Http\Controllers\ConsultantContractController::class, 'updateStatus'])->whereNumber('userId')->name('consultant-contracts.status');
+            Route::get('/{userId}/ficheiro', [\App\Http\Controllers\ConsultantContractController::class, 'view'])->whereNumber('userId')->name('consultant-contracts.view');
+            Route::delete('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'destroy'])->whereNumber('userId')->name('consultant-contracts.destroy');
+        });
+
     // Leads (CRM) — general consultant leads pipeline. Visibility is scoped in
     // the controller (consultant: own/assigned, manager: structure, top roles:
     // all), so the group only needs auth. Verified keeps it consistent with the
