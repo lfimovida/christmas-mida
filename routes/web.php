@@ -288,8 +288,9 @@ Route::middleware('auth')->group(function () {
     // Post-Training Follow-up routes
     // Admins (CEO, SuperAdmin, AcademyDirector) have full access; the trainee's
     // commercial superiors (TeamDirector, JDD, Coordinators) have read-only
-    // access — controller methods enforce the admin-vs-viewer split.
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
+    // access — controller methods enforce the admin-vs-viewer split. Not the
+    // Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
@@ -364,9 +365,9 @@ Route::middleware('auth')->group(function () {
         }],
     ], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
-        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
-        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
-        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
+        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse')->middleware('national-coordinator.blocked');
+        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads')->middleware('national-coordinator.blocked');
+        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts')->middleware('national-coordinator.blocked');
         Route::get('/equipa', [DashboardController::class, 'team'])->name('dashboard.team');
         Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
         Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
@@ -454,15 +455,18 @@ Route::middleware('auth')->group(function () {
     });
 
     // Documents routes (accessible to all authenticated users)
-    Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
-    Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
-    Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    // …except the Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::middleware('national-coordinator.blocked')->group(function () {
+        Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
+        Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
+        Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    });
 
     // Vouchers routes (accessible to all authenticated users)
     Route::get('/vales', [VouchersController::class, 'index'])->name('vouchers');
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
-    Route::get('/calendario', CalendarController::class)->name('calendar');
+    Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
 
     // Insurance simulations — credit-only users are walled off.
     Route::middleware('insurance.access')->group(function () {
@@ -995,7 +999,7 @@ Route::middleware('auth')->group(function () {
     })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
-    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
+    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index')->middleware('national-coordinator.blocked');
 
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');

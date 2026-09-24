@@ -43,11 +43,16 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
 
     // For AdministrativeCoordinator, only show "Área Administrativa" and "Geral"
     // For Coordinator and NationalCoordinator, hide "Gestão Financeira"
+    // NationalCoordinator also has no "Área Administrativa", "Área de Marketing"
+    // or "Geral" — their pages refuse the role too (NationalCoordinatorBlockedRoutes)
     const shouldShowSection = (sectionName) => {
         if (userRole === 'AdministrativeCoordinator') {
             return sectionName === 'Área Administrativa' || sectionName === 'Geral';
         }
-        if (userRole === 'Coordinator' || userRole === 'NationalCoordinator') {
+        if (userRole === 'NationalCoordinator') {
+            return !['Gestão Financeira', 'Área Administrativa', 'Área de Marketing', 'Geral'].includes(sectionName);
+        }
+        if (userRole === 'Coordinator') {
             return sectionName !== 'Gestão Financeira';
         }
         // For CEO and others, show all sections

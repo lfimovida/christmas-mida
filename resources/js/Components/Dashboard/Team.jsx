@@ -1,4 +1,4 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
@@ -295,7 +295,11 @@ export default function TeamDashboard({ resultados }) {
         ? (selectedMember ? { user_id: selectedMember } : networkParam)
         : branchParam;
 
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         ...memberParam,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
@@ -315,7 +319,7 @@ export default function TeamDashboard({ resultados }) {
     // six weeks and contradicted the model's docblock, which already promised
     // that the counter, this list's filter and the "pendentes de meses
     // anteriores" banner all read the same rule (LF-1374).
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         ...memberParam,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('team_insurance_proposals'),
