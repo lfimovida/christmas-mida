@@ -4,7 +4,7 @@ import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import { toggleHealthOption, splitHealthOptionals } from "@/lib/healthOptionSelection";
-import { healthCoverageLines } from "@/lib/healthCoverageCatalog";
+import { healthCoverageLines, formatHealthPremium } from "@/lib/healthCoverageCatalog";
 import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 
 // Uma linha de cobertura opcional. A linha INTEIRA é o comando: o conteúdo vive
@@ -128,25 +128,21 @@ const OptionalCoverageRow = ({ item, planKey, onOptionalToggle }) => {
 };
 
 const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle, frequency, onFrequencyChange, melhorOpcao }) => {
-    // Format currency
-    const formatCurrency = (value) => {
-        if (!value) return "0,00";
-        return new Intl.NumberFormat("pt-PT", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(value);
-    };
-
     const planKey = planType === 40 ? 'simples' : planType === 41 ? 'completo' : 'total';
     const displayPremium = frequency === 'annual' ? monthlyPremium * 12 : monthlyPremium;
 
     return (
         <div className="p-2">
             <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-lf-orange ring-offset-2' : ''}`}>
+                {/* LF-100328 — a 320 px o cabeçalho tem ~250 px: o nome do plano,
+                    o «Recomendado» e um prémio de 7 dígitos («1.028.806,58 €») não
+                    cabem lado a lado. Com `flex-wrap` o prémio desce para a linha
+                    de baixo (encostado à direita por `ml-auto`) em vez de sair do
+                    cartão. Medido em tests/js/healthTotalCabeEmTelemovel. */}
                 <div className="p-4 pl-6 relative">
-                    <div className="flex justify-between">
+                    <div className="flex flex-wrap justify-between gap-2">
                         <div className="flex flex-col space-y-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <p className="text-2xl">
                                     <b>{name}</b>
                                 </p>
@@ -163,9 +159,9 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             </p>
                         </div>
 
-                        <div className="flex flex-col space-y-2">
+                        <div className="flex flex-col space-y-2 ml-auto">
                             <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
-                                <b>{formatCurrency(displayPremium)} €</b>
+                                <b>{formatHealthPremium(displayPremium)}</b>
                             </span>
                             <div
                                 className="cursor-pointer text-white flex justify-end text-xs rounded-full"
@@ -176,12 +172,16 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                         </div>
                     </div>
                 </div>
-                <div className="bg-white p-6 text-primary rounded-3xl">
+                {/* LF-100328 — padding menor abaixo de `sm`: a 320 px, com `p-6` aqui
+                    e `p-2` na linha, cada linha ficava com 224 px úteis e não cabiam
+                    «Hospitalização» + «100.000 €» nem o «Sem limite» ao lado do nome
+                    (as quantias partiam-se e os valores entravam no padding). */}
+                <div className="bg-white p-3 sm:p-6 text-primary rounded-3xl">
                     {mandatory.map((item, i) => {
                         return (
                             <div
                                 key={i}
-                                className="flex justify-between items-center gap-2 border-b-2 p-2 border-primary"
+                                className="flex justify-between items-center gap-2 border-b-2 px-1 py-2 sm:p-2 border-primary"
                             >
                                 <span className="font-light flex-1 break-words">
                                     {item.l}
