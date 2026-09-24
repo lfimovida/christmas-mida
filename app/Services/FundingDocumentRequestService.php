@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
+use App\Support\FinancingType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,14 @@ class FundingDocumentRequestService
      * NOT block the stage transition — it just sets the `docs_request_send_failed`
      * flag so the consultant can resend from the proposal detail UI.
      */
-    public static function dispatch(Proposal $proposal): bool
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. Optional and by reference so the existing callers are
+     *         untouched — only the resend button needs to report which channels
+     *         the client was actually written to.
+     */
+    public static function dispatch(Proposal $proposal, &$whatsapp = null): bool
     {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
@@ -81,6 +89,52 @@ class FundingDocumentRequestService
 
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
+
+        // Also send the docs request via WhatsApp when the channel is enabled +
+        // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
+        // service — never affects the email flow or the stage transition.
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        // The financing type goes through the label rule, like every other
+        // surface that shows it to a client — the email's Blade and both public
+        // pages already do. Sending the stored value raw dropped the
+        // "(Novo Banco)" that the rest of the app adds to Crédito ao Consumo.
+        $financingLabel = FinancingType::labelOrGeneric($details->financing_type);
+
+        $whatsapp = WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_request',
+            [
+                $firstHolder->name,
+                $financingLabel,
+                $uploadUrl,
+            ],
+            // Snapshot of the Meta template body, using all THREE variables in
+            // order ({{1}} name, {{2}} financing type, {{3}} link).
+            //
+            // "precisamos dos seus documentos" and NOT "faltam documentos": this is
+            // the FIRST time we ask. "Faltam" reads as a complaint about an
+            // incomplete submission, and had the client looking for something he
+            // had never sent — he has just signed the RGPD. The email for this
+            // same event says "solicitamos o envio dos seguintes documentos"; the
+            // reminder is the one that may say "continuam em falta".
+            //
+            // "no seu processo de {X}" and NOT "do seu {X}": the type is the only
+            // value in this codebase that gets written inside a Portuguese
+            // sentence rather than as a standalone label, and the possessive did
+            // not agree with most of the list — "do seu Nova Aquisição", "do seu
+            // Transferência". Naming the process instead of the product agrees
+            // with every value, the legacy free-text ones included ("processo de
+            // Transferência BBVA").
+            //
+            // The trailing "Obrigado." mirrors the approved template and is not
+            // decoration: Meta refuses a template whose body ends in a variable,
+            // so every one of ours that ends in a link carries a closing word.
+            // The snapshot is the ledger's record of what the client was actually
+            // sent, so it has to match.
+            "Olá {$firstHolder->name}, para avançarmos com a análise do seu processo de {$financingLabel} no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
+        );
 
         // Audit the RGPD-complete milestone in ProposalStatusHistory. We
         // deliberately don't write "RGPD Submetido" to the stage column (it
@@ -318,6 +372,27 @@ class FundingDocumentRequestService
             ]);
         }
 
+        // Same news on WhatsApp (LF-152). No link: there is nothing for the
+        // client to do here, it is the positive close of the validation loop.
+        //
+        // loadProposalDetails() again rather than reusing the try block's
+        // locals: if that block threw before loading them, reading the relation
+        // here would be a lazy load, and preventLazyLoading is on outside
+        // production.
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_approved',
+            [$firstHolder?->name, $financingLabel],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de {$financingLabel} foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
+        );
+
         return true;
     }
 
@@ -414,6 +489,21 @@ class FundingDocumentRequestService
                 'error'       => $e->getMessage(),
             ]);
         }
+
+        // Same devolution on WhatsApp (LF-152). The explanatory note is
+        // deliberately NOT a template variable: it is one line per justification
+        // and Meta rejects parameters containing newlines. The link carries it —
+        // the public upload page renders the note at the top.
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_rejected',
+            [$firstHolder?->name, $financingLabel, $uploadUrl],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de {$financingLabel} foi devolvida e precisa de correções. Veja o que corrigir e reenvie aqui: {$uploadUrl} Obrigado.",
+        );
 
         // Internal copy for the consultor. Recipient resolved via creator_id
         // by EmailNotificationService — admin can disable this in the settings.

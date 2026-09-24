@@ -316,6 +316,65 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
+    // Outbound transactional channel (LF-152 Phase 1). INERT without
+    // credentials: the WhatsAppService sends NOTHING unless the credentials are
+    // set, the admin switch on /admin/definicoes-email is on (GeneralSetting
+    // `whatsapp_enabled`) AND the target client has opted in.
+    'whatsapp' => [
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'token' => env('WHATSAPP_TOKEN'),
+        'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        // Locale of the Meta-approved templates (templates are per-locale).
+        'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),
+        // App secret used to verify inbound webhook signatures (X-Hub-Signature-256).
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        // Token echoed back during Meta's webhook verification handshake (GET).
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
+        // How long an inbound message we could not attach to a process is kept
+        // in `whatsapp_unmatched_messages` before `whatsapp:purge-unmatched`
+        // deletes it. Those rows hold a stranger's phone number and whatever he
+        // typed, with no consent behind either, so the default is deliberately
+        // short: 90 days is long enough for someone to notice a client writing
+        // from a new number and fix the contact on the process, and short
+        // enough that the table never becomes a quiet archive of other people's
+        // messages. Raise it only with a reason.
+        'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // Maps our notification type keys → Meta-approved template names.
+        //
+        // Single source of truth: templateName() and the Email/Email+WhatsApp
+        // selector on /admin/definicoes-email both read this same array, so a
+        // type only becomes routable through WhatsApp once it has a line here —
+        // and the admin toggle appears the moment it does.
+        //
+        // This list is deliberately NOT shown to the credit team. It used to be
+        // printed in the process conversation panel, where eight Meta template
+        // names answered an integration question nobody on that screen had
+        // asked. If it is ever surfaced again, the place is /admin.
+        //
+        // An entry whose template is NOT yet approved on the WABA is inert but
+        // noisy: the send is refused and logged ("No WhatsApp template mapped"
+        // is the missing-entry case; an unapproved NAME comes back from Meta as
+        // an error on the ledger row). The channel toggle is per type, so the
+        // safe order is: approve on Meta → turn the type's channel to "both".
+        'templates' => [
+            // Phase 1 — approved and in use.
+            'rgpd_consent_request' => env('WHATSAPP_TEMPLATE_RGPD_CONSENT', 'rgpd_consent_request'),
+            'funding_documents_request' => env('WHATSAPP_TEMPLATE_DOCS_REQUEST', 'funding_documents_request'),
+
+            // The rest of the client-facing credit flow. Each has a trigger
+            // point wired; each still needs L&F to create and get the template
+            // approved on their own Meta account (guia-app-whatsapp, Passo 13)
+            // before the admin routes the type through WhatsApp.
+            'rgpd_consent_reminder' => env('WHATSAPP_TEMPLATE_RGPD_REMINDER', 'rgpd_consent_reminder'),
+            'funding_documents_reminder' => env('WHATSAPP_TEMPLATE_DOCS_REMINDER', 'funding_documents_reminder'),
+            'funding_documents_rejected' => env('WHATSAPP_TEMPLATE_DOCS_REJECTED', 'funding_documents_rejected'),
+            'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
+            'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
+            'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
+        ],
+    ],
+
     // Correlação dos emails com os bancos (LF-100095 / LF-1094 / LF-1095).
     'bank_email' => [
         // A auto-resposta a emails sem assunto/ID ainda NÃO existe: a rejeição

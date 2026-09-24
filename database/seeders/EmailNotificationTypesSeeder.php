@@ -561,6 +561,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-152 — recipients are resolved in code (the assigned GC AND the
+            // responsible consultant, two fields), so this row exists for the
+            // on/off switch in Definições de Email. Empty roles on purpose:
+            // filled roles would send a second, duplicate copy.
+            [
+                'key' => 'whatsapp_client_replied',
+                'name' => 'Cliente respondeu por WhatsApp',
+                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
             [
                 'key' => 'process_note_added',
                 'name' => 'Nova Nota em Processo de Financiamento',

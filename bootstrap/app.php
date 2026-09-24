@@ -75,6 +75,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
+
+            // WhatsApp delivery-status webhook (Meta signs its POSTs; the
+            // controller verifies X-Hub-Signature-256) — LF-152.
+            'webhooks/whatsapp',
         ]);
 
         $middleware->web(append: [
