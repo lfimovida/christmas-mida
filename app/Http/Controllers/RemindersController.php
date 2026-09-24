@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\BirthdayReminderService;
+use App\Services\Reminders\ClientContactVisibility;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -96,6 +97,9 @@ class RemindersController extends Controller
             // Gated by the same roles as the rvs.sync route (CEO/FD) — showing
             // it to anyone else would link straight into a 403.
             'canSync'     => $user->hasAnyRole(AtRiskPolicyService::SEE_ALL_ROLES),
+            // LF-100324 — o cargo não vê o cliente (as linhas vêm sem nome, NIF
+            // nem contacto): a página diz isso em vez de «só com atraso».
+            'clientDataHidden' => ClientContactVisibility::hidesClientIdentity($user),
         ]);
     }
 

@@ -66,13 +66,23 @@ class ClientContactVisibility
     /** @var array<string,true> */
     private array $policyNumbers = [];
 
+    /**
+     * LF-100324 — este papel não vê o cliente de todo: nem contacto, nem nome,
+     * nem NIF. É a mesma lista que tira o contacto (NEVER_ROLES), não uma
+     * segunda: quem nunca vê o telefone também não recebe quem é o tomador.
+     */
+    public static function hidesClientIdentity(?User $viewer): bool
+    {
+        return $viewer !== null && $viewer->hasAnyRole(self::NEVER_ROLES);
+    }
+
     /** O que o papel do utilizador decide antes de olhar para a apólice. */
     public static function roleVerdict(?User $viewer): ?bool
     {
         if (! $viewer) {
             return null;
         }
-        if ($viewer->hasAnyRole(self::NEVER_ROLES)) {
+        if (self::hidesClientIdentity($viewer)) {
             return false;
         }
         if ($viewer->hasAnyRole(self::FULL_ACCESS_ROLES)) {
