@@ -66,7 +66,9 @@ for (const [role, spec] of Object.entries(fixture)) {
     test(`${role}: com o routeAccess do servidor desenha exatamente as rotas do ficheiro`, async () => {
         const routes = await render(spec.cards, role, spec.routeAccess);
         assert.ok(routes.length > 0, 'nenhum cartão desenhado');
-        assert.deepStrictEqual(routes, spec.routes);
+        // Conjunto (com repetições), não ordem: reordenar cartões não obriga a
+        // mexer no ficheiro; um cartão a mais, a menos ou duplicado sim.
+        assert.deepStrictEqual([...routes].sort(), [...spec.routes].sort());
     });
 }
 

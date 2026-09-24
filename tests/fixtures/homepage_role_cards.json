@@ -9,6 +9,8 @@
                 "admin.houses.index",
                 "admin.real-estate.settings",
                 "admin.real-estate.analytics",
+                "real-estate-agent.leads",
+                "real-estate-agent.statistics",
                 "simulate",
                 "documents",
                 "calendar",
@@ -18,30 +20,36 @@
         "NorthCoordinator": {
             "page": "Homepage/NorthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
+            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
                 "simulate",
+                "processes",
                 "documents",
                 "calendar",
+                "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
+                "academy.candidates.index",
                 "post-training-followup.index"
             ]
         },
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
+            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
                 "simulate",
+                "processes",
                 "documents",
                 "calendar",
+                "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
+                "academy.candidates.index",
                 "post-training-followup.index"
             ]
         }

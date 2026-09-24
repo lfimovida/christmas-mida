@@ -48,7 +48,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-const LARGURAS = [375, 390, 768, 1024, 1280, 1366];
+const LARGURAS = [320, 375, 390, 768, 1024, 1280, 1366];
 const NOME_LONGO = 'Ambulatório Consultas';
 const VALOR_LONGO = '8 consultas, 2 exames e 2 análises por ano';
 
@@ -94,14 +94,33 @@ const OBRIGATORIAS = {
     41: [cob(0, 'COBERTURA PRINCIPAL', 0, 332.35), cob(19, 'CMP SAUDE 3', 0, 6.06), cob(22, 'PARTO', 0, 65.49)],
     42: [cob(0, 'COBERTURA PRINCIPAL', 0, 332.35), cob(19, 'CMP SAUDE 3', 0, 6.06), cob(22, 'PARTO', 0, 65.49)],
 };
+// LF-100328 — a grelha DESCONTOS entra na página (o formato é o que o
+// componente lê: `value` em fração, `numberOfProducts`).
+const DESCONTOS = [
+    { value: 0.05, numberOfProducts: 2 },
+    { value: 0.075, numberOfProducts: 3 },
+    { value: 0.1, numberOfProducts: 4 },
+];
 const data = {
     numberOfPeople: 1,
+    descontos: DESCONTOS,
     opcoesPlano: [40, 41, 42].map((tipo) => ({
         tipo,
         premioTotal: tipo === 40 ? 151.11 : tipo === 41 ? 403.9 : 1205.34,
+        // LF-100328 — um plano recomendado: o «Recomendado» ocupa o cabeçalho
+        // ao lado do nome e tem de caber a 320 px.
+        melhorOpcao: tipo === 41,
         coberturasObrigatorias: OBRIGATORIAS[tipo],
         coberturasOpcionais: DEZ_OPCIONAIS,
     })),
+};
+
+// LF-100328 — a mesma página com prémios de 7 dígitos (#grande): o cabeçalho
+// de cada cartão mostra «1.028.806,58 €» por mês. Não é um prémio realista; é
+// o maior número que o cabeçalho pode ter de mostrar sem sair do cartão.
+const dataGrande = {
+    ...data,
+    opcoesPlano: data.opcoesPlano.map((p, i) => ({ ...p, premioTotal: 12_345_678.9 + i })),
 };
 
 const entry = join(dir, 'entry.jsx');
@@ -111,7 +130,7 @@ writeFileSync(
      import SimulatorHealthResult from '${join(root, 'resources/js/Components/Simulator/SimulatorHealthResult.jsx')}';
      window.route = (name) => '/__route__/' + name;
      createRoot(document.getElementById('app')).render(
-         <SimulatorHealthResult data={${JSON.stringify(data)}} simulationToken="t" isPublic={true} onNewSimulation={() => {}} />
+         <SimulatorHealthResult data={location.hash === '#grande' ? ${JSON.stringify(dataGrande)} : ${JSON.stringify(data)}} simulationToken="t" isPublic={true} onNewSimulation={() => {}} />
      );`,
 );
 
@@ -225,6 +244,73 @@ async function medirLinha(page, nome) {
     }, { nome });
 }
 
+/**
+ * LF-100328 — F. NENHUM TEXTO SAI DO SEU SÍTIO. Mede cada pedaço de texto da
+ * página (um Range sobre o nó de texto dá a caixa das LETRAS, não a do
+ * elemento, que pode ser mais larga ou mais estreita do que o que se vê) e
+ * compara-o com:
+ *   • a CAIXA DE CONTEÚDO da linha de cobertura, sem o padding — «Sem limite»
+ *     entrava 6 px no padding da linha a 320 px, e a caixa exterior da linha
+ *     (o que o controlo E mede) não o via;
+ *   • o cartão do plano (o bloco azul arredondado);
+ *   • cada caixa da grelha DESCONTOS;
+ *   • a janela.
+ * Devolve também quantos pedaços mediu e quais, para a âncora positiva.
+ */
+async function textosForaDoSitio(page) {
+    return page.evaluate(() => {
+        const caixaConteudo = (el) => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return {
+                left: r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth),
+                right: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth),
+            };
+        };
+        const fora = [];
+        const medidos = [];
+        const walker = document.createTreeWalker(document.getElementById('app'), NodeFilter.SHOW_TEXT);
+        for (let no; (no = walker.nextNode());) {
+            const texto = no.textContent.trim();
+            if (!texto) continue;
+            const el = no.parentElement;
+            if (el.closest('.sr-only')) continue;
+            const range = document.createRange();
+            range.selectNodeContents(no);
+            const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+            if (rects.length === 0) continue;
+            const esq = Math.min(...rects.map((r) => r.left));
+            const dir = Math.max(...rects.map((r) => r.right));
+            medidos.push(texto);
+            const limites = [['janela', { left: 0, right: window.innerWidth }]];
+            const linha = el.closest('div.flex.border-b-2');
+            if (linha) limites.push(['linha (sem padding)', caixaConteudo(linha)]);
+            const cartao = el.closest('.bg-accent.rounded-3xl');
+            if (cartao) limites.push(['cartão', cartao.getBoundingClientRect()]);
+            const desconto = el.closest('.bg-accent.rounded-2xl');
+            if (desconto) limites.push(['caixa de desconto', caixaConteudo(desconto)]);
+            for (const [onde, c] of limites) {
+                const excesso = Math.max(dir - c.right, c.left - esq);
+                if (excesso > 0.5) fora.push(`«${texto}» sai ${excesso.toFixed(1)} px da ${onde}`);
+            }
+        }
+        return { fora, medidos };
+    });
+}
+
+async function verificarTextos(page, rotulo) {
+    const t = await textosForaDoSitio(page);
+    // Âncora positiva: a medição viu as linhas que interessam (uma quantia,
+    // o «Sem limite», o valor longo e a grelha DESCONTOS). Sem isto, uma
+    // página vazia passava «nenhum texto fora».
+    for (const esperado of ['100.000 €', 'Sem limite', VALOR_LONGO, 'DESCONTOS DISPONÍVEIS', '2 Produtos', 'Recomendado']) {
+        assert(t.medidos.includes(esperado), `${rotulo}: premissa — mediu o texto «${esperado}»`);
+    }
+    assert(t.fora.length === 0, `${rotulo}: nenhum texto sai da linha, do cartão, da caixa de desconto nem da janela (${t.fora.join('; ') || 'nenhum'})`);
+    const scroll = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    assert(scroll[0] <= scroll[1], `${rotulo}: sem scroll horizontal (${scroll[0]} <= ${scroll[1]})`);
+}
+
 for (const largura of LARGURAS) {
     console.log(`\n-- ${largura} px --`);
     const page = await browser.newPage({ viewport: { width: largura, height: 900 } });
@@ -275,7 +361,7 @@ for (const largura of LARGURAS) {
             for (const b of document.querySelectorAll('p > b')) {
                 const cartao = b.closest('.p-2');
                 if (!cartao) continue;
-                for (const linha of cartao.querySelectorAll('.bg-white.p-6 > div.flex')) {
+                for (const linha of cartao.querySelectorAll('div.flex.border-b-2')) {
                     const [nomeEl, valorEl] = linha.children;
                     const valor = valorEl.textContent.trim();
                     if (!/€$/.test(valor)) continue;
@@ -296,6 +382,31 @@ for (const largura of LARGURAS) {
         const partidas = quantias.filter((q) => q.linhas !== 1 || !q.dentro).map((q) => q.onde);
         assert(partidas.length === 0,
             `${largura} px: nenhuma quantia em euros parte nem sai da linha, nos três cartões (partidas: ${partidas.join('; ') || 'nenhuma'})`);
+    }
+    // F. nenhum texto fora do sítio — com os prémios normais e com prémios
+    //    de 7 dígitos no cabeçalho de cada cartão.
+    await verificarTextos(page, `${largura} px`);
+    await page.goto(`${urlBase}#grande`, { waitUntil: 'load' });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('p > b');
+    const premios = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-3xl span.text-lg b')].map((b) => b.textContent.trim()));
+    assert(premios.length === 3 && premios.every((p) => /^\d\.\d{3}\.\d{3},\d{2} €$/.test(p)),
+        `${largura} px: premissa — os três prémios têm 7 dígitos (vi ${premios.join(' | ')})`);
+    await verificarTextos(page, `${largura} px, prémio de 7 dígitos`);
+    // G. o prémio fica encostado à direita do cabeçalho, também quando desce
+    //    para a linha de baixo (a 320 px, com 7 dígitos).
+    const cabecalhos = await page.evaluate(() => [...document.querySelectorAll('.bg-accent.rounded-3xl span.text-lg')].map((premio) => {
+        const linha = premio.closest('.flex-wrap');
+        const p = premio.getBoundingClientRect();
+        const l = linha.getBoundingClientRect();
+        const titulo = linha.querySelector('p > b').getBoundingClientRect();
+        return { desceu: p.top >= titulo.bottom, folgaDireita: l.right - p.right };
+    }));
+    assert(cabecalhos.length === 3, `${largura} px: premissa — três cabeçalhos com prémio (vi ${cabecalhos.length})`);
+    assert(cabecalhos.every((c) => Math.abs(c.folgaDireita) <= 1),
+        `${largura} px: o prémio fica encostado à direita do cabeçalho (folgas ${cabecalhos.map((c) => c.folgaDireita.toFixed(1) + (c.desceu ? ' px, desceu' : ' px')).join(' | ')})`);
+    if (largura === 320) {
+        assert(cabecalhos.some((c) => c.desceu), '320 px: premissa — com 7 dígitos o prémio desce para a linha de baixo (é o caso que o `ml-auto` resolve)');
     }
     await page.close();
 }

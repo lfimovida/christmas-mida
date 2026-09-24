@@ -108,10 +108,15 @@ class ProcessDetailWithoutProposalDetailsTest extends TestCase
 
     /**
      * O caminho exacto do cliente a 23/09: os processos de crédito do
-     * QaAccountsSeeder (LF-100274) nascem com `number` QA-C-…, na etapa «Novo»,
+     * QaAccountsSeeder (LF-100274) nasciam com `number` QA-C-…, na etapa «Novo»,
      * atribuídos ao próprio criador e SEM linha em funding_proposals. O CEO
      * abre-os a partir da lista da etapa (?from=stage&filter=Novo) e tem de
      * ver a página, com titulares vazios — não o 500 do log.
+     *
+     * Desde a LF-100332 o seeder cria a ficha e o titular, por isso este teste
+     * fabrica ele próprio o processo sem ficha, com a forma exacta das linhas
+     * que ficaram em dev antes disso (e de qualquer processo cuja ficha tenha
+     * sido apagada). Não depende do seeder e não deve passar a depender.
      */
     public function test_the_ceo_opens_a_qa_seeded_credit_process_from_the_stage_list(): void
     {

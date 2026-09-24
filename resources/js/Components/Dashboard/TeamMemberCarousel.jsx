@@ -189,9 +189,9 @@ function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick })
                         textClass="text-base"
                     />
 
-                    {/* In "Com equipa" the card says how many people it is
-                        carrying, so the switch above it does not have to be taken
-                        on faith. A drawn "stack" of rings behind the avatar was
+                    {/* On the Equipa tab the card says how many people it is
+                        carrying, so the «Inclui a estrutura» chip does not have
+                        to be taken on faith. A drawn "stack" of rings behind the avatar was
                         tried first and read as a rendering fault. */}
                     {teamSize > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-accent-light/60 px-2 py-0.5 text-[10px] font-bold text-primary">

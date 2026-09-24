@@ -650,7 +650,7 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-pending-side');
 
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
 
         // LF-148 — assign/reassign/clear the Gestor(a) de Crédito of a credit
@@ -670,7 +670,7 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
@@ -822,9 +822,16 @@ Route::middleware('auth')->group(function () {
     });
 
     // Real Estate Agent routes
-    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
+    // LF-100326 — o Gestor(a) de Imobiliário VÊ as estatísticas e as leads dos
+    // agentes (decisão do André, 24/09): as duas páginas de leitura abrem aos
+    // papéis de RealEstateAgentController::VIEWER_ROLES. Criar/editar/apagar
+    // uma lead continua só do agente dono dela.
+    Route::middleware(['auth', 'role:'.implode('|', \App\Http\Controllers\RealEstateAgentController::VIEWER_ROLES)])->group(function () {
         Route::get('/agente-imobiliario/estatisticas', [\App\Http\Controllers\RealEstateAgentController::class, 'statistics'])->name('real-estate-agent.statistics');
         Route::get('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'leads'])->name('real-estate-agent.leads');
+    });
+
+    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
         Route::post('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'storeLead'])->name('real-estate-agent.leads.store');
         Route::put('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'updateLead'])->name('real-estate-agent.leads.update');
         Route::delete('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'deleteLead'])->name('real-estate-agent.leads.delete');

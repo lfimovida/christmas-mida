@@ -26,6 +26,9 @@ final class ProcessManagementAccess
         'JuniorDistrictDirector',
         'Coordinator',
         'NationalCoordinator',
+        // LF-100326 — os regionais entram como o Coordenador (decisão do André).
+        'NorthCoordinator',
+        'SouthCoordinator',
         'AdministrativeCoordinator',
         'OperationsDirector',
         'FinancialDirector',

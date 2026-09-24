@@ -264,11 +264,12 @@ class TeamDashboardNumbersTest extends TestCase
      * The DE's half of the main fix, on a DE that can actually show it.
      *
      * Every other DE assertion in this file uses a FLAT team — the shape of
-     * DE 14 on dev — and `test_equipa_of_a_de_with_a_flat_team_is_the_same_in
-     * _both_scopes` proves on purpose that the two modes agree there. By
-     * construction none of them can tell which mode is active, so dropping
-     * 'TeamDirector' from TEAM_TAB_SUBTREE_ROLES used to leave the whole file
-     * green while the DE silently lost half the fix.
+     * DE 14 on dev (`test_equipa_of_a_de_with_a_flat_team_counts_the
+     * _consultants_and_names_no_structure`). On a flat team the subtree and
+     * the direct reports are the same people, so none of them can tell
+     * whether the subtree is being counted; before the #367 dropping the DE
+     * from the per-role default left the whole file green while the DE
+     * silently lost half the fix.
      *
      * Fixture modelled on the staging the browser validation ran against:
      * a Diretor de Equipa with TWO direct consultants, each of whom has a
@@ -388,17 +389,31 @@ class TeamDashboardNumbersTest extends TestCase
         }
     }
 
-    public function test_equipa_of_a_de_with_a_flat_team_is_the_same_in_both_scopes(): void
+    /**
+     * LF-100336 — um DE com uma equipa rasa (a forma do DE 14 em dev): o
+     * carrossel são consultores e nenhum tem ninguém abaixo.
+     *
+     * Conta só os consultores (250; o 999 do próprio DE é do Pessoal) e diz
+     * que não há estrutura a somar — scope_available=false, que é o que
+     * esconde o chip «Inclui a estrutura» no gráfico e na lista.
+     *
+     * O nome antigo («is the same in both scopes») vinha do interruptor
+     * Individual / Com equipa que o #367 tirou. O que sobra dos dois âmbitos
+     * é só o parâmetro team_scope de URLs antigos, que tem de continuar a não
+     * mudar nada.
+     */
+    public function test_equipa_of_a_de_with_a_flat_team_counts_the_consultants_and_names_no_structure(): void
     {
         $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
 
         $this->policy($this->deConsultant, $thisMonth, null, 250);
         $this->policy($this->de, $thisMonth, null, 999);
 
-        // Nobody under the consultant, so the switch is not even offered and
-        // the default cannot change a number.
+        // Sem parâmetro (o que o DE vê ao chegar) e com os dois valores que o
+        // Team.jsx antigo escrevia: a mesma resposta nos três.
         foreach ([[], ['team_scope' => 'personal'], ['team_scope' => 'team']] as $query) {
             $this->team($this->de, $query)->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.team.scope', 'team')
                 ->where('resultados.team.scope_available', false)
                 ->where('resultados.team.scope_ids', [$this->deConsultant->id])
                 ->where('resultados.policies.aprovadas', 1)
@@ -473,9 +488,9 @@ class TeamDashboardNumbersTest extends TestCase
      * LF-100305 — depois do #367, a Equipa é a estrutura para QUALQUER papel,
      * e os separadores de rede (C's/DE's/DDJ's) continuam individuais.
      *
-     * Substitui "the hierarchy default is only for the DE and the DDJ": o
-     * default por papel (defaultTeamScope) deixou de ser lido — o controller
-     * decide só por `$networkRole === null`. O que fica a guardar:
+     * Substitui "the hierarchy default is only for the DE and the DDJ": já
+     * não há default por papel (o defaultTeamScope() foi apagado no LF-100336)
+     * — o controller decide só por `$networkRole === null`. O que fica a guardar:
      *
      *  - o CEO na /painel/equipa conta a estrutura inteira (40 + 60), também
      *    com o team_scope=personal de um URL antigo;

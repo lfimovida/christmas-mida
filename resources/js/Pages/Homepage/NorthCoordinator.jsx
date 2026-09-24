@@ -15,7 +15,7 @@ export default function NorthCoordinatorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <RegionalCoordinatorResponsibilities />
+                    <RegionalCoordinatorResponsibilities user={auth?.user} />
                 </div>
             </section>
         </HomepageLayout>

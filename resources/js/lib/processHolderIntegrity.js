@@ -58,3 +58,46 @@ export function holdersIntegrityBanner({ fundingProposal } = {}) {
             + 'Pede à equipa técnica para repor os titulares antes de trabalhar o processo.',
     };
 }
+
+export const DOCS_LINE_PENDING = 'pending';
+export const DOCS_LINE_COMPLETE = 'complete';
+
+/**
+ * Linha de estado dos documentos no cartão de um titular (LF-100332).
+ *
+ * O pedido de documentos pertence ao PROCESSO, não à ficha: se a ficha de
+ * financiamento foi apagada depois de o cliente submeter, o pedido continua
+ * lá, `submitted_at` preenchido, e o cartão do 1.º titular (que se desenha
+ * sempre, mesmo vazio) mostrava «✅ Todos os documentos foram submetidos»
+ * logo por baixo da faixa laranja «Processo sem ficha de financiamento». A
+ * frase verde afirma que a documentação do titular está completa — sem ficha,
+ * ou com ficha mas sem nenhum titular, não há titular a quem ela se refira,
+ * por isso não se desenha.
+ *
+ * A linha âmbar (à espera / devolvido / faltam N) mantém-se: é um pedido
+ * pendente e é verdade com ou sem ficha.
+ *
+ * @param {object} args
+ * @param {object|null|undefined} args.fundingProposal  `proposal.fundingProposal` tal como vem do showDetail
+ * @param {boolean} args.docsSubmitted
+ * @param {number}  args.docsMissing
+ * @returns {null|'pending'|'complete'}
+ */
+export function holderDocsStatusLine({ fundingProposal, docsSubmitted = false, docsMissing = 0 } = {}) {
+    if (docsMissing > 0 || !docsSubmitted) {
+        return DOCS_LINE_PENDING;
+    }
+
+    // Sem titular não há linha verde. Cobre os dois casos em que
+    // holdersIntegrityBanner desenha uma faixa laranja: sem ficha (não há
+    // ficha, logo não há titulares) e ficha sem nenhum titular (revisão do
+    // #396). É a mesma regra que decide a faixa, por isso as duas não se
+    // podem contradizer.
+    const fp = fundingProposal || {};
+    const holders = Array.isArray(fp.accountHolders) ? fp.accountHolders : [];
+    if (holders.length === 0) {
+        return null;
+    }
+
+    return DOCS_LINE_COMPLETE;
+}
