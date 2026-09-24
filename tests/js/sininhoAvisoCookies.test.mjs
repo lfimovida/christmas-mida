@@ -226,6 +226,55 @@ await test('com «Personalizar» o aviso volta à forma em coluna, mesmo numa ja
     await page.close();
 });
 
+// Revisão do #392 — na forma compacta o grupo de botões encolhia: a 1024×800
+// e a 1366×768 «Rejeitar não essenciais» partia em três linhas (80 px) e
+// «Aceitar todos» em duas (60 px). Os dois botões de decisão têm de ter o
+// mesmo tamanho (regra do DECISION_BUTTON: recusar não pode ser mais difícil
+// do que aceitar). Mede-se contra a janela alta, onde cada rótulo cabe numa
+// linha.
+function botoesDeDecisao(page) {
+    return page.evaluate((AVISO) => {
+        const aviso = document.querySelector(AVISO);
+        const alturaDe = (texto) =>
+            [...aviso.querySelectorAll('button')].find((b) => b.textContent.trim() === texto)?.getBoundingClientRect().height ?? 0;
+
+        return {
+            direccao: getComputedStyle(aviso.firstElementChild).flexDirection,
+            avisoAltura: aviso.getBoundingClientRect().height,
+            rejeitar: alturaDe('Rejeitar não essenciais'),
+            aceitar: alturaDe('Aceitar todos'),
+        };
+    }, AVISO);
+}
+
+const altaBotoes = await abrir(1366, 1000);
+const refBotoes = await botoesDeDecisao(altaBotoes);
+await altaBotoes.close();
+
+for (const [largura, altura] of [[1024, 800], [1366, 768]]) {
+    await test(`${largura}×${altura}: na forma compacta «Rejeitar» e «Aceitar» ficam numa linha e com o mesmo tamanho`, async () => {
+        const page = await abrir(largura, altura);
+        const b = await botoesDeDecisao(page);
+        console.log(`     rejeitar ${b.rejeitar} px, aceitar ${b.aceitar} px (janela alta: ${refBotoes.rejeitar} / ${refBotoes.aceitar})`);
+
+        // Âncoras: o aviso está mesmo na forma compacta, e na janela alta os
+        // dois botões medem o mesmo (uma linha cada).
+        assert.strictEqual(b.direccao, 'row', 'o aviso devia estar na forma compacta');
+        assert.ok(refBotoes.rejeitar > 20 && refBotoes.rejeitar === refBotoes.aceitar, 'na janela alta os dois botões medem o mesmo');
+
+        assert.strictEqual(b.rejeitar, refBotoes.rejeitar, `«Rejeitar não essenciais» partiu em várias linhas (${b.rejeitar} px)`);
+        assert.strictEqual(b.aceitar, refBotoes.aceitar, `«Aceitar todos» partiu em várias linhas (${b.aceitar} px)`);
+        // Com os rótulos inteiros quem cede é o texto; a forma compacta não
+        // pode ficar mais alta do que a forma em coluna (a 1024 de largura,
+        // sem o texto em `text-sm`, ficava com 217 px contra 203).
+        assert.ok(
+            b.avisoAltura < refBotoes.avisoAltura,
+            `a forma compacta ficou mais alta do que a coluna (${b.avisoAltura} px; em coluna ${refBotoes.avisoAltura})`,
+        );
+        await page.close();
+    });
+}
+
 await browser.close();
 servidor.close();
 
