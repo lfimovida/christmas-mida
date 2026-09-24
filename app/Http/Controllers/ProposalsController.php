@@ -19,6 +19,8 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\ProcessAssignmentService;
+use App\Services\Reminders\ClientContactVisibility;
+use App\Support\ClientIdentityScrubber;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -49,8 +51,80 @@ class ProposalsController extends Controller
      */
     private function requestedUserIds(Request $request): ?array
     {
-        return self::idList($request->input('user_ids'));
+        return self::idList($request->input('user_ids'))
+            ?? $this->networkScopeIds($request);
     }
+
+    /**
+     * `scope=network&network_role=Consultant` — "every consultant in the
+     * company", resolved here instead of enumerated in the URL.
+     *
+     * LF-1374: the Coordenador Nacional's C's tab counts every consultant, and
+     * its "Mais >>" used to spell all of their ids into the query string twice
+     * (user_ids + team_roots). On a staging with a handful of people that was
+     * already 4 478 characters — 55% of nginx's default 8 KB request line —
+     * and it simply breaks somewhere above ~700 consultants.
+     *
+     * A marker is not a permission: it is honoured only for the roles whose
+     * dashboard actually reports on the whole network (asked of
+     * DashboardController, the one place that decides), and only for the three
+     * roles those tabs are about. For anyone else it resolves to null, which
+     * means "no narrowing" — the caller's own role scope then applies, exactly
+     * as if the parameter had not been there. It can never widen what a role
+     * may see.
+     */
+    private function networkScopeIds(Request $request): ?array
+    {
+        if ($request->input('scope') !== 'network') {
+            return null;
+        }
+
+        // Not (string) on the raw input: `?network_role[]=x` arrives as an
+        // array and the cast raises "Array to string conversion", turning a
+        // hand-typed URL into a 500 for any logged-in user — our bug in
+        // GlitchTip, not theirs. Anything that is not a plain string is simply
+        // not one of the three roles.
+        $role = $request->input('network_role');
+
+        if (!is_string($role) || !in_array($role, \App\Http\Controllers\DashboardController::NETWORK_MARKER_ROLES, true)) {
+            return null;
+        }
+
+        if (!\App\Http\Controllers\DashboardController::readsWholeNetwork(Auth::user())) {
+            return null;
+        }
+
+        return \App\Models\User::role($role)->orderBy('name')->pluck('id')->all();
+    }
+
+    /**
+     * The coordinator roles: they follow the whole network's production but
+     * never see who the client is.
+     *
+     * This was three copies of the same literal (the insurance proposal detail,
+     * the CC documents, the "Documento Importante" list). LF-1374 adds two more
+     * callers — the policy detail and the consolidated list, both of which the
+     * Coordenador Nacional can now open for the WHOLE company — so the rule
+     * lives in one place and cannot be half-applied.
+     */
+    private static function anonymisesClientData(?string $role): bool
+    {
+        // A mesma lista que decide o contacto do cliente (LF-100324): uma só.
+        return in_array($role, ClientContactVisibility::NEVER_ROLES, true);
+    }
+
+    /**
+     * The strip itself lives in App\Support\ClientIdentityScrubber (LF-100324:
+     * the at-risk list needs the same one). Kept under this name so every call
+     * site and comment in this controller still reads the same.
+     */
+    private static function withoutClientIdentity(array $row): array
+    {
+        return ClientIdentityScrubber::withoutClientIdentity($row);
+    }
+
+    /** What a coordinator sees where a client's name would be. */
+    private const ANONYMOUS_CLIENT = ClientIdentityScrubber::ANONYMOUS_CLIENT;
 
     /** Comma-separated ids from a query string, or null when absent. */
     private static function idList($raw): ?array
@@ -72,10 +146,13 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Credit-only users (e.g. the Gestor(a) de Crédito structure) are walled
-        // off from the insurance side. Defaults to true for every pre-existing
-        // user, so this only blocks accounts explicitly flagged credit-only.
-        if (!$user->can_access_insurance) {
+        // LF-100272 — quem entra aqui é decidido num só sítio, o mesmo que
+        // decide se a página inicial desenha o cartão «Rever Propostas»
+        // (inclui o muro dos utilizadores só-crédito, can_access_insurance).
+        // Os ramos abaixo continuam a escolher O QUE cada papel vê; o `else`
+        // com abort(404) fica como rede, e ReviewProposalsAccess::ROLES tem de
+        // ter exatamente os papéis que têm ramo.
+        if (! \App\Support\ReviewProposalsAccess::allows($user)) {
             abort(404);
         }
 
@@ -91,10 +168,19 @@ class ProposalsController extends Controller
         $policies = collect();
         $users = collect();
 
+        // Whether this viewer gets the client anonymised. Decided up here
+        // because it governs the QUERY as well as the payload — see the search
+        // blocks below.
+        $anonymise = self::anonymisesClientData($user_role);
+
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
         // This page only handles insurances
-        if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+        // LF-1374 — the Coordenador Nacional reads the whole network here, the
+        // same as the Coordinator: the C's / DE's / DDJ's tabs of the national
+        // dashboard count every consultant in the company and their "Mais >>"
+        // opens this list with those ids — it used to abort(404) for the role.
+        if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
             // CEO, Coordinator and FinancialDirector can see everyone
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
@@ -148,6 +234,11 @@ class ProposalsController extends Controller
             abort(404);
         }
 
+        // LF-100272 — definida antes do `if`: o ramo Trainee salta o bloco onde
+        // era atribuída e o payload (selectedUserIds, teamFilter) lê-a no fim.
+        // Sem isto o Formando via o cartão «Rever Propostas» e levava um 500.
+        $effectiveUserIds = null;
+
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {
             $proposalsQuery = Proposal::query()
@@ -156,6 +247,12 @@ class ProposalsController extends Controller
                     'creator',
                     'businessSector',
                     'insuranceProposal:id,proposal_id',
+                    // LF-1374 — deliberately narrow: `name` is the only client
+                    // column here, and it is the only one withoutClientIdentity()
+                    // has to remove for a coordinator. That method is a
+                    // DENYLIST — read its docblock before adding a column to
+                    // this line, or the new field reaches a coordinator's
+                    // browser unstripped.
                     'insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
@@ -167,8 +264,16 @@ class ProposalsController extends Controller
             // can never widen what a role is allowed to see.
             $requestedUserIds = $this->requestedUserIds($request);
 
+            // What the query ENDED UP filtering on, which is not always what
+            // the link asked for: the team branches below intersect the
+            // parameter with getTeamMembers(), and for a TeamDirector that is
+            // direct reports only. The page announces its narrowing from this,
+            // never from $requestedUserIds — otherwise the chip describes a set
+            // the list does not contain (LF-1391).
+            $effectiveUserIds = $requestedUserIds;
+
             // Apply user filter
-            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+            if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
@@ -211,6 +316,7 @@ class ProposalsController extends Controller
                     // Intersected with the team, so the parameter can only ever
                     // narrow. An id from outside simply drops out.
                     $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $effectiveUserIds = $scoped;
                     $proposalsQuery->where(function ($q) use ($scoped) {
                         $q->whereIn('creator_id', $scoped)
                           ->orWhereIn('assigned_id', $scoped);
@@ -259,11 +365,27 @@ class ProposalsController extends Controller
                 && $endDate === now()->endOfMonth()->format('Y-m-d');
 
             if ($hasSearch) {
-                $proposalsQuery->where(function ($q) use ($search) {
+                $proposalsQuery->where(function ($q) use ($search, $anonymise) {
                     $q->where('id', 'like', "%{$search}%")
                       ->orWhereHas('creator', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                      ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+
+                    // LF-1374 — NOT by the client's name for a coordinator.
+                    //
+                    // Every row they see reads "Cliente (Anónimo)", so a filter
+                    // on the real name turns the search box into an oracle:
+                    // type a name, and the result count says whether that
+                    // person is a client of the company and which row is
+                    // theirs — letter by letter, without the name ever being
+                    // displayed. The anonymisation would look intact while the
+                    // query gave away exactly what it exists to hide. Same
+                    // mistake as the payload: guarding the output, not the
+                    // question. Number, consultant and status stay: those are
+                    // staff and metadata, and they are what a coordinator has
+                    // any business searching.
+                    if (! $anonymise) {
+                        $q->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                    }
                 });
             } else if ($isDefaultDateRange) {
                 // Default: current month proposals + open/pending proposals from previous months
@@ -296,6 +418,8 @@ class ProposalsController extends Controller
                     'proposal',
                     'insuranceType',
                     'proposal.insuranceProposal:id,proposal_id',
+                    // Same warning as the proposals query above: narrow on
+                    // purpose, and withoutClientIdentity() is a denylist.
                     'proposal.insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->whereHas('insuranceType', function($q) use ($businessSector) {
@@ -305,7 +429,7 @@ class ProposalsController extends Controller
 
             // Apply user filter for policies. See the note on $requestedUserIds
             // above: same narrowing, so a team counter and this list agree.
-            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+            if (in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
@@ -346,6 +470,7 @@ class ProposalsController extends Controller
                     // Intersected with the team, so the parameter can only ever
                     // narrow. An id from outside simply drops out.
                     $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $effectiveUserIds = $scoped;
                     $policiesQuery->whereIn('user_id', $scoped);
                 } else {
                     // Show all team members' policies by default
@@ -398,11 +523,17 @@ class ProposalsController extends Controller
             if ($hasSearch) {
                 // Search bar: match across all months by policy number, consultant,
                 // status or client/policyholder name. No date filter, no hidden count.
-                $policiesQuery->where(function ($q) use ($search) {
+                $policiesQuery->where(function ($q) use ($search, $anonymise) {
                     $q->where('number', 'like', "%{$search}%")
                       ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
-                      ->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                      ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+
+                    // See the proposals search above: for a coordinator the
+                    // client's name is not a filter, or the box becomes an
+                    // oracle for the very names the rows hide.
+                    if (! $anonymise) {
+                        $q->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                    }
                 });
 
                 $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
@@ -533,6 +664,48 @@ class ProposalsController extends Controller
         $policiesArray = is_array($policies) ? $policies : $policies->toArray();
         $allPolicies = array_merge($policiesArray, $mockPolicies);
 
+        // LF-1374 ($anonymise is decided at the top: it governs the search
+        // query too) — a coordinator reads this list for the whole network, so
+        // the rows must carry no client identity at all. Done on the payload,
+        // not in the JSX: `policies[]` ships whole Policy models ($guarded = [],
+        // no $hidden), which means holder_name and taxpayer_number were in the
+        // props of every row.
+        if ($anonymise) {
+            // The label the list shows in place of a name is written back AFTER
+            // the strip, from a constant — never from the value that was just
+            // removed. `client_name` is a flattened copy of the holder's name
+            // that the rows carry for the search box; it survived the first
+            // version of this fix because that one listed field names.
+            $anonymiseRow = function (array $row) {
+                // Whether there was a client here AT ALL, asked before the
+                // strip. Afterwards the two cases look identical — a hidden
+                // name and no name are both null — and a policy imported
+                // without a proposal has no policyholder behind it, so
+                // labelling it "Cliente (Anónimo)" told the coordinator
+                // something was being withheld when there was nothing there.
+                $hadClient = ($row['client_name'] ?? null) !== null;
+
+                $row = self::withoutClientIdentity($row);
+
+                // Label a field that the strip ALREADY emptied — never an
+                // overwrite. Written the other way round, this line hid the
+                // strip: `client_name` could have stayed in the row with the
+                // real name in it and the label would have covered for it, so
+                // the entry in CLIENT_IDENTITY_KEYS was dead weight that no
+                // test could reach. Now the two guards are independent: remove
+                // the key and the real name survives the relabel, which the
+                // payload sweep sees immediately.
+                if ($hadClient && $row['client_name'] === null) {
+                    $row['client_name'] = self::ANONYMOUS_CLIENT;
+                }
+
+                return $row;
+            };
+
+            $allProposals = array_map($anonymiseRow, $allProposals);
+            $allPolicies = array_map($anonymiseRow, $allPolicies);
+        }
+
         return Inertia::render('Proposal/ReviewProposals', [
             'proposals' => $allProposals,
             'policies' => $allPolicies,
@@ -545,14 +718,47 @@ class ProposalsController extends Controller
             'selectedUserId' => $request->user_id,
             // Sent back parsed, not raw, so what the page announces is what the
             // query actually matched — a hand-typed URL cannot make the two differ.
-            'selectedUserIds' => $requestedUserIds ? implode(',', $requestedUserIds) : null,
+            'selectedUserIds' => $effectiveUserIds ? implode(',', $effectiveUserIds) : null,
             // Named by what those people are ("3 diretores de equipa"), because the
             // consultant dropdown shows this as its own selection: one control,
             // one truth. The roots also decide whether the note says their teams
             // came along.
-            'teamFilter' => \App\Services\TeamFilterLabel::for($requestedUserIds, self::idList($request->input('team_roots'))),
+            // From the EFFECTIVE ids, not the requested ones. The label decides
+            // "Inclui as respetivas equipas" by comparing the set against its
+            // roots, so fed the requested ids it announced teams that the team
+            // branches had just intersected away: a Diretor de Equipa read
+            // "3 consultores · Inclui as respetivas equipas" over a list that
+            // demonstrably excluded them. The right sentence was already in the
+            // class — it just needed to be asked the right question (LF-1391).
+            //
+            // In network scope the roots ARE the people counted (no teams were
+            // folded in), so the label reads "377 consultores" and the note
+            // says their teams are not included — without the URL having to
+            // carry every id a second time (LF-1374). Só as ramificações de
+            // equipa (DE/DDJ) estreitam os ids; o scope=network do Coordenador
+            // Nacional passa pela ramificação de topo, onde o conjunto efetivo
+            // e o pedido são o mesmo — por isso as duas correções somam-se em
+            // vez de se anularem.
+            //
+            // Belt and braces, deliberately: TeamFilterLabel converges today
+            // ($roots ?: $userIds, and $includesTeams false either way), so
+            // passing the ids as roots gives the same label as passing none,
+            // and no test through this page can tell the two apart. The
+            // assumption is pinned where it lives instead —
+            // NationalCoordinatorDashboardNumbersTest::
+            // test_the_network_roots_fallback_is_inert_while_the_label_service_converges
+            // goes red if that service ever starts distinguishing them, which
+            // is the moment this line starts doing work.
+            'teamFilter' => \App\Services\TeamFilterLabel::for(
+                $effectiveUserIds,
+                self::idList($request->input('team_roots'))
+                    ?? ($request->input('scope') === 'network' ? $effectiveUserIds : null)
+            ),
             'selectedTeamRoots' => $request->filled('team_roots') ? implode(',', self::idList($request->input('team_roots')) ?? []) : null,
             'selectedPolicyStatusId' => $request->policy_status_id,
+            // So the page can say the names are withheld rather than look broken
+            // with empty "Tomador" cells.
+            'isCoordinator' => $anonymise,
             'search' => $search,
             'startDate' => $startDate,
             'endDate' => $endDate,
@@ -683,7 +889,12 @@ class ProposalsController extends Controller
         }
 
         // Allow CEO, Coordinator, AdministrativeCoordinator, FinancialDirector, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
+        //
+        // LF-1374 — the Coordenador Nacional too, read-only and with the same
+        // privacy as the Coordinator ($isCoordinator below: policyholder
+        // anonymised, CC / important documents hidden). The list page already
+        // let both coordinators in; the detail page 404'd the national one.
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
             abort(404);
         }
 
@@ -752,14 +963,15 @@ class ProposalsController extends Controller
         }
 
         // Anonymize data for Coordinator - only policyholder (tomador)
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
-        if ($isCoordinator) {
-            // Anonymize policyholder name only
-            if ($proposal->proposalDetails && $proposal->proposalDetails->policyHolder) {
-                $firstName = explode(' ', $proposal->proposalDetails->policyHolder->name)[0];
-                $proposal->proposalDetails->policyHolder->anonymized_name = $firstName . ' (Anónimo)';
-            }
-        }
+        //
+        // This used to be the whole of it: an anonymized_name ADDED for the JSX,
+        // with the real `name` left beside it — and the rest of the record
+        // untouched. The page showed "Cliente (Anónimo)" while the props carried
+        // the holder's citizen card, birth date, address, phone, email and
+        // health issues, plus every insured person's name and NIF. The payload
+        // is scrubbed further down (see $proposalPayload); this only decides the
+        // label, which is now a constant and not the client's first name.
+        $isCoordinator = self::anonymisesClientData($user_role);
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -1015,13 +1227,19 @@ class ProposalsController extends Controller
             $proposal->proposalDetails->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
         }
 
-        // Check if user can reassign proposals
-        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        // Check if user can reassign proposals.
+        //
+        // LF-1374 — NOT the coordinators. Their access to this page is
+        // read-only ("só a leitura é alargada", LF-100236), and the card came
+        // with a company-wide list of every eligible user's id, name and EMAIL
+        // in the props. The rule is enforced in ProcessAssignmentService (the
+        // POST goes through it too); this line only mirrors it.
+        $canReassign = ProcessAssignmentService::canReassign($user);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
         if ($canReassign) {
-            if (in_array($user_role, ['CreditManager', 'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($user_role, ['CreditManager', 'CEO', 'AdministrativeCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $assignableUsers = \App\Models\User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->where('id', '!=', $user->id)
@@ -1059,11 +1277,41 @@ class ProposalsController extends Controller
                 ->get(['pnc.old_number', 'pnc.new_number', 'pnc.reason', 'pnc.created_at', 'u.name as changed_by'])
             : [];
 
+        // Serialised here rather than by Inertia, so the coordinator's copy can
+        // be scrubbed before it leaves (same treatment as reviewPolicy). The
+        // label the page prints where the name was is put back afterwards.
+        $proposalPayload = $proposal->toArray();
+        $policyPayload = $policy?->toArray();
+
+        if ($isCoordinator) {
+            $proposalPayload = self::withoutClientIdentity($proposalPayload);
+            $policyPayload = $policyPayload === null ? null : self::withoutClientIdentity($policyPayload);
+
+            foreach (['proposal_details', 'proposalDetails'] as $detailsKey) {
+                foreach (['policy_holder', 'policyHolder'] as $holderKey) {
+                    $holder = $proposalPayload[$detailsKey][$holderKey] ?? null;
+
+                    // Same shape as the list's label (see $anonymiseRow): it
+                    // labels a field the strip ALREADY emptied, and only then.
+                    // Written unconditionally it covers for the strip — pull
+                    // `name` out of CLIENT_SCOPED_KEYS and the SCREEN goes on
+                    // saying "Cliente (Anónimo)" while the payload carries the
+                    // real name, which is exactly the papering-over this PR
+                    // spent three rounds removing. If the name is still there,
+                    // no label: the page shows it, and the payload sweep sees
+                    // it.
+                    if (is_array($holder) && ($holder['name'] ?? null) === null) {
+                        $proposalPayload[$detailsKey][$holderKey]['anonymized_name'] = self::ANONYMOUS_CLIENT;
+                    }
+                }
+            }
+        }
+
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
-            'proposal' => $proposal,
+            'proposal' => $proposalPayload,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
-            'policy' => $policy,
+            'policy' => $policyPayload,
             'numberHistory' => $numberHistory,
             'userRole' => $user_role,
             'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
@@ -2241,7 +2489,9 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        // LF-1374 — NationalCoordinator alongside Coordinator: the C's tab of
+        // the national dashboard links here for every policy in the network.
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
         }
 
@@ -2269,10 +2519,44 @@ class ProposalsController extends Controller
             ->orderByDesc('pnc.id')
             ->get(['pnc.old_number', 'pnc.new_number', 'pnc.reason', 'pnc.created_at', 'u.name as changed_by']);
 
+        // LF-1374 — same privacy as the insurance-proposal detail: a coordinator
+        // sees the policy's state, never the client. The page never printed
+        // holder_name, but the model is serialised whole ($guarded = [], no
+        // $hidden), so the name and the NIF were in the payload of every policy
+        // in the network. Strip them from the array that is sent.
+        $isCoordinator = self::anonymisesClientData($user_role);
+        $policyPayload = $policy->toArray();
+        if ($isCoordinator) {
+            $policyPayload = self::withoutClientIdentity($policyPayload);
+        }
+
+        // LF-100239 / LF-100307 — o contacto do cliente aparece nos Detalhes da
+        // Apólice só quando há razão para ligar: atraso de pagamento, em
+        // anulação, recibo anulado (fica para sempre) ou apólice anulada. Em
+        // cobrança ou em dia não aparece — para não servir de atalho a
+        // transferências de mediação/carteira. A regra é a mesma das listas
+        // (ClientContactVisibility): CEO/DF/Coordenadora Administrativa veem
+        // sempre, um Coordenador nunca. Sem ficha in-app com telefone, mostra
+        // «Sem contacto registado».
+        $clientContact = null;
+        $showsContact = \App\Services\Reminders\ClientContactVisibility::for([$policy->id], [$policy->number])
+            ->allows($user, $policy->id, $policy->number);
+        if ($showsContact && ! $isCoordinator) {
+            // A coluna é taxpayer_number: `$policy->nif` não existe e vinha
+            // sempre null, pelo que o NIF nunca era usado na procura.
+            $phone = \App\Services\Reminders\ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
+                ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
+            $clientContact = $phone ?: 'Sem contacto registado';
+        }
+
         return Inertia::render('Proposal/ReviewPolicy', [
-            'policy' => $policy,
+            'policy' => $policyPayload,
             'userRole' => $user_role,
+            'isCoordinator' => $isCoordinator,
             'numberHistory' => $numberHistory,
+            // null quando não há razão para ligar (ou para Coordenadores):
+            // o campo nem aparece na página.
+            'clientContact' => $clientContact,
         ]);
     }
 

@@ -126,6 +126,15 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Não confunda', $prompt);
     }
 
+    public function test_prompt_preserves_regulatory_fallback_provenance(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('fallback automático ASF/Banco de Portugal para DRE', $prompt);
+        $this->assertStringContainsString('canal consultado foi o DRE', $prompt);
+        $this->assertStringContainsString('não afirme que consultou diretamente', $prompt);
+    }
+
     public function test_prompt_states_the_full_write_protocol(): void
     {
         $prompt = $this->promptFor('CreditManager');

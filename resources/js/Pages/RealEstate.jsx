@@ -221,7 +221,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                 resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }, 100);
         } catch (error) {
-            console.error('Search error:', error);
+            console.error('Search error:', error?.message);
             // Fallback to client-side filtering
             const searchCriteria = {
                 searchTab,

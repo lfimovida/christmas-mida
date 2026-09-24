@@ -80,7 +80,17 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         ];
     }
 
-    /** Auxiliares declarados no HELPERS do corredor — fonte de verdade única. */
+    /**
+     * Auxiliares declarados no HELPERS do corredor — fonte de verdade única.
+     *
+     * Lê QUALQUER extensão e já não só `.mjs` (LF-100296). As duas redes
+     * tratam como *stray* qualquer ficheiro da pasta que não seja um teste,
+     * seja qual for a extensão — mas este leitor só reconhecia auxiliares
+     * `.mjs`, por isso um auxiliar declarado com outra extensão ficava
+     * declarado do lado do corredor e *stray* deste lado, e não havia forma de
+     * o calar sem o tirar da pasta. Apanhado com a página de fixture `.jsx` do
+     * teste de layout do aviso de cookies.
+     */
     private function declaredHelpers(): array
     {
         $src = file_get_contents($this->repoRoot() . '/tests/js/run.mjs');
@@ -89,7 +99,10 @@ class JsTestChainCoversWholeFolderTest extends TestCase
             preg_match('/const HELPERS = new Set\(\[(.*?)\]\)/s', $src, $m),
             'o corredor tem de continuar a declarar os auxiliares num `const HELPERS = new Set([...])`'
         );
-        preg_match_all("/'([^']+\.mjs)'/", $m[1], $names);
+        // Exige-se uma extensão (e não um `[^']+` à solta) para continuar a ler
+        // nomes de ficheiro e não qualquer texto entre plicas que apareça lá
+        // dentro.
+        preg_match_all("/'([^']+\.[A-Za-z0-9]+)'/", $m[1], $names);
 
         return $names[1];
     }
@@ -160,20 +173,27 @@ class JsTestChainCoversWholeFolderTest extends TestCase
         // Uma pasta vazia (ou um sufixo mudado em massa) também deixa a cadeia
         // verde a correr nada. O piso mínimo obriga a que a falha apareça.
         //
-        // O piso É 32 e já não 20 (revisão do #352, A2). Um piso de 20 estava
-        // catorze abaixo da contagem real e absorvia a perda de um terço da
-        // suite sem acender nada — foi exatamente o que aconteceu na reprodução
-        // da subpasta, onde 10 ficheiros desapareceram e este teste continuou
-        // verde. Um piso que engole um terço da suite não é um piso.
+        // O piso É 45 e já não 32 (LF-100172). A REGRA, que é o que interessa
+        // quando este número envelhecer: o piso fica DOIS abaixo da contagem
+        // real (hoje 47). Dois tolera a remoção deliberada de um ficheiro ou
+        // dois — acontece, e não tem de partir a suite — e acende em qualquer
+        // perda maior. Quem acrescentar ficheiros sobe este número com eles;
+        // subi-lo é uma linha, e descobrir a perda meses depois não é.
         //
-        // A REGRA, que é o que interessa quando este número envelhecer: o piso
-        // fica DOIS abaixo da contagem real (hoje 34). Dois tolera a remoção
-        // deliberada de um ficheiro ou dois — acontece, e não tem de partir a
-        // suite — e acende em qualquer perda maior. Quem acrescentar ficheiros
-        // sobe este número com eles; subi-lo é uma linha, e descobrir a perda
-        // meses depois não é.
+        // E ENVELHECEU DUAS VEZES ([[LF-100299]]). Primeiro 20 contra 34, que a
+        // revisão do #352 corrigiu; depois 32 contra 45, corrigido aqui. Treze
+        // abaixo escondia até treze ficheiros sem acender nada — medido: tirar
+        // três da pasta deixava isto verde.
+        //
+        // DUAS DERIVAS NA MESMA REDE dizem que o problema não é o número, é que
+        // ninguém o sobe ao acrescentar ficheiros. A regra está escrita aqui ao
+        // lado desde a primeira vez e isso, por si, já falhou duas vezes — o
+        // próximo a mexer nisto que não conte com a regra ser lida. Uma saída
+        // barata seria esta asserção acender TAMBÉM quando a folga passa de
+        // três (a deriva denuncia-se quando aparece, em vez de se esperar por
+        // uma perda), mas isso é pensamento à parte e não se faz neste cartão.
         $this->assertGreaterThanOrEqual(
-            32,
+            45,
             count($this->jsFolder()['tests']),
             'tests/js/ tem muito menos testes do que o esperado — o sufixo mudou, a pasta '
             . 'esvaziou-se, ou os ficheiros foram para onde o corredor não os vê.'

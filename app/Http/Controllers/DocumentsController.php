@@ -108,13 +108,19 @@ class DocumentsController extends Controller
                     ->exists();
         }
 
-        // A candidate's file (CC, certidão de registo criminal, comprovativo de
-        // IBAN) belongs to whoever manages the academy — the same roles
-        // routes/academy.php gates candidate management to, and Candidates/Show.jsx
-        // links at this route.
-        if ($document->candidate_id && $user->hasAnyRole([
-            'AcademyDirector', 'CEO', 'SuperAdmin',
-        ])) return true;
+        // Documents attached to an academy candidate (CC, certidão de registo
+        // criminal, IBAN…). These moved to the private disk (LF-100089 / Package
+        // U), so this endpoint is now the only way to read them. Gated on the
+        // SCOPED `viewDocuments` ability — NOT the all-candidates list `view` —
+        // so a director-tier user can only read the documents of a candidate they
+        // actually have a relationship to (manager, owner, or scoped director),
+        // never anyone's certidão de registo criminal by enumerating ids. The
+        // ability covers AcademyDirector/CEO/SuperAdmin unscoped, so it is a
+        // superset of the role check main used here.
+        if ($document->candidate_id) {
+            $candidate = \App\Models\AcademyCandidate::find($document->candidate_id);
+            if ($candidate && $user->can('viewDocuments', $candidate)) return true;
+        }
 
         // Documents attached to a Proposal (insurance or funding) — anyone who
         // can see the proposal can see its docs.

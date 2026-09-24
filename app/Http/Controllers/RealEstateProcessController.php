@@ -43,10 +43,19 @@ use Inertia\Response;
 class RealEstateProcessController extends Controller
 {
     /** 403 e não 404 (card LF-1166): quem não tem papel no módulo não entra. */
+    /**
+     * Who may open the module. The route's guard and the homepage card's
+     * `routeAccess.realEstateProcesses` both call this, so the card can never
+     * be drawn for someone the route refuses (LF-100338).
+     */
+    public static function canOpen(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(RealEstateProcess::allowedRoles());
+    }
+
     private function checkAccess(): void
     {
-        $user = Auth::user();
-        if (! $user || ! $user->hasAnyRole(RealEstateProcess::allowedRoles())) {
+        if (! self::canOpen(Auth::user())) {
             abort(403, 'Não tens permissão para aceder aos Processos de Imobiliário.');
         }
     }

@@ -1,6 +1,5 @@
 import { Link, usePage, Head } from "@inertiajs/react";
 import SimulatorHealth from "@/Components/Simulator/SimulatorHealth";
-import SimulatorHealthRVS from "@/Components/Simulator/SimulatorHealthRVS";
 import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
@@ -21,8 +20,20 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
     const { auth } = usePage().props;
     const isAuthenticated = !!auth?.user;
 
-    // If no type is provided, show the selection page
-    if (!type) {
+    // Os tipos que esta página sabe renderizar. LF-100175 — antes daqui saía o
+    // `'health-rvs'`, e a lista existe por causa disso: o render lá em baixo é
+    // uma fila de `type === '…' &&`, sem ramo por omissão, por isso um tipo que
+    // ninguém reconheça não dava erro nenhum — dava uma página EM BRANCO (só o
+    // rodapé, no lado público; nada, no autenticado). Retirar um tipo da lista
+    // sem isto transformava a morada antiga numa página vazia em vez de um 404,
+    // que é pior: o cliente não percebe que se enganou e nós não vemos nada nos
+    // registos. Um tipo desconhecido cai no selector, que é sempre uma página
+    // inteira e diz ao visitante o que pode fazer a seguir.
+    const KNOWN_TYPES = ['vh', 'vp', 'health', 'personal-accidents'];
+
+    // If no type is provided — or it is not one we can render — show the
+    // selection page.
+    if (!type || !KNOWN_TYPES.includes(type)) {
         // Public layout (guest)
         if (!isAuthenticated) {
             return (
@@ -96,7 +107,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
 
                                     {/* Seguro de Saúde */}
                                     <Link
-                                        href={route("simulate.health.rvs.public")}
+                                        href={route("simulate.health.public")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -195,7 +206,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
 
                                     {/* Seguro de Saúde */}
                                     <Link
-                                        href={route("simulate.health.rvs")}
+                                        href={route("simulate.health")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -299,12 +310,6 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                     description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
                     canonical: `${fullBaseUrl}/publico/simular/saude`,
                 };
-            case 'health-rvs':
-                return {
-                    title: 'Simular Seguro de Saúde',
-                    description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
-                    canonical: `${fullBaseUrl}/publico/simular/saude-rvs`,
-                };
             case 'personal-accidents':
                 return {
                     title: 'Simular Seguro de Acidentes Pessoais',
@@ -354,10 +359,25 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                     ogImage="/img/logo.png"
                 />
                 <div className="relative min-h-screen flex flex-col">
+                    {/* LF-100313 — veio do microsite de um consultor: a
+                        simulação fica no cesto dele, e o visitante sabe com
+                        quem está a falar e como voltar à página. */}
+                    {props.consultor && (
+                        <div className="bg-neutral-900 text-white text-xs sm:text-sm px-4 py-2 text-center">
+                            Simulação com o consultor{" "}
+                            <span className="font-semibold">{props.consultor.name}</span>
+                            {" · "}
+                            <a
+                                href={route("microsite.show", props.consultor.slug)}
+                                className="underline hover:text-accent"
+                            >
+                                Voltar à página do consultor
+                            </a>
+                        </div>
+                    )}
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
                     {(type === 'health') && <SimulatorHealth {...props} />}
-                    {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
                     {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
                     <GuestFooter />
                 </div>
@@ -377,7 +397,6 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
             {(type === 'vh') && <SimulatorVH {...props} />}
             {(type === 'vp') && <SimulatorVP {...props} />}
             {(type === 'health') && <SimulatorHealth {...props} />}
-            {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
             {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
         </>
     );

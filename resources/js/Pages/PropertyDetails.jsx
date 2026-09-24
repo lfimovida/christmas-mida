@@ -316,14 +316,11 @@ export default function PropertyDetails({ property }) {
                                                         agent_id: property.agent_id,
                                                         source: 'whatsapp_contact',
                                                     })
-                                                    .then(response => {
-                                                        console.log('Lead tracked successfully:', response.data);
-                                                    })
                                                     .catch(error => {
-                                                        console.error('Error tracking lead:', error);
+                                                        console.error('Error tracking lead:', error?.message, error?.response?.status);
                                                     });
                                                 } else {
-                                                    console.warn('Missing property.id or property.agent_id:', { id: property.id, agent_id: property.agent_id });
+                                                    console.warn('Missing property.id or property.agent_id:', Boolean(property.id), Boolean(property.agent_id));
                                                 }
                                             }}
                                         >

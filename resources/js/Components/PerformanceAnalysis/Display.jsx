@@ -13,7 +13,6 @@ export default function PerformanceAnalysis({ team, teamObjectives }) {
         personal: team,
     });
 
-    console.log(team);
     const submit = (e) => {
         e.preventDefault();
         post(route("performance.personal-analysis-post"));

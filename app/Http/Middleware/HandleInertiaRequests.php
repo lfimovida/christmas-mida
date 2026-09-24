@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Support\MidaAccess;
+use App\Support\RouteRoleGate;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -54,6 +55,39 @@ class HandleInertiaRequests extends Middleware
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
                 ] : null,
             ],
+            // LF-100272 — o que a página inicial pode oferecer, decidido pela
+            // MESMA regra que a rota aplica. Um cartão lê daqui; nunca de uma
+            // lista de papéis própria no JSX, que diverge da rota sem ninguém
+            // dar por isso (foi assim que «Rever Propostas» apareceu a quem a
+            // rota devolvia 404). Nem em `auth` nem em `can`: há páginas que
+            // substituem esses props pela sua própria forma (as de leads mandam
+            // um `can` delas), e um prop partilhado substituído desaparece.
+            //
+            // LF-100338 — cada entrada chama a guarda da SUA rota (a função ou a
+            // declaração `role:` que a rota usa), nunca uma lista escrita aqui.
+            // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
+            // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
+            // do teste pára-o.
+            'routeAccess' => [
+                'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
+                // (as três rotas têm o mesmo middleware; os três cartões leem esta).
+                'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
+                'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-1166 — Processos de Imobiliário (the route's own guard).
+                'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+                'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
+                'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
+                'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
+                'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
+                'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
+                'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+            ],
+            // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
+            // user». A MESMA função que guarda /equipa/criar, para o botão nunca
+            // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
+            // que substituem esse prop.
+            'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
