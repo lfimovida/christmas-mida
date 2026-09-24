@@ -13,6 +13,8 @@ use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\Rvs\RvsSnapshotSync;
+use App\Support\ReleaseClientEarly;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
@@ -551,5 +553,132 @@ class RvsSyncRiskAlertsTest extends TestCase
         $this->assertSame('7/100002', $rows[0]->policy_number);
         $this->assertSame('R-ANTES', $rows[0]->receipt_number);
         $this->assertSame($id, (int) $rows[0]->policy_id);
+    }
+
+    // ---------------------------------------------------------------------
+    // LF-100329 (revisão) — em Apache mod_php o browser não pode esperar
+    // pelos avisos. Medido na imagem de dev: sem isto, 8 s de trabalho no
+    // «terminating» eram 8 s de espera no cliente, directo e via Traefik.
+    // ---------------------------------------------------------------------
+
+    public function test_under_mod_php_the_sync_response_is_self_delimited_so_the_browser_is_freed(): void
+    {
+        Notification::fake();
+        ReleaseClientEarly::$sapi = 'apache2handler';
+
+        try {
+            $response = $this->actingAs($this->ceo)
+                ->post(route('rvs.sync.store'), ['files' => $this->fullSync()])
+                ->assertOk()
+                ->assertJson(['success' => true]);
+
+            // Âncora: a resposta diz o seu tamanho exacto e fecha a ligação —
+            // o cliente dá-a por completa no último byte, antes dos avisos.
+            $this->assertSame((string) strlen($response->getContent()), $response->headers->get('Content-Length'));
+            $this->assertSame('close', $response->headers->get('Connection'));
+            // O kernel de testes já correu o «terminating»: os avisos saíram.
+            Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+
+            // Um pedido que não agendou nada fica como estava.
+            $other = $this->actingAs($this->ceo)->post(route('rvs.sync.store'), []);
+            $this->assertNull($other->headers->get('Connection'), 'só o pedido que agendou trabalho é mexido');
+        } finally {
+            ReleaseClientEarly::$sapi = null;
+        }
+    }
+
+    public function test_fpm_and_streamed_responses_are_left_alone(): void
+    {
+        $json = response()->json(['ok' => true]);
+        ReleaseClientEarly::$sapi = 'apache2handler';
+        try {
+            $this->assertTrue(ReleaseClientEarly::prepare($json), 'âncora: em mod_php mexe');
+            $this->assertSame('close', $json->headers->get('Connection'));
+
+            ReleaseClientEarly::$sapi = 'fpm-fcgi';
+            $fpm = response()->json(['ok' => true]);
+            $this->assertFalse(ReleaseClientEarly::prepare($fpm), 'FPM já tem fastcgi_finish_request');
+            $this->assertNull($fpm->headers->get('Connection'));
+
+            ReleaseClientEarly::$sapi = 'apache2handler';
+            $this->assertFalse(ReleaseClientEarly::prepare(new StreamedResponse(fn () => null)), 'um stream não tem tamanho');
+        } finally {
+            ReleaseClientEarly::$sapi = null;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // LF-100330 (revisão)
+    // ---------------------------------------------------------------------
+
+    public function test_a_consultant_who_is_also_an_admin_recipient_gets_one_email_for_their_own_portfolio(): void
+    {
+        $this->setting->update([
+            'recipient_type'     => 'mixed',
+            'recipient_roles'    => ['Consultant'],
+            'recipient_emails'   => [$this->ana->email],
+            'user_related_field' => 'user_id',
+        ]);
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        $toAna = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class);
+        $own = $toAna->filter(fn ($n) => $n->toArray($this->ana)['data']['owner_user_id'] === $this->ana->id);
+        $ofBruno = $toAna->filter(fn ($n) => $n->toArray($this->ana)['data']['owner_user_id'] === $this->bruno->id);
+
+        // Âncora: a Ana está na lista pelo papel e recebe a cópia da carteira do Bruno.
+        $this->assertCount(1, $ofBruno, 'cópia da carteira do Bruno (papel Consultant)');
+        $this->assertSame(['mail'], $ofBruno->first()->via($this->ana));
+        // Da sua carteira: uma só notificação (sino + um email), apesar de estar
+        // no papel, no endereço E como dona.
+        $this->assertCount(1, $own, 'um só aviso da própria carteira');
+        $this->assertEqualsCanonicalizing(['mail', 'database'], $own->first()->via($this->ana));
+        $this->assertSame(0, collect(Notification::sentNotifications()[AnonymousNotifiable::class] ?? [])->count(), 'o endereço da Ana não gera um envio avulso');
+    }
+
+    public function test_the_same_cancelled_receipt_in_two_syncs_is_one_row(): void
+    {
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+        $first = DB::table('rvs_cancelled_receipts')->get();
+        $this->assertCount(1, $first, 'âncora: o recibo anulado ficou guardado');
+
+        $this->sync($this->fullSync());
+        $rows = DB::table('rvs_cancelled_receipts')->get();
+        $this->assertCount(1, $rows, 'a segunda sync não duplica');
+        $this->assertSame($first[0]->first_rvs_sync_id, $rows[0]->first_rvs_sync_id, 'a origem é a primeira sync');
+        $this->assertGreaterThan((int) $first[0]->last_rvs_sync_id, (int) $rows[0]->last_rvs_sync_id, 'a última sync avança');
+
+        // A migração a correr outra vez (deploy repetido) também não duplica.
+        (require database_path('migrations/2026_09_24_100000_create_rvs_cancelled_receipts_table.php'))->up();
+        $this->assertSame(1, DB::table('rvs_cancelled_receipts')->count());
+    }
+
+    public function test_a_copy_to_a_coordinator_carries_no_client_name(): void
+    {
+        Role::findOrCreate('NationalCoordinator', 'web');
+        $coord = User::factory()->create(['name' => 'Coordenadora Nacional', 'email_verified_at' => now()]);
+        $coord->assignRole('NationalCoordinator');
+        $this->setting->update([
+            'recipient_type'     => 'mixed',
+            'recipient_roles'    => ['CEO', 'NationalCoordinator'],
+            'user_related_field' => 'user_id',
+        ]);
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        $ofAna = fn (User $who) => Notification::sent($who, PolicyPaymentAtRiskNotification::class)
+            ->first(fn ($n) => $n->toArray($who)['data']['owner_user_id'] === $this->ana->id);
+
+        // Âncora: a cópia do CEO leva o nome do tomador.
+        $this->assertStringContainsString('Cliente Atraso Ana', (string) $ofAna($this->ceo)->toMail($this->ceo)->render());
+
+        $html = (string) $ofAna($coord)->toMail($coord)->render();
+        $this->assertStringContainsString('100001', $html, 'âncora: a coordenadora recebe a apólice');
+        $this->assertStringNotContainsString('Cliente Atraso Ana', $html, 'coordenadores nunca veem o cliente');
+        $this->assertStringNotContainsString('Cliente Anulado Ana', $html);
     }
 }

@@ -4,6 +4,7 @@ namespace App\Services\Rvs;
 
 use App\Models\RvsSync;
 use App\Services\Reminders\AtRiskAlertService;
+use App\Support\ReleaseClientEarly;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -165,10 +166,15 @@ class RvsSnapshotSync
      * Os avisos de apólices em risco correm quando o pedido termina (callback
      * «terminating» da aplicação), com o seu próprio limite de tempo. Melhor
      * esforço: uma falha fica no log e o snapshot novo mantém-se.
+     *
+     * Em Apache mod_php o «terminating» sozinho não liberta o browser (não há
+     * fastcgi_finish_request): ReleaseClientEarly torna a resposta deste
+     * pedido auto-delimitada para o cliente a dar por completa antes de os
+     * avisos começarem.
      */
     private function deferRiskAlerts(int $syncId): void
     {
-        app()->terminating(function () use ($syncId) {
+        ReleaseClientEarly::afterResponse(function () use ($syncId) {
             // Um relógio novo para os avisos: o set_time_limit reinicia a
             // contagem, e o pedido que os agendou já gastou o seu.
             if (function_exists('set_time_limit')) {

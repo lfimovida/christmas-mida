@@ -31,6 +31,13 @@
             ? "Uma apólice da carteira de {$who} entrou em risco de cancelamento na última sincronização com a Real Vida."
             : "{$count} apólices da carteira de {$who} entraram em risco de cancelamento na última sincronização com a Real Vida.";
     }
+
+    // Revisão do PR #400: com os destinatários do Admin (papel ou «incluir
+    // superior»), a cópia pode chegar a um coordenador — e os coordenadores
+    // nunca veem o cliente (ClientContactVisibility::NEVER_ROLES, LF-100324).
+    // Para eles vai só o número da apólice, sem o nome do tomador.
+    $hideClient = ($notifiable ?? null) instanceof \App\Models\User
+        && $notifiable->hasAnyRole(\App\Services\Reminders\ClientContactVisibility::NEVER_ROLES);
 @endphp
 
 @section('title', 'Apólices em Risco')
@@ -73,7 +80,7 @@
                 <tr>
                     <td style="padding: 12px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                         <strong>Apólice:</strong> {{ $p['policy_number'] ?? 'N/A' }}<br>
-                        @if(!empty($p['holder_name']))
+                        @if(!$hideClient && !empty($p['holder_name']))
                         <strong>Cliente:</strong> {{ $p['holder_name'] }}<br>
                         @endif
                         @if(!empty($p['report_label']))
