@@ -1,7 +1,16 @@
 import { DashboardIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
+import { useRouteAccess } from "@/Utils/routeAccess";
 
-export default function DashboardCard({ ...props }) {
+// `accessKey` (LF-100338): a entrada de `routeAccess` da rota deste cartão.
+// O DashboardCard serve várias rotas, por isso quem o usa diz qual é a guarda;
+// com `accessKey` e a entrada a false, o cartão não se desenha.
+export default function DashboardCard({ accessKey, ...props }) {
+    const allowed = useRouteAccess(accessKey);
+    if (accessKey && !allowed) {
+        return null;
+    }
+
     const getRoute = () => {
         if (props.specificRoute) {
             return route(props.specificRoute);

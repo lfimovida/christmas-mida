@@ -143,15 +143,28 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
 
+    // LF-100175 — o simulador de saúde estático (`saude-rvs`) foi retirado:
+    // fica só o `/simular/saude`, o único com escolha de coberturas e com o
+    // Total corrigido. As moradas antigas continuam a responder, para não
+    // partir marcadores nem separadores ainda abertos com o bundle antigo.
+    // O GET é 301 (permanente, para o Google trocar a morada); o POST é 308,
+    // que ao contrário do 301 obriga o cliente a repetir o POST com o mesmo
+    // corpo — um 301 num POST vira GET e a simulação perdia-se em silêncio.
+    // Ficam FORA do grupo `auth` para que um marcador vá directo à morada
+    // nova e seja essa a ser guardada pelo `auth`.
+    // Um `Route::redirect()` aqui registava-se como ANY e apanhava também o
+    // POST com 301 — fica a valer o verbo, um de cada vez, para que a
+    // diferença entre os dois códigos não dependa da ordem do ficheiro.
+    Route::get('/saude-rvs', fn () => redirect('/simular/saude', 301));
+    Route::post('/saude-rvs', fn () => redirect('/simular/saude', 308));
+
     Route::middleware(['auth', 'verified', 'insurance.access'])->group(function () {
         Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
         Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
         Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-        Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
         Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
         Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
         Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-        Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
         Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
         Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
     });
@@ -178,7 +191,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
     Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
-    Route::get('/simular/saude-rvs', [SimulateController::class, 'healthPublicRVS'])->name('simulate.health.rvs.public');
+    // LF-100175 — a morada pública do simulador estático: era esta que o site
+    // divulgava, e esteve também num email transaccional, por isso
+    // redirecciona em vez de dar 404. Ver acima o porquê de 301/308.
+    Route::get('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 301));
+    Route::post('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 308));
     Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
     // Throttled: these five are CSRF-exempt and unauthenticated (the public
     // simulators), so they are the site's widest-open door. A rate limit is the
@@ -187,7 +204,6 @@ Route::group(['prefix' => 'publico'], function () {
         Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
         Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
         Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
-        Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
         Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
     });
 
@@ -634,7 +650,7 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-pending-side');
 
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
 
         // LF-148 — assign/reassign/clear the Gestor(a) de Crédito of a credit
@@ -654,7 +670,7 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
@@ -806,9 +822,16 @@ Route::middleware('auth')->group(function () {
     });
 
     // Real Estate Agent routes
-    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
+    // LF-100326 — o Gestor(a) de Imobiliário VÊ as estatísticas e as leads dos
+    // agentes (decisão do André, 24/09): as duas páginas de leitura abrem aos
+    // papéis de RealEstateAgentController::VIEWER_ROLES. Criar/editar/apagar
+    // uma lead continua só do agente dono dela.
+    Route::middleware(['auth', 'role:'.implode('|', \App\Http\Controllers\RealEstateAgentController::VIEWER_ROLES)])->group(function () {
         Route::get('/agente-imobiliario/estatisticas', [\App\Http\Controllers\RealEstateAgentController::class, 'statistics'])->name('real-estate-agent.statistics');
         Route::get('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'leads'])->name('real-estate-agent.leads');
+    });
+
+    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
         Route::post('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'storeLead'])->name('real-estate-agent.leads.store');
         Route::put('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'updateLead'])->name('real-estate-agent.leads.update');
         Route::delete('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'deleteLead'])->name('real-estate-agent.leads.delete');

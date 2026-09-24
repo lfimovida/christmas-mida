@@ -72,9 +72,11 @@ class AcademyCandidatesController extends Controller
 
         $query = AcademyCandidate::query();
 
-        // Every recruitment role reads every candidate (kept from PR #144 — the
-        // director tier's all-candidates read must not be regressed). Write
-        // actions are scoped per-candidate by the policy, not the list.
+        // LF-100309 / LF-1398 — a lista mostra exatamente o que a ficha deixa
+        // abrir (AcademyCandidatePolicy::view): o DE e o DDJ, por omissão, só
+        // os candidatos da própria estrutura; os outros papéis, todos. A regra
+        // vive na policy e a definição que a comanda em VisibilityScope.
+        app(AcademyCandidatePolicy::class)->restrictListing($user, $query);
 
         // Filter by status - default to 'pending' if no status is provided
         $status = $request->has('status') ? $request->input('status') : 'pending';

@@ -26,11 +26,6 @@ export default function RecrutamentoPage() {
     const [rgpdConsent, setRgpdConsent] = useState(false);
     const [rgpdError, setRgpdError] = useState("");
 
-    // Debug: Log flash messages
-    useEffect(() => {
-        console.log('Flash messages:', flash);
-    }, [flash]);
-
     // Scroll to success message when it appears
     useEffect(() => {
         if (flash?.success && successMessageRef.current) {

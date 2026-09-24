@@ -9,6 +9,7 @@ import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/To
 import RealEstateResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/RealEstateResponsibilities";
 import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
+import { useRouteAccess } from "@/Utils/routeAccess";
 
 export default function ResponsibilitiesContainer({ disableFinancial, user, userRole }) {
     // Set default expanded section for AdministrativeCoordinator
@@ -20,6 +21,11 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
     };
 
     const [areaToShow, setAreaToShow] = useState(getDefaultArea());
+
+    // LF-100338 — a «Gestão Imobiliário» só tem os três cartões do imobiliário;
+    // quando a rota de nenhum deles deixa entrar, a área ficava um botão que
+    // abre vazio. Lê a mesma entrada de `routeAccess` que os três cartões.
+    const hasRealEstateCards = useRouteAccess("housingManagement");
 
     const onButtonClicked = (event) => {
         const currentText = event.target.innerText;
@@ -99,7 +105,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
                 />
             )}
 
-            {shouldShowSection('Gestão Imobiliário') && (
+            {shouldShowSection('Gestão Imobiliário') && hasRealEstateCards && (
                 <ResponsibilityButton
                     title="Gestão Imobiliário"
                     onButtonClicked={onButtonClicked}

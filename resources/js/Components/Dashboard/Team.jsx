@@ -4,6 +4,7 @@ import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PolicyStatusCounter from "@/Components/Dashboard/PolicyStatusCounter";
 import TeamProduction from "@/Components/Dashboard/TeamProduction";
+import { structureChip } from "@/Components/Dashboard/structureChip";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
@@ -121,8 +122,8 @@ export default function TeamDashboard({ resultados }) {
     // dangling at the end of the first.
     //
     // WHO the charts are about — and only that. How it is counted travels
-    // separately, in the one vocabulary the switch and the production list
-    // already use ("Individual" / "Com equipa").
+    // separately, in the chip the production list also uses («Inclui a
+    // estrutura», see structureChip.js).
     //
     // This line used to carry both and needed three phrasings to do it: "A
     // equipa" / "Toda a estrutura" with nobody picked, and "Sandra Vilela e
@@ -218,17 +219,16 @@ export default function TeamDashboard({ resultados }) {
     };
 
     // Whether each person in the carousel stands for themselves or for their
-    // structure. Only offered when it changes something — see team.scope_available.
-    //
-    // Unlike setScope above this does NOT clear the per-block ranges: changing
-    // WHO is counted does not change WHEN, so a block left on its own period
-    // keeps it.
+    // structure. Not a choice any more (the #367 retired the switch): the
+    // server decides — the Equipa tab counts structures, the branch and network
+    // tabs count each person alone — and scope_available says whether anyone on
+    // the rail has a structure at all. The chips read it through structureChip.
     const teamScope = resultados?.team?.scope === 'team';
     const scopeAvailable = resultados?.team?.scope_available ?? false;
 
     // WHOSE numbers every ⓘ on this tab describes — see hintsFor. Picking
-    // someone narrows every block to that person, so the hints follow; "Com
-    // equipa" adds their structures, so the hints say that too.
+    // someone narrows every block to that person, so the hints follow; when the
+    // Equipa tab counts their structures, the hints say that too.
     const whose = (selectedName
         ? `de ${selectedName}`
         : (network ? `de todos os ${membersNoun ?? "membros"} da L&F` : "da equipa"))
@@ -236,14 +236,6 @@ export default function TeamDashboard({ resultados }) {
             ? (selectedName ? " e da respetiva equipa" : " e das respetivas equipas")
             : "");
     const HINTS = hintsFor(whose);
-
-    const setTeamScope = (scope) => {
-        const params = new URLSearchParams(window.location.search);
-
-        params.set('team_scope', scope === 'team' ? 'team' : 'personal');
-
-        reload(params);
-    };
 
     // Every destination list keeps its own date filter, defaulting to the
     // current month, so the tab's period has to travel with the link — otherwise
@@ -431,10 +423,7 @@ export default function TeamDashboard({ resultados }) {
                 emptyMessage={network
                     ? "Ainda não há ninguém com este papel na L&F."
                     : "Ainda não há ninguém para analisar aqui."}
-                scope={teamScope ? 'team' : 'personal'}
-                scopeAvailable={scopeAvailable}
                 drilldownLimited={resultados?.team?.drilldown_limited ?? false}
-                onScopeChange={setTeamScope}
             />
 
             {/* Sector switch on the left, page-level period scope on the right —
@@ -529,7 +518,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             title="Produção · Seguros"
                             subtitle={productionSubject}
                             hint={HINTS.insuranceChart}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -634,7 +623,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
                             hint={HINTS.fundingChart}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

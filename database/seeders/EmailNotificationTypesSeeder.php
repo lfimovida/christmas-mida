@@ -759,7 +759,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'policy_payment_at_risk',
                 'name' => 'Apólice em Risco de Cancelamento',
-                'description' => 'Dispara quando uma apólice passa a ter pagamentos pendentes/em cobrança (risco de cancelamento) após uma Sincronização RVS. Notifica o consultor responsável.',
+                'description' => 'Depois de cada Sincronização RVS, avisa o consultor responsável das apólices que entraram em atraso de pagamento, em processo de anulação ou com recibos anulados — um email por consultor, com a lista. Desligado, o aviso fica só no sininho.',
                 'category' => 'reminders',
                 'is_active' => true,
                 'default_setting' => [

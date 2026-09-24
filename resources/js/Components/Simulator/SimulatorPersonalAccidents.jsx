@@ -3,7 +3,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import DateInput from "../DateInput";
 import PublicNifInput from "@/Components/Simulator/PublicNifInput";
@@ -11,16 +11,22 @@ import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference, ContactRequestButton } from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
-export default function SimulatorPersonalAccidents({ isPublic = false }) {
+// `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
+// the same bounds the server enforces before calling Real Vida (LF-1153).
+export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits = null, consultor = null }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
+    // LF-1153 — the server's pt-PT reason (a 422: age outside the product's
+    // limits, or a field the insurer refused) stays on the page inside the
+    // results-slot panel; the toast alone disappears before it is read.
+    const [simulationErrorMessage, setSimulationErrorMessage] = useState(null);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
 
@@ -30,12 +36,20 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): the result here is a white card with a small h2
     // and four columns, not the blue «RESULTADOS DA SIMULAÇÃO» block — the
     // skeleton mirrors it (variant "card", same h2 text, 4 shapes) so the swap
     // is a content swap, not a theme swap. No full-page Loader overlay while
     // the slot is loading: the skeleton IS the loading indicator.
     const resultsSlotProps = { variant: "card", cards: 4, title: "Resultado da Simulação - Acidentes Pessoais" };
+    // Skeleton and error panel get the SAME props (same footprint); the
+    // skeleton ignores `message`, the error panel shows it (LF-1153).
+    const slotProps = { ...resultsSlotProps, message: simulationErrorMessage || undefined };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -155,7 +169,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 });
             }
         } catch (error) {
-            console.error("Error fetching professions:", error);
+            console.error("Error fetching professions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar profissões',
@@ -176,7 +190,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             if (professionCode) {
                 await fetchQuestions(professionCode);
             } else {
-                console.warn("No profession code found in profession object:", profession);
+                console.warn("No profession code found in profession object");
             }
         }
     };
@@ -194,11 +208,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             const response = await window.axios.get(url);
 
             const result = response.data;
-            console.log("Questions response:", result);
 
             if (result.success) {
                 const questionsData = result.data || [];
-                console.log("Questions received:", questionsData.length, "questions");
                 setQuestions(questionsData);
 
                 // Note: Empty array is valid - some professions may not have questions
@@ -212,7 +224,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 });
             }
         } catch (error) {
-            console.error("Error fetching questions:", error);
+            console.error("Error fetching questions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar questões',
@@ -306,13 +318,14 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
+        setSimulationErrorMessage(null);
         setSimulationFailed(false);
         setLoading(true);
 
         try {
             const routeName = isPublic ? "simulate-personal-accidents-public" : "simulate-personal-accidents";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {
@@ -344,10 +357,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             if (!response.ok || !result.success) {
                 setLoading(false);
                 setSimulationFailed(true);
-                const errorMessage = result.error || `Error: ${response.statusText}`;
+                // LF-1153 — `error` is always a pt-PT sentence now (422: ours or the
+                // insurer's, translated; otherwise the generic "seguradora indisponível").
+                const errorMessage = result.error || 'Não foi possível obter a simulação. Tente novamente dentro de instantes.';
+                setSimulationErrorMessage(errorMessage);
                 handleToast({
                     type: 'error',
-                    message: 'Erro na simulação',
+                    message: response.status === 422 ? 'Verifique os dados' : 'Erro na simulação',
                     description: errorMessage
                 });
                 return;
@@ -375,11 +391,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         } catch (error) {
             setLoading(false);
             setSimulationFailed(true);
-            console.error("Simulation error:", error);
+            console.error("Simulation error:", error?.message, error?.response?.status);
+            setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
             handleToast({
                 type: 'error',
                 message: 'Erro ao enviar simulação',
-                description: error.message
+                description: 'Não foi possível contactar a seguradora. Tente novamente.'
             });
         }
 
@@ -433,6 +450,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             required
                                             noUppercase={true}
                                         />
+                                        {ageLimits && (
+                                            <small className="text-gray-500 text-xs mt-1 block">
+                                                Idade entre {ageLimits.min} e {ageLimits.max} anos
+                                            </small>
+                                        )}
                                     </div>
                                     <div>
                                         <SelectInput
@@ -575,8 +597,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                     </form>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
@@ -708,6 +730,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                            {/* LF-100328 — em MAIÚSCULAS como os vizinhos deste
+                                simulador («IMPRIMIR SIMULAÇÃO», «NOVA SIMULAÇÃO»),
+                                que as escrevem no próprio texto; nos outros três
+                                simuladores os vizinhos estão em «Título». */}
+                            <ContactRequestButton contact={contact} className="uppercase" />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
@@ -722,7 +749,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     setResultData(null);
                                     // Restore original URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
-                                        window.history.pushState({}, '', '/simular/acidentes-pessoais');
+                                        window.history.pushState({}, '', '/publico/simular/acidentes-pessoais');
                                     }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
@@ -735,9 +762,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

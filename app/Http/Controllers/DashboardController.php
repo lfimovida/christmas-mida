@@ -16,6 +16,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
 use App\Services\Reminders\AtRiskPolicyService;
@@ -1198,43 +1199,17 @@ class DashboardController extends Controller
      * $teamDirector->subordinates(). The same route serves both levels, so a DE
      * gets consultants here and a DDJ gets the DEs below them.
      *
-     * The RAIL is direct reports; the NUMBERS are not necessarily. See
-     * defaultTeamScope(): for a DE / DDJ the tab opens in "Com equipa", where
-     * each card on the rail stands for that person plus everyone under them, so
-     * the counters cover the whole subtree without the rail growing a second
-     * row of faces for people the viewer does not manage directly.
+     * The RAIL is direct reports; the NUMBERS are not. On the Equipa tab each
+     * card on the rail stands for that person plus everyone under them (always,
+     * since the #367 retired the Individual / Com equipa switch — see
+     * buildTeamPayload()), so the counters cover the whole subtree without the
+     * rail growing a second row of faces for people the viewer does not manage
+     * directly.
      */
     private function teamMembers(User $user)
     {
         return $user->subordinates()->with('roles')->orderBy('name')->get();
     }
-
-    /**
-     * Roles whose Equipa tab is about their HIERARCHY, not just their direct
-     * reports — so it opens already counting it.
-     *
-     * LF-1391 (decisão do cliente de 20/09): o DE e o DDJ têm o dashboard do
-     * consultor MAIS a vista da sua hierarquia. "Hierarquia" is the subtree:
-     * a DDJ's Diretores de Equipa AND their consultants.
-     *
-     * Until here the tab opened in "Individual", where each card on the rail
-     * counted only that person's own sales, so anyone deeper than a direct
-     * report was in no number on the tab at all. On dev the DDJ has 8 direct
-     * consultants and one of them has a consultant of their own: 9 people in
-     * the structure, 8 in every counter, and nothing on screen said so. The
-     * switch was there — one click away, defaulted off, and by definition
-     * invisible to whoever did not already know the number was short.
-     *
-     * "Individual" stays available and is now written into the query string
-     * explicitly (Team.jsx), so the choice survives this default.
-     *
-     * Only these two roles: the CEO and the Coordenadora Administrativa reach
-     * the same tab and their dashboards are validated under their own cards
-     * (LF-1378, LF-1375). When nobody on the rail has people under them the
-     * two modes return the same numbers and the switch is not even offered
-     * (team.scope_available), so for a DE with a flat team nothing moves.
-     */
-    private const TEAM_TAB_SUBTREE_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
 
     /**
      * Roles for which the "Mais >>" warning can ever be due.
@@ -1269,14 +1244,6 @@ class DashboardController extends Controller
      * the document claims. See LF-100264.)
      */
     private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
-
-    /** Which scope the Equipa tab opens in when the query string says nothing. */
-    private function defaultTeamScope(): string
-    {
-        $role = str_replace(' ', '', Auth::user()?->getRoleNames()->first() ?? '');
-
-        return in_array($role, self::TEAM_TAB_SUBTREE_ROLES, true) ? 'team' : 'personal';
-    }
 
     /**
      * Each of these people plus everyone under them, kept apart by branch:
@@ -1452,23 +1419,18 @@ class DashboardController extends Controller
         // 6 policies this month while the district sold 22, and the district was
         // nowhere on screen.
         //
-        // LF-1391: which mode the tab OPENS in now depends on the viewer —
-        // see defaultTeamScope(). For a DE / DDJ the Equipa tab is the
-        // hierarchy, so it opens counting it; everyone else keeps "Individual".
-        // Team.jsx writes `team_scope=personal` explicitly when the switch is
-        // turned off, so the default never overrides a deliberate choice.
-        $teamScope = (request()->get('team_scope') ?? $this->defaultTeamScope()) === 'team';
-
-        // LF-1374 — never on a network tab. There the rail already holds EVERY
-        // holder of the role, so "Com equipa" cannot add another consultant to
-        // a consultants tab: it can only pull in people of OTHER roles who
-        // happen to hang below one of them. On dev that is literally true —
-        // the single DDJ reports to a consultant, so one click moved "todos os
-        // consultores da L&F" from 907 active policies to 969 and the C's and
-        // DDJ's tabs stopped being disjoint. The toggle is hidden below
-        // ($scopeAvailable) and ignored here, so a hand-typed team_scope=team
-        // cannot bring it back.
-        $teamScope = $teamScope && !$network;
+        // O separador Equipa mostra SEMPRE a estrutura: cada pessoa do carrossel
+        // conta a produção dela MAIS a de quem está abaixo dela. O interruptor
+        // "Individual / Com equipa" foi retirado — o âmbito individual do
+        // próprio utilizador vive no separador Pessoal. Continua a poder-se
+        // focar numa só pessoa clicando-a no carrossel.
+        //
+        // SÓ o separador Equipa (`team()`, que chama com $networkRole === null).
+        // Os separadores de estrutura C's/DE's/DDJ's passam um $networkRole e
+        // mantêm-se em âmbito individual: aí o carrossel já traz todos os
+        // detentores do papel e somar a subárvore de cada um só puxaria pessoas
+        // de OUTROS papéis, quebrando a disjunção entre os separadores (LF-1374).
+        $teamScope = $networkRole === null;
 
         $roots = $selectedMember ? [$selectedMember] : $memberIds;
 
@@ -1528,6 +1490,14 @@ class DashboardController extends Controller
         if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {
             $drilldownIds = Auth::user()->getTeamMembers()->pluck('id')->push(Auth::id())->unique()->all();
             $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
+        }
+
+        // LF-100309 — um separador de rede para quem as listas de destino NÃO
+        // são de rede (o DE / DDJ a quem a definição deu a rede inteira): o
+        // cartão conta a empresa, a lista continua limitada pela estrutura do
+        // papel (getTeamMembers(), LF-100264). O separador diz isso.
+        if (!empty($scopeIds) && $network && !self::readsWholeNetwork(Auth::user())) {
+            $drilldownLimited = true;
         }
 
         // Get Policy Statuses for team counts
@@ -1882,9 +1852,10 @@ class DashboardController extends Controller
                     'name' => $member->name,
                     'photo' => $member->photo,
                     'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
-                    // How many people this card is carrying in "Com equipa", so
-                    // the rail shows what the switch above it does instead of
-                    // asking to be taken on faith.
+                    // How many people this card is carrying on the Equipa tab
+                    // (null on the branch and network tabs, which count each
+                    // person alone), so the «Inclui a estrutura» chip is not
+                    // taken on faith.
                     'team_size' => $teamScope
                         ? max(0, count($cardBranches[$member->id] ?? [$member->id]) - 1)
                         : null,
@@ -1991,19 +1962,63 @@ class DashboardController extends Controller
      */
     private function guardTeamTab(string $reference)
     {
-        $role = Auth::user()?->getRoleNames()->first();
-
-        if (in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true)) {
+        if (self::canOpenTeamTab(Auth::user(), $reference)) {
             return null;
         }
 
         return redirect()->route('dashboard');
     }
 
+    /**
+     * LF-100338 — a mesma pergunta que guardTeamTab() faz, para a página
+     * inicial: o cartão «Dashboard Comercial» (/painel/equipa) só é desenhado
+     * a quem o separador abre (routeAccess.dashboardTeam).
+     */
+    public static function canOpenTeamTab(?User $user, string $reference): bool
+    {
+        $role = $user?->getRoleNames()->first();
+
+        return in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true);
+    }
+
+    /**
+     * LF-100309 — o papel que o separador Equipa mostra quando a definição
+     * «âmbito de visibilidade por papel» dá a rede inteira a um DE ou a um DDJ:
+     * o nível imediatamente abaixo, em toda a empresa. É o mesmo desenho (e o
+     * mesmo caminho de código) que os separadores C's / DE's do Coordenador
+     * Nacional já usam para a rede (LF-1374).
+     */
+    private const WHOLE_NETWORK_TEAM_ROLE = [
+        'TeamDirector' => 'Consultant',
+        'JuniorDistrictDirector' => 'TeamDirector',
+    ];
+
     public function team()
     {
-        return $this->guardTeamTab('team')
-            ?? $this->renderTeamDashboard($this->teamMembers(Auth::user()), 'team');
+        if ($redirect = $this->guardTeamTab('team')) {
+            return $redirect;
+        }
+
+        $user = Auth::user();
+        $role = $user->getRoleNames()->first();
+
+        // LF-100309 — quem decide se o DE / DDJ vê a própria equipa ou a rede é
+        // a definição de backoffice (VisibilityScope), a mesma que o
+        // organograma e os candidatos leem. Por omissão: a própria equipa, que
+        // é o que este separador sempre mostrou. O CEO não passa por aqui.
+        //
+        // Pela definição DO PAPEL do separador, não pela união de papéis: um DE
+        // que também é Formador (ou CN) via, com a definição por omissão, a
+        // rede de consultores aqui — e o separador deixava de ser «o de antes»
+        // (revisão do PR #384).
+        if (isset(self::WHOLE_NETWORK_TEAM_ROLE[$role])
+            && VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK) {
+            $networkRole = self::WHOLE_NETWORK_TEAM_ROLE[$role];
+
+            return $this->renderTeamDashboard($this->networkMembers($networkRole), 'team', true, $networkRole);
+        }
+
+        return $this->renderTeamDashboard($this->teamMembers($user), 'team');
     }
 
     public function ddjs()
