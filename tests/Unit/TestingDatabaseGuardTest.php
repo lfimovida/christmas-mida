@@ -257,8 +257,49 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         } catch (RunAborted $exception) {
             // Âncora positiva: o refreshDatabase correu mesmo (a guarda deixou passar t306).
             $this->assertTrue($case->refreshDatabaseCalled);
+            // Onde procurou vem da configuração em vigor, não de um host assumido.
             $this->assertStringContainsString('127.0.0.1:33306/t306', $exception->getMessage());
-            $this->assertStringContainsString('DB_PORT', $exception->getMessage());
+            $this->assertStringContainsString('(erro 2002)', $exception->getMessage());
+            $this->assertStringContainsString('DB_HOST=127.0.0.1 DB_PORT=33306 DB_USERNAME=mida', $exception->getMessage());
+            $this->assertSame(1, $case->aborts);
+        }
+    }
+
+    /**
+     * Noutra máquina a DB de testes está noutro host: a mensagem diz esse host, porque
+     * lê a ligação que falhou, e não 127.0.0.1:33306.
+     */
+    public function test_the_message_names_the_configured_host_not_a_fixed_one(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException('SQLSTATE[HY000] [2002] php_network_getaddresses: getaddrinfo for db failed');
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 'ci_tests', 'host' => 'db', 'port' => 3307], 'lf_seguros'));
+            $this->fail('A falha de ligação não chegou ao setUpTraits.');
+        } catch (RunAborted $exception) {
+            $this->assertTrue($case->refreshDatabaseCalled);
+            $this->assertStringContainsString('db:3307/ci_tests', $exception->getMessage());
+            $this->assertStringNotContainsString('127.0.0.1:33306/', $exception->getMessage());
+            $this->assertSame(1, $case->aborts);
+        }
+    }
+
+    /**
+     * Uma DB que não foi criada no servidor de testes responde 1044 (sem acesso), não
+     * 1049: também é ambiente, e também pára a execução uma vez.
+     */
+    public function test_a_database_the_user_cannot_access_is_named_as_environment(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException("SQLSTATE[HY000] [1044] Access denied for user 'mida'@'%' to database 'nao_criada'");
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 'nao_criada', 'port' => 33306], 'lf_seguros'));
+            $this->fail('A falha de acesso não chegou ao setUpTraits.');
+        } catch (RunAborted $exception) {
+            $this->assertTrue($case->refreshDatabaseCalled);
+            $this->assertStringContainsString('127.0.0.1:33306/nao_criada (erro 1044)', $exception->getMessage());
             $this->assertSame(1, $case->aborts);
         }
     }
