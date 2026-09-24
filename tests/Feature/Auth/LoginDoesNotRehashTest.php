@@ -41,6 +41,8 @@ class LoginDoesNotRehashTest extends TestCase
         $user = $this->userWithHash($old);
 
         // Âncora: o cenário é o que o Laravel refaria (custo guardado ≠ configurado).
+        // Sem needsRehash o teste não tem sujeito: com BCRYPT_ROUNDS=10 e
+        // rehash_on_login=true continuava verde (mutação na revisão do PR #397).
         $this->assertSame(10, password_get_info($old)['options']['cost']);
         $this->assertTrue(Hash::needsRehash($old));
 
@@ -66,6 +68,9 @@ class LoginDoesNotRehashTest extends TestCase
         $user->forceFill(['password' => Hash::make('outra-password-qualquer')])->save();
 
         // Âncora positiva: a guarda disparou e registou o bloqueio.
+        // O hash intacto é defendido por duas camadas: PasswordCast::set e o
+        // hook saving de User. Desarmar só uma deixa este teste verde; desarmar
+        // as duas põe-no vermelho na asserção do hash (revisão do PR #397).
         Log::shouldHaveReceived('error')
             ->withArgs(fn ($message) => $message === self::BLOCKED)
             ->once();
