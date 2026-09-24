@@ -6,8 +6,10 @@ use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Database\Connectors\ConnectionFactory;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
@@ -240,6 +242,91 @@ class TestingDatabaseGuardTest extends \PHPUnit\Framework\TestCase
         $case->runGuard($this->appWithRawEnv('testing', ['driver' => 'mysql', 'database' => 'lf_seguros'], "export DB_DATABASE=lf_seguros\n"));
     }
 
+    /**
+     * LF-100306: uma DB de testes que não responde fazia a suite inteira parecer um
+     * colapso Unit→Feature. O erro tem de dizer que é ambiente e onde procurou.
+     */
+    public function test_an_unreachable_test_database_is_named_as_environment(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException('SQLSTATE[HY000] [2002] Connection refused');
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 't306', 'port' => 33306], 'lf_seguros'));
+            $this->fail('A falha de ligação não chegou ao setUpTraits.');
+        } catch (RunAborted $exception) {
+            // Âncora positiva: o refreshDatabase correu mesmo (a guarda deixou passar t306).
+            $this->assertTrue($case->refreshDatabaseCalled);
+            // Onde procurou vem da configuração em vigor, não de um host assumido.
+            $this->assertStringContainsString('127.0.0.1:33306/t306', $exception->getMessage());
+            $this->assertStringContainsString('(erro 2002)', $exception->getMessage());
+            $this->assertStringContainsString('DB_HOST=127.0.0.1 DB_PORT=33306 DB_USERNAME=mida', $exception->getMessage());
+            $this->assertSame(1, $case->aborts);
+        }
+    }
+
+    /**
+     * Noutra máquina a DB de testes está noutro host: a mensagem diz esse host, porque
+     * lê a ligação que falhou, e não 127.0.0.1:33306.
+     */
+    public function test_the_message_names_the_configured_host_not_a_fixed_one(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException('SQLSTATE[HY000] [2002] php_network_getaddresses: getaddrinfo for db failed');
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 'ci_tests', 'host' => 'db', 'port' => 3307], 'lf_seguros'));
+            $this->fail('A falha de ligação não chegou ao setUpTraits.');
+        } catch (RunAborted $exception) {
+            $this->assertTrue($case->refreshDatabaseCalled);
+            $this->assertStringContainsString('db:3307/ci_tests', $exception->getMessage());
+            $this->assertStringNotContainsString('127.0.0.1:33306/', $exception->getMessage());
+            $this->assertSame(1, $case->aborts);
+        }
+    }
+
+    /**
+     * Uma DB que não foi criada no servidor de testes responde 1044 (sem acesso), não
+     * 1049: também é ambiente, e também pára a execução uma vez.
+     */
+    public function test_a_database_the_user_cannot_access_is_named_as_environment(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException("SQLSTATE[HY000] [1044] Access denied for user 'mida'@'%' to database 'nao_criada'");
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 'nao_criada', 'port' => 33306], 'lf_seguros'));
+            $this->fail('A falha de acesso não chegou ao setUpTraits.');
+        } catch (RunAborted $exception) {
+            $this->assertTrue($case->refreshDatabaseCalled);
+            $this->assertStringContainsString('127.0.0.1:33306/nao_criada (erro 1044)', $exception->getMessage());
+            $this->assertSame(1, $case->aborts);
+        }
+    }
+
+    /**
+     * Um erro de SQL que não é de ligação é do teste, não do ambiente: sai intacto.
+     */
+    public function test_other_query_errors_pass_through_untouched(): void
+    {
+        $case = new UnreachableDatabaseHarness('test_guard_runs_before_refresh_database');
+        $case->failure = $this->queryException("SQLSTATE[42S02]: Base table or view not found: 1146 Table 't306.users' doesn't exist");
+
+        try {
+            $case->runGuard($this->app('testing', ['driver' => 'mysql', 'database' => 't306'], 'lf_seguros'));
+            $this->fail('O erro de SQL desapareceu.');
+        } catch (QueryException $exception) {
+            $this->assertTrue($case->refreshDatabaseCalled);
+            $this->assertSame($case->failure, $exception);
+            $this->assertSame(0, $case->aborts);
+        }
+    }
+
+    private function queryException(string $message): QueryException
+    {
+        return new QueryException('mysql', 'select 1', [], new PDOException($message));
+    }
+
     public static function allowedDatabases(): array
     {
         return [
@@ -333,4 +420,30 @@ class TestingDatabaseGuardHarness extends TestCase
         $connection = $this->app['config']->get('database.default');
         $this->databaseSeen = $this->app['db']->connection($connection)->getConfig('database');
     }
+}
+
+class UnreachableDatabaseHarness extends TestingDatabaseGuardHarness
+{
+    public ?QueryException $failure = null;
+
+    public int $aborts = 0;
+
+    public function refreshDatabase(): void
+    {
+        $this->refreshDatabaseCalled = true;
+
+        throw $this->failure;
+    }
+
+    // O verdadeiro termina o processo; aqui lança, para o teste ver a mensagem.
+    protected function abortRun(string $message): never
+    {
+        $this->aborts++;
+
+        throw new RunAborted($message);
+    }
+}
+
+class RunAborted extends RuntimeException
+{
 }
