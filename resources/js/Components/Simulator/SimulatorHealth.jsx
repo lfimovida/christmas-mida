@@ -19,7 +19,7 @@ import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 
-export default function SimulatorHealth({ familyRelationships, isPublic = false }) {
+export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -295,7 +295,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             : formData;
                                         
                                         const response = await fetchWithCsrfRetry(
-                                            route(routeName),
+                                            route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                             {
                                                 method: "POST",
                                                 headers: {

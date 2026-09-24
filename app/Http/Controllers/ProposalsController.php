@@ -2647,11 +2647,33 @@ class ProposalsController extends Controller
             $policyPayload = self::withoutClientIdentity($policyPayload);
         }
 
+        // LF-100239 / LF-100307 — o contacto do cliente aparece nos Detalhes da
+        // Apólice só quando há razão para ligar: atraso de pagamento, em
+        // anulação, recibo anulado (fica para sempre) ou apólice anulada. Em
+        // cobrança ou em dia não aparece — para não servir de atalho a
+        // transferências de mediação/carteira. A regra é a mesma das listas
+        // (ClientContactVisibility): CEO/DF/Coordenadora Administrativa veem
+        // sempre, um Coordenador nunca. Sem ficha in-app com telefone, mostra
+        // «Sem contacto registado».
+        $clientContact = null;
+        $showsContact = \App\Services\Reminders\ClientContactVisibility::for([$policy->id], [$policy->number])
+            ->allows($user, $policy->id, $policy->number);
+        if ($showsContact && ! $isCoordinator) {
+            // A coluna é taxpayer_number: `$policy->nif` não existe e vinha
+            // sempre null, pelo que o NIF nunca era usado na procura.
+            $phone = \App\Services\Reminders\ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
+                ->contact($policy->taxpayer_number, $policy->id, null)['phone'];
+            $clientContact = $phone ?: 'Sem contacto registado';
+        }
+
         return Inertia::render('Proposal/ReviewPolicy', [
             'policy' => $policyPayload,
             'userRole' => $user_role,
             'isCoordinator' => $isCoordinator,
             'numberHistory' => $numberHistory,
+            // null quando não há razão para ligar (ou para Coordenadores):
+            // o campo nem aparece na página.
+            'clientContact' => $clientContact,
         ]);
     }
 

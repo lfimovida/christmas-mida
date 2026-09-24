@@ -3280,6 +3280,14 @@ class ProcessManagementController extends Controller
         // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
         $user_role = Auth::user()->getRoleNames()->first();
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+
+        // LF-100125: a credit process may have NO funding_proposals row (import,
+        // failed creation, deleted detail). Resolve the detail ONCE, typed, and
+        // build the fundingProposal payload from it — the page must open with
+        // an empty list of titulares, never 500 on a null dereference.
+        $fundingDetails = $proposal->proposalDetails instanceof FundingProposal
+            ? $proposal->proposalDetails
+            : null;
         $creatorName = $proposal->creator ? $proposal->creator->name : null;
         $creatorEmail = $proposal->creator ? $proposal->creator->email : null;
         $creatorPhone = $proposal->creator ? $proposal->creator->phone_number : null;
@@ -3428,15 +3436,17 @@ class ProcessManagementController extends Controller
             // processes at a glance (covers creator OR assignee membership).
             'gcTeamName' => $this->gcTeamNameFor($proposal),
             'fundingProposal' => [
-                'id' => $proposal->proposalDetails->id ?? null,
-                'requested_capital' => $proposal->proposalDetails->requested_capital ?? null,
-                'financing_type' => $proposal->proposalDetails->financing_type ?? null,
-                'notes' => $proposal->proposalDetails->notes ?? null,
-                'down_payment' => $proposal->proposalDetails->down_payment ?? null,
-                'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
-                'acquisition_value' => $proposal->proposalDetails->acquisition_value ?? null,
-                'acquisition_value_submitted' => $proposal->proposalDetails->acquisition_value_submitted ?? null,
-                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
+                'id' => $fundingDetails?->id,
+                'requested_capital' => $fundingDetails?->requested_capital,
+                'financing_type' => $fundingDetails?->financing_type,
+                'notes' => $fundingDetails?->notes,
+                'down_payment' => $fundingDetails?->down_payment,
+                'loan_capital' => $fundingDetails?->loan_capital ?? $fundingDetails?->requested_capital,
+                'acquisition_value' => $fundingDetails?->acquisition_value,
+                'acquisition_value_submitted' => $fundingDetails?->acquisition_value_submitted,
+                // No detail row → no titulares. The frontend already treats a
+                // missing/empty list as "sem titulares" (Detail.jsx `|| []`).
+                'accountHolders' => ($fundingDetails?->accountHolders ?? collect())->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -4869,7 +4879,14 @@ class ProcessManagementController extends Controller
 
         $proposal->loadProposalDetails();
 
-        $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
+        // LF-100125: no funding_proposals row → there is no titular to update.
+        // 404, same as an unknown holder id — not a 500 on a null dereference.
+        $details = $proposal->proposalDetails;
+        if (!$details instanceof FundingProposal) {
+            abort(404);
+        }
+
+        $holder = $details->accountHolders()->findOrFail($holderId);
         $oldEmail = $holder->email;
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];

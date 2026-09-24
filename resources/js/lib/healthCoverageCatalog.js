@@ -6,17 +6,20 @@
  * da seguradora: «Cmp Saude 1», «Cmp Saude 2», «Internacional», «Consultas».
  * Quem está a comprar lê «Cmp Saude 2 — 4,85 €» e não tem como saber o que está
  * a comprar. O André decidiu que este ecrã passa a ser a página pública, em vez
- * da `/publico/simular/saude-rvs`, que é estática e tem os nomes comerciais
+ * da `/publico/simular/saude-rvs`, que era estática e tinha os nomes comerciais
  * escritos à mão — trocar uma pela outra sem isto MELHORAVA o que o cliente pode
- * fazer e PIORAVA o que ele consegue ler.
+ * fazer e PIORAVA o que ele consegue ler. Essa troca está feita: o LF-100175
+ * retirou a página estática e a morada antiga redirecciona para aqui.
  *
  * DE ONDE VÊM OS NOMES — e de onde NÃO vêm. Duas fontes, as duas reais:
  *   1. `ProjectsTasks/lf-seguros/LF-100173.md` §2.1 — inventário levantado das
  *      respostas reais da API, com a coluna «linha comercial correspondente»
  *      lida do simulador da própria Real Vida (`simulador.realvidaseguros.pt`);
- *   2. `resources/js/Components/Simulator/SimulatorHealthResultRVS.jsx` — a
- *      página estática que se vai retirar, que traz os nomes comerciais e os
- *      capitais por plano escritos à mão a partir do site da RVS.
+ *   2. `SimulatorHealthResultRVS.jsx` — a página estática, que trazia os nomes
+ *      comerciais e os capitais por plano escritos à mão a partir do site da
+ *      RVS. Foi APAGADA pelo LF-100175; o ficheiro está no histórico do git
+ *      (`git show <commit>^:resources/js/Components/Simulator/SimulatorHealthResultRVS.jsx`),
+ *      e foi de lá que estes nomes vieram.
  * Nenhum nome aqui foi inventado: cada um está numa das duas (e quase sempre nas
  * duas). Onde as fontes não dizem, este ficheiro NÃO diz — ver `detalhes: ['']`.
  *
@@ -91,9 +94,9 @@ export const HEALTH_COVERAGE_CATALOG = {
         // as `linhas` — quem vier a seguir merece saber que esse silêncio foi
         // decidido e não esquecido.
         //
-        //   PORQUE não se mostra: estas cinco linhas JÁ ESTÃO PUBLICADAS hoje,
+        //   PORQUE não se mostra: estas cinco linhas ESTIVERAM PUBLICADAS,
         //   com estes nomes, na `/publico/simular/saude-rvs` — a página estática
-        //   que este ecrã vem substituir. Mostrá-las aqui é levar connosco uma
+        //   que este ecrã substituiu. Mostrá-las aqui é levar connosco uma
         //   afirmação que a L&F já faz há meses, não uma nova. Um «(a confirmar)»
         //   ao lado do nome de uma cobertura assustava quem está a comprar por
         //   causa de uma coisa que está no site desde sempre — o aviso seria

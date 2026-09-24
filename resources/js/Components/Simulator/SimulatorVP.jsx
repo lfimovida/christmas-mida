@@ -5,7 +5,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
@@ -18,7 +18,7 @@ import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
@@ -30,6 +30,7 @@ export default function SimulatorVP({
     isPublic = false,
     minCapital = null,
     ageLimits = null,
+    consultor = null,
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -83,6 +84,11 @@ export default function SimulatorVP({
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own spacing — the `mt-8 pb-12` wrapper (pb as mb here: PrintableVPResult
     // has no bottom padding, the gradient ends where the content ends) plus
@@ -205,7 +211,7 @@ export default function SimulatorVP({
         try {
             const routeName = isPublic ? "simulate-vp-public" : "simulate-vp";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {
@@ -943,6 +949,7 @@ export default function SimulatorVP({
                             resultData={resultData}
                             paymentOptions={paymentOptions}
                             onPrint={handlePrint}
+                            contact={contact}
                             onNewSimulation={() => {
                                 setIsResult(false);
                                 setResultData(null);
@@ -957,9 +964,7 @@ export default function SimulatorVP({
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

@@ -327,35 +327,65 @@ class TeamDashboardNumbersTest extends TestCase
             })
         );
 
-        // And the switch still takes it back to the directs alone.
+        // LF-100305: o interruptor "Individual" foi retirado no #367. Um URL
+        // antigo com team_scope=personal (favorito, link partilhado) já não
+        // leva de volta aos diretos: a Equipa é sempre a estrutura.
         $this->team($de, ['team_scope' => 'personal'])
             ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.scope', 'personal')
-                ->where('resultados.policies.aprovadas', 2)
-                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(500.0))
+                ->where('resultados.team.scope', 'team')
+                ->where('resultados.policies.aprovadas', 4)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1500.0))
+            );
+
+        // O âmbito individual do próprio DE vive no separador Pessoal: os
+        // 1600 dele e nada da estrutura.
+        $this->actingAs($de)->get(route('dashboard'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'people')
+                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1600.0))
             );
     }
 
-    public function test_equipa_individual_scope_stays_reachable_and_excludes_the_deeper_levels(): void
+    /**
+     * LF-100305 — o âmbito escolhe-se pelo SEPARADOR, não por parâmetro.
+     *
+     * Substitui o teste do modo "Individual" dentro da Equipa, que o #367
+     * retirou de propósito: agora «Equipa» é sempre a estrutura e «Pessoal» é
+     * só o próprio. Os dois lados são verificados com valores distintos
+     * (1200 da estrutura, 900 do próprio), pelo que trocar as ações das duas
+     * rotas, ou fazer um separador contar o que é do outro, fica vermelho.
+     * O team_scope=personal que o Team.jsx antigo escrevia é ignorado.
+     */
+    public function test_equipa_and_pessoal_split_the_ddj_by_tab_not_by_parameter(): void
     {
         $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
 
         $this->policy($this->ddjConsultant, $thisMonth, null, 500);
         $this->policy($this->grandchild, $thisMonth, null, 700);
+        $this->policy($this->ddj, $thisMonth, null, 900);
 
-        // Team.jsx writes team_scope=personal explicitly when the switch is
-        // turned off, precisely so the role default cannot override a choice.
-        $this->team($this->ddj, ['team_scope' => 'personal'])
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.scope', 'personal')
-                ->where('resultados.team.scope_ids', [$this->ddjConsultant->id])
-                ->where('resultados.policies.aprovadas', 1)
-                ->where('resultados.teamProduction.seguros', function ($rows) {
-                    $rows = collect($rows)->values()->all();
+        foreach ([[], ['team_scope' => 'personal']] as $query) {
+            $this->team($this->ddj, $query)->assertInertia(fn (Assert $page) => $page
+                ->where('reference', 'team')
+                ->where('resultados.team.scope', 'team')
+                ->where('resultados.team.scope_ids', function ($ids) {
+                    $ids = collect($ids)->sort()->values()->all();
 
-                    return count($rows) === 1 && abs((float) $rows[0]['value'] - 500.0) < 0.005;
+                    return $ids === collect([$this->ddjConsultant->id, $this->grandchild->id])
+                        ->sort()->values()->all();
                 })
+                ->where('resultados.policies.aprovadas', 2)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1200.0))
             );
+
+            $this->actingAs($this->ddj)->get(route('dashboard', $query))
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('reference', 'people')
+                    ->where('resultados.policies.aprovadas', 1)
+                    ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(900.0))
+                );
+        }
     }
 
     public function test_equipa_of_a_de_with_a_flat_team_is_the_same_in_both_scopes(): void
@@ -440,24 +470,23 @@ class TeamDashboardNumbersTest extends TestCase
     }
 
     /**
-     * The default is a ROLE decision, and the roles it does not name must keep
-     * the old one.
+     * LF-100305 — depois do #367, a Equipa é a estrutura para QUALQUER papel,
+     * e os separadores de rede (C's/DE's/DDJ's) continuam individuais.
      *
-     * Without this, `defaultTeamScope()` can be widened to `return 'team';`
-     * for everybody and the whole suite stays green — nothing would stop the
-     * CEO's Equipa tab quietly changing what it counts. Their dashboards are
-     * validated under their own cards (LF-1378 for the CEO, LF-1375 for a
-     * Coordenadora Administrativa), so this PR must leave them exactly as they
-     * were.
+     * Substitui "the hierarchy default is only for the DE and the DDJ": o
+     * default por papel (defaultTeamScope) deixou de ser lido — o controller
+     * decide só por `$networkRole === null`. O que fica a guardar:
      *
-     * The CEO is checked on /painel/equipa and a Coordenador on /painel/des —
-     * two different entry points into the same buildTeamPayload(), so a role
-     * list is not the only thing holding the restriction up. A Coordenadora
-     * Administrativa is deliberately NOT asserted here: #341 (LF-1375) removes
-     * their Equipa tab altogether, and a test of a tab that is about to stop
-     * existing would just break on merge.
+     *  - o CEO na /painel/equipa conta a estrutura inteira (40 + 60), também
+     *    com o team_scope=personal de um URL antigo;
+     *  - um Coordenador na /painel/des conta só os DE's (40), também com um
+     *    team_scope=team escrito à mão — somar a subárvore aí puxaria pessoas
+     *    de outros papéis e quebraria a disjunção entre separadores (LF-1374).
+     *
+     * A hierarquia é funda o bastante para os dois modos DISCORDAREM (1 vs 2),
+     * senão as asserções valiam fosse qual fosse o âmbito.
      */
-    public function test_the_hierarchy_default_is_only_for_the_de_and_the_ddj(): void
+    public function test_equipa_is_the_structure_for_every_role_and_network_tabs_stay_individual(): void
     {
         $thisMonth = now()->startOfMonth()->addDays(3)->toDateString();
 
@@ -465,31 +494,26 @@ class TeamDashboardNumbersTest extends TestCase
         Role::findOrCreate('Coordinator', 'web');
 
         $ceo = $this->person('CEO Teste', 'CEO');
-        // Deep enough that the two modes DISAGREE — otherwise the assertion
-        // below would hold no matter what the default is.
         $ceoDirector = $this->person('DE do CEO', 'TeamDirector', $ceo);
         $ceoConsultant = $this->person('Consultor do DE do CEO', 'Consultant', $ceoDirector);
 
         $this->policy($ceoDirector, $thisMonth, null, 40);
         $this->policy($ceoConsultant, $thisMonth, null, 60);
 
-        $this->actingAs($ceo)->get(route('dashboard.team'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.scope', 'personal')
-                // The switch IS offered — it just is not on by default.
-                ->where('resultados.team.scope_available', true)
-                ->where('resultados.team.scope_ids', [$ceoDirector->id])
-                ->where('resultados.policies.aprovadas', 1)
-            );
+        foreach ([[], ['team_scope' => 'personal']] as $query) {
+            $this->actingAs($ceo)->get(route('dashboard.team', $query))
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('reference', 'team')
+                    ->where('resultados.team.scope', 'team')
+                    ->where('resultados.team.scope_ids', function ($ids) use ($ceoDirector, $ceoConsultant) {
+                        $ids = collect($ids)->sort()->values()->all();
 
-        // ...and it still works when the CEO asks for it.
-        $this->actingAs($ceo)->get(route('dashboard.team', ['team_scope' => 'team']))
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.scope', 'team')
-                ->where('resultados.policies.aprovadas', 2)
-            );
+                        return $ids === collect([$ceoDirector->id, $ceoConsultant->id])->sort()->values()->all();
+                    })
+                    ->where('resultados.policies.aprovadas', 2)
+                );
+        }
 
-        // The same default, reached through a different tab.
         $coordinator = $this->person('Coordenador Teste', 'Coordinator');
         $coordDirector = $this->person('DE do Coordenador', 'TeamDirector', $coordinator);
         $coordConsultant = $this->person('Consultor do DE do Coordenador', 'Consultant', $coordDirector);
@@ -497,13 +521,15 @@ class TeamDashboardNumbersTest extends TestCase
         $this->policy($coordDirector, $thisMonth, null, 40);
         $this->policy($coordConsultant, $thisMonth, null, 60);
 
-        $this->actingAs($coordinator)->get(route('dashboard.des'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->where('reference', 'des')
-                ->where('resultados.team.scope', 'personal')
-                ->where('resultados.team.scope_ids', [$coordDirector->id])
-                ->where('resultados.policies.aprovadas', 1)
-            );
+        foreach ([[], ['team_scope' => 'team']] as $query) {
+            $this->actingAs($coordinator)->get(route('dashboard.des', $query))
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('reference', 'des')
+                    ->where('resultados.team.scope', 'personal')
+                    ->where('resultados.team.scope_ids', [$coordDirector->id])
+                    ->where('resultados.policies.aprovadas', 1)
+                );
+        }
     }
 
     /**
@@ -537,11 +563,13 @@ class TeamDashboardNumbersTest extends TestCase
             ->where('resultados.team.drilldown_limited', true)
         );
 
-        // In "Individual" the counters stop at the directs, which is exactly
-        // what the list shows — nothing to warn about.
+        // (LF-100305: o caso "Individual → sem aviso" saiu com o interruptor,
+        // no #367. Um team_scope=personal antigo é ignorado e o aviso mantém-se,
+        // porque os contadores continuam a chegar ao C2.)
         $this->team($this->de, ['team_scope' => 'personal'])
             ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.drilldown_limited', false)
+                ->where('resultados.team.scope', 'team')
+                ->where('resultados.team.drilldown_limited', true)
             );
 
         // O DDJ is unaffected: getTeamMembers() is already the whole subtree
@@ -567,7 +595,7 @@ class TeamDashboardNumbersTest extends TestCase
         $ceoDirector = $this->person('DE do CEO do Drill', 'TeamDirector', $ceo);
         $this->person('Consultor fundo do CEO', 'Consultant', $ceoDirector);
 
-        $this->team($ceo, ['team_scope' => 'team'])->assertInertia(fn (Assert $page) => $page
+        $this->team($ceo)->assertInertia(fn (Assert $page) => $page
             ->where('resultados.team.scope', 'team')
             ->where('resultados.team.drilldown_limited', false)
         );

@@ -49,6 +49,21 @@ class MicrositeController extends Controller
         ],
     ];
 
+    /** O WhatsApp da empresa (o mesmo do site público): recurso do microsite. */
+    public const COMPANY_WHATSAPP = '351912653866';
+
+    /**
+     * LF-100313 — o cartão de produto do microsite abre o simulador público
+     * desse produto (com ?consultor={slug}); os produtos sem simulador
+     * público continuam a levar ao formulário «Contacte-me».
+     */
+    public const PRODUCT_SIMULATORS = [
+        'seguro_credito_habitacao' => 'simulate.vh.public',
+        'vida_pleno' => 'simulate.vp.public',
+        'acidentes_pessoais' => 'simulate.personal-accidents.public',
+        'saude' => 'simulate.health.public',
+    ];
+
     /** GET /consultor/{slug} — the public microsite page. */
     public function show(string $slug)
     {
@@ -59,7 +74,15 @@ class MicrositeController extends Controller
                 'name' => $agent->name,
                 'photo' => $agent->photo,
                 'slug' => $agent->microsite_slug,
+                // LF-100313 — o botão WhatsApp fala com o dono da página: o
+                // telefone do perfil, já só em dígitos para o wa.me; sem
+                // número utilizável, o da empresa. Nenhum outro campo do
+                // utilizador sai daqui.
+                'whatsapp' => $agent->whatsappNumber() ?? self::COMPANY_WHATSAPP,
             ],
+            'simulatorUrls' => collect(self::PRODUCT_SIMULATORS)
+                ->map(fn ($routeName) => route($routeName, ['consultor' => $agent->microsite_slug]))
+                ->all(),
         ]);
     }
 
@@ -124,12 +147,8 @@ class MicrositeController extends Controller
      */
     private function resolveAgent(string $slug): User
     {
-        $agent = User::where('microsite_slug', $slug)->first();
-
-        if (! $agent || ! $agent->hasAnyRole(User::MICROSITE_ROLES)) {
-            abort(404);
-        }
-
-        return $agent;
+        // LF-100313 — a guarda vive em User::findMicrositeAgent, partilhada
+        // com os simuladores públicos (?consultor={slug}).
+        return User::findMicrositeAgent($slug) ?? abort(404);
     }
 }

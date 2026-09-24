@@ -215,8 +215,10 @@ test("CONTROLO POSITIVO: Simples e Completo não mexem — os dois métodos só 
 });
 
 test("o que muda para o público: +7,5 % nos três planos do ecrã estático, ~3x no Total do ecrã com caixas", () => {
-    // Ecrã estático (/publico/simular/saude-rvs): mostrava `premioComercial`,
-    // que é antes do desconto de agregado e sem INEM 5 % + Selo 2,5 %.
+    // Ecrã estático (/publico/simular/saude-rvs, retirado pelo LF-100175):
+    // mostrava `premioComercial`, que é antes do desconto de agregado e sem
+    // INEM 5 % + Selo 2,5 %. O factor fica aqui porque é ele que explica os
+    // preços que andaram no site — e o que uma bookmark antiga deixou de ver.
     for (const plano of [simples, completo, total]) {
         close(plano.premioTotal / plano.premioComercial, 1.075, `plano ${plano.tipo}: os encargos legais são 7,5 %`);
     }
@@ -259,26 +261,7 @@ test("o ecrã com caixas mostra 12,59 € / 33,66 € / 100,45 €", () => {
     assert.notEqual(precos[2], precos[1], "o Total já não custa o mesmo que o Completo");
 });
 
-const SimulatorHealthResultRVS = await loadComponent("Components/Simulator/SimulatorHealthResultRVS.jsx");
-
-test("o ecrã estático (/publico/simular/saude-rvs) sobe 7,5 % e passa a dizer o mesmo que o outro", () => {
-    const html = renderPage(SimulatorHealthResultRVS, {
-        data: { numberOfPeople: 1, opcoesPlano: [simples, completo, total].map((p) => ({ ...p, coberturasObrigatorias: p.coberturasObrigatorias ?? [], coberturasOpcionais: [] })) },
-        isPublic: false,
-    });
-    const precos = (plain(html).match(/\d{1,3},\d{2} €/g) || []).slice(0, 3);
-    assert.deepEqual(precos, ["12,59 €", "33,66 €", "100,45 €"], `os três cartões (vi ${precos.join(" · ")})`);
-
-    // E o que estava lá antes, para que a subida fique legível em vez de
-    // implícita: `premioComercial ÷ 12` — 7,5 % abaixo do que o cliente paga.
-    const antes = [simples, completo, total].map((p) => euro(p.premioComercial / 12));
-    assert.deepEqual(antes, ["11,71 €", "31,31 €", "93,44 €"], "os preços que o ecrã mostrava até aqui");
-    for (let i = 0; i < 3; i++) {
-        assert.notEqual(precos[i], antes[i], `plano ${i}: o preço mostrado mudou mesmo`);
-    }
-
-    // Os DOIS ecrãs passam a dizer o mesmo número para o mesmo input — que era
-    // a divergência de topo da §3 do cartão.
-    const outro = (plain(renderPage(SimulatorHealthResult, { data: respostaCaptada, isPublic: false })).match(/\d{1,3},\d{2} €/g) || []).slice(0, 3);
-    assert.deepEqual(precos, outro, "o ecrã estático e o ecrã com caixas deixam de divergir");
-});
+// O ecrã estático tinha aqui um teste gémeo, que o renderizava e comparava os
+// seus três preços com os de cima. Saiu com o componente: o LF-100175 retirou
+// a página, por isso já não há dois ecrãs para divergirem — há um. O que esse
+// teste protegia (os três preços do ecrã que ficou) está no teste acima.

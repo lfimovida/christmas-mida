@@ -25,7 +25,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
         const nameParts = fullName.trim().split(" "); // Split by space
 
         const firstName = nameParts[0]; // First word
-        const lastNameFirstLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].charAt(0) : ""; // First letter of last name
+        const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : "";
+
+        // LF-100294: só se abrevia um nome. Um último token que não começa por
+        // letra («Utilizador 20») sai inteiro — «Utilizador 2.» é outra conta.
+        if (lastName && !/^\p{L}/u.test(lastName)) return `${firstName} ${lastName}`;
+
+        const lastNameFirstLetter = lastName.charAt(0); // First letter of last name
 
         return lastNameFirstLetter ? `${firstName} ${lastNameFirstLetter}.` : firstName; // Format output
     };

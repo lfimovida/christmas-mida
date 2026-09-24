@@ -402,6 +402,9 @@ class LeadController extends Controller
             'origins' => $this->originOptions($originCounts, $origins),
             'assignableUsers' => $this->assignableUsers($user, $scopeIds),
             'filters' => $filters,
+            // O link do microsite do próprio utilizador, para ele o abrir/partilhar
+            // a partir do Centro de Leads. null quando não tem microsite.
+            'micrositeUrl' => $user->micrositeUrl(),
             // #286 validation 17/09 (A9) — the GDPR deletion log the old
             // simulator list showed; only for whoever may delete leads.
             'deletionLog' => $this->canManageLeads($user) ? $this->recentDeletions() : [],

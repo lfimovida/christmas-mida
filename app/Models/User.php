@@ -103,6 +103,77 @@ class User extends Authenticatable
     }
 
     /**
+     * O URL público do microsite deste utilizador (/consultor/{slug}), ou null
+     * se não tiver um: sem slug, ou sem um papel da estrutura comercial. É a
+     * MESMA condição que MicrositeController::resolveAgent() exige para servir
+     * a página, por isso um link devolvido aqui nunca abre num 404.
+     */
+    public function micrositeUrl(): ?string
+    {
+        if (! $this->microsite_slug || ! $this->hasAnyRole(self::MICROSITE_ROLES)) {
+            return null;
+        }
+
+        return route('microsite.show', ['slug' => $this->microsite_slug]);
+    }
+
+    /**
+     * LF-100313 — o dono de um microsite a partir do slug público, ou null.
+     *
+     * É a ÚNICA guarda do slug: serve a página do microsite
+     * (MicrositeController::resolveAgent, que dá 404 com null) e decide a quem
+     * pertence uma simulação pública feita a partir dele (?consultor={slug}),
+     * que com null cai no cesto central. Exige o slug E um papel da estrutura
+     * comercial (MICROSITE_ROLES) — um slug antigo de quem saiu da venda
+     * (Inactive, back-office) não gera leads para ninguém. O cliente só manda
+     * o slug; o utilizador é sempre resolvido aqui, nunca a partir de um id.
+     */
+    public static function findMicrositeAgent(mixed $slug): ?self
+    {
+        if (! is_string($slug) || trim($slug) === '') {
+            return null;
+        }
+
+        $agent = static::where('microsite_slug', $slug)->first();
+
+        if (! $agent || ! $agent->hasAnyRole(self::MICROSITE_ROLES)) {
+            return null;
+        }
+
+        // Revisão do #381: arquivar faz syncRoles(['Inactive']), que já tira o
+        // papel comercial, mas um utilizador com Inactive E um papel comercial
+        // (atribuição por assignRole, importação) passava a guarda acima. O
+        // login recusa quem tem Inactive, seja qual for o resto
+        // (LoginRequest); o microsite e as leads seguem a mesma regra.
+        if ($agent->hasRole('Inactive')) {
+            return null;
+        }
+
+        return $agent;
+    }
+
+    /**
+     * LF-100313 — o número deste utilizador pronto para https://wa.me/{n}:
+     * só dígitos, com o indicativo 351 quando o número tem os 9 dígitos de um
+     * número português (a mesma normalização do BirthdayPopup), e sem o «00»
+     * internacional, que o wa.me não aceita. null quando o perfil não tem um
+     * número utilizável — quem chama decide o recurso.
+     */
+    public function whatsappNumber(): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $this->phone_number);
+        if (str_starts_with($digits, '00')) {
+            $digits = substr($digits, 2);
+        }
+        if (strlen($digits) === 9) {
+            $digits = '351' . $digits;
+        }
+
+        // E.164: no máximo 15 dígitos; menos de 10 não é um número completo.
+        return strlen($digits) >= 10 && strlen($digits) <= 15 ? $digits : null;
+    }
+
+    /**
      * Give this user a microsite slug if they belong to the selling structure
      * and do not have one yet. Idempotent and safe to call from anywhere.
      * Writes the column directly (no model events) so it cannot interfere

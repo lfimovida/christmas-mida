@@ -65,6 +65,22 @@ class AtRiskPolicyService
     public const UNASSIGNED = 'none';
 
     /**
+     * Quem está a ver as linhas — decide, com ClientContactVisibility, se o
+     * contacto do cliente segue (LF-100307). Sem viewer aplica-se a regra
+     * estrita: só apólices com razão para ligar.
+     */
+    private ?User $viewer = null;
+
+    /** Uma cópia do serviço que devolve as linhas como as vê este utilizador. */
+    public function forViewer(?User $viewer): static
+    {
+        $copy = clone $this;
+        $copy->viewer = $viewer;
+
+        return $copy;
+    }
+
+    /**
      * Per-card figures: apólices / recibos / valores, plus when each report was
      * last synced and the average collection delay.
      *
@@ -447,17 +463,29 @@ class AtRiskPolicyService
             $receipts->pluck('policy_id'),
         );
 
+        // LF-100307 — o telefone só segue quando há razão para ligar (atraso,
+        // em anulação, recibo anulado — deste relatório ou de outro qualquer da
+        // mesma apólice) ou quando o papel de quem vê já o dá.
+        $visibility = ClientContactVisibility::for(
+            $receipts->pluck('policy_id'),
+            $receipts->pluck('policy_number'),
+        );
+        $viewer = $this->viewer;
+
         return $receipts->groupBy($key)
-            ->map(function (Collection $group) use ($contacts) {
+            ->map(function (Collection $group) use ($contacts, $visibility, $viewer) {
                 $worst = $group->first();
                 $contact = $contacts->contact($worst->taxpayer_number, $worst->policy_id, $worst->holder_name);
+                $showsContact = $visibility->allows($viewer, $worst->policy_id, $worst->policy_number, $worst->report);
 
                 return [
                     'policy_id'      => $worst->policy_id,
                     'policy_number'  => $worst->policy_number,
                     'holder_name'    => $worst->holder_name,
                     'client_name'    => $contact['name'],
-                    'client_phone'   => $contact['phone'],
+                    'client_phone'   => $showsContact ? $contact['phone'] : null,
+                    // Distingue «escondido pela regra» de «não há telefone».
+                    'client_contact_withheld' => ! $showsContact,
                     'nif'            => $worst->taxpayer_number,
                     'owner_user_id'  => $worst->owner_user_id,
                     'owner_name'     => $worst->owner->name ?? null,

@@ -371,17 +371,17 @@ class HealthSimulatorValidationTest extends TestCase
         $this->assertRealVidaWasNotQuoted();
     }
 
-    // ------------------------------------------------------------ all 4 routes
+    // ------------------------------------------------------------ both routes
 
-    public function test_all_four_health_endpoints_apply_the_same_rules(): void
+    // Eram quatro até o LF-100175 retirar o ecrã estático: os dois `-rvs` iam
+    // para métodos que eram cópia byte a byte destes dois.
+    public function test_both_health_endpoints_apply_the_same_rules(): void
     {
         $user = $this->staffUser();
         $badSpouse = $this->payload(['houseHolders' => [['age' => '15', 'relationship' => '2']]]);
 
         $this->postJson(route('simulate-health-public'), $badSpouse)->assertStatus(422);
-        $this->postJson(route('simulate-health-rvs-public'), $badSpouse)->assertStatus(422);
         $this->actingAs($user)->postJson(route('simulate-health'), $badSpouse)->assertStatus(422);
-        $this->actingAs($user)->postJson(route('simulate-health-rvs'), $badSpouse)->assertStatus(422);
 
         $this->assertRealVidaWasNotQuoted();
         $this->assertSame(0, Simulation::count());
@@ -404,7 +404,7 @@ class HealthSimulatorValidationTest extends TestCase
     {
         $this->recommendCompleto = true;
 
-        $this->postJson(route('simulate-health-rvs-public'), $this->payload(['amount' => '30']))->assertOk();
+        $this->postJson(route('simulate-health-public'), $this->payload(['amount' => '30']))->assertOk();
 
         $simulation = Simulation::sole();
 
