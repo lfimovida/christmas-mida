@@ -71,14 +71,23 @@ const render = (props) => renderToStaticMarkup(
 );
 
 // Com o nome: a linha própria aparece, ANTES dos dados do formulário.
-const withName = render({ micrositeConsultorName: 'Ana Ribeiro' });
+const withName = render({ micrositeConsultorName: 'Ana Ribeiro', micrositeConsultorActive: true });
 assert.match(withName, /Profissao:/, 'âncora: os campos do cliente continuam a desenhar-se');
 assert.match(withName, />Consultor do microsite</, 'a linha do consultor do microsite aparece');
 assert.match(withName, />Ana Ribeiro</, 'o nome, não o slug');
 const consultorAt = withName.indexOf('Consultor do microsite');
 const formAt = withName.indexOf('Dados do Formulário');
 assert.ok(formAt > 0 && consultorAt < formAt, 'fora da lista de campos do cliente (antes dela)');
+assert.doesNotMatch(withName, /já não é consultor/, 'activo: sem a marca de saída');
 console.log('  ok - com nome: «Consultor do microsite: Ana Ribeiro», fora dos dados do cliente');
+
+// Revisão do #403: quem saiu da venda continua a aparecer (registo interno),
+// marcado como já não consultor.
+const left = render({ micrositeConsultorName: 'Rui Esteves', micrositeConsultorActive: false });
+assert.match(left, />Consultor do microsite</, 'âncora: a linha aparece');
+assert.match(left, /Rui Esteves/, 'o nome histórico');
+assert.match(left, /\(já não é consultor\)/, 'marcado como já não consultor');
+console.log('  ok - saiu da venda: «Rui Esteves (já não é consultor)»');
 
 // Sem nome (sem slug, slug inválido, inactivo): nenhuma linha.
 for (const props of [{ micrositeConsultorName: null }, {}]) {

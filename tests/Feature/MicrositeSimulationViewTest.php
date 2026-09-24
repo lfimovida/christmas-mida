@@ -16,9 +16,12 @@ use Tests\TestCase;
  *      «Consultor: utilizador-12». Agora o slug sai dos dados do formulário e
  *      volta como o NOME do consultor, resolvido com a regra da página
  *      pública; slug inválido ou de quem já não vende → nada.
+ *      Revisão do #403: a vista é um registo interno, por isso o nome fica
+ *      depois de o consultor sair da venda, com «(já não é consultor)».
  *  (2) O link do microsite do backoffice (User::micrositeUrl) não excluía
  *      Inactive, e a página pública recusa-o: link partido. As duas passam
- *      pela mesma regra (User::hasLiveMicrosite).
+ *      pela mesma regra (User::hasLiveMicrosite). O Perfil (revisão do #403)
+ *      recebe o link do mesmo helper em vez de o construir a partir do slug.
  */
 class MicrositeSimulationViewTest extends TestCase
 {
@@ -73,7 +76,7 @@ class MicrositeSimulationViewTest extends TestCase
         ]);
     }
 
-    /** @return array{0: array, 1: ?string} [form_data da resposta, nome do consultor] */
+    /** @return array{0: array, 1: ?string, 2: bool} [form_data da resposta, nome do consultor, microsite vivo] */
     private function openAsStaff(Simulation $simulation): array
     {
         $props = $this->actingAs($this->staff())
@@ -82,8 +85,9 @@ class MicrositeSimulationViewTest extends TestCase
             ->viewData('page')['props'];
 
         $this->assertArrayHasKey('micrositeConsultorName', $props, 'a vista recebe sempre a prop, mesmo null');
+        $this->assertArrayHasKey('micrositeConsultorActive', $props);
 
-        return [$props['simulation']['form_data'], $props['micrositeConsultorName']];
+        return [$props['simulation']['form_data'], $props['micrositeConsultorName'], $props['micrositeConsultorActive']];
     }
 
     // --- (1) a vista do staff -------------------------------------------------
@@ -97,13 +101,14 @@ class MicrositeSimulationViewTest extends TestCase
         $this->assertSame('ana-ribeiro', $agent->microsite_slug);
 
         $simulation = $this->publicSimulation($agent->microsite_slug);
-        [$formData, $name] = $this->openAsStaff($simulation);
+        [$formData, $name, $active] = $this->openAsStaff($simulation);
 
         // Âncora: os campos do cliente continuam lá.
         $this->assertSame(150000, $formData['capital']);
         $this->assertSame('1980-05-01', $formData['birthDay1Insurance']);
-        // O nome resolvido, do agente certo.
+        // O nome resolvido, do agente certo, com o microsite vivo.
         $this->assertSame('Ana Ribeiro', $name);
+        $this->assertTrue($active);
         // O slug cru não é um campo do cliente.
         $this->assertArrayNotHasKey('consultor', $formData);
         $this->assertNotContains($agent->microsite_slug, $formData);
@@ -132,19 +137,37 @@ class MicrositeSimulationViewTest extends TestCase
         $this->assertNotContains('slug-que-nao-existe', $formData);
     }
 
-    public function test_the_slug_of_an_inactive_agent_shows_nothing(): void
+    /**
+     * Revisão do #403 (decisão do orquestrador): a vista do staff é registo
+     * interno — quem pediu a simulação foi aquele consultor. Depois de ele sair
+     * da venda (Inactive ou back-office) o nome fica, marcado como «já não é
+     * consultor»; a página pública e as leads continuam a recusá-lo.
+     */
+    public function test_the_slug_of_an_agent_who_left_sales_keeps_the_historical_name(): void
     {
+        $this->makeAgent('Rui Estevez');
         $agent = $this->makeAgent('Rui Esteves');
         $simulation = $this->publicSimulation($agent->microsite_slug);
 
-        [, $before] = $this->openAsStaff($simulation);
+        [, $before, $activeBefore] = $this->openAsStaff($simulation);
         $this->assertSame('Rui Esteves', $before, 'âncora: com o papel comercial o nome aparece');
+        $this->assertTrue($activeBefore);
 
+        // Inactive E o papel comercial.
         $agent->assignRole('Inactive');
-        [$formData, $after] = $this->openAsStaff($simulation);
-
-        $this->assertNull($after);
+        [$formData, $after, $activeAfter] = $this->openAsStaff($simulation);
+        $this->assertSame('Rui Esteves', $after, 'o nome histórico fica');
+        $this->assertFalse($activeAfter, 'marcado como já não consultor');
         $this->assertArrayNotHasKey('consultor', $formData);
+        $this->assertNull(User::findMicrositeAgent($agent->microsite_slug), 'a regra pública continua a recusá-lo');
+
+        // Arquivado de vez (syncRoles) e passado para o back-office: igual.
+        foreach ([['Inactive'], ['MarketingDirector']] as $roles) {
+            $agent->syncRoles($roles);
+            [, $name, $active] = $this->openAsStaff($simulation);
+            $this->assertSame('Rui Esteves', $name, implode(',', $roles));
+            $this->assertFalse($active, implode(',', $roles));
+        }
     }
 
     // --- (2) o link do microsite ---------------------------------------------
@@ -177,5 +200,43 @@ class MicrositeSimulationViewTest extends TestCase
         $agent->syncRoles(['Inactive']);
 
         $this->assertNull($agent->fresh()->micrositeUrl());
+    }
+
+    // --- (3) o link do Perfil -------------------------------------------------
+
+    private function profileMicrositeUrl(User $user): ?string
+    {
+        $props = $this->actingAs($user)->get('/perfil')->assertOk()->viewData('page')['props'];
+        $this->assertArrayHasKey('micrositeUrl', $props, 'o Perfil recebe sempre a prop, mesmo null');
+
+        return $props['micrositeUrl'];
+    }
+
+    public function test_the_profile_link_comes_from_the_helper_and_disappears_when_leaving_sales(): void
+    {
+        $agent = $this->makeAgent('Sara Pinto');
+        $slug = $agent->microsite_slug;
+
+        // Âncora: um consultor activo vê o link, e o link abre.
+        $url = $this->profileMicrositeUrl($agent);
+        $this->assertSame(route('microsite.show', ['slug' => $slug]), $url);
+        $this->get($url)->assertOk();
+
+        // Passado para o back-office com o slug antigo: sem link (a página dá 404).
+        $agent->syncRoles(['MarketingDirector']);
+        $agent = $agent->fresh();
+        $this->assertSame($slug, $agent->microsite_slug, 'o slug antigo continua na BD');
+        $this->get('/consultor/' . $slug)->assertNotFound();
+        $this->assertNull($this->profileMicrositeUrl($agent));
+    }
+
+    public function test_the_profile_of_an_inactive_consultant_has_no_link(): void
+    {
+        $agent = $this->makeAgent('Sara Pintos');
+        $this->assertStringEndsWith('/consultor/sara-pintos', (string) $this->profileMicrositeUrl($agent), 'âncora');
+
+        // O login recusa Inactive; o actingAs mostra só que a prop segue a regra.
+        $agent->assignRole('Inactive');
+        $this->assertNull($this->profileMicrositeUrl($agent->fresh()));
     }
 }

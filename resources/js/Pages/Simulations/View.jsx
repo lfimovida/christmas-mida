@@ -1,7 +1,7 @@
 import { Head, Link } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
-export default function SimulationView({ auth, simulation, micrositeConsultorName = null }) {
+export default function SimulationView({ auth, simulation, micrositeConsultorName = null, micrositeConsultorActive = false }) {
     const formatDate = (dateString) => {
         if (!dateString) return "";
         try {
@@ -131,7 +131,12 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                 {micrositeConsultorName && (
                                     <div className="border-t pt-6 mb-6">
                                         <p className="text-sm text-gray-600 mb-1">Consultor do microsite</p>
-                                        <p className="font-semibold text-primary">{micrositeConsultorName}</p>
+                                        <p className="font-semibold text-primary">
+                                            {micrositeConsultorName}
+                                            {!micrositeConsultorActive && (
+                                                <span className="ml-1 font-normal text-gray-500">(já não é consultor)</span>
+                                            )}
+                                        </p>
                                     </div>
                                 )}
 
