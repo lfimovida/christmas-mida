@@ -130,7 +130,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             // Mostrar alguma notificação de sucesso aqui
             handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Grupos para ver o agrupamento.' });
         } catch (error) {
-            console.error("Erro ao criar agrupamento:", error);
+            console.error("Erro ao criar agrupamento:", error?.message, error?.response?.status);
             // Mostrar notificação de erro
         } finally {
             setIsLoadingComission(false);
