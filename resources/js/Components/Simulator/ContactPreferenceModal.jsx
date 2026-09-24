@@ -125,7 +125,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
             const message = error?.response?.data?.error
                 || 'Não foi possível registar. Tente novamente.';
             setError(message);
-            console.error('Error updating contact preference:', error);
+            console.error('Error updating contact preference:', error?.message, error?.response?.status);
         } finally {
             setLoading(false);
         }
