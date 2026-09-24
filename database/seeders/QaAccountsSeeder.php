@@ -2,8 +2,10 @@
 
 namespace Database\Seeders;
 
+use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\Funding;
+use App\Models\FundingProposal;
 use App\Models\InsuranceProposal;
 use App\Models\InsuranceType;
 use App\Models\PaymentSplitting;
@@ -11,6 +13,7 @@ use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Policyholder;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\Role;
 use App\Models\User;
@@ -143,6 +146,13 @@ class QaAccountsSeeder extends Seeder
     /** Resolvidos por slug/nome em {@see self::seedProduction()}, nunca por id à mão. */
     private int $insuranceTypeId;
     private int $paymentSplittingId;
+
+    /**
+     * Linhas criadas por {@see self::ensureFundingDetails()} nesta corrida.
+     *
+     * @var array<string, int>
+     */
+    private array $detailCounts = ['fichas' => 0, 'titulares' => 0, 'rgpd assinados' => 0];
 
     public function run(): void
     {
@@ -334,6 +344,7 @@ class QaAccountsSeeder extends Seeder
             'processos crédito' => 0,
             'escrituras' => 0,
         ];
+        $this->detailCounts = ['fichas' => 0, 'titulares' => 0, 'rgpd assinados' => 0];
 
         foreach (self::USERS as $spec) {
             if (! $spec['produces']) {
@@ -438,7 +449,7 @@ class QaAccountsSeeder extends Seeder
             }
         }
 
-        return $counts;
+        return $counts + $this->detailCounts;
     }
 
     /**
@@ -534,6 +545,11 @@ class QaAccountsSeeder extends Seeder
 
         $existing = Proposal::where('number', $number)->first();
         if ($existing) {
+            // Também para os que já existem: os 12 processos QA-C-* criados
+            // antes da LF-100332 nasceram sem ficha, e é a segunda corrida
+            // deste seeder que lha dá.
+            $this->ensureFundingDetails($user, $n, $existing);
+
             return [$existing, 0];
         }
 
@@ -554,7 +570,100 @@ class QaAccountsSeeder extends Seeder
             'updated_at' => $attributes['created_at'] ?? now(),
         ]));
 
+        $this->ensureFundingDetails($user, $n, $proposal);
+
         return [$proposal, 1];
+    }
+
+    /**
+     * Ficha de financiamento + 1.º titular sintético + (depois do RGPD) o
+     * consentimento assinado — LF-100332.
+     *
+     * Sem a ficha, o detalhe de cada processo QA abria com a faixa laranja
+     * «Processo sem ficha de financiamento» (LF-100125): ruído num processo que
+     * existe precisamente para ser olhado. Um processo criado pela plataforma
+     * nasce sempre com as duas coisas (FundingProposalEmissionController).
+     *
+     * Coerência com a etapa:
+     * - numa etapa da fase de RGPD (Proposal::RGPD_PENDING_STAGES — aqui só
+     *   «Novo») NÃO se cria consentimento. Um consentimento pendente com
+     *   `sent_at` entraria nos lembretes diários e na recusa automática aos 7
+     *   dias (SendCreditProcessReminders, CheckExpiredRgpdConsents), que
+     *   escrevem no processo e disparam emails. O detalhe mostra então «Sem
+     *   pedido de RGPD», que é o estado verdadeiro de um «Novo» por enviar;
+     * - depois dela («Escrituras Agendada», «Escriturado») o titular tem de ter
+     *   RGPD assinado — a gate de RGPD não deixa passar sem ele. Um
+     *   consentimento assinado não é lido por nenhum dos crons.
+     *
+     * Idempotente: a ficha é chave por `proposal_id`, o titular por
+     * (ficha, 1.º titular) e o consentimento por (processo, titular).
+     */
+    private function ensureFundingDetails(User $user, int $n, Proposal $proposal): void
+    {
+        $createdAt = $proposal->created_at ?? now();
+
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        if (! $details) {
+            // Valores coerentes com a escritura de 125 000 € de upsertFunding():
+            // capital do empréstimo = capital pedido − entrada.
+            $details = FundingProposal::create([
+                'proposal_id' => $proposal->id,
+                'requested_capital' => 160000,
+                'down_payment' => 35000,
+                'loan_capital' => 125000,
+                'acquisition_value' => 160000,
+                'acquisition_value_submitted' => 160000,
+                'financing_type' => 'Crédito Habitação',
+                'notes' => 'Ficha sintética criada por QaAccountsSeeder (LF-100332).',
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            $this->detailCounts['fichas']++;
+        }
+
+        $holder = AccountHolder::where('funding_proposal_id', $details->id)
+            ->where('first_holder', true)
+            ->first();
+        if (! $holder) {
+            // forceFill: AccountHolder não declara `$fillable` nem `$guarded`.
+            $holder = new AccountHolder();
+            $holder->forceFill([
+                'funding_proposal_id' => $details->id,
+                'name' => self::NAME_PREFIX . 'Titular ' . $user->id . '-' . $n,
+                'email' => 'qa+titular' . $user->id . '-' . $n . self::EMAIL_DOMAIN,
+                'phone_number' => '900000000',
+                'nif' => $this->fakeTaxpayerNumber($user->id, $n + 70),
+                'birth_date' => '1985-06-15',
+                'first_holder' => true,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ])->save();
+            $this->detailCounts['titulares']++;
+        }
+
+        if (in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true)) {
+            return;
+        }
+
+        $hasConsent = ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->where('account_holder_id', $holder->id)
+            ->exists();
+        if (! $hasConsent) {
+            ProposalRgpdConsent::create([
+                'proposal_id' => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'consultant_id' => $proposal->creator_id,
+                'client_email' => $holder->email,
+                'client_name' => $holder->name,
+                'client_nif' => $holder->nif,
+                'client_phone' => $holder->phone_number,
+                'sent_at' => $createdAt,
+                'signed_at' => $createdAt->copy()->addHour(),
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+            $this->detailCounts['rgpd assinados']++;
+        }
     }
 
     /**

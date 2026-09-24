@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\Funding;
+use App\Models\FundingProposal;
 use App\Models\InsuranceType;
 use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use Database\Seeders\QaAccountsSeeder;
@@ -256,6 +259,71 @@ class QaAccountsSeederTest extends TestCase
         $this->assertSame('5001', Proposal::generateNumber());
     }
 
+    /**
+     * LF-100332 — cada processo de crédito QA nasce com ficha de financiamento
+     * e 1.º titular, lidos pela MESMA relação que o detalhe usa
+     * (Proposal::proposalDetails), e o RGPD bate certo com a etapa: assinado
+     * depois da fase de RGPD, inexistente dentro dela.
+     */
+    public function test_cada_processo_de_credito_qa_tem_ficha_titular_e_rgpd_coerente_com_a_etapa(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $processes = Proposal::where('business_sector_id', 2)->where('number', 'like', 'QA-C-%')->get();
+        $this->assertNotEmpty($processes);
+
+        $stages = [];
+        foreach ($processes as $process) {
+            $process->loadProposalDetails();
+            $details = $process->proposalDetails;
+            $this->assertInstanceOf(FundingProposal::class, $details, "{$process->number} sem ficha");
+
+            $holders = $details->accountHolders()->get();
+            $this->assertCount(1, $holders, "{$process->number}: um titular");
+            $holder = $holders->first();
+            $this->assertTrue((bool) $holder->first_holder);
+            $this->assertStringStartsWith('[QA] ', $holder->name);
+            $this->assertStringEndsWith('@invalid.example', $holder->email);
+
+            if (in_array($process->stage, Proposal::RGPD_PENDING_STAGES, true)) {
+                // Dentro da fase de RGPD: nenhum consentimento — um pendente
+                // entraria nos lembretes e na recusa automática.
+                $this->assertSame([$holder->name], $process->pendingRgpdHolderNames(), $process->number);
+                $this->assertSame(0, ProposalRgpdConsent::where('proposal_id', $process->id)->count());
+            } else {
+                // Depois dela: a própria gate de RGPD dá o titular como assinado.
+                $this->assertSame([], $process->pendingRgpdHolderNames(), $process->number);
+            }
+
+            $stages[$process->stage] = true;
+        }
+
+        // As três formas que o seeder semeia estão todas cobertas acima.
+        $this->assertEqualsCanonicalizing(['Novo', 'Escrituras Agendada', 'Escriturado'], array_keys($stages));
+    }
+
+    /**
+     * O caso de dev: os 12 processos QA-C-* criados antes da LF-100332 não têm
+     * ficha. Correr o seeder outra vez tem de lha dar, sem duplicar o processo.
+     */
+    public function test_uma_nova_corrida_da_ficha_aos_processos_qa_que_nasceram_sem_ela(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $ids = Proposal::where('number', 'like', 'QA-C-%')->pluck('id');
+        ProposalRgpdConsent::whereIn('proposal_id', $ids)->delete();
+        FundingProposal::whereIn('proposal_id', $ids)->delete();
+        $this->assertSame(0, FundingProposal::whereIn('proposal_id', $ids)->count(), 'precondição: sem fichas');
+
+        (new QaAccountsSeeder())->run();
+
+        $this->assertSame($ids->count(), Proposal::where('number', 'like', 'QA-C-%')->count());
+        foreach (Proposal::whereIn('id', $ids)->get() as $process) {
+            $process->loadProposalDetails();
+            $this->assertSame(1, $process->proposalDetails?->accountHolders()->count(), $process->number);
+        }
+    }
+
     private function qa(string $key): User
     {
         return User::where('email', "qa+{$key}@invalid.example")->firstOrFail();
@@ -272,6 +340,9 @@ class QaAccountsSeederTest extends TestCase
             'insurance_proposals' => \App\Models\InsuranceProposal::count(),
             'policyholders' => \App\Models\Policyholder::count(),
             'roles' => \Illuminate\Support\Facades\DB::table('model_has_roles')->count(),
+            'funding_proposals' => FundingProposal::count(),
+            'account_holders' => AccountHolder::count(),
+            'rgpd_consents' => ProposalRgpdConsent::count(),
         ];
     }
 }
