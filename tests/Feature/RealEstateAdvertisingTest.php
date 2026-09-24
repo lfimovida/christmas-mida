@@ -605,6 +605,140 @@ class RealEstateAdvertisingTest extends TestCase
         $this->assertDatabaseMissing('house_images', ['id' => $image->id]);
     }
 
+    /**
+     * A house created with the process is born `pending` + inactive. Entering
+     * «Anúncio do Imóvel» must publish it with nobody touching Gestão de
+     * Imóveis — otherwise «published as soon as it enters the stage» is false
+     * for every house this module creates (and the card said so on screen).
+     */
+    public function test_entering_the_advertising_stage_publishes_a_house_nobody_reviewed_yet(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update(['status' => 'pending', 'is_active' => false]);
+        $photo = $this->photoFor($house);
+
+        $manager = $this->manager ??= $this->userWithRole('RealEstateManager');
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $process->id]), ['stage' => 'Anúncio do Imóvel'], ['X-Inertia' => 'true'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'O imóvel foi aprovado e publicado no site.'));
+
+        $house->refresh();
+        $this->assertSame('approved', $house->status);
+        $this->assertTrue((bool) $house->is_active);
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertOk();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertOk();
+    }
+
+    /** A manager's deliberate «off» survives the stage: the switch is a veto. */
+    public function test_an_approved_and_deactivated_house_keeps_the_veto(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update(['status' => 'approved', 'is_active' => false]);
+        $photo = $this->photoFor($house);
+
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $this->assertFalse((bool) $house->fresh()->is_active);
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertNotFound();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertNotFound();
+    }
+
+    /** An agent's edit still waiting for a manager is not approved by the stage. */
+    public function test_a_pending_edit_is_not_approved_by_the_stage(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update([
+            'status' => 'pending',
+            'is_active' => false,
+            'pending_changes' => ['price' => ['old' => 240000, 'new' => 1]],
+        ]);
+
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $house->refresh();
+        $this->assertSame('pending', $house->status);
+        $this->assertFalse((bool) $house->is_active);
+        $this->assertEquals(240000, (float) $house->price);
+    }
+
+    /**
+     * The public «Contacta-me» follows the consultant of the process that is
+     * advertising the house, not whoever registered it in Gestão de Imóveis
+     * (`houses.agent_id`). A house with no process keeps its agent.
+     */
+    public function test_the_public_contact_is_the_advertising_processs_consultant(): void
+    {
+        $registrar = $this->userWithRole('RealEstateAgent', null, ['name' => 'Quem Registou', 'phone_number' => '910000001']);
+        $consultant = $this->userWithRole('RealEstateAgent', null, ['name' => 'Consultora Do Processo', 'phone_number' => '910000002']);
+        $house = $this->makeHouse(['agent_id' => $registrar->id, 'agent_name' => null, 'status' => 'approved', 'is_active' => true]);
+        $process = $this->makeProcess($consultant, ['house_id' => $house->id]);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $this->asAnonymous();
+        $property = $this->get(route('property-details', ['id' => $house->id]))
+            ->assertOk()->viewData('page')['props']['property'];
+        $this->assertSame('Consultora Do Processo', $property['agent_name']);
+        $this->assertSame('910000002', $property['agent_phone']);
+
+        // Control: a house with no process still shows its agent.
+        $plain = $this->makeHouse(['agent_id' => $registrar->id, 'agent_name' => null, 'status' => 'approved', 'is_active' => true, 'location' => 'Rua Sem Processo 1']);
+        $property = $this->get(route('property-details', ['id' => $plain->id]))
+            ->assertOk()->viewData('page')['props']['property'];
+        $this->assertSame('Quem Registou', $property['agent_name']);
+        $this->assertSame('910000001', $property['agent_phone']);
+    }
+
+    /**
+     * Editing house A in Gestão de Imóveis cannot delete a photo of house B by
+     * slipping its id into `deleted_images[]` — the id is resolved within the
+     * house being edited, as `image_orders` already was.
+     */
+    public function test_editing_one_house_cannot_delete_another_houses_photo(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $mine = $this->makeHouse();
+        $theirs = $this->makeHouse(['location' => 'Rua de Outra Casa 1']);
+        $myPhoto = $this->photoFor($mine);
+        $theirPhoto = $this->photoFor($theirs);
+
+        $this->actingAs($ceo)
+            ->post(route('admin.houses.update', ['id' => $mine->id]), [
+                'listing_type' => 'buy',
+                'location' => $mine->location,
+                'city' => $mine->city,
+                'property_type' => $mine->property_type,
+                'price' => 240000,
+                'bedrooms' => 3,
+                'bathrooms' => 2,
+                'area' => 108,
+                'deleted_images' => [$theirPhoto->id, $myPhoto->id],
+            ])
+            ->assertSessionHasNoErrors();
+
+        // Control: the photo of the house being edited IS deleted.
+        $this->assertDatabaseMissing('house_images', ['id' => $myPhoto->id]);
+        $this->assertDatabaseHas('house_images', ['id' => $theirPhoto->id]);
+        $this->assertTrue(Storage::disk('private')->exists($theirPhoto->stored_path));
+    }
+
     // ------------------------------------------------------- o que o ecrã diz
 
     public function test_the_detail_says_the_property_is_published_and_offers_a_link_that_works(): void

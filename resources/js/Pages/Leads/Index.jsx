@@ -149,11 +149,11 @@ export default function Index({
                         >
                             Relatório
                         </Link>
-                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                        {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (
                             <a
-                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
                                 className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 Exportar CSV

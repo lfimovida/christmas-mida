@@ -523,7 +523,9 @@ class HouseController extends Controller
         // Handle deleted images
         if ($request->has('deleted_images')) {
             foreach ($request->deleted_images as $imageId) {
-                $image = HouseImage::find($imageId);
+                // Scoped to this house, like image_orders below: an id from
+                // another house must not delete that house's photo.
+                $image = HouseImage::where('house_id', $house->id)->find($imageId);
                 if ($image) {
                     $image->deleteWithFile();
                 }

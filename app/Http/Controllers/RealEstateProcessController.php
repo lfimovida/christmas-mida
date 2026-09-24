@@ -1041,8 +1041,9 @@ class RealEstateProcessController extends Controller
         // seguinte, e quem recuou não conseguia lá chegar. Quem recua tem uma
         // razão; volta a ligar-se no detalhe, num clique.
         $wentBackwards = self::isBackwardsMove($old, $new);
+        $housePublished = false;
 
-        DB::transaction(function () use ($process, $old, $new, $validated, $wentBackwards) {
+        DB::transaction(function () use ($process, $old, $new, $validated, $wentBackwards, &$housePublished) {
             // Reabrir um processo que o proprietário recusou: o consentimento
             // recusado deixa de contar, senão nunca mais se podia pedir outro e
             // o portão ficava fechado para sempre (M2 da revisão).
@@ -1070,6 +1071,12 @@ class RealEstateProcessController extends Controller
                 'trigger_type' => RealEstateStageAutoAdvance::TRIGGER_MANUAL,
                 'description' => $validated['notes'] ?? null,
             ]);
+
+            // LF-100243 — entering «Anúncio do Imóvel» publishes a house that
+            // was never reviewed (see House::approveForAdvertising).
+            if (RealEstateProcess::stageAdvertises($new) && ! RealEstateProcess::stageAdvertises($old)) {
+                $housePublished = (bool) $process->resolvedHouse()?->approveForAdvertising();
+            }
         });
 
         // Entering the documents stage by hand asks the owner for them, as
@@ -1087,6 +1094,9 @@ class RealEstateProcessController extends Controller
             $message = 'Etapa atualizada. O avanço automático deste processo ficou desligado — volta a ligá-lo quando quiseres.';
         } elseif ($auto) {
             $message = 'Etapa atualizada. O processo avançou sozinho até «' . end($auto) . '».';
+        }
+        if ($housePublished) {
+            $message .= ' O imóvel foi aprovado e publicado no site.';
         }
 
         if ($request->header('X-Inertia')) {
@@ -2437,7 +2447,7 @@ class RealEstateProcessController extends Controller
 
         $consultant = $process->responsibleConsultant();
 
-        Lead::create([
+        $lead = Lead::create([
             'source' => 'pessoal',
             'capture_channel' => self::CAMPAIGN_LEAD_CHANNEL,
             'name' => $validated['name'],
@@ -2452,6 +2462,17 @@ class RealEstateProcessController extends Controller
             'notes' => $validated['notes'] ?? null,
             'real_estate_campaign_id' => $campaign->id,
         ]);
+
+        // The lead is the consultant's now; if someone else registered it,
+        // the consultant would otherwise only find it by chance.
+        if ($consultant && (int) $consultant->id !== (int) Auth::id()) {
+            $consultant->notify(new \App\Notifications\RealEstateCampaignLeadNotification([
+                'lead_id' => $lead->id,
+                'lead_name' => $lead->name,
+                'campaign_name' => $campaign->name,
+                'process_number' => $process->number,
+            ], $lead));
+        }
 
         return redirect()->back()->with('success', 'Lead registada no Centro de Leads.');
     }
@@ -2525,7 +2546,8 @@ class RealEstateProcessController extends Controller
             'source_snapshot' => RealEstateFlyer::snapshotOf($house),
             'hero_house_image_id' => $house->images->first()?->id,
             'created_by' => Auth::id(),
-            'updated_by' => Auth::id(),
+            // No `updated_by` yet: the card reads it as «Editado por», and a
+            // flyer nobody has edited must say «Criado por».
         ]);
 
         return redirect()->back()->with('success',

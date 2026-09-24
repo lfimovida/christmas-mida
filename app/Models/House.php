@@ -250,6 +250,32 @@ class House extends Model
     }
 
     /**
+     * Entering an advertising stage publishes a house nobody has reviewed yet.
+     *
+     * A house created from a process is born `pending` + inactive, and until
+     * this existed the rule «published as soon as the process enters «Anúncio
+     * do Imóvel»» (Margarida, 09/09) was never true for it: someone had to go
+     * to Gestão de Imóveis and switch it on by hand. Reaching the advertising
+     * stage IS the approval — RGPD, contract and documents are all behind it.
+     *
+     * Only a never-reviewed house: `pending` WITHOUT `pending_changes`. A house
+     * that was approved and then deactivated keeps the veto (that is what the
+     * switch is for), and a pending edit by an agent still needs a manager.
+     *
+     * @return bool whether it changed anything
+     */
+    public function approveForAdvertising(): bool
+    {
+        if ($this->status !== 'pending' || $this->hasPendingChanges()) {
+            return false;
+        }
+
+        $this->update(['status' => 'approved', 'is_active' => true]);
+
+        return true;
+    }
+
+    /**
      * Porque é que o imóvel NÃO está no site — a frase que o ecrã mostra.
      * Null quando está publicado. Sai da mesma travessia que a decisão.
      */

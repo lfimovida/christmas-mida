@@ -36,6 +36,7 @@ export default function NotificationsIndex({ auth, notifications }) {
         const titles = {
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
+            'real_estate_campaign_lead': 'Nova Lead de Campanha',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
@@ -304,6 +305,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Novo teste de avaliação disponível${data.quiz_title ? `: ${data.quiz_title}` : ''}`;
             case 'schedule_created':
                 return `Novo agendamento na Academia${data.schedule_title ? `: ${data.schedule_title}` : ''}`;
+            case 'real_estate_campaign_lead':
+                return `Nova lead da campanha «${data.campaign_name || ''}»${data.lead_name ? `: ${data.lead_name}` : ''} — Processo ${data.process_number || ''}`;
             case 'real_estate_property_documents_submitted': {
                 const n = (data.submitted || []).length;
                 const docs = n === 1 ? '1 documento' : `${n} documentos`;
@@ -354,6 +357,10 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'contact_form_submitted':
                 // Stay on notifications page or go to homepage
                 router.visit(route('homepage'));
+                break;
+
+            case 'real_estate_campaign_lead':
+                router.visit(data.lead_id ? route('leads.show', { id: data.lead_id }) : route('leads.index'));
                 break;
 
             case 'real_estate_property_documents_submitted': {

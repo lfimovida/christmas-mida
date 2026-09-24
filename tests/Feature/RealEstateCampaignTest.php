@@ -147,6 +147,58 @@ class RealEstateCampaignTest extends TestCase
         $this->assertSame(1, Lead::count());
     }
 
+    /**
+     * The lead is the process consultant's. When someone else registers it,
+     * the consultant hears about it in the bell — once; registering your own
+     * lead notifies nobody.
+     */
+    public function test_the_consultant_is_told_when_someone_else_registers_a_campaign_lead(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'Meta Setembro', 'channel' => 'meta']);
+        $manager = $this->userWithRole('RealEstateManager');
+
+        $this->actingAs($manager)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]), [
+                'name' => 'Rita Compradora',
+                'phone' => '912345678',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $consultant = $process->assignee->fresh();
+        $bell = $consultant->notifications()->where('data->type', 'real_estate_campaign_lead')->get();
+        $this->assertCount(1, $bell);
+        $this->assertSame('Meta Setembro', $bell->first()->data['data']['campaign_name']);
+        $this->assertSame(0, $manager->notifications()->count());
+
+        // Registering your own lead notifies nobody.
+        $this->actingAs($consultant)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]), [
+                'name' => 'Outra Pessoa',
+                'phone' => '913000000',
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, $consultant->notifications()->where('data->type', 'real_estate_campaign_lead')->count());
+    }
+
+    /** The CSV export follows the campaign banner: only that campaign's leads. */
+    public function test_the_export_follows_the_campaign_filter(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $ceo = $this->userWithRole('CEO');
+        Lead::create(['name' => 'Da Campanha', 'phone' => '911111111', 'source' => 'pessoal', 'status' => 'novo', 'real_estate_campaign_id' => $campaign->id]);
+        Lead::create(['name' => 'Fora Da Campanha', 'phone' => '922222222', 'source' => 'pessoal', 'status' => 'novo']);
+
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas', 'campanha' => $campaign->id]))->streamedContent();
+        $this->assertStringContainsString('Da Campanha', $csv);
+        $this->assertStringNotContainsString('Fora Da Campanha', $csv);
+
+        // Control: without the filter both are exported.
+        $all = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas']))->streamedContent();
+        $this->assertStringContainsString('Fora Da Campanha', $all);
+    }
+
     public function test_a_lead_with_no_contact_at_all_is_refused(): void
     {
         $process = $this->openProcess();

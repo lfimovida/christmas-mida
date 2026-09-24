@@ -269,6 +269,22 @@ class LeadController extends Controller
         return $lead;
     }
 
+    /**
+     * The `?campanha=` filter, resolved only for someone who sees the campaign's
+     * process (LF-100243). Shared by index() and export() so the CSV exports
+     * exactly the list the campaign banner is showing.
+     */
+    private function visibleCampaignFilter(Request $request, User $user): ?\App\Models\RealEstateCampaign
+    {
+        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
+
+        return $campaignId
+            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
+                ->whereHas('process', fn ($p) => $p->visibleTo($user))
+                ->first()
+            : null;
+    }
+
     /** Whether this user may distribute pool leads to other consultants. */
     private function canDistribute(string $role): bool
     {
@@ -353,12 +369,7 @@ class LeadController extends Controller
         // campanha a adivinhar ids — e o nome de uma campanha diz de que
         // imóvel e de que proprietário se trata. As leads em si nunca
         // estiveram expostas (o escopo abaixo trata disso); o nome estava.
-        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
-        $campaign = $campaignId
-            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
-                ->whereHas('process', fn ($p) => $p->visibleTo($user))
-                ->first()
-            : null;
+        $campaign = $this->visibleCampaignFilter($request, $user);
 
         $filters = [
             'interest' => $request->get('interest'),
@@ -1317,6 +1328,9 @@ class LeadController extends Controller
         $query = Lead::query()->with(['assignedConsultant:id,name', 'creditSimulation']);
         $query = $this->applyScope($query, $scopeIds);
         $this->applyOrigin($query, $origin);
+        if ($campaign = $this->visibleCampaignFilter($request, $user)) {
+            $query->where('real_estate_campaign_id', $campaign->id);
+        }
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
