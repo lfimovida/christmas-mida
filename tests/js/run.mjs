@@ -60,6 +60,11 @@ const HELPERS = new Set([
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
     'fixtures/cookieNoticeFixedPage.jsx',
+    // LF-100327 — a página real das notificações com o aviso por cima, e o
+    // stub do Inertia para páginas montadas no browser; quem as corre é o
+    // sininhoAvisoCookies.
+    'fixtures/notificationsPage.jsx',
+    'fixtures/inertiaBrowserStub.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

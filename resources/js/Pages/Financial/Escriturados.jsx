@@ -142,7 +142,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             },
             onError: (errors) => {
                 setIsProcessing(false);
-                console.error('Error:', errors);
+                console.error('Error:', Object.keys(errors ?? {}).join(', '));
                 handleToast({
                     message: 'Erro ao atualizar propostas. Por favor, tente novamente.',
                     type: 'error',

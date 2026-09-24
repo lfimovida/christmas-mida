@@ -113,12 +113,12 @@ for (const f of mounters) {
         const s = src(f);
         // Ou o botão está no próprio ficheiro, ou o objeto vai para o bloco
         // imprimível (VH / VP), que o desenha por ele.
-        if (/<ContactRequestButton contact=\{contact\} \/>/.test(s)) return;
+        if (/<ContactRequestButton contact=\{contact\}(?: className=\"[^\"]*\")? \/>/.test(s)) return;
         const printable = s.match(/<(Printable\w+Result)\b[\s\S]*?contact=\{contact\}[\s\S]*?\/>/);
         assert.ok(printable, 'nem botão no ficheiro nem contact={contact} passado ao bloco imprimível');
         const child = src(`Components/Simulator/${printable[1]}.jsx`);
         assert.match(child, /contact = null,?\s*\} = props;/, `${printable[1]}: o prop contact tem de ser opcional (simulador interno)`);
-        assert.match(child, /<ContactRequestButton contact=\{contact\} \/>/, `${printable[1]} não desenha o botão`);
+        assert.match(child, /<ContactRequestButton contact=\{contact\}(?: className=\"[^\"]*\")? \/>/, `${printable[1]} não desenha o botão`);
     });
 }
 
@@ -132,7 +132,7 @@ test('só o botão dos resultados chama requestContact: nenhum simulador abre o 
 test('quem importa o modal é quem o monta ou um bloco imprimível com o botão', () => {
     for (const f of importers) {
         if (mounters.includes(f)) continue;
-        assert.match(src(f), /<ContactRequestButton contact=\{contact\} \/>/, `${f} importa mas não usa`);
+        assert.match(src(f), /<ContactRequestButton contact=\{contact\}(?: className=\"[^\"]*\")? \/>/, `${f} importa mas não usa`);
     }
 });
 
@@ -184,7 +184,16 @@ async function loadModal() {
 }
 
 const mod = await loadModal();
-const { default: ContactPreferenceModal, useContactPreference, ContactRequestButton, CONTACT_PROMPT_DELAY_MS } = mod;
+const {
+    default: ContactPreferenceModal,
+    useContactPreference,
+    ContactRequestButton,
+    CONTACT_PROMPT_DELAY_MS,
+    CONTACT_ERROR_GENERIC,
+    CONTACT_ERROR_TOO_MANY,
+    CONTACT_ERROR_EMAIL,
+    CONTACT_ERROR_PHONE,
+} = mod;
 
 // O que o simulador faz: um hook, um botão, um modal com `{...modalProps}`.
 function Page({ token }) {
@@ -198,8 +207,16 @@ function Page({ token }) {
 }
 
 const posts = [];
+const OK = async () => ({ data: { success: true } });
+// O que o servidor responde ao próximo POST (LF-100328); `mount()` repõe o OK.
+let respond = OK;
 globalThis.route = (name, token) => `/${name}/${token}`;
-globalThis.window = { axios: { post: async (url, payload) => { posts.push({ url, payload }); return { data: { success: true } }; } } };
+globalThis.window = { axios: { post: async (url, payload) => { posts.push({ url, payload }); return respond(url, payload); } } };
+// O `refreshCsrfToken` (depois de um 419) faz GET ao sanctum.csrf-cookie e lê o
+// cookie XSRF-TOKEN. Nada sai para a rede: o fetch fica gravado aqui e o
+// cookie é o que cada teste puser em `document.cookie`.
+const csrfFetches = [];
+globalThis.fetch = async (url) => { csrfFetches.push(String(url)); return { ok: true, status: 204 }; };
 
 const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
 function findAll(node, pred, acc = []) {
@@ -227,6 +244,9 @@ function Outer({ initial }) {
 }
 function mount(token = 'tok-1') {
     posts.length = 0;
+    csrfFetches.length = 0;
+    delete globalThis.document;
+    respond = OK;
     mock.timers.enable({ apis: ['setTimeout'] });
     return render(React.createElement(Outer, { initial: token }));
 }
@@ -380,4 +400,259 @@ test('os quatro simuladores ligam o hook ao slot de resultados, não a isResult'
     // slot em «results» — sair do slot desmonta-o e limpa o temporizador.
     assert.match(src('Components/Simulator/SimulatorHealth.jsx'), /\{resultsSlot === "results" && <SimulatorHealthResult\b/);
     assert.match(src('Components/Simulator/SimulatorHealthResult.jsx'), /useContactPreference\(isPublic \? simulationToken : null\)/);
+});
+
+// ── 4. o botão com a mesma capitalização dos vizinhos (LF-100328) ──────────
+//
+// No Acidentes Pessoais os vizinhos escrevem «IMPRIMIR SIMULAÇÃO» / «NOVA
+// SIMULAÇÃO» no próprio texto e o botão aparecia «Quero ser contactado». Nos
+// outros três estão em «Imprimir Simulação». A regra, para os quatro: se o
+// rótulo do «Imprimir» vizinho está em maiúsculas, o botão leva `uppercase`;
+// se não, não leva.
+
+test('o botão «Quero ser contactado» tem a capitalização do «Imprimir Simulação» ao lado', () => {
+    const donos = allJsx.filter((f) => f !== MODAL && /<ContactRequestButton contact=\{contact\}/.test(src(f)));
+    // Âncora positiva: os quatro sítios que desenham o botão.
+    assert.equal(donos.length, 4, `vi ${donos.join(', ')}`);
+    const vistos = { maiusculas: 0, titulo: 0 };
+    for (const f of donos) {
+        const s = src(f);
+        const imprimir = s.match(/>\s*(imprimir simulação)\s*</i);
+        assert.ok(imprimir, `${f}: não encontrei o rótulo «Imprimir Simulação» vizinho`);
+        const vizinhoEmMaiusculas = imprimir[1] === imprimir[1].toUpperCase();
+        const [, classe = ''] = s.match(/<ContactRequestButton contact=\{contact\}(?: className="([^"]*)")? \/>/);
+        const botaoEmMaiusculas = /(^|\s)uppercase(\s|$)/.test(classe);
+        assert.equal(botaoEmMaiusculas, vizinhoEmMaiusculas,
+            `${f}: vizinho «${imprimir[1]}», botão ${botaoEmMaiusculas ? 'com' : 'sem'} uppercase`);
+        vistos[vizinhoEmMaiusculas ? 'maiusculas' : 'titulo']++;
+    }
+    // Os dois ramos da regra são exercidos (o AP e os outros três).
+    assert.deepEqual(vistos, { maiusculas: 1, titulo: 3 });
+});
+
+test('ContactRequestButton aplica o className que recebe', async () => {
+    const tree = render(React.createElement(ContactRequestButton, {
+        contact: { enabled: true, answered: null, requestContact: () => {} },
+        className: 'uppercase',
+    }));
+    const btn = findAll(tree, (n) => n.type === 'button')[0];
+    assert.equal(textOf(btn), 'Quero ser contactado');
+    assert.match(btn.props.className, /(^|\s)uppercase(\s|$)/);
+});
+
+// ── 5. o POST falha: mensagem no modal e sempre uma saída (LF-100328) ──────
+//
+// Antes: o passo 1 não desenhava erro nenhum. Um «Não, obrigado» que falhasse
+// (rede, 419, ou o limite de 10/min) deixava o modal aberto, sem mensagem e
+// sem maneira de o fechar — `closeable={false}` e nenhum botão que fechasse.
+
+const falhaDeRede = async () => { throw Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }); };
+const falhaHttp = (status, data = {}) => async () => {
+    throw Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data } });
+};
+const alerta = (tree) => {
+    const d = dialog(tree);
+    const p = d ? findAll(d, (n) => n.props?.role === 'alert')[0] : null;
+    return p ? textOf(p) : null;
+};
+
+async function abrirPasso1(token = 'tok-f') {
+    const tree = mount(token);
+    await click(contactButton(tree));
+    assert.equal(heading(tree), 'Deseja ser contactado?');
+    return tree;
+}
+
+test('falha de rede no «Não, obrigado»: mensagem, botões utilizáveis, «Fechar» que não grava', async () => {
+    const tree = await abrirPasso1();
+    // Âncora: antes de falhar, não há «Fechar» nem mensagem — o modal continua
+    // a não se fechar sem resposta.
+    assert.ok(button(tree, 'Fechar') === null, 'sem falha não há «Fechar»');
+    assert.ok(alerta(tree) === null, 'sem falha não há mensagem');
+
+    respond = falhaDeRede;
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(heading(tree), 'Deseja ser contactado?', 'o modal continua aberto no passo 1');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.equal(CONTACT_ERROR_GENERIC, 'Não foi possível registar a sua resposta. Tente novamente.');
+    assert.equal(button(tree, 'Não, obrigado').props.disabled, false, '«Não, obrigado» utilizável');
+    assert.equal(button(tree, 'Sim, contacte-me').props.disabled, false, '«Sim» utilizável');
+    const fechar = button(tree, 'Fechar');
+    assert.ok(fechar !== null, 'há um «Fechar» depois da falha');
+    assert.equal(fechar.props.disabled, false);
+
+    await click(fechar);
+    assertClosed(tree, '«Fechar» fecha');
+    assert.equal(posts.length, 1, '«Fechar» não grava nada (só a tentativa falhada)');
+    assert.equal(textOf(contactButton(tree)), 'Quero ser contactado', 'fechar não conta como resposta');
+
+    // Reabre pelo botão, no passo 1, sem a mensagem de há pouco — e desta vez grava.
+    respond = OK;
+    await click(contactButton(tree));
+    assert.equal(heading(tree), 'Deseja ser contactado?');
+    assert.ok(alerta(tree) === null, 'a mensagem da falha anterior não volta');
+    assert.ok(button(tree, 'Fechar') === null, 'nem o «Fechar»');
+    await click(button(tree, 'Não, obrigado'));
+    assertClosed(tree, 'o «Não» que funciona fecha');
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1].payload, { wants_contact: false });
+});
+
+test('tentar outra vez depois da falha: o mesmo botão grava e fecha', async () => {
+    const tree = await abrirPasso1();
+    respond = falhaHttp(500, { message: 'Server Error' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC, '500: mensagem genérica (o corpo inglês não se mostra)');
+    respond = OK;
+    await click(button(tree, 'Não, obrigado'));
+    assertClosed(tree);
+    assert.equal(posts.length, 2);
+});
+
+test('429 (limite de 10/min): mensagem de «demasiadas tentativas»', async () => {
+    const tree = await abrirPasso1();
+    respond = falhaHttp(429, { message: 'Too Many Attempts.' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(alerta(tree), CONTACT_ERROR_TOO_MANY);
+    assert.match(CONTACT_ERROR_TOO_MANY, /Demasiadas tentativas/);
+    assert.match(CONTACT_ERROR_TOO_MANY, /[Aa]guarde um momento/);
+    assert.notEqual(CONTACT_ERROR_TOO_MANY, CONTACT_ERROR_GENERIC);
+    assert.ok(button(tree, 'Fechar') !== null, '429 também dá saída');
+});
+
+test('passo 2: falha no «Confirmar» mostra a mensagem, deixa fechar e deixa tentar outra vez', async () => {
+    const tree = await abrirPasso1('tok-p2');
+    await click(button(tree, 'Sim, contacte-me'));
+    assert.equal(heading(tree), 'Como o contactamos?');
+    assert.ok(button(tree, 'Fechar') === null, 'sem falha não há «Fechar» no passo 2');
+    const email = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_email')[0];
+    await act(() => email.props.onChange({ target: { value: 'ana@example.com' } }));
+
+    respond = falhaHttp(500);
+    await click(button(tree, 'Confirmar'));
+    assert.equal(heading(tree), 'Como o contactamos?', 'continua no passo 2, com o email escrito');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.equal(button(tree, 'Confirmar').props.disabled, false);
+    assert.ok(button(tree, 'Fechar') !== null);
+
+    respond = OK;
+    await click(button(tree, 'Confirmar'));
+    assertClosed(tree);
+    assert.equal(posts.at(-1).payload.email, 'ana@example.com');
+    assert.equal(textOf(contactButton(tree)), 'Pedido registado');
+});
+
+test('a validação local do passo 2 não dá «Fechar»; um 422 nosso mostra a mensagem do servidor', async () => {
+    const tree = await abrirPasso1();
+    await click(button(tree, 'Sim, contacte-me'));
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), 'Indique um email ou um telefone para podermos contactar.');
+    assert.ok(button(tree, 'Fechar') === null, 'sem POST falhado não há saída sem resposta');
+    assert.equal(posts.length, 0);
+
+    const phone = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_phone')[0];
+    await act(() => phone.props.onChange({ target: { value: '912345678' } }));
+    respond = falhaHttp(422, { success: false, error: 'Mensagem do servidor em pt-PT.' });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), 'Mensagem do servidor em pt-PT.');
+    assert.ok(button(tree, 'Fechar') !== null);
+});
+
+// ── 6. revisão do PR #391 ──────────────────────────────────────────────────
+//
+// 419: o pedido não chega ao controlador e a resposta não traz cookie XSRF
+// novo — «tente novamente» repetia o 419 para sempre, e recarregar a página
+// perdia os resultados. Renova-se o token e tenta-se UMA vez.
+
+const sequencia = (...respostas) => {
+    let i = 0;
+    return async (url, payload) => respostas[Math.min(i++, respostas.length - 1)](url, payload);
+};
+
+test('419 no «Não, obrigado»: renova o token XSRF e grava à segunda, sem mensagem', async () => {
+    const tree = await abrirPasso1('tok-419');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = sequencia(falhaHttp(419, { message: 'CSRF token mismatch.' }), OK);
+    await click(button(tree, 'Não, obrigado'));
+    // Âncora positiva: a renovação aconteceu e o segundo POST foi o mesmo.
+    assert.deepEqual(csrfFetches, ['/sanctum.csrf-cookie/undefined']);
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1], posts[0]);
+    assertClosed(tree, 'gravou à segunda: fecha');
+    assert.equal(textOf(contactButton(tree)), 'Quero ser contactado');
+});
+
+test('419 que se repete depois de renovar: uma só nova tentativa, mensagem e «Fechar»', async () => {
+    const tree = await abrirPasso1('tok-419b');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = falhaHttp(419, { message: 'CSRF token mismatch.' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(csrfFetches.length, 1);
+    assert.equal(posts.length, 2, 'uma tentativa e UMA repetição, não um ciclo');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.ok(button(tree, 'Fechar') !== null);
+});
+
+test('419 sem cookie novo: não repete o POST, mensagem genérica', async () => {
+    const tree = await abrirPasso1('tok-419c');
+    respond = falhaHttp(419, { message: 'CSRF token mismatch.' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(csrfFetches.length, 1, 'tentou renovar');
+    assert.equal(posts.length, 1, 'sem token novo não repete');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+});
+
+test('outras falhas não renovam o token nem repetem o POST', async () => {
+    const tree = await abrirPasso1('tok-500');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = falhaHttp(500);
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.equal(posts.length, 1);
+    assert.equal(csrfFetches.length, 0);
+});
+
+test('422 da validação do Laravel: diz qual campo corrigir, não «tente novamente»', async () => {
+    const tree = await abrirPasso1('tok-422');
+    await click(button(tree, 'Sim, contacte-me'));
+    const email = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_email')[0];
+    await act(() => email.props.onChange({ target: { value: 'joao@' } }));
+    respond = falhaHttp(422, { message: 'O campo "email" deve ser um endereço de e-mail válido.', errors: { email: ['O campo "email" deve ser um endereço de e-mail válido.'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_EMAIL);
+    assert.match(CONTACT_ERROR_EMAIL, /email/);
+    assert.notEqual(CONTACT_ERROR_EMAIL, CONTACT_ERROR_GENERIC);
+
+    respond = falhaHttp(422, { message: 'x', errors: { phone: ['x'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_PHONE);
+    assert.match(CONTACT_ERROR_PHONE, /telefone/);
+
+    // Um 422 sem campo conhecido fica na genérica.
+    respond = falhaHttp(422, { message: 'x', errors: { wants_contact: ['x'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+});
+
+test('«Fechar» antes do atraso: o temporizador não reabre o modal, o botão sim', async () => {
+    const tree = await abrirPasso1('tok-fechar');
+    respond = falhaDeRede;
+    await click(button(tree, 'Não, obrigado'));
+    await click(button(tree, 'Fechar'));
+    assertClosed(tree);
+    await tick(CONTACT_PROMPT_DELAY_MS + 1);
+    assertClosed(tree, 'o temporizador reabriu um modal que o cliente fechou');
+    // Controlo positivo: o botão continua a abrir, e sem o «Fechar» fica tudo como antes.
+    await click(contactButton(tree));
+    assert.equal(heading(tree), 'Deseja ser contactado?');
+});
+
+test('uma nova simulação depois de «Fechar» volta a ter temporizador', async () => {
+    const tree = await abrirPasso1('tok-a');
+    respond = falhaDeRede;
+    await click(button(tree, 'Não, obrigado'));
+    await click(button(tree, 'Fechar'));
+    await act(() => setToken('tok-b'));
+    await tick(CONTACT_PROMPT_DELAY_MS);
+    assert.equal(heading(tree), 'Deseja ser contactado?', 'o «Fechar» era da simulação anterior');
 });

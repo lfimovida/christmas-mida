@@ -22,13 +22,13 @@ export default function CookieNoticeFixedPage({ comToast }) {
     return (
         <>
             <div style={{ height: '300px', background: '#f5f5f5' }}>Conteúdo da página</div>
-            {/* O toast só aparece quando pedido (`comToast`) e à esquerda: no
-                app o Toaster está no canto por omissão (bottom-right), o mesmo
-                da Mida, e até 600 px os toasts ocupam a largura toda — um toast
-                tapa o botão dela com ou sem aviso. Colisão anterior a este
-                cartão, fora do seu âmbito; o teste mede cada um sozinho. A
-                regra da correcção depende só de data-y-position=bottom. */}
-            <Toaster position="bottom-left" />
+            {/* O toast só aparece quando pedido (`comToast`). O Toaster fica no
+                canto por omissão (bottom-right), EXACTAMENTE como o app.jsx o
+                monta: é o mesmo canto do botão da Mida, e até 600 px os toasts
+                ocupam a largura toda — a colisão que a LF-100327 resolve
+                subindo a pilha por cima do botão. Uma posição diferente aqui
+                esconderia essa colisão. */}
+            <Toaster />
             <MidaWidget enabled />
             <CookieConsentBanner />
         </>

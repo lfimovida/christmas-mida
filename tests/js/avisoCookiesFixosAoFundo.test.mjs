@@ -153,6 +153,7 @@ function medir(page) {
             avisoTopo: a ? a.top : null,
             avisoAltura: a ? Math.round(a.height) : null,
             botaoTopo: Math.round(b.top),
+            botaoAltura: b.height,
             botaoFundo: b.bottom,
             distanciaAoFundo: Math.round(window.innerHeight - b.bottom),
             quemResponde: noCentro === botao || botao.contains(noCentro)
@@ -215,10 +216,14 @@ for (const largura of LARGURAS) {
             // fundo da janela: 24 px, ou 16 px até 600 px de largura. Sem isto,
             // perder o bloco estreito da regra (o sonner troca de variável aos
             // 600 px) passava despercebido.
+            // LF-100327: com o botão da Mida à vista a pilha sobe ainda a
+            // altura do botão + 12 px (0,75 rem), para não o tapar — em
+            // qualquer largura, porque o Toaster está no canto dela.
             const margemSonner = largura <= 600 ? 16 : 24;
+            const folgaMida = m.botaoAltura + 12;
             assert.ok(
-                Math.abs(m.avisoTopo - m.toastFundo - margemSonner) <= 1.5,
-                `o toast devia ficar a ${margemSonner} px do aviso, ficou a ${m.avisoTopo - m.toastFundo}`,
+                Math.abs(m.avisoTopo - m.toastFundo - margemSonner - folgaMida) <= 1.5,
+                `o toast devia ficar a ${margemSonner} + ${folgaMida} px do aviso, ficou a ${m.avisoTopo - m.toastFundo}`,
             );
 
             await page.close();
