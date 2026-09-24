@@ -99,6 +99,9 @@ class ContactModalLeadLinkTest extends TestCase
         $lead = Lead::sole();
         $consultant = User::factory()->create();
         $consultant->assignRole('Consultant');
+        // Um segundo consultor, que não tem a lead: o aviso não é para ele.
+        $bystander = User::factory()->create();
+        $bystander->assignRole('Consultant');
         $lead->forceFill(['assigned_consultant_id' => $consultant->id])->save();
 
         $token = $this->simulateVp(['email' => '', 'phone' => '']);
@@ -112,8 +115,57 @@ class ContactModalLeadLinkTest extends TestCase
 
         $this->assertSame(1, Lead::count());
         $this->assertSame($lead->id, (int) Simulation::sole()->lead_id);
-        Notification::assertSentTo($consultant, LeadWantsContactNotification::class, fn ($n) => true);
+        // Ao consultor que tem a lead, uma só vez; a mais ninguém.
+        Notification::assertSentToTimes($consultant, LeadWantsContactNotification::class, 1);
+        Notification::assertNotSentTo($bystander, LeadWantsContactNotification::class);
         $this->assertSame(1, $this->contactNotes($lead));
+    }
+
+    public function test_a_microsite_lead_created_by_the_modal_is_noted_and_its_consultant_told(): void
+    {
+        // LF-100313 + LF-100319: simulação aberta a partir do microsite
+        // (?consultor={slug}) e feita sem contacto; o contacto chega no modal.
+        // Dois slugs que só diferem no último carácter: o aviso tem de ir ao
+        // dono do slug, não ao vizinho.
+        $decoy = $this->makeAgent('Ana Costas');
+        $agent = $this->makeAgent('Ana Costa');
+        $this->assertSame('ana-costa', $agent->microsite_slug);
+
+        $token = $this->postJson(route('simulate-vp-public', ['consultor' => 'ana-costa']), [
+            'numberOfInsurances' => 1,
+            'birthDay1Insurance' => '1980-05-01',
+            'capital' => 150000,
+            'deadLine' => 30,
+            'email' => '',
+            'phone' => '',
+        ])->assertOk()->json('simulation_token');
+        $this->assertSame(0, Lead::count());
+
+        Notification::fake();
+        $this->postJson(route('simulations.update-contact', $token), [
+            'wants_contact' => true,
+            'email' => self::EMAIL,
+        ])->assertOk();
+
+        $lead = Lead::sole();
+        $this->assertSame($lead->id, (int) Simulation::sole()->lead_id);
+        $this->assertSame('microsite', $lead->source);
+        $this->assertSame($agent->id, (int) $lead->owner_id);
+        $this->assertSame($agent->id, (int) $lead->assigned_consultant_id);
+        $this->assertSame(1, $this->contactNotes($lead));
+        Notification::assertSentToTimes($agent, LeadWantsContactNotification::class, 1);
+        Notification::assertNotSentTo($decoy, LeadWantsContactNotification::class);
+    }
+
+    private function makeAgent(string $name): User
+    {
+        $agent = User::factory()->create(['name' => $name]);
+        $agent->assignRole('Consultant');
+        if (! $agent->microsite_slug) {
+            $agent->forceFill(['microsite_slug' => User::generateUniqueMicrositeSlug($agent->name, $agent->id)])->save();
+        }
+
+        return $agent->fresh();
     }
 
     public function test_control_a_step_one_lead_keeps_its_single_note_and_its_link(): void
