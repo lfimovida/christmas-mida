@@ -87,7 +87,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 }, 1500);
             },
             onError: (errors) => {
-                console.error("Form errors:", errors);
+                console.error("Form errors:", Object.keys(errors ?? {}).join(', '));
 
                 // Extract error message - handle both string and array formats
                 let errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';

@@ -25,7 +25,7 @@ export async function uploadCommissionReceiptGroup({ formData, commission_id }) 
     
     return response.data;
   } catch (error) {
-    console.error("Erro ao fazer upload de recibo:", error);
+    console.error("Erro ao fazer upload de recibo:", error?.message, error?.response?.status);
     throw error;
   }
 }
