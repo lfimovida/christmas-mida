@@ -346,11 +346,20 @@ class DocsFlowPackageBTest extends TestCase
 
     /**
      * Instantes em que o corte «hoje» é posto à prova. O corte é uma data do
-     * calendário de Lisboa (o comando lê-a em Europe/Lisbon), e a app corre em
-     * UTC: entre as 00:00 e as 01:00 de Lisboa no horário de verão, a data UTC
-     * ainda é a de ontem — e ontem é precisamente o dia 30 deste processo.
-     * Foi nessa hora que o teste antigo, com o corte escrito em UTC, falhava
-     * (LF-100337).
+     * calendário de Lisboa (o comando lê-a em Europe/Lisbon). O ambiente de
+     * testes corre em UTC (APP_TIMEZONE=UTC no .env, date.timezone=UTC no PHP
+     * do host): entre as 00:00 e as 01:00 de Lisboa no horário de verão, a
+     * data UTC ainda é a de ontem — e ontem é precisamente o dia 30 deste
+     * processo. Foi nessa hora que o teste antigo, com o corte escrito com
+     * now() no fuso da app, falhava (LF-100337).
+     *
+     * Em dev a app corre em Europe/Lisbon (medido a 24/09/2026 no contentor:
+     * APP_TIMEZONE=Europe/Lisbon; o Dockerfile fixa date.timezone=Europe/Lisbon),
+     * e aí now() já dá a data de Lisboa: este cenário é do ambiente de testes,
+     * não de produção. O produto nunca deriva o corte de now() — vem sempre do
+     * operador (--not-before ou DOCS_CANCEL_NOT_BEFORE). O teste fica como
+     * guarda de que o corte é lido no calendário de Lisboa qualquer que seja o
+     * fuso da app.
      */
     public static function cutoffInstants(): array
     {
@@ -413,11 +422,19 @@ class DocsFlowPackageBTest extends TestCase
         // igual ao dia 30 não retém o processo. É a fronteira que o corte
         // escrito em UTC atravessava à meia-noite de Lisboa.
         $this->freezeLisbon($lisbonNow);
+        $todayLisbon = Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE);
         $proposal = $this->makeProcess(day: 31);
+
+        // Âncora: dia 31, e o dia 30 (o corte) foi ontem no calendário de
+        // Lisboa — calculado aqui à parte, não lido do próprio modelo.
+        $cutoff = $todayLisbon->copy()->subDay()->format('Y-m-d');
+        $this->assertSame(31, $proposal->docsWindowDay());
+        $this->assertSame($cutoff, $proposal->docsWindowDeadline()->format('Y-m-d'));
+        $this->assertSame('Documentos requisitados', $proposal->stage);
 
         Artisan::call('docs:check-expired', [
             '--proposal'   => $proposal->id,
-            '--not-before' => $proposal->docsWindowDeadline()->format('Y-m-d'),
+            '--not-before' => $cutoff,
         ]);
         $this->assertSame('Cancelado', $proposal->fresh()->stage);
     }
