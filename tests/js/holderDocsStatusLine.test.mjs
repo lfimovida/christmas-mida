@@ -38,8 +38,22 @@ test('fundingProposal ausente de todo conta como sem ficha', () => {
     assert.equal(holderDocsStatusLine({ docsSubmitted: true }), null);
 });
 
+test('com ficha mas sem nenhum titular e documentos submetidos → nenhuma linha', () => {
+    // A mesma contradição com a faixa «Processo sem titulares» (revisão do
+    // #396). A âncora positiva é o primeiro caso deste ficheiro: a mesma ficha
+    // COM titular dá a linha verde.
+    assert.equal(
+        holderDocsStatusLine({ fundingProposal: { id: 42, accountHolders: [] }, docsSubmitted: true, docsMissing: 0 }),
+        null,
+    );
+    assert.equal(
+        holderDocsStatusLine({ fundingProposal: { id: 42 }, docsSubmitted: true, docsMissing: 0 }),
+        null,
+    );
+});
+
 test('a linha âmbar mantém-se com ou sem ficha: pedido por submeter, ou a faltar documentos', () => {
-    for (const fp of [withFicha, { id: null, accountHolders: [] }]) {
+    for (const fp of [withFicha, { id: null, accountHolders: [] }, { id: 42, accountHolders: [] }]) {
         assert.equal(holderDocsStatusLine({ fundingProposal: fp, docsSubmitted: false, docsMissing: 0 }), DOCS_LINE_PENDING);
         assert.equal(holderDocsStatusLine({ fundingProposal: fp, docsSubmitted: true, docsMissing: 2 }), DOCS_LINE_PENDING);
     }
