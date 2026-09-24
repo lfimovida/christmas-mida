@@ -38,14 +38,13 @@ class HomepageCardRouteCoherenceTest extends TestCase
     use RefreshDatabase;
 
     /**
-     * Papéis do RolesSeeder sem página inicial própria: o percurso salta-os.
-     * Lista fechada e ordenada — ver o fim do percurso.
+     * Papéis do RolesSeeder que não têm página inicial: a sessão termina ao
+     * abri-la (LF-100326 — o mesmo que o login faz). Lista fechada e ordenada —
+     * ver o fim do percurso. Até ao LF-100326 havia aqui quatro papéis sem
+     * página (davam 500); três ganharam página e passaram a ser percorridos.
      */
-    private const ROLES_WITHOUT_HOMEPAGE = [
+    private const ROLES_LOGGED_OUT = [
         'Inactive',
-        'NorthCoordinator',
-        'RealEstateManager',
-        'SouthCoordinator',
     ];
 
     /**
@@ -54,17 +53,35 @@ class HomepageCardRouteCoherenceTest extends TestCase
      */
     private const ROUTE_FOR = [
         'reviewProposals' => 'proposal.review',
+        // LF-100326 — os três cartões do Imobiliário (Casas, Configurações,
+        // Estatísticas: as três rotas têm o mesmo middleware).
+        'housingManagement' => 'admin.houses.index',
         // LF-100338
         'processes' => 'processes',
         'commissionsFinancial' => 'commissions.financial',
         'dashboardTeam' => 'dashboard.team',
-        'houses' => 'admin.houses.index',
-        'realEstateSettings' => 'admin.real-estate.settings',
-        'realEstateAnalytics' => 'admin.real-estate.analytics',
         'pdeadsEligible' => 'pdeads.eligible',
         'financialEscriturados' => 'financial.escriturados',
         'generateCommissions' => 'commissions.generate',
         'rvsSync' => 'rvs.sync',
+    ];
+
+    /**
+     * Como cada rota recusa quem não pode entrar: um estado (404 / 403), ou a
+     * redirecção para onde manda (a página inicial — `role:` e
+     * HousingManagementAccess, com mensagem de erro — ou o painel, no separador
+     * Equipa). Qualquer outra resposta a um cartão escondido é divergência.
+     */
+    private const REFUSED_AS = [
+        'reviewProposals' => 404,
+        'housingManagement' => 'homepage',
+        'processes' => 404,
+        'commissionsFinancial' => 403,
+        'dashboardTeam' => 'dashboard',
+        'pdeadsEligible' => 'homepage',
+        'financialEscriturados' => 'homepage',
+        'generateCommissions' => 'homepage',
+        'rvsSync' => 'homepage',
     ];
 
     protected function setUp(): void
@@ -93,7 +110,13 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $access = null;
         $this->actingAs($user)->get(route('homepage'))
             ->assertOk()
-            ->assertInertia(function (Assert $page) use (&$access) {
+            ->assertInertia(function (Assert $page) use (&$access, $user) {
+                // LF-100326 — um papel sem Homepage/<Papel>.jsx cai na página
+                // por omissão (sem cartões): percorrê-lo não provaria nada, e
+                // o papel ficou sem página — pára aqui.
+                $this->assertNotSame('Homepage/'.\App\Http\Controllers\HomepageController::FALLBACK_PAGE,
+                    $page->toArray()['component'],
+                    'o papel '.$user->getRoleNames()->implode('+').' não tem página inicial própria');
                 $access = $page->toArray()['props']['routeAccess'] ?? null;
             });
         $this->assertIsArray($access, 'a página inicial não trouxe routeAccess');
@@ -106,22 +129,14 @@ class HomepageCardRouteCoherenceTest extends TestCase
         return $this->actingAs($user)->get(route($routeName));
     }
 
-    /**
-     * A rota recusou? As guardas destas rotas recusam de três maneiras: 404
-     * (Processos, Rever Propostas), 403 (Comissões) ou redireccionando para a
-     * página inicial / o painel (`role:`, HousingManagementAccess, o separador
-     * Equipa). Qualquer outro redireccionamento — p.ex. para o passo seguinte
-     * de um assistente — não é recusa.
-     */
-    private function refused(TestResponse $response): bool
+    /** A rota do cartão recusou, da forma que essa rota recusa. */
+    private function refused(TestResponse $response, string $card): bool
     {
-        $status = $response->status();
-        if ($status === 403 || $status === 404) {
-            return true;
-        }
+        $how = self::REFUSED_AS[$card];
 
-        return $response->isRedirect()
-            && in_array($response->headers->get('Location'), [route('homepage'), route('dashboard')], true);
+        return is_int($how)
+            ? $response->status() === $how
+            : $response->isRedirect(route($how));
     }
 
     private function describe(TestResponse $response): string
@@ -140,18 +155,19 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $withheld = 0;
         $divergences = [];
 
-        $withoutHomepage = [];
+        $loggedOut = [];
 
         foreach ($roles as $role) {
-            // Um papel sem página inicial não tem cartões para oferecer (e a
-            // página inicial rebenta-lhe à parte — fora deste card).
-            $page = $role === 'SuperAdmin' ? 'CEO' : $role;
-            if (! file_exists(resource_path("js/Pages/Homepage/{$page}.jsx"))) {
-                $withoutHomepage[] = $role;
+            $user = $this->userWithRole($role);
+
+            // Um papel sem página inicial não tem cartões para oferecer: a
+            // sessão termina ao abri-la (LF-100326).
+            if (in_array($role, self::ROLES_LOGGED_OUT, true)) {
+                $this->actingAs($user)->get(route('homepage'))->assertRedirect(route('login'));
+                $loggedOut[] = $role;
                 continue;
             }
 
-            $user = $this->userWithRole($role);
             $access = $this->routeAccessOnHomepage($user);
 
             $this->assertSame(array_keys(self::ROUTE_FOR), array_keys($access),
@@ -169,20 +185,16 @@ class HomepageCardRouteCoherenceTest extends TestCase
                     }
                 } else {
                     $withheld++;
-                    if (! $this->refused($response)) {
-                        $divergences[] = "{$role}: cartão {$card} escondido, mas a rota não recusa ({$this->describe($response)})";
+                    if (! $this->refused($response, $card)) {
+                        $divergences[] = "{$role}: cartão {$card} escondido, mas a rota não recusa como devia ({$this->describe($response)})";
                     }
                 }
             }
         }
 
-        // Os saltados são EXATAMENTE estes (a página inicial rebenta-lhes à
-        // parte, fora deste card). Um papel novo sem página, ou um destes que
-        // ganhe página, muda a lista e o teste pára: o salto nunca é silencioso.
-        sort($withoutHomepage);
-        $this->assertSame(self::ROLES_WITHOUT_HOMEPAGE, $withoutHomepage,
-            'mudou o conjunto de papéis sem resources/js/Pages/Homepage/<Papel>.jsx — '
-            .'um papel sem página não é percorrido; atualize ROLES_WITHOUT_HOMEPAGE só depois de decidir o que ele vê');
+        // Os saltados são EXATAMENTE estes: o salto nunca é silencioso.
+        sort($loggedOut);
+        $this->assertSame(self::ROLES_LOGGED_OUT, $loggedOut);
 
         $this->assertSame([], $divergences);
 
@@ -333,7 +345,16 @@ class HomepageCardRouteCoherenceTest extends TestCase
     // ─── LF-100338 — os cartões que mentiam além do «Rever Propostas» ───────
 
     /** Os quatro cartões que o Coordenador e o CN viam e a rota recusava. */
-    private const COORDINATOR_REFUSED = ['houses', 'realEstateSettings', 'realEstateAnalytics', 'pdeadsEligible'];
+    private const COORDINATOR_REFUSED = ['housingManagement', 'pdeadsEligible'];
+
+    /** As três rotas do Imobiliário, todas atrás de HousingManagementAccess. */
+    private const HOUSING_ROUTES = ['admin.houses.index', 'admin.real-estate.settings', 'admin.real-estate.analytics'];
+
+    /** As rotas de um cartão (o do Imobiliário são três). */
+    private function routesOf(string $card): array
+    {
+        return $card === 'housingManagement' ? self::HOUSING_ROUTES : [self::ROUTE_FOR[$card]];
+    }
 
     /** Os sete cartões que o SuperAdmin via (página do CEO) e a rota recusava. */
     private const SUPERADMIN_REFUSED = [
@@ -376,7 +397,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $ceoAccess = $this->routeAccessOnHomepage($ceo);
         foreach (self::COORDINATOR_REFUSED as $card) {
             $this->assertTrue($ceoAccess[$card]);
-            $this->visit($ceo, self::ROUTE_FOR[$card])->assertOk();
+            foreach ($this->routesOf($card) as $routeName) {
+                $this->visit($ceo, $routeName)->assertOk();
+            }
         }
 
         $user = $this->userWithRole($role);
@@ -388,7 +411,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         foreach (self::COORDINATOR_REFUSED as $card) {
             $this->assertFalse($access[$card], "{$role} ainda recebe o cartão {$card}");
             // A rota não mudou: continua a mandar para a página inicial.
-            $this->visit($user, self::ROUTE_FOR[$card])->assertRedirect(route('homepage'));
+            foreach ($this->routesOf($card) as $routeName) {
+                $this->visit($user, $routeName)->assertRedirect(route('homepage'));
+            }
         }
     }
 
@@ -404,7 +429,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $access = $this->routeAccessOnHomepage($superAdmin);
 
         // Âncora: o imobiliário deixa o SuperAdmin entrar, e o cartão fica.
-        $this->assertTrue($access['houses']);
+        $this->assertTrue($access['housingManagement']);
         $this->visit($superAdmin, 'admin.houses.index')->assertOk();
 
         foreach (self::SUPERADMIN_REFUSED as $card => $refusal) {

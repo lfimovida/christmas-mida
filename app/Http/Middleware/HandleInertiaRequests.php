@@ -70,12 +70,12 @@ class HandleInertiaRequests extends Middleware
             // do teste pára-o.
             'routeAccess' => [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
+                // (as três rotas têm o mesmo middleware; os três cartões leem esta).
+                'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
                 'processes' => \App\Support\ProcessManagementAccess::allows($user),
                 'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
                 'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
-                'houses' => HousingManagementAccess::allows($user),
-                'realEstateSettings' => HousingManagementAccess::allows($user),
-                'realEstateAnalytics' => HousingManagementAccess::allows($user),
                 'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
                 'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
                 'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),

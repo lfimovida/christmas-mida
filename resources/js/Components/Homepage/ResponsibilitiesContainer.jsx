@@ -24,11 +24,8 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
 
     // LF-100338 — a «Gestão Imobiliário» só tem os três cartões do imobiliário;
     // quando a rota de nenhum deles deixa entrar, a área ficava um botão que
-    // abre vazio. Lê as mesmas entradas de `routeAccess` que os cartões.
-    const canHouses = useRouteAccess("houses");
-    const canRealEstateSettings = useRouteAccess("realEstateSettings");
-    const canRealEstateAnalytics = useRouteAccess("realEstateAnalytics");
-    const hasRealEstateCards = canHouses || canRealEstateSettings || canRealEstateAnalytics;
+    // abre vazio. Lê a mesma entrada de `routeAccess` que os três cartões.
+    const hasRealEstateCards = useRouteAccess("housingManagement");
 
     const onButtonClicked = (event) => {
         const currentText = event.target.innerText;
