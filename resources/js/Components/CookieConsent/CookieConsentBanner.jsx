@@ -42,6 +42,29 @@ const TERTIARY_BUTTON =
  * logged-in user who has never answered.
  */
 const NOTICE_OPEN_CLASS = 'lf-cookie-notice-open';
+
+/**
+ * LF-100327 — on a wide but SHORT window (a 1366×681 laptop) the notice took
+ * 203 px, and under the 450 px hero of the authenticated layout that was the
+ * whole first screen: the first row of /notificacoes (the bell's target) sat
+ * under it and did not take the click. There, while the categories are
+ * closed, text and buttons share one row with tighter padding. Nothing
+ * changes on phones or on tall windows. Both decisions keep the same size and
+ * prominence (see DECISION_BUTTON).
+ */
+const COMPACT_WIDE_SHORT =
+    '[@media(min-width:1024px)_and_(max-height:800px)]:max-w-none [@media(min-width:1024px)_and_(max-height:800px)]:flex-row [@media(min-width:1024px)_and_(max-height:800px)]:items-center [@media(min-width:1024px)_and_(max-height:800px)]:gap-8 [@media(min-width:1024px)_and_(max-height:800px)]:py-3';
+/**
+ * Revisão do #392 — na linha compacta o grupo de botões era um item flex que
+ * encolhia: a 1024×800 (e a 1366×768) «Rejeitar não essenciais» partia em três
+ * linhas (80 px) e «Aceitar todos» em duas (60 px). Os dois botões de decisão
+ * deixavam de ter o mesmo tamanho, que é a regra do DECISION_BUTTON. Na forma
+ * compacta o grupo não encolhe e os rótulos não partem; quem cede é o texto.
+ */
+const COMPACT_WIDE_SHORT_ACTIONS =
+    '[@media(min-width:1024px)_and_(max-height:800px)]:shrink-0 [@media(min-width:1024px)_and_(max-height:800px)]:whitespace-nowrap';
+/** Na mesma forma compacta o texto passa a `text-sm` (o tamanho que já tem no telemóvel), para a linha caber ao lado dos botões inteiros. */
+const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px)]:text-sm';
 const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
 
 /**
@@ -184,7 +207,10 @@ export default function CookieConsentBanner() {
             {/* LF-100258 — no mobile a faixa não pode tapar o formulário:
                 altura limitada com scroll interno; escolhas e proeminência
                 iguais (ver comentário do DECISION_BUTTON). */}
-            <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible">
+            {/* LF-100327 — janelas largas e BAIXAS (portátil a 1366×681):
+                sem as categorias abertas, texto e botões ficam numa linha só
+                e o padding encolhe. Ver COMPACT_WIDE_SHORT. */}
+            <div className={`mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible ${showDetails ? '' : COMPACT_WIDE_SHORT}`}>
                 <div>
                     <p
                         id="cookie-consent-title"
@@ -192,7 +218,7 @@ export default function CookieConsentBanner() {
                     >
                         Cookies
                     </p>
-                    <p className="mt-2 text-sm leading-relaxed text-white/80 sm:text-base">
+                    <p className={`mt-2 text-sm leading-relaxed text-white/80 sm:text-base ${showDetails ? '' : COMPACT_WIDE_SHORT_TEXT}`}>
                         Utilizamos cookies estritamente necessários ao
                         funcionamento do website. Com o seu consentimento,
                         utilizamos também cookies de análise, funcionalidade e
@@ -272,7 +298,7 @@ export default function CookieConsentBanner() {
                     </div>
                 )}
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+                <div className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3 ${showDetails ? '' : COMPACT_WIDE_SHORT_ACTIONS}`}>
                     {showDetails ? (
                         <button
                             type="button"

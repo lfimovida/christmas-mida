@@ -169,7 +169,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 });
             }
         } catch (error) {
-            console.error("Error fetching professions:", error);
+            console.error("Error fetching professions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar profissões',
@@ -190,7 +190,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
             if (professionCode) {
                 await fetchQuestions(professionCode);
             } else {
-                console.warn("No profession code found in profession object:", profession);
+                console.warn("No profession code found in profession object");
             }
         }
     };
@@ -224,7 +224,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 });
             }
         } catch (error) {
-            console.error("Error fetching questions:", error);
+            console.error("Error fetching questions:", error?.message, error?.response?.status);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar questões',
@@ -391,7 +391,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
         } catch (error) {
             setLoading(false);
             setSimulationFailed(true);
-            console.error("Simulation error:", error);
+            console.error("Simulation error:", error?.message, error?.response?.status);
             setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
             handleToast({
                 type: 'error',
@@ -730,7 +730,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <ContactRequestButton contact={contact} />
+                            {/* LF-100328 — em MAIÚSCULAS como os vizinhos deste
+                                simulador («IMPRIMIR SIMULAÇÃO», «NOVA SIMULAÇÃO»),
+                                que as escrevem no próprio texto; nos outros três
+                                simuladores os vizinhos estão em «Título». */}
+                            <ContactRequestButton contact={contact} className="uppercase" />
                             <Button
                                 type="button"
                                 onClick={handlePrint}
