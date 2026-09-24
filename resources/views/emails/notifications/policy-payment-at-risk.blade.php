@@ -18,6 +18,19 @@
         ? 'Uma apólice da sua carteira entrou em risco de cancelamento na última sincronização com a Real Vida.'
         : "{$count} apólices da sua carteira entraram em risco de cancelamento na última sincronização com a Real Vida.";
     $link = !empty($data['url']) ? url($data['url']) : route('reminders.at-risk');
+
+    // LF-100330: os destinatários vêm de Admin → Definições de Email, por isso
+    // o email pode chegar a quem não é o dono da carteira (um papel, um
+    // endereço, o superior). Para esses, o texto diz de quem é a carteira.
+    $ownerId = $data['owner_user_id'] ?? null;
+    $isCopy = $ownerId !== null
+        && ! (($notifiable ?? null) instanceof \App\Models\User && (int) $notifiable->id === (int) $ownerId);
+    if ($isCopy) {
+        $who = $data['owner_name'] ?? 'um consultor';
+        $intro = $count === 1
+            ? "Uma apólice da carteira de {$who} entrou em risco de cancelamento na última sincronização com a Real Vida."
+            : "{$count} apólices da carteira de {$who} entraram em risco de cancelamento na última sincronização com a Real Vida.";
+    }
 @endphp
 
 @section('title', 'Apólices em Risco')
