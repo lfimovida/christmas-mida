@@ -27,8 +27,9 @@ use Tests\TestCase;
  * resposta, não de uma lista neste ficheiro) e faz-se o GET da rota do cartão
  * com esse papel:
  *   • true  → a rota tem de abrir (2xx) — nem 403/404, nem 500;
- *   • false → a rota tem de recusar (404) — senão o cartão está a esconder-se
- *             de quem podia entrar, e as duas pontas voltaram a divergir.
+ *   • false → a rota tem de recusar (404, 403, ou redireccionar para a página
+ *             inicial / o painel — ver refused()) — senão o cartão está a
+ *             esconder-se de quem podia entrar, e as duas pontas divergiram.
  * Um cartão novo com guarda entra no percurso ao ganhar a sua entrada em
  * `routeAccess` e em ROUTE_FOR.
  */
@@ -46,19 +47,41 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'Inactive',
     ];
 
-    /** Entrada de `routeAccess` → a rota que o cartão abre. */
+    /**
+     * Entrada de `routeAccess` → a rota que o cartão abre. Mesma ordem que em
+     * HandleInertiaRequests (o percurso compara as chaves).
+     */
     private const ROUTE_FOR = [
         'reviewProposals' => 'proposal.review',
+        // LF-100326 — os três cartões do Imobiliário (Casas, Configurações,
+        // Estatísticas: as três rotas têm o mesmo middleware).
         'housingManagement' => 'admin.houses.index',
+        // LF-100338
+        'processes' => 'processes',
+        'commissionsFinancial' => 'commissions.financial',
+        'dashboardTeam' => 'dashboard.team',
+        'pdeadsEligible' => 'pdeads.eligible',
+        'financialEscriturados' => 'financial.escriturados',
+        'generateCommissions' => 'commissions.generate',
+        'rvsSync' => 'rvs.sync',
     ];
 
     /**
-     * Como a rota recusa quem não pode entrar: 404, ou redirecção para a
-     * página inicial (HousingManagementAccess, com mensagem de erro).
+     * Como cada rota recusa quem não pode entrar: um estado (404 / 403), ou a
+     * redirecção para onde manda (a página inicial — `role:` e
+     * HousingManagementAccess, com mensagem de erro — ou o painel, no separador
+     * Equipa). Qualquer outra resposta a um cartão escondido é divergência.
      */
     private const REFUSED_AS = [
         'reviewProposals' => 404,
         'housingManagement' => 'homepage',
+        'processes' => 404,
+        'commissionsFinancial' => 403,
+        'dashboardTeam' => 'dashboard',
+        'pdeadsEligible' => 'homepage',
+        'financialEscriturados' => 'homepage',
+        'generateCommissions' => 'homepage',
+        'rvsSync' => 'homepage',
     ];
 
     protected function setUp(): void
@@ -116,6 +139,13 @@ class HomepageCardRouteCoherenceTest extends TestCase
             : $response->isRedirect(route($how));
     }
 
+    private function describe(TestResponse $response): string
+    {
+        return $response->isRedirect()
+            ? $response->status().' → '.parse_url((string) $response->headers->get('Location'), PHP_URL_PATH)
+            : (string) $response->status();
+    }
+
     public function test_every_role_card_offered_on_the_homepage_is_one_the_route_accepts(): void
     {
         $roles = \Spatie\Permission\Models\Role::pluck('name')->all();
@@ -151,12 +181,12 @@ class HomepageCardRouteCoherenceTest extends TestCase
                     // Tem de ABRIR: 2xx. Um 500 também é um cartão que mente
                     // (foi o caso do Formando, com $effectiveUserIds por definir).
                     if ($status < 200 || $status >= 300) {
-                        $divergences[] = "{$role}: cartão {$card} desenhado, rota devolve {$status}";
+                        $divergences[] = "{$role}: cartão {$card} desenhado, rota devolve {$this->describe($response)}";
                     }
                 } else {
                     $withheld++;
                     if (! $this->refused($response, $card)) {
-                        $divergences[] = "{$role}: cartão {$card} escondido, mas a rota deixa entrar ({$status})";
+                        $divergences[] = "{$role}: cartão {$card} escondido, mas a rota não recusa como devia ({$this->describe($response)})";
                     }
                 }
             }
@@ -310,5 +340,164 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $this->assertSame([], $idsFor($trainee));
         // Nem pedindo explicitamente os ids de outra pessoa.
         $this->assertSame([], $idsFor($trainee, ['user_ids' => (string) $owner->id]));
+    }
+
+    // ─── LF-100338 — os cartões que mentiam além do «Rever Propostas» ───────
+
+    /** Os quatro cartões que o Coordenador e o CN viam e a rota recusava. */
+    private const COORDINATOR_REFUSED = ['housingManagement', 'pdeadsEligible'];
+
+    /** As três rotas do Imobiliário, todas atrás de HousingManagementAccess. */
+    private const HOUSING_ROUTES = ['admin.houses.index', 'admin.real-estate.settings', 'admin.real-estate.analytics'];
+
+    /** As rotas de um cartão (o do Imobiliário são três). */
+    private function routesOf(string $card): array
+    {
+        return $card === 'housingManagement' ? self::HOUSING_ROUTES : [self::ROUTE_FOR[$card]];
+    }
+
+    /** Os sete cartões que o SuperAdmin via (página do CEO) e a rota recusava. */
+    private const SUPERADMIN_REFUSED = [
+        'processes' => 404,
+        'commissionsFinancial' => 403,
+        'dashboardTeam' => 'dashboard',
+        'pdeadsEligible' => 'homepage',
+        'financialEscriturados' => 'homepage',
+        'generateCommissions' => 'homepage',
+        'rvsSync' => 'homepage',
+    ];
+
+    public function test_ceo_keeps_every_card_and_every_route_opens(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $access = $this->routeAccessOnHomepage($ceo);
+
+        $this->assertSame(array_keys(self::ROUTE_FOR), array_keys($access));
+        foreach (self::ROUTE_FOR as $card => $routeName) {
+            $this->assertTrue($access[$card], "CEO perdeu o cartão {$card}");
+            $status = $this->visit($ceo, $routeName)->status();
+            $this->assertTrue($status >= 200 && $status < 300, "CEO: {$routeName} devolve {$status}");
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function coordinatorRoles(): array
+    {
+        return [
+            'Coordenador' => ['Coordinator'],
+            'Coordenador Nacional' => ['NationalCoordinator'],
+        ];
+    }
+
+    /** @dataProvider coordinatorRoles */
+    public function test_coordinator_gets_no_real_estate_or_pdeads_card_and_the_routes_still_redirect(string $role): void
+    {
+        // Âncora: o CEO recebe os quatro cartões e as rotas abrem-lhe.
+        $ceo = $this->userWithRole('CEO');
+        $ceoAccess = $this->routeAccessOnHomepage($ceo);
+        foreach (self::COORDINATOR_REFUSED as $card) {
+            $this->assertTrue($ceoAccess[$card]);
+            foreach ($this->routesOf($card) as $routeName) {
+                $this->visit($ceo, $routeName)->assertOk();
+            }
+        }
+
+        $user = $this->userWithRole($role);
+        $access = $this->routeAccessOnHomepage($user);
+        // O papel continua a receber cartões (não é um routeAccess todo a false).
+        $this->assertTrue($access['reviewProposals']);
+        $this->assertTrue($access['processes']);
+
+        foreach (self::COORDINATOR_REFUSED as $card) {
+            $this->assertFalse($access[$card], "{$role} ainda recebe o cartão {$card}");
+            // A rota não mudou: continua a mandar para a página inicial.
+            foreach ($this->routesOf($card) as $routeName) {
+                $this->visit($user, $routeName)->assertRedirect(route('homepage'));
+            }
+        }
+    }
+
+    public function test_superadmin_gets_none_of_the_seven_refused_cards_and_the_routes_still_refuse(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $ceoAccess = $this->routeAccessOnHomepage($ceo);
+        foreach (array_keys(self::SUPERADMIN_REFUSED) as $card) {
+            $this->assertTrue($ceoAccess[$card]);
+        }
+
+        $superAdmin = $this->userWithRole('SuperAdmin');
+        $access = $this->routeAccessOnHomepage($superAdmin);
+
+        // Âncora: o imobiliário deixa o SuperAdmin entrar, e o cartão fica.
+        $this->assertTrue($access['housingManagement']);
+        $this->visit($superAdmin, 'admin.houses.index')->assertOk();
+
+        foreach (self::SUPERADMIN_REFUSED as $card => $refusal) {
+            $this->assertFalse($access[$card], "SuperAdmin ainda recebe o cartão {$card}");
+            $response = $this->visit($superAdmin, self::ROUTE_FOR[$card]);
+            if (is_int($refusal)) {
+                $response->assertStatus($refusal);
+            } else {
+                $response->assertRedirect(route($refusal));
+            }
+        }
+    }
+
+    public function test_route_role_gate_reads_the_role_list_from_the_route_itself(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->assertTrue(\App\Support\RouteRoleGate::allows($ceo, 'rvs.sync'));
+        $this->assertFalse(\App\Support\RouteRoleGate::allows($consultant, 'rvs.sync'));
+
+        // Uma rota cuja guarda não é `role:` não pode passar por «deixa entrar».
+        $this->expectException(\LogicException::class);
+        \App\Support\RouteRoleGate::allows($ceo, 'processes');
+    }
+
+    /**
+     * Revisão do #405 — `role:A,B` (vírgulas) é a outra grafia em routes/*.php:
+     * o Laravel parte no `,` e o RoleMiddleware recebe cada papel à parte. Lida
+     * só no `|`, a lista virava um papel «A,B» que ninguém tem, e o cartão
+     * esconder-se-ia a TODOS, CEO incluído.
+     */
+    public function test_route_role_gate_reads_comma_separated_role_lists(): void
+    {
+        $this->assertSame(
+            [['CreditManager', 'CEO', 'JuniorDistrictDirector']],
+            \App\Support\RouteRoleGate::roleLists('process.update-credit-manager'),
+        );
+
+        // Âncora: o CEO, a meio da lista, passa — com a lista partida só no `|` não passava.
+        $this->assertTrue(\App\Support\RouteRoleGate::allows($this->userWithRole('CEO'), 'process.update-credit-manager'));
+        $this->assertTrue(\App\Support\RouteRoleGate::allows($this->userWithRole('JuniorDistrictDirector'), 'process.update-credit-manager'));
+        $this->assertFalse(\App\Support\RouteRoleGate::allows($this->userWithRole('Consultant'), 'process.update-credit-manager'));
+    }
+
+    /**
+     * Revisão do #405 — o gate corre no share() de TODAS as páginas Inertia.
+     * Fora dos testes/local, uma rota sem `role:` (ou renomeada) não pode dar
+     * 500 a toda a gente: reporta e esconde o cartão. Nos testes lança (o teste
+     * acima), e o percurso de cima fica vermelho.
+     */
+    public function test_route_role_gate_fails_closed_and_reports_outside_tests(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        \Illuminate\Support\Facades\Exceptions::fake();
+        $env = $this->app['env'];
+        $this->app['env'] = 'production';
+        try {
+            // Âncora: em produção o gate continua a deixar entrar quem a rota deixa.
+            $this->assertTrue(\App\Support\RouteRoleGate::allows($ceo, 'rvs.sync'));
+
+            $this->assertFalse(\App\Support\RouteRoleGate::allows($ceo, 'processes'));
+            $this->assertFalse(\App\Support\RouteRoleGate::allows($ceo, 'rota.que.nao.existe'));
+        } finally {
+            $this->app['env'] = $env;
+        }
+
+        \Illuminate\Support\Facades\Exceptions::assertReported(fn (\LogicException $e) => str_contains($e->getMessage(), 'processes'));
+        \Illuminate\Support\Facades\Exceptions::assertReported(fn (\LogicException $e) => str_contains($e->getMessage(), 'rota.que.nao.existe'));
     }
 }

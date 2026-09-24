@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Support\MidaAccess;
+use App\Support\RouteRoleGate;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -61,10 +62,24 @@ class HandleInertiaRequests extends Middleware
             // rota devolvia 404). Nem em `auth` nem em `can`: há páginas que
             // substituem esses props pela sua própria forma (as de leads mandam
             // um `can` delas), e um prop partilhado substituído desaparece.
+            //
+            // LF-100338 — cada entrada chama a guarda da SUA rota (a função ou a
+            // declaração `role:` que a rota usa), nunca uma lista escrita aqui.
+            // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
+            // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
+            // do teste pára-o.
             'routeAccess' => [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
-                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário.
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
+                // (as três rotas têm o mesmo middleware; os três cartões leem esta).
                 'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
+                'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
+                'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
+                'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
+                'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
+                'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
+                'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
             ],
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca

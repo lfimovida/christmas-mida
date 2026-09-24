@@ -4,10 +4,7 @@
         "RealEstateManager": {
             "page": "Homepage/RealEstateManager",
             "cards": "Components/Homepage/Responsibilities/RealEstateManagerResponsibilities.jsx",
-            "routeAccess": {
-                "reviewProposals": false,
-                "housingManagement": true
-            },
+            "routeAccess": { "reviewProposals": false, "housingManagement": true, "processes": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
             "routes": [
                 "admin.houses.index",
                 "admin.real-estate.settings",
@@ -23,10 +20,7 @@
         "NorthCoordinator": {
             "page": "Homepage/NorthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": {
-                "reviewProposals": false,
-                "housingManagement": false
-            },
+            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
@@ -44,10 +38,7 @@
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": {
-                "reviewProposals": false,
-                "housingManagement": false
-            },
+            "routeAccess": { "reviewProposals": false, "housingManagement": false, "processes": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false },
             "routes": [
                 "dashboard",
                 "ranking.index",

@@ -28,7 +28,7 @@ const root = resolve(here, '..', '..');
 const INERTIA_STUB = `
 import React from 'react';
 export const router = { post() {}, get() {}, visit() {}, reload() {} };
-export const usePage = () => ({ props: {} });
+export const usePage = () => ({ props: globalThis.__lfPageProps ?? {} });
 export const Link = ({ href, children }) => React.createElement('a', { href }, children);
 export const Head = () => null;
 `;
@@ -116,8 +116,12 @@ for (const [area, routes] of Object.entries(CEO_CARDS)) {
 // The cards that were already there stay there for the CEO.
 // LF-100246 — the credit simulator is reached through «Simular» (Área
 // Comercial), no longer through its own card in this area.
+// LF-100338 — «Processos de Crédito» segue routeAccess.processes; o CEO
+// recebe-o a true (provado em HomepageCardRouteCoherenceTest, PHP).
 check('Credit: CEO keeps the credit dashboard and processes, without a separate simulator card', () => {
+    globalThis.__lfPageProps = { routeAccess: { processes: true } };
     const html = render(areas.Credit, ['CEO'], 'CEO');
+    globalThis.__lfPageProps = undefined;
     assert.ok(html.includes('/__route__/dashboard.credit"'), 'no link to dashboard.credit');
     assert.ok(html.includes('Processos de Crédito'));
     assert.ok(!html.includes('Simulador de Crédito'));
