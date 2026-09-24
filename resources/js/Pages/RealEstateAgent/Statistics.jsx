@@ -7,15 +7,7 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
     const stats = statistics || {};
 
     return (
-        <AuthenticatedLayout
-            user={auth.user}
-            header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    {/* LF-100326 — o Gestor(a) de Imobiliário vê os números de todos os agentes. */}
-                    {seesAllAgents ? "Estatísticas de todos os agentes" : "Estatísticas"}
-                </h2>
-            }
-        >
+        <AuthenticatedLayout user={auth.user}>
             <Head title="Estatísticas - Agente Imobiliário" />
 
             <div className="py-12">
@@ -28,6 +20,13 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
                             ← Voltar à Página Inicial
                         </Link>
                     </div>
+
+                    {/* LF-100326 — o título vive no corpo: o AuthenticatedLayout não
+                        aceita a prop `header` (ignorava-a e o título nunca aparecia).
+                        O Gestor(a) de Imobiliário vê os números de todos os agentes. */}
+                    <h2 className="mb-6 font-semibold text-xl text-gray-800 leading-tight">
+                        {seesAllAgents ? "Estatísticas de todos os agentes" : "Estatísticas"}
+                    </h2>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         {/* Total Houses Card */}
