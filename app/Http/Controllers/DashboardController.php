@@ -1852,9 +1852,10 @@ class DashboardController extends Controller
                     'name' => $member->name,
                     'photo' => $member->photo,
                     'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
-                    // How many people this card is carrying in "Com equipa", so
-                    // the rail shows what the switch above it does instead of
-                    // asking to be taken on faith.
+                    // How many people this card is carrying on the Equipa tab
+                    // (null on the branch and network tabs, which count each
+                    // person alone), so the «Inclui a estrutura» chip is not
+                    // taken on faith.
                     'team_size' => $teamScope
                         ? max(0, count($cardBranches[$member->id] ?? [$member->id]) - 1)
                         : null,

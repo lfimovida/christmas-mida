@@ -18,8 +18,10 @@
  *    isso as duas contas dão o mesmo número e o chip não acrescenta nada.
  *
  * Nos separadores de ramo e de rede não há chip: cada linha é a produção da
- * própria pessoa, que é o que qualquer lista «por pessoa» faz por omissão, e
- * o ⓘ da lista diz-o por extenso.
+ * própria pessoa, que é o que qualquer lista «por pessoa» faz por omissão. Num
+ * separador de ramo com gente abaixo de alguém o ⓘ da lista diz-o por
+ * extenso; nos de rede `scope_available` é sempre falso e o cabeçalho do
+ * carrossel já diz «Rede L&F».
  *
  * Devolve o texto do chip, ou `null` para não desenhar nada.
  */

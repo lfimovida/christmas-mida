@@ -24,7 +24,7 @@ Os textos dos tooltips vivem em `HINTS` (Personal.jsx), `CHART_HINTS` e os
 de produção), correndo o próprio controlador autenticado como o DE **id 14** e
 como o DDJ **id 7** — os únicos dois com hierarquia ligada — e recomputando
 cada contador com SQL independente, no mês atual e em «Desde sempre», nos dois
-modos do interruptor da Equipa. Só se transcreveram contagens e somas; nunca
+modos do interruptor da Equipa (o interruptor saiu depois, no #367). Só se transcreveram contagens e somas; nunca
 dados pessoais. Testes automáticos: `tests/Feature/TeamDashboardNumbersTest.php`
 (números, subárvore, equipa vazia, âmbitos) e
 `tests/js/teamDashboardTooltips.test.mjs` (todos os cartões dos dois dashboards
@@ -68,7 +68,7 @@ leads e da página Apólices em Risco, que não são deste card).
 
 | Separador | Função | Inclui o próprio? | Profundidade |
 |---|---|---|---|
-| **Equipa** | `teamMembers()` = `users.supervisor_id` | **Não** | Diretos no carrossel; a subárvore nos números (modo «Com equipa», que é o que abre para DE/DDJ) |
+| **Equipa** | `teamMembers()` = `users.supervisor_id` | **Não** | Diretos no carrossel; a subárvore nos números, sempre (desde o #367 não há interruptor; chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo, LF-100336) |
 | **Leads** | `leadsScopeIds()` = `User::getAllSubordinates()` | **Sim** | Subárvore completa, para os dois papéis |
 | **Cobranças** | `AtRiskPolicyService::scopeFor()` = `User::getTeamMembers()` | **Sim** | **Depende do papel**: `TeamDirector` → só os **diretos**; `JuniorDistrictDirector` → subárvore completa |
 
@@ -301,7 +301,10 @@ do ⓘ. O consultor continua a ler o que lia.
 
 ## Correções neste PR
 
-1. **A Equipa abre na hierarquia.** `defaultTeamScope()`: para `TeamDirector` e
+1. **A Equipa abre na hierarquia.** *(Superado: o #367 tirou o interruptor e
+   o separador Equipa passou a somar SEMPRE a estrutura, para qualquer papel; o
+   `defaultTeamScope()` foi apagado no LF-100336. Fica o registo do que se
+   corrigiu na altura.)* `defaultTeamScope()`: para `TeamDirector` e
    `JuniorDistrictDirector` o separador Equipa abre em «Com equipa», ou seja com
    cada pessoa do carrossel a valer pela sua estrutura, o que é o mesmo que
    dizer que os contadores cobrem a **subárvore inteira**. Antes abria em
@@ -315,7 +318,8 @@ do ⓘ. O consultor continua a ler o que lia.
    no carrossel (o caso do DE 14) não mudam um único número: os dois modos dão o
    mesmo e o interruptor nem é oferecido.
 2. **Cobranças diz de quem são os números** — ver acima.
-3. **A promessa do interruptor passou a ser verdade.** O tooltip dizia que a
+3. **A promessa do interruptor passou a ser verdade.** *(O interruptor saiu
+   no #367; o aviso sobre as listas de «Mais >>» continua.)* O tooltip dizia que a
    escolha Individual / Com equipa se aplicava «às listas abertas em "Mais
    >>"». Para um DE com dois níveis não se aplica — ver o aviso dos três
    âmbitos. Agora o separador diz o contrário, e só quando é o caso
@@ -353,8 +357,9 @@ do ⓘ. O consultor continua a ler o que lia.
    dos três âmbitos acima. Qual das três é a definição que a L&F quer, para as
    outras duas irem atrás?
 7. **A Equipa de um DE deve, por defeito, incluir a gente de outro diretor
-   abaixo dele?** É o que a correção 1 faz quando a hierarquia tem um diretor
-   sob outro: «Com equipa» soma a estrutura de cada pessoa do carrossel. Em dev
+   abaixo dele?** É o que o separador Equipa faz desde o #367 quando a
+   hierarquia tem um diretor sob outro: soma sempre a estrutura de cada pessoa
+   do carrossel. Em dev
    não acontece (nenhum consultor do DE 14 tem equipa), mas acontecerá assim
    que a `supervisor_id` for ligada a sério.
 8. Mantêm-se todas as perguntas do consultor (`docs/dashboards/consultor.md`),

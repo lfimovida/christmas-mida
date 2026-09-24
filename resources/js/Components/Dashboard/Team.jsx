@@ -122,8 +122,8 @@ export default function TeamDashboard({ resultados }) {
     // dangling at the end of the first.
     //
     // WHO the charts are about — and only that. How it is counted travels
-    // separately, in the one vocabulary the switch and the production list
-    // already use ("Individual" / "Com equipa").
+    // separately, in the chip the production list also uses («Inclui a
+    // estrutura», see structureChip.js).
     //
     // This line used to carry both and needed three phrasings to do it: "A
     // equipa" / "Toda a estrutura" with nobody picked, and "Sandra Vilela e
@@ -227,8 +227,8 @@ export default function TeamDashboard({ resultados }) {
     const scopeAvailable = resultados?.team?.scope_available ?? false;
 
     // WHOSE numbers every ⓘ on this tab describes — see hintsFor. Picking
-    // someone narrows every block to that person, so the hints follow; "Com
-    // equipa" adds their structures, so the hints say that too.
+    // someone narrows every block to that person, so the hints follow; when the
+    // Equipa tab counts their structures, the hints say that too.
     const whose = (selectedName
         ? `de ${selectedName}`
         : (network ? `de todos os ${membersNoun ?? "membros"} da L&F` : "da equipa"))

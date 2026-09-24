@@ -41,8 +41,9 @@ Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada
 bloco tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
 `assigned_id ?? creator_id`. **Atribuição de seguros** = `policies.user_id` /
-`proposals.creator_id`. **Rede** = `scope_ids` = todos os ids do papel; em
-«Com equipa» cada pessoa soma também a sua estrutura (`subtreeByRoot`).
+`proposals.creator_id`. **Rede** = `scope_ids` = todos os ids do papel, e cada pessoa conta só a
+própria produção: os separadores de rede nunca somam a estrutura (só o
+separador Equipa o faz, com `subtreeByRoot`).
 
 ## Verificação
 
@@ -80,7 +81,7 @@ Não há utilizadores `NationalCoordinator` em dev (0; há 1 CEO, 1 DDJ, 4 DE,
 | Produção · Seguros (gráfico) | `policies` · rede · ativas · sem `cancel_date` · `YEAR(start_date) = ano` · `SUM(API)` por mês. | sim — 2026: jan 2 293,93 · fev 1 288,32 · mar 2 570,98 · abr 5 039,07 · mai 4 134,24 · jun 3 954,68 · jul 3 743,97 (total 23 025,19 = SQL) | Líquida de cancelamentos. |
 | Produção · Financiamentos (gráfico) | `fundings` · rede · `YEAR(deed_date) = ano` · `SUM(deed_amount)` por mês. | sim — 2026: mar 283 500 · abr 133 278,81 · mai 350 000 · jul 74 860,56 (total 841 639,37 = SQL) | |
 | Produção por consultor (lista) | `SUM(API)` / `SUM(deed_amount)` por `user_id` na rede, no período do bloco «Apólices» / «Escrituras», ordenada; os sem produção contam-se («Outros N …»). | sim (definição lida; soma por pessoa das mesmas linhas dos contadores) | Com 377 pessoas a lista só mostra quem produziu. |
-| Individual / Com equipa | **Não existe nos separadores de rede.** | — | O carrossel já tem TODOS os detentores do papel, por isso «Com equipa» só podia acrescentar pessoas de **outros** papéis: em dev o único DDJ está debaixo de um consultor, e um clique levava «todos os consultores da L&F» de 907 para 969 apólices ativas — os separadores C's e DDJ's deixavam de ser disjuntos. O interruptor fica escondido e um `team_scope=team` escrito à mão é ignorado. Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) continua igual. |
+| Individual / Com equipa | **Já não existe em lado nenhum** (saiu no #367). Nos separadores de rede cada pessoa conta só por si, sem chip; um `team_scope` escrito à mão é ignorado. | — | O carrossel já tem TODOS os detentores do papel, por isso somar a estrutura só podia acrescentar pessoas de **outros** papéis: em dev o único DDJ está debaixo de um consultor, e isso levava «todos os consultores da L&F» de 907 para 969 apólices ativas — os separadores C's e DDJ's deixavam de ser disjuntos. No separador Equipa a estrutura conta sempre, com o chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo (LF-100336). |
 
 ### Separador DE's (todos os Diretores de Equipa — 4 em dev)
 
@@ -285,7 +286,8 @@ quiser coordenadores a reatribuir, volta em card próprio.
 4. **Anonimização no payload** (nome e NIF do tomador) e **fim da
    reatribuição** para os papéis de coordenador — ver a secção anterior.
 5. **«Com equipa» desligado nos separadores de rede** — mantinha as contas
-   disjuntas (ver a tabela do C's).
+   disjuntas (ver a tabela do C's). *(Depois o #367 tirou o interruptor de
+   todo.)*
 6. **«Mais >>» com marcador `scope=network`** em vez de enumerar todos os ids
    no URL.
 
