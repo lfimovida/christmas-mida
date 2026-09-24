@@ -11,6 +11,12 @@ use App\Models\PolicyRiskAlert;
 use App\Models\PolicyStatus;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
+use App\Services\Reminders\ClientContactVisibility;
+use App\Services\Rvs\RvsSnapshotSync;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Support\Facades\Cache;
@@ -374,5 +380,176 @@ class RvsSyncRiskAlertsTest extends TestCase
         Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
         Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
         Notification::assertCount(2);
+    }
+
+    // ---------------------------------------------------------------------
+    // LF-100329 — fora do pedido e em fila
+    // ---------------------------------------------------------------------
+
+    public function test_the_alert_is_a_queued_notification(): void
+    {
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        Notification::assertSentTo($this->ana, PolicyPaymentAtRiskNotification::class, function ($n) {
+            $this->assertInstanceOf(ShouldQueue::class, $n, 'com um worker de fila, o email sai fora do pedido');
+
+            return true;
+        });
+    }
+
+    public function test_the_alerts_run_only_after_the_request_ends(): void
+    {
+        Notification::fake();
+        $this->actingAs($this->ceo);
+
+        // A porta do fecho de comissões e da página RVS, sem HTTP: a
+        // sincronização acaba e ainda ninguém foi avisado.
+        $result = app(RvsSnapshotSync::class)->fromUploadedFiles($this->fullSync(), RvsSnapshotSync::ORIGIN_COMMISSION, $this->ceo->id);
+        $this->assertCount(4, $result['imported'], 'âncora: a sincronização correu');
+        $this->assertSame(['deferred' => true], $result['risk_alerts']);
+        Notification::assertNothingSent();
+
+        // O pedido termina (o que o kernel faz depois de enviar a resposta).
+        $this->app->terminate();
+
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+        Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
+    }
+
+    public function test_the_sync_log_records_the_total_time_of_the_alerts(): void
+    {
+        Notification::fake();
+        Log::spy();
+
+        $this->sync($this->fullSync());
+
+        Log::shouldHaveReceived('info')->withArgs(function ($message, $context = []) {
+            return str_contains((string) $message, 'avisos de apólices em risco após a sincronização RVS')
+                && $context['notified_users'] === 2
+                && is_int($context['duration_ms'] ?? null)
+                && $context['duration_ms'] >= 0
+                && is_int($context['rvs_sync_id'] ?? null);
+        })->once();
+    }
+
+    // ---------------------------------------------------------------------
+    // LF-100330 — destinatários de Admin → Definições de Email
+    // ---------------------------------------------------------------------
+
+    public function test_extra_recipients_configured_in_admin_get_a_copy_by_email_only(): void
+    {
+        $this->setting->update([
+            'recipient_type'     => 'mixed',
+            'recipient_roles'    => ['CEO'],
+            'recipient_emails'   => ['copia.cobrancas@invalid.example'],
+            'user_related_field' => 'user_id',
+        ]);
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        // Âncora: o dono continua a receber sino E email.
+        Notification::assertSentTo($this->ana, PolicyPaymentAtRiskNotification::class, function ($n, array $channels) {
+            $this->assertEqualsCanonicalizing(['mail', 'database'], $channels);
+
+            return true;
+        });
+
+        // O CEO (papel configurado): um email por consultor, sem sino.
+        Notification::assertSentToTimes($this->ceo, PolicyPaymentAtRiskNotification::class, 2);
+        Notification::assertSentTo($this->ceo, PolicyPaymentAtRiskNotification::class, function ($n, array $channels) {
+            $this->assertSame(['mail'], $channels, 'a carteira do consultor não vai para o sino de outro');
+
+            return true;
+        });
+
+        // O endereço configurado: também um por consultor.
+        $onDemand = collect(Notification::sentNotifications()[AnonymousNotifiable::class] ?? [])
+            ->flatMap(fn ($byClass) => collect($byClass[PolicyPaymentAtRiskNotification::class] ?? []))
+            ->filter(fn ($sent) => ($sent['notifiable']->routes['mail'] ?? null) === 'copia.cobrancas@invalid.example');
+        $this->assertCount(2, $onDemand, 'um email por consultor para o endereço do Admin');
+
+        // A cópia diz de quem é a carteira; o email do dono não.
+        $copy = Notification::sent($this->ceo, PolicyPaymentAtRiskNotification::class)
+            ->first(fn ($n) => $n->toArray($this->ceo)['data']['owner_user_id'] === $this->ana->id);
+        $this->assertStringContainsString('da carteira de Ana Consultora', (string) $copy->toMail($this->ceo)->render());
+        $own = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->first();
+        $this->assertStringNotContainsString('da carteira de', (string) $own->toMail($this->ana)->render());
+    }
+
+    public function test_with_roles_only_in_admin_the_owner_keeps_the_bell_but_not_the_email(): void
+    {
+        $this->setting->update([
+            'recipient_type'     => 'roles',
+            'recipient_roles'    => ['CEO'],
+            'user_related_field' => null,
+        ]);
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        // Âncora: o CEO configurado recebe o email.
+        Notification::assertSentToTimes($this->ceo, PolicyPaymentAtRiskNotification::class, 2);
+        // O dono não está nos destinatários do email: fica só com o sino.
+        Notification::assertSentTo($this->ana, PolicyPaymentAtRiskNotification::class, function ($n, array $channels) {
+            $this->assertSame(['database'], $channels, 'o Admin não pôs o consultor nos destinatários');
+
+            return true;
+        });
+    }
+
+    // ---------------------------------------------------------------------
+    // LF-100330 — o recibo anulado que sai do snapshot não se perde
+    // ---------------------------------------------------------------------
+
+    public function test_a_cancelled_receipt_that_leaves_the_snapshot_keeps_the_contact_reason(): void
+    {
+        Notification::fake();
+        $anulada = Policy::where('number', '07/100002')->value('id');
+        $emCobranca = Policy::where('number', '07/100004')->value('id');
+
+        $this->assertFalse(ClientContactVisibility::for([$anulada], [])->hasReason($anulada, null), 'âncora: antes de sincronizar não há razão');
+
+        $this->sync($this->fullSync());
+        $this->assertTrue(ClientContactVisibility::for([$anulada], [])->hasReason($anulada, null), 'no snapshot: razão');
+
+        // A Real Vida deixa de mostrar esse recibo anulado (o relatório só traz
+        // o de outra apólice) e a apólice passa a ter um recibo em cobrança.
+        $this->sync([
+            $this->export('cancelled', [['999999', 'Cliente Sem Consultor', 0]]),
+            $this->export('in_collection', [['100002', 'Cliente Anulado Ana', 0], ['100004', 'Cliente Em Cobrança Bruno', 0]]),
+        ]);
+        $this->assertFalse(
+            DB::table('rvs_snapshot_receipts')->where('report', 'cancelled')->where('policy_id', $anulada)->exists(),
+            'o recibo anulado já não está no snapshot'
+        );
+
+        $this->assertTrue(ClientContactVisibility::for([$anulada], [])->hasReason($anulada, null), 'o recibo anulado fica para sempre');
+        $this->assertFalse(ClientContactVisibility::for([$emCobranca], [])->hasReason($emCobranca, null), 'em cobrança continua sem razão');
+        $this->assertSame(0, DB::table('policy_payments')->count(), 'a sincronização não escreve na contabilidade das comissões');
+    }
+
+    public function test_the_migration_keeps_the_cancelled_receipts_already_in_the_snapshot(): void
+    {
+        $id = Policy::where('number', '07/100002')->value('id');
+        DB::table('rvs_snapshot_receipts')->insert([
+            'report' => 'cancelled', 'policy_number' => '7/100002', 'receipt_number' => 'R-ANTES',
+            'policy_id' => $id, 'owner_user_id' => $this->ana->id, 'rvs_sync_id' => 41,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('rvs_snapshot_receipts')->insert([
+            'report' => 'in_collection', 'policy_number' => '7/100004', 'receipt_number' => 'R-COB',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        (require database_path('migrations/2026_09_24_100000_create_rvs_cancelled_receipts_table.php'))->up();
+
+        $rows = DB::table('rvs_cancelled_receipts')->get();
+        $this->assertCount(1, $rows, 'só o anulado');
+        $this->assertSame('7/100002', $rows[0]->policy_number);
+        $this->assertSame('R-ANTES', $rows[0]->receipt_number);
+        $this->assertSame($id, (int) $rows[0]->policy_id);
     }
 }
