@@ -4,6 +4,7 @@ import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PolicyStatusCounter from "@/Components/Dashboard/PolicyStatusCounter";
 import TeamProduction from "@/Components/Dashboard/TeamProduction";
+import { structureChip } from "@/Components/Dashboard/structureChip";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
@@ -218,11 +219,10 @@ export default function TeamDashboard({ resultados }) {
     };
 
     // Whether each person in the carousel stands for themselves or for their
-    // structure. Only offered when it changes something — see team.scope_available.
-    //
-    // Unlike setScope above this does NOT clear the per-block ranges: changing
-    // WHO is counted does not change WHEN, so a block left on its own period
-    // keeps it.
+    // structure. Not a choice any more (the #367 retired the switch): the
+    // server decides — the Equipa tab counts structures, the branch and network
+    // tabs count each person alone — and scope_available says whether anyone on
+    // the rail has a structure at all. The chips read it through structureChip.
     const teamScope = resultados?.team?.scope === 'team';
     const scopeAvailable = resultados?.team?.scope_available ?? false;
 
@@ -518,7 +518,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             title="Produção · Seguros"
                             subtitle={productionSubject}
                             hint={HINTS.insuranceChart}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -623,7 +623,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
                             hint={HINTS.fundingChart}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}
