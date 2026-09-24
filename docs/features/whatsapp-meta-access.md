@@ -111,6 +111,59 @@ authorised recipients — and register the real one only at the production switc
 
 ---
 
+## Receiving replies: two links, and only one has a screen
+
+Inbound messages need **two** connections, and the Meta panel only exposes one
+of them. Getting the visible half right and stopping there produces the most
+misleading failure in this whole integration: the verification handshake
+succeeds, the panel says the webhook is configured, and not a single message
+ever arrives.
+
+**1. The app → our server.** `developers.facebook.com` → the app → `Use cases`
+→ `Customize` → `Basic setup` → **Step 2. Production setup** → *Configure
+Webhooks*. Set the Callback URL (`https://<env>/webhooks/whatsapp`) and the
+verify token, save, and subscribe the **`messages`** field. Leave *Attach a
+client certificate* OFF — we do not terminate mutual TLS, and authenticity is
+already proved by the `X-Hub-Signature-256` HMAC, which the controller verifies
+and which fails closed without `WHATSAPP_APP_SECRET`.
+
+> Do not touch *Register your WhatsApp phone number* on that same screen. It is
+> what burns a real number.
+
+**2. The WhatsApp account → the app.** This one has **no screen**. A WABA
+delivers its events to the app it is subscribed to, and a WABA reached through
+partner access or a portfolio seat is typically subscribed to Meta's own
+tooling app (`WA DevX Webhook Events 1P App`) — so the events go there and our
+Callback URL is never called. Only the Embedded Signup flow wires this
+automatically, and that is not the path we take.
+
+Check what it is subscribed to, and fix it:
+
+```bash
+# who receives this account's events today
+curl -s "https://graph.facebook.com/v21.0/$WABA/subscribed_apps?access_token=$TOKEN"
+
+# subscribe OUR app — the app the token belongs to
+curl -s -X POST "https://graph.facebook.com/v21.0/$WABA/subscribed_apps" \
+  -H "Authorization: Bearer $TOKEN"
+
+# and the way back
+curl -s -X DELETE "https://graph.facebook.com/v21.0/$WABA/subscribed_apps?access_token=$TOKEN"
+```
+
+**This is once per WhatsApp account, not once per environment.** Production
+reuses it: what changes at the cutover is the Phone Number ID (env var) and the
+Callback URL (app screen). The exception is a real number that lands in a
+*different* WABA — that account needs its own subscription.
+
+**How to tell the two failures apart.** Look for the request on the host:
+`docker logs --since 20m <app container> | grep webhooks/whatsapp`. A `GET`
+with `hub.challenge` and a `200` means the address and the verify token are
+right. No `POST` after that means Meta is not delivering — and the subscription
+above is the first thing to check, before blaming the app being unpublished.
+
+---
+
 ## Traps, with their exact symptoms
 
 | Symptom | Cause | Fix |
