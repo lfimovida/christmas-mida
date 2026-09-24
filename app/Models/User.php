@@ -221,6 +221,11 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        // LF-100339: só é escrito (registo, importação, seeders); nenhum guard,
+        // rota ou ecrã o lê. Não tem de sair em nenhum payload que leve o
+        // modelo inteiro. IBAN e NIF ficam de fora de propósito: a ficha e a
+        // listagem da equipa usam-nos, e o IBAN já é filtrado por papel (PR #387).
+        'api_token',
     ];
 
     /**
