@@ -3,6 +3,7 @@ import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { Button } from "@headlessui/react";
+import { refreshCsrfToken } from "@/lib/csrfToken";
 
 // LF-100310 — o ÚNICO sítio do atraso. O «Deseja ser contactado?» disparava aos
 // 3 s, antes de alguém conseguir ler três cartões de plano («penso que aparece
@@ -18,17 +19,29 @@ export const CONTACT_PROMPT_DELAY_MS = 20_000;
 // limite de 10/min da rota) deixava o modal aberto, mudo e sem saída.
 export const CONTACT_ERROR_GENERIC = "Não foi possível registar a sua resposta. Tente novamente.";
 export const CONTACT_ERROR_TOO_MANY = "Demasiadas tentativas. Aguarde um momento e tente novamente.";
+// A validação do Laravel (422 com `errors`) não traz `error`, e «tente
+// novamente» com o mesmo email nunca resultava: o passo 2 não tem <form>, por
+// isso «joao@» chega ao servidor e volta com `errors.email`.
+export const CONTACT_ERROR_EMAIL = "O email indicado não é válido. Corrija-o e tente novamente.";
+export const CONTACT_ERROR_PHONE = "O telefone indicado não é válido. Corrija-o e tente novamente.";
 
 // A mensagem para uma falha do axios. 429 = o throttle `public-simulation-contact`
 // (o corpo dele vem em inglês, «Too Many Attempts.», e não se mostra). Um `error`
 // no corpo é uma mensagem nossa, em pt-PT (o 422 «Indique um email ou um
-// telefone…» do SimulateController). Tudo o resto — rede, 419, 500 — é a
+// telefone…» do SimulateController). Um 422 da validação do Laravel diz qual
+// campo corrigir (o texto dele não se mostra: vem com o nome técnico do campo).
+// Tudo o resto — rede, 419 que sobreviveu à renovação do token, 500 — é a
 // genérica.
 export function contactErrorMessage(error) {
     const status = error?.response?.status;
     if (status === 429) return CONTACT_ERROR_TOO_MANY;
-    const serverMessage = error?.response?.data?.error;
+    const data = error?.response?.data;
+    const serverMessage = data?.error;
     if (typeof serverMessage === "string" && serverMessage.trim() !== "") return serverMessage;
+    if (status === 422 && data?.errors) {
+        if (data.errors.email) return CONTACT_ERROR_EMAIL;
+        if (data.errors.phone) return CONTACT_ERROR_PHONE;
+    }
     return CONTACT_ERROR_GENERIC;
 }
 
@@ -47,15 +60,20 @@ export function useContactPreference(simulationToken) {
     // O temporizador lê a resposta por ref: um «Não» dado antes de ele
     // disparar não pode ser desfeito por ele a reabrir o modal.
     const answeredRef = useRef(null);
+    // LF-100328 — um «Fechar» (depois de uma falha) também é uma decisão do
+    // cliente: o temporizador não volta a abrir o modal por cima dela. O botão
+    // «Quero ser contactado» continua a abri-lo.
+    const dismissedRef = useRef(false);
 
     useEffect(() => {
         answeredRef.current = null;
+        dismissedRef.current = false;
         setAnswered(null);
         setShow(false);
         if (!token) return undefined;
 
         const timer = setTimeout(() => {
-            if (answeredRef.current === null) setShow(true);
+            if (answeredRef.current === null && !dismissedRef.current) setShow(true);
         }, CONTACT_PROMPT_DELAY_MS);
 
         return () => clearTimeout(timer);
@@ -76,8 +94,9 @@ export function useContactPreference(simulationToken) {
 
     // LF-100328 — o «Fechar» que aparece depois de uma falha: fecha sem
     // gravar nada, e por isso sem resposta — o botão «Quero ser contactado»
-    // continua a reabrir o modal.
+    // continua a reabrir o modal; o temporizador já não.
     const onDismiss = useCallback(() => {
+        dismissedRef.current = true;
         setShow(false);
     }, []);
 
@@ -162,8 +181,18 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
         setLoading(true);
         setError("");
         setPostFailed(false);
+        const url = route('simulations.update-contact', simulationToken);
         try {
-            await window.axios.post(route('simulations.update-contact', simulationToken), payload);
+            try {
+                await window.axios.post(url, payload);
+            } catch (error) {
+                // 419: o pedido nem chegou ao controlador (nada gravado) e a
+                // resposta não traz cookie XSRF novo, por isso «tente
+                // novamente» repetia o 419 para sempre — e recarregar a página
+                // perdia os resultados. Renova-se o token e tenta-se UMA vez.
+                if (error?.response?.status !== 419 || !(await refreshCsrfToken())) throw error;
+                await window.axios.post(url, payload);
+            }
             if (onAnswered) onAnswered(payload.wants_contact);
         } catch (error) {
             setError(contactErrorMessage(error));

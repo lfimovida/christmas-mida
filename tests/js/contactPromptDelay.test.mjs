@@ -191,6 +191,8 @@ const {
     CONTACT_PROMPT_DELAY_MS,
     CONTACT_ERROR_GENERIC,
     CONTACT_ERROR_TOO_MANY,
+    CONTACT_ERROR_EMAIL,
+    CONTACT_ERROR_PHONE,
 } = mod;
 
 // O que o simulador faz: um hook, um botão, um modal com `{...modalProps}`.
@@ -210,6 +212,11 @@ const OK = async () => ({ data: { success: true } });
 let respond = OK;
 globalThis.route = (name, token) => `/${name}/${token}`;
 globalThis.window = { axios: { post: async (url, payload) => { posts.push({ url, payload }); return respond(url, payload); } } };
+// O `refreshCsrfToken` (depois de um 419) faz GET ao sanctum.csrf-cookie e lê o
+// cookie XSRF-TOKEN. Nada sai para a rede: o fetch fica gravado aqui e o
+// cookie é o que cada teste puser em `document.cookie`.
+const csrfFetches = [];
+globalThis.fetch = async (url) => { csrfFetches.push(String(url)); return { ok: true, status: 204 }; };
 
 const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
 function findAll(node, pred, acc = []) {
@@ -237,6 +244,8 @@ function Outer({ initial }) {
 }
 function mount(token = 'tok-1') {
     posts.length = 0;
+    csrfFetches.length = 0;
+    delete globalThis.document;
     respond = OK;
     mock.timers.enable({ apis: ['setTimeout'] });
     return render(React.createElement(Outer, { initial: token }));
@@ -491,9 +500,9 @@ test('falha de rede no «Não, obrigado»: mensagem, botões utilizáveis, «Fec
 
 test('tentar outra vez depois da falha: o mesmo botão grava e fecha', async () => {
     const tree = await abrirPasso1();
-    respond = falhaHttp(419, { message: 'CSRF token mismatch.' });
+    respond = falhaHttp(500, { message: 'Server Error' });
     await click(button(tree, 'Não, obrigado'));
-    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC, '419: mensagem genérica (o corpo inglês não se mostra)');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC, '500: mensagem genérica (o corpo inglês não se mostra)');
     respond = OK;
     await click(button(tree, 'Não, obrigado'));
     assertClosed(tree);
@@ -547,4 +556,103 @@ test('a validação local do passo 2 não dá «Fechar»; um 422 nosso mostra a 
     await click(button(tree, 'Confirmar'));
     assert.equal(alerta(tree), 'Mensagem do servidor em pt-PT.');
     assert.ok(button(tree, 'Fechar') !== null);
+});
+
+// ── 6. revisão do PR #391 ──────────────────────────────────────────────────
+//
+// 419: o pedido não chega ao controlador e a resposta não traz cookie XSRF
+// novo — «tente novamente» repetia o 419 para sempre, e recarregar a página
+// perdia os resultados. Renova-se o token e tenta-se UMA vez.
+
+const sequencia = (...respostas) => {
+    let i = 0;
+    return async (url, payload) => respostas[Math.min(i++, respostas.length - 1)](url, payload);
+};
+
+test('419 no «Não, obrigado»: renova o token XSRF e grava à segunda, sem mensagem', async () => {
+    const tree = await abrirPasso1('tok-419');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = sequencia(falhaHttp(419, { message: 'CSRF token mismatch.' }), OK);
+    await click(button(tree, 'Não, obrigado'));
+    // Âncora positiva: a renovação aconteceu e o segundo POST foi o mesmo.
+    assert.deepEqual(csrfFetches, ['/sanctum.csrf-cookie/undefined']);
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1], posts[0]);
+    assertClosed(tree, 'gravou à segunda: fecha');
+    assert.equal(textOf(contactButton(tree)), 'Quero ser contactado');
+});
+
+test('419 que se repete depois de renovar: uma só nova tentativa, mensagem e «Fechar»', async () => {
+    const tree = await abrirPasso1('tok-419b');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = falhaHttp(419, { message: 'CSRF token mismatch.' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(csrfFetches.length, 1);
+    assert.equal(posts.length, 2, 'uma tentativa e UMA repetição, não um ciclo');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.ok(button(tree, 'Fechar') !== null);
+});
+
+test('419 sem cookie novo: não repete o POST, mensagem genérica', async () => {
+    const tree = await abrirPasso1('tok-419c');
+    respond = falhaHttp(419, { message: 'CSRF token mismatch.' });
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(csrfFetches.length, 1, 'tentou renovar');
+    assert.equal(posts.length, 1, 'sem token novo não repete');
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+});
+
+test('outras falhas não renovam o token nem repetem o POST', async () => {
+    const tree = await abrirPasso1('tok-500');
+    globalThis.document = { cookie: 'XSRF-TOKEN=novo' };
+    respond = falhaHttp(500);
+    await click(button(tree, 'Não, obrigado'));
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+    assert.equal(posts.length, 1);
+    assert.equal(csrfFetches.length, 0);
+});
+
+test('422 da validação do Laravel: diz qual campo corrigir, não «tente novamente»', async () => {
+    const tree = await abrirPasso1('tok-422');
+    await click(button(tree, 'Sim, contacte-me'));
+    const email = findAll(tree, (n) => n.type === 'input' && n.props.name === 'contact_email')[0];
+    await act(() => email.props.onChange({ target: { value: 'joao@' } }));
+    respond = falhaHttp(422, { message: 'O campo "email" deve ser um endereço de e-mail válido.', errors: { email: ['O campo "email" deve ser um endereço de e-mail válido.'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_EMAIL);
+    assert.match(CONTACT_ERROR_EMAIL, /email/);
+    assert.notEqual(CONTACT_ERROR_EMAIL, CONTACT_ERROR_GENERIC);
+
+    respond = falhaHttp(422, { message: 'x', errors: { phone: ['x'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_PHONE);
+    assert.match(CONTACT_ERROR_PHONE, /telefone/);
+
+    // Um 422 sem campo conhecido fica na genérica.
+    respond = falhaHttp(422, { message: 'x', errors: { wants_contact: ['x'] } });
+    await click(button(tree, 'Confirmar'));
+    assert.equal(alerta(tree), CONTACT_ERROR_GENERIC);
+});
+
+test('«Fechar» antes do atraso: o temporizador não reabre o modal, o botão sim', async () => {
+    const tree = await abrirPasso1('tok-fechar');
+    respond = falhaDeRede;
+    await click(button(tree, 'Não, obrigado'));
+    await click(button(tree, 'Fechar'));
+    assertClosed(tree);
+    await tick(CONTACT_PROMPT_DELAY_MS + 1);
+    assertClosed(tree, 'o temporizador reabriu um modal que o cliente fechou');
+    // Controlo positivo: o botão continua a abrir, e sem o «Fechar» fica tudo como antes.
+    await click(contactButton(tree));
+    assert.equal(heading(tree), 'Deseja ser contactado?');
+});
+
+test('uma nova simulação depois de «Fechar» volta a ter temporizador', async () => {
+    const tree = await abrirPasso1('tok-a');
+    respond = falhaDeRede;
+    await click(button(tree, 'Não, obrigado'));
+    await click(button(tree, 'Fechar'));
+    await act(() => setToken('tok-b'));
+    await tick(CONTACT_PROMPT_DELAY_MS);
+    assert.equal(heading(tree), 'Deseja ser contactado?', 'o «Fechar» era da simulação anterior');
 });
