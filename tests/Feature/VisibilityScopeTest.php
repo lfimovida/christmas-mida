@@ -17,7 +17,8 @@ use Tests\TestCase;
 /**
  * LF-100309 / LF-1398 — «âmbito de visibilidade por papel».
  *
- * Uma definição de backoffice (VisibilityScope) decide, para o DE e o DDJ, se
+ * Uma definição de backoffice (VisibilityScope) decide, para o DE, o DDJ, o
+ * Consultor e o Formando (LF-100323), se
  * veem só a própria estrutura (por omissão) ou a rede inteira, e três ecrãs a
  * leem: o organograma, o separador Equipa do dashboard e a lista/ficha de
  * candidatos. Cada teste de restrição tem primeiro uma âncora positiva (o que
@@ -56,7 +57,7 @@ class VisibilityScopeTest extends TestCase
 
         foreach ([
             'CEO', 'SuperAdmin', 'AcademyDirector', 'NationalCoordinator',
-            'JuniorDistrictDirector', 'TeamDirector', 'Consultant', 'Trainee',
+            'JuniorDistrictDirector', 'TeamDirector', 'Consultant', 'Trainee', 'Inactive',
         ] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -170,14 +171,17 @@ class VisibilityScopeTest extends TestCase
     public function test_the_migration_seeds_de_and_ddj_restricted_by_default(): void
     {
         $this->assertSame(
-            ['TeamDirector' => 'propria_estrutura', 'JuniorDistrictDirector' => 'propria_estrutura'],
+            [
+                'TeamDirector' => 'propria_estrutura', 'JuniorDistrictDirector' => 'propria_estrutura',
+                'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+            ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
         $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->de));
         $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->ddj));
+        $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->loose));
         // Papéis que a definição não governa ficam como estavam.
         $this->assertSame(VisibilityScope::WHOLE_NETWORK, VisibilityScope::for($this->ceo));
-        $this->assertSame(VisibilityScope::WHOLE_NETWORK, VisibilityScope::for($this->loose));
     }
 
     public function test_roles_are_a_union_a_broader_role_wins_a_narrower_one_does_not(): void
@@ -253,8 +257,9 @@ class VisibilityScopeTest extends TestCase
 
         $this->assertSame($everyone, $this->treeIds($this->orgChart($this->ceo)['tree']));
 
-        $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
-        $this->setScope('JuniorDistrictDirector', VisibilityScope::WHOLE_NETWORK);
+        foreach (array_keys(VisibilityScope::ROLES) as $role) {
+            $this->setScope($role, VisibilityScope::WHOLE_NETWORK);
+        }
         $this->assertSame($everyone, $this->treeIds($this->orgChart($this->ceo)['tree']));
     }
 
@@ -268,6 +273,154 @@ class VisibilityScopeTest extends TestCase
         // Sem superior fora do ciclo: o DE é a raiz e cada pessoa aparece uma vez.
         $this->assertSame($this->de->id, $props['tree'][0]['id']);
         $this->assertSame($this->ids($this->de, $this->direct, $this->grandchild), $this->treeIds($props['tree']));
+    }
+
+    // ------------------------------------------------------------------
+    // Organograma — Consultor e Formando (LF-100323)
+    // ------------------------------------------------------------------
+
+    public function test_org_chart_consultant_sees_its_direct_superior_and_itself_only(): void
+    {
+        $props = $this->orgChart($this->siblingConsultant);
+
+        // Âncora: o DE dele no topo e ele por baixo — dois nós, nenhum par.
+        $this->assertSame($this->siblingDe->id, $props['tree'][0]['id']);
+        $this->assertSame($this->siblingConsultant->id, $props['tree'][0]['children'][0]['id']);
+        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame([], $props['unlinked']);
+        $this->assertSame('propria_estrutura', $props['scope']);
+    }
+
+    public function test_org_chart_consultant_with_whole_network_sees_everyone(): void
+    {
+        $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
+
+        $props = $this->orgChart($this->siblingConsultant);
+
+        $this->assertSame($this->ids(
+            $this->ceo, $this->ddj, $this->de, $this->direct, $this->grandchild,
+            $this->siblingDe, $this->siblingConsultant, $this->ddjSouth, $this->deSouth, $this->consultantSouth
+        ), $this->treeIds($props['tree']));
+        $this->assertSame([$this->loose->id], array_column($props['unlinked'], 'id'));
+        $this->assertSame('rede_inteira', $props['scope']);
+    }
+
+    public function test_org_chart_consultant_without_supervisor_sees_only_itself(): void
+    {
+        $props = $this->orgChart($this->loose);
+
+        $this->assertSame([$this->loose->id], $this->treeIds($props['tree']));
+        $this->assertSame([], $props['unlinked']);
+    }
+
+    public function test_org_chart_trainee_follows_its_own_setting(): void
+    {
+        $trainee = $this->person('Formando Sul', 'Trainee', $this->deSouth);
+
+        $props = $this->orgChart($trainee);
+
+        // Âncora: o superior e o próprio; o Consultor Sul (par) não aparece.
+        $this->assertSame($this->deSouth->id, $props['tree'][0]['id']);
+        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($props['tree']));
+
+        // O Consultor na rede inteira não abre nada ao Formando.
+        $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
+        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($this->orgChart($trainee)['tree']));
+
+        $this->setScope('Trainee', VisibilityScope::WHOLE_NETWORK);
+        $this->assertContains($this->ceo->id, $this->treeIds($this->orgChart($trainee)['tree']));
+    }
+
+    public function test_org_chart_restricted_keeps_an_active_user_whose_supervisor_is_inactive(): void
+    {
+        // O Consultor Direto sai: o Neto (ativo) fica com um supervisor inativo.
+        $this->direct->syncRoles(['Inactive']);
+
+        $props = $this->orgChart($this->de);
+
+        // Âncora: o Neto continua na estrutura do DE, pendurado no DE.
+        $this->assertSame($this->ids($this->ddj, $this->de, $this->grandchild), $this->treeIds($props['tree']));
+        $deNode = $props['tree'][0]['children'][0];
+        $this->assertSame($this->de->id, $deNode['id']);
+        $this->assertSame([$this->grandchild->id], array_column($deNode['children'], 'id'));
+    }
+
+    public function test_org_chart_restricted_climbs_over_an_inactive_direct_superior(): void
+    {
+        // O DE Irmão sai: o superior ativo do Consultor Irmão passa a ser o DDJ Norte.
+        $this->siblingDe->syncRoles(['Inactive']);
+
+        $props = $this->orgChart($this->siblingConsultant);
+
+        $this->assertSame($this->ddj->id, $props['tree'][0]['id']);
+        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant), $this->treeIds($props['tree']));
+    }
+
+    public function test_org_chart_restricted_survives_a_cycle_of_inactive_supervisors(): void
+    {
+        // Dois inativos que se supervisionam um ao outro por cima do Consultor Sul.
+        $a = $this->person('Inativo A', 'Inactive');
+        $b = $this->person('Inativo B', 'Inactive', $a);
+        $a->forceFill(['supervisor_id' => $b->id])->save();
+        $this->consultantSouth->forceFill(['supervisor_id' => $a->id])->save();
+
+        $props = $this->orgChart($this->consultantSouth);
+
+        $this->assertSame([$this->consultantSouth->id], $this->treeIds($props['tree']));
+    }
+
+    public function test_a_consultant_setting_does_not_widen_a_screen_the_consultant_cannot_read(): void
+    {
+        $deAndConsultant = $this->person('DE e Consultor', 'TeamDirector');
+        $deAndConsultant->assignRole('Consultant');
+        $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
+
+        // Âncora: pela regra geral (organograma) a união dá-lhe a rede.
+        $this->assertSame(VisibilityScope::WHOLE_NETWORK, VisibilityScope::for($deAndConsultant));
+        // Nos candidatos só os recrutadores alargam: continua restrito.
+        $this->assertTrue(VisibilityScope::restrictsToOwnStructure(
+            $deAndConsultant, \App\Policies\AcademyCandidatePolicy::DIRECTOR_TIER
+        ));
+    }
+
+    public function test_the_consultant_migration_adds_missing_roles_without_overwriting_choices(): void
+    {
+        // Uma instalação onde o #384 já correu e o negócio abriu a rede ao DE.
+        GeneralSetting::where('key', VisibilityScope::SETTING_KEY)->update(['value' => json_encode([
+            'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura', 'Trainee' => 'rede_inteira',
+        ])]);
+
+        $migration = require database_path('migrations/2026_09_24_120000_add_consultant_trainee_to_visibility_scope.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame([
+            'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
+            'Trainee' => 'rede_inteira', 'Consultant' => 'propria_estrutura',
+        ], GeneralSetting::getValue(VisibilityScope::SETTING_KEY));
+    }
+
+    public function test_general_settings_lists_consultant_and_trainee_and_saves_them(): void
+    {
+        $this->actingAs($this->ceo)->get(route('admin.general-settings.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('visibilityScope.roles', fn ($roles) => collect($roles)->pluck('label', 'name')->all() === [
+                    'TeamDirector' => 'Diretor de Equipa',
+                    'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
+                    'Consultant' => 'Consultor',
+                    'Trainee' => 'Formando',
+                ])
+                ->where('visibilityScope.current.Consultant', 'propria_estrutura'));
+
+        $this->actingAs($this->ceo)
+            ->put(route('admin.general-settings.update'), $this->settingsPayload([
+                'visibility_scope' => ['Consultant' => 'rede_inteira'],
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(VisibilityScope::WHOLE_NETWORK, VisibilityScope::for($this->loose));
+        $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->de));
     }
 
     // ------------------------------------------------------------------
@@ -500,14 +653,17 @@ class VisibilityScopeTest extends TestCase
 
         $this->actingAs($this->ceo)
             ->put(route('admin.general-settings.update'), $this->settingsPayload([
-                'visibility_scope' => ['TeamDirector' => 'rede_inteira', 'Consultant' => 'rede_inteira'],
+                'visibility_scope' => ['TeamDirector' => 'rede_inteira', 'NationalCoordinator' => 'rede_inteira'],
             ]))
             ->assertRedirect()
             ->assertSessionHasNoErrors();
 
-        // O DE mudou, o DDJ (ausente do pedido) manteve-se, o cargo inventado não entrou.
+        // O DE mudou, os ausentes do pedido mantiveram-se, o cargo não governado não entrou.
         $this->assertSame(
-            ['TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura'],
+            [
+                'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
+                'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+            ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
         $this->assertSame(VisibilityScope::WHOLE_NETWORK, VisibilityScope::for($this->de));

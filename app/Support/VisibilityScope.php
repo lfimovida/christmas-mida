@@ -47,12 +47,20 @@ final class VisibilityScope
     public const ROLES = [
         'TeamDirector' => 'Diretor de Equipa',
         'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
+        // LF-100323 (André, 24/09): a mesma regra para o Consultor e o
+        // Formando. Não têm subárvore, por isso na prática veem o superior
+        // direto e eles próprios no organograma. Só o organograma os lê: o
+        // separador Equipa e os candidatos já lhes estão fechados.
+        'Consultant' => 'Consultor',
+        'Trainee' => 'Formando',
     ];
 
     /** Valor por omissão (e quando a linha da definição não existe ou está corrompida). */
     public const DEFAULTS = [
         'TeamDirector' => self::OWN_STRUCTURE,
         'JuniorDistrictDirector' => self::OWN_STRUCTURE,
+        'Consultant' => self::OWN_STRUCTURE,
+        'Trainee' => self::OWN_STRUCTURE,
     ];
 
     public const VALUES = [
@@ -124,6 +132,13 @@ final class VisibilityScope
         $settings = self::settings();
 
         foreach ($governed as $role) {
+            // Num ecrã com lista própria de quem lê, um papel governado que
+            // não está nela não alarga nada (LF-100323: um DE que também seja
+            // Consultor não passa a ler os candidatos da rede porque alguém pôs
+            // o Consultor em `rede_inteira` — um Consultor não lê candidatos).
+            if ($wideningRoles !== null && ! in_array($role, $wideningRoles, true)) {
+                continue;
+            }
             if ($settings[$role] === self::WHOLE_NETWORK) {
                 return self::WHOLE_NETWORK;
             }
