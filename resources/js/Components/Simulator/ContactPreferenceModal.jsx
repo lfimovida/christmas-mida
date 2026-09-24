@@ -197,10 +197,10 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
         } catch (error) {
             setError(contactErrorMessage(error));
             setPostFailed(true);
-            // Só o estado HTTP: o objeto de erro do axios leva o corpo do
-            // pedido (email, telefone) e a consola vira breadcrumb no
-            // GlitchTip (tests/js/noConsoleLog.test.mjs).
-            console.error('Falha ao registar a preferência de contacto', error?.response?.status ?? 'sem resposta');
+            // Só a mensagem do axios e o estado HTTP (LF-100321): o objeto de
+            // erro leva o corpo do pedido (email, telefone) e a consola vira
+            // breadcrumb no GlitchTip (tests/js/noConsoleLog.test.mjs).
+            console.error('Falha ao registar a preferência de contacto', error?.message, error?.response?.status ?? 'sem resposta');
         } finally {
             setLoading(false);
         }

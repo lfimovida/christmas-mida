@@ -368,7 +368,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                         
                                     } catch (error) {
                                         setLoading(false);
-                                        console.error("Simulation error:", error);
+                                        console.error("Simulation error:", error?.message);
                                         handleToast({
                                             type: 'error',
                                             message: 'Erro ao enviar simulação',

@@ -6,7 +6,7 @@ export async function deleteCommissionGroup(groupId) {
     // await axiosClient.delete(`/api/mock/commission_groups/${groupId}`);
     return true;
   } catch (error) {
-    console.error(error);
+    console.error('Erro ao eliminar o grupo de comissões:', error?.message, error?.response?.status);
     throw error;
   }
 }

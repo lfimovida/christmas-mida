@@ -167,7 +167,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
         description: 'O recibo foi enviado e associado ao grupo de comissões.'
       });
     } catch (error) {
-      console.error('Erro ao fazer upload:', error);
+      console.error('Erro ao fazer upload:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao enviar recibo',
         type: 'error',
@@ -190,7 +190,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
       });
       setLoadingDeleteReceipt('');
     } catch (error) {
-      console.error('Erro ao excluir recibo:', error);
+      console.error('Erro ao excluir recibo:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao excluir recibo',
         type: 'error',
