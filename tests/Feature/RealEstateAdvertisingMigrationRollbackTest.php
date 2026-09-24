@@ -29,6 +29,11 @@ use Tests\TestCase;
  *
  *     php artisan test --group=migrations --filter=RealEstateAdvertisingMigrationRollbackTest
  *
+ * Medido a 24/09/2026, com a máquina em load 30-50: cada teste desta classe
+ * paga o seu próprio `migrate:fresh` (680 s e 712 s; 1393 s a classe). Não há
+ * como poupar o segundo: o que o `down()` cometeu (linhas do setUp incluídas)
+ * já não se desfaz, e só uma base nova é limpa.
+ *
  * O teste irmão que prova que o `down()` se RECUSA a correr ficou na classe
  * grande: recusa-se antes de tocar no esquema, e não comete nada.
  */
