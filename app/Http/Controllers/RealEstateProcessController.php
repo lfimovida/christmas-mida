@@ -735,6 +735,9 @@ class RealEstateProcessController extends Controller
                 'url' => route('documents.view', ['id' => $doc->id]),
                 'uploaded_by' => $doc->creator?->name,
                 'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
+                // Sent by the owner through the link (no account, so no
+                // creator): the line says who validated it instead of «—».
+                'from_owner' => $doc->created_by === null,
             ] : null,
             'complete' => $process->hasListingContract(),
             // The prepared contract the owner downloads and signs.

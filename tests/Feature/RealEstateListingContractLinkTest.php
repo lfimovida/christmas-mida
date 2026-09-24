@@ -182,6 +182,14 @@ class RealEstateListingContractLinkTest extends TestCase
         // O RGPD já estava assinado, por isso validar fecha o portão e o
         // automatismo leva o processo para a requisição de documentos.
         $this->assertSame('Requisição de Documentos do Imóvel', $process->stage);
+
+        // The owner has no account: the detail says the file came from him
+        // and who validated it, instead of «carregado por —».
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('process.contract.document.from_owner', true)
+                ->where('process.contract.registered_by', $this->consultant->name));
     }
 
     public function test_there_is_nothing_to_validate_before_the_owner_uploads(): void

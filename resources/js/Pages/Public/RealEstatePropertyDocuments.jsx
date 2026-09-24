@@ -39,6 +39,8 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
 
     const accepted = (acceptedFormats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",");
     const done = documents.filter((d) => d.state === "accepted").length;
+    // Rejected by the consultant and not replaced yet — credit's «A corrigir».
+    const toFix = documents.filter((d) => d.state === "rejected");
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : ""; } catch { return iso; } };
 
@@ -85,7 +87,19 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                         {(errors.file || errors.submit) && <p className="mt-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file || errors.submit}</p>}
                         {/* After a submission, as the credit page does: what was
                             sent and when, and that the rest can follow later. */}
-                        {draftCount === 0 && lastSubmittedAt && (
+                        {/* As in credit: a rejection is the owner's next move, so it
+                            leads the page instead of the «Recebido» banner. */}
+                        {toFix.length > 0 && (
+                            <div className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+                                <p className="font-bold">
+                                    {toFix.length === 1 ? "Tens 1 documento a corrigir" : `Tens ${toFix.length} documentos a corrigir`}
+                                </p>
+                                <p className="mt-1">
+                                    O teu consultor não aceitou {toFix.length === 1 ? <>«{toFix[0].title}»</> : toFix.map((d) => `«${d.title}»`).join(", ")}. Vê o motivo em baixo, envia outro ficheiro e volta a carregar em <strong>«Submeter documentos»</strong>.
+                                </p>
+                            </div>
+                        )}
+                        {toFix.length === 0 && draftCount === 0 && lastSubmittedAt && (
                             <div className="mt-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-800">
                                 <p className="font-bold">Recebido — o teu consultor já pode começar a validar</p>
                                 <p className="mt-1">
