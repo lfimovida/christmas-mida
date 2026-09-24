@@ -282,7 +282,7 @@ export default function SimulatorVP({
         } catch (error) {
             setLoading(false);
             setSimulationFailed(true);
-            console.error("Simulation error:", error);
+            console.error("Simulation error:", error?.message);
             setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
             handleToast({
                 type: 'error',

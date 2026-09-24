@@ -584,7 +584,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };
