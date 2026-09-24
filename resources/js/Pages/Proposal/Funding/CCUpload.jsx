@@ -124,7 +124,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onError: (errors) => {
                 setIsSubmitting(false);
-                console.error('Error submitting proposal:', errors);
+                console.error('Error submitting proposal:', Object.keys(errors ?? {}).join(', '));
                 const errorMessage = errors.cc_documents || errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({
                     message: 'Erro ao submeter proposta',

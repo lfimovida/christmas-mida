@@ -1021,12 +1021,12 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             const completeRoute = route(`${routePrefix}.complete`, quiz.id);
             router.post(completeRoute, data, {
                 onError: (errors) => {
-                    console.error('Erro ao finalizar:', errors);
+                    console.error('Erro ao finalizar:', Object.keys(errors ?? {}).join(', '));
                     handleToast({ message: errors.error || 'Erro ao finalizar o rascunho. Por favor, tente novamente.', type: 'error' });
                 },
             });
         } catch (error) {
-            console.error('Erro ao gerar rota:', error);
+            console.error('Erro ao gerar rota:', error?.message);
             handleToast({ message: 'Erro ao gerar a rota de finalização: ' + error.message, type: 'error' });
         }
     };

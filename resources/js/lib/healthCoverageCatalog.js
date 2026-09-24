@@ -209,12 +209,39 @@ export const HEALTH_COVERAGE_CATALOG = {
  * cobertura, uma por cima da outra.
  */
 export function formatHealthCapital(capital) {
-    const n = Number(capital);
+    return formatarEuros(capital, false);
+}
+
+/**
+ * O prémio no cabeçalho de cada cartão: sempre com cêntimos, e agrupado como
+ * os capitais da mesma página — «1.205,34 €», «1.028.806,58 €» (LF-100328).
+ * Com o `Intl.NumberFormat('pt-PT')` que lá estava, o Total anual aparecia
+ * «1205,34 €» (quatro casas não agrupam) e um prémio de 7 dígitos
+ * «1 028 806,58 €» (agrupado a espaços) — por baixo de «1.000 €».
+ */
+export function formatHealthPremium(value) {
+    const n = Number(value);
+    return formatarEuros(Number.isFinite(n) ? n : 0, true);
+}
+
+function formatarEuros(valor, sempreComCentimos) {
+    const n = Number(valor);
     if (!Number.isFinite(n)) return '';
-    const [inteiro, decimal] = Math.abs(n).toFixed(2).split('.');
+    // Arredonda como o `round($x, 2)` do PHP (HealthPlanPremium::summary, que
+    // grava o prémio da simulação): primeiro a 15 algarismos significativos,
+    // depois a meio cêntimo para cima. 38,105 € (o Completo com duas opcionais,
+    // a dividir por 12) é «38,11»; o `toFixed(2)` arredonda o binário
+    // (38,10499…) e dava «38,10». Sem os 15 algarismos, 223,67499999999998
+    // (a soma de valores com meio cêntimo) dava «223,67» e o PHP «223,68».
+    const curto = Number(Math.abs(n).toPrecision(15));
+    let emCentimos = Math.round(Number(`${curto}e2`));
+    if (!Number.isFinite(emCentimos)) emCentimos = Math.round(Math.abs(n) * 100);
+    const inteiro = String(Math.floor(emCentimos / 100));
+    const decimal = String(emCentimos % 100).padStart(2, '0');
     const agrupado = inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const sinal = n < 0 ? '-' : '';
-    return `${sinal}${agrupado}${decimal === '00' ? '' : ',' + decimal} €`;
+    const centimos = sempreComCentimos || decimal !== '00' ? ',' + decimal : '';
+    return `${sinal}${agrupado}${centimos} €`;
 }
 
 /** «CMP SAUDE 4» → «Cmp Saude 4» (só para o que não conhecemos). */
