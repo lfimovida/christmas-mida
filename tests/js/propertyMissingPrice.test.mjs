@@ -80,6 +80,11 @@ export const router = { post() {}, get() {}, visit() {}, reload() {} };
 export const usePage = () => ({ props: {
     errors: {},
     auth: { user: null },
+    realEstateMediator: {
+        entity: 'LF IMOVIDA', nif: '000000000', address: '', mapsUrl: '',
+        email: 'imobiliario@example.test', phone: '912 000 000', phoneE164: '+351912000000',
+        whatsapp: '351912000000', amiLicense: null, disclosure: '',
+    },
     creditIntermediary: {
         entity: 'LIBERDADE FINANCEIRA, LDA', nif: '517750201',
         group: 'GRUPO LIBERDADE FINANCEIRA', bdpRegistrationNumber: '0007611',
