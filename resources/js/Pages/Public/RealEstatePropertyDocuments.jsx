@@ -112,7 +112,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                         )}
                         {draftCount > 0 && (
                             <p className="mt-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900">
-                                Carregaste {draftCount === 1 ? "1 documento" : `${draftCount} documentos`} que ainda <strong>não {draftCount === 1 ? "foi enviado" : "foram enviados"}</strong> ao teu consultor. Carrega em <strong>«Submeter documentos»</strong>, em baixo, para os enviares.
+                                Carregaste {draftCount === 1 ? "1 documento" : `${draftCount} documentos`} que ainda <strong>não {draftCount === 1 ? "foi enviado" : "foram enviados"}</strong> ao teu consultor. Carrega em <strong>«Submeter documentos»</strong>, em baixo, para {draftCount === 1 ? "o enviares" : "os enviares"}.
                             </p>
                         )}
 

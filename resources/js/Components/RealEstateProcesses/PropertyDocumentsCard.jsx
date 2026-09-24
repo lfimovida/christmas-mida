@@ -151,7 +151,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 ? (inDocumentsStage
                                     ? "Checklist completa — o processo já pode seguir para o Marketing do Imóvel."
                                     : "Checklist completa.")
-                                : `Faltam ${missing} ${missing === 1 ? "documento obrigatório" : "documentos obrigatórios"}.`}
+                                : `${missing === 1 ? "Falta 1 documento obrigatório" : `Faltam ${missing} documentos obrigatórios`}.`}
                         </span>
                     </div>
 
@@ -186,7 +186,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {awaitingReview > 0 && (
                         <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-amber-50 ring-1 ring-amber-200 text-amber-900 flex items-start gap-2">
                             <FaInbox className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-                            <span><strong>{awaitingReview} {awaitingReview === 1 ? "documento recebido" : "documentos recebidos"} do proprietário por validar.</strong> Só contam para a checklist depois de os aceitares.</span>
+                            <span><strong>{awaitingReview} {awaitingReview === 1 ? "documento recebido" : "documentos recebidos"} do proprietário por validar.</strong> {awaitingReview === 1 ? "Só conta para a checklist depois de o aceitares." : "Só contam para a checklist depois de os aceitares."}</span>
                         </div>
                     )}
 

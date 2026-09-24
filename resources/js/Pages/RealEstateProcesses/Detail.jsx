@@ -87,6 +87,11 @@ function StatusBand({ rgpd, contract, ownerName, canSendRgpd, canManageContract 
         title = "Contrato recebido — por validar";
         text = <>{owner} devolveu o contrato de angariação assinado. Abre-o e valida-o para o processo avançar.</>;
         if (canManageContract) action = { label: "Validar o contrato", section: "contract" };
+    } else if (contract?.request && !contract.request.email_failed) {
+        // The request is out: the owner is the one who has to act now.
+        title = "Contrato de Angariação pendente";
+        text = <>{owner} ainda não devolveu o contrato de angariação assinado — pedido enviado em {contract.request.sent_at_formatted}.</>;
+        if (canManageContract) action = { label: "Ver o pedido", section: "contract" };
     } else {
         title = "Contrato de Angariação pendente";
         text = <>{owner} ainda não tem o contrato de angariação registado.</>;
@@ -203,7 +208,10 @@ function OwnerCard({ process, permissions, constants }) {
     // The contract is the business of «Angariação do Imóvel»: it is asked for
     // after the owner consents. Before that the form starts closed — still one
     // click away, for whoever has the whole thing on paper already.
-    const contractIsCurrent = !contract.complete && hasReachedStage(process.stage, "Angariação do Imóvel", constants.stages);
+    // Once the request is out there is nothing left to fill in: the form stays
+    // closed until the consultant asks for it (or the send failed).
+    const contractRequestOut = !!contract.request && !contract.request.email_failed;
+    const contractIsCurrent = !contract.complete && !contractRequestOut && hasReachedStage(process.stage, "Angariação do Imóvel", constants.stages);
     const rgpdSigned = rgpd.status === "signed";
     const [contractOpen, setContractOpen] = useState(contractIsCurrent);
     // Same reason as the property-documents and marketing blocks: the page is
@@ -372,9 +380,13 @@ function OwnerCard({ process, permissions, constants }) {
                             ok={contract.complete}
                             text={contract.complete
                                 ? `Contrato de Angariação ${contract.type_label?.toLowerCase()} registado em ${contract.registered_at_formatted} por ${contract.registered_by || "—"}${contract.starts_at ? ` · início ${contract.starts_at.split("-").reverse().join("-")}` : ""}${contract.ends_at ? ` · fim ${contract.ends_at.split("-").reverse().join("-")}` : ""}${contract.commission_pct !== null && contract.commission_pct !== undefined ? ` · comissão ${formatPercent(contract.commission_pct)}` : ""}`
-                                : rgpdSigned
-                                    ? "Contrato de Angariação pendente — regista as condições e carrega o contrato preparado, ou o PDF assinado se o tens em papel"
-                                    : "Contrato de Angariação — podes já preparar as condições e o contrato; o pedido sai sozinho para o proprietário quando ele assinar o RGPD"}
+                                : contract.request?.awaiting
+                                    ? "Contrato de Angariação recebido do proprietário — falta validá-lo"
+                                    : contractRequestOut
+                                        ? "Contrato de Angariação pedido ao proprietário — à espera do contrato assinado"
+                                        : rgpdSigned
+                                            ? "Contrato de Angariação pendente — regista as condições e carrega o contrato preparado, ou o PDF assinado se o tens em papel"
+                                            : "Contrato de Angariação — podes já preparar as condições e o contrato; o pedido sai sozinho para o proprietário quando ele assinar o RGPD"}
                             action={contract.document ? "Ver PDF" : null}
                             href={contract.document?.url}
                         />
@@ -470,7 +482,7 @@ function OwnerCard({ process, permissions, constants }) {
                                 )}
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => { setContractForm(savedTerms); clearFiles(); setContractErrors({}); setContractOpen(false); }} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button>
-                                    {rgpdSigned && signMode === "link" && !contract.complete && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
+                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
                                     <button type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</button>
                                 </div>
                             </form>
