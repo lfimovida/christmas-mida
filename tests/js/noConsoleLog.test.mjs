@@ -33,6 +33,16 @@
 // custava diagnóstico. ATENÇÃO: também eles viram breadcrumbs. Não passar
 // objetos de erro do axios nem estado de formulários — só a mensagem.
 //
+// SEGUNDA REGRA (LF-100321). O parágrafo acima era só um aviso, e havia 76
+// `console.error`/`warn` a passar o objeto de erro inteiro — os de axios levam
+// `config.data` (o corpo do pedido) e `response.data`. Agora é regra: um
+// argumento de `console.error`/`warn` que seja um identificador de erro cru
+// (`error`, `err`, `e`, `ex`, `errors`, `response`, `saveError`, `axiosError`…)
+// ou uma expressão que acabe em `.response`, `.config` ou `.request` fica
+// vermelho. Passa: texto, `error?.message`, `error?.response?.status`,
+// `Object.keys(errors).join(', ')` (só os nomes dos campos de um erro Inertia).
+// Também sem lista de exceções.
+//
 // EXCEÇÕES: nenhuma. Não há lista de exceções de propósito — no LF-100300 as
 // 22 chamadas saíram todas (ou passaram a `console.warn` só com texto, no
 // fetchWithCsrfRetry.js). Se um dia uma tiver mesmo de ficar, acrescentar uma
@@ -154,4 +164,112 @@ test("comentários não contam, mas código depois de um fecho de bloco conta", 
     assert.equal(apanha("/* console.log(policyData) */"), false);
     assert.equal(apanha(" * não usar console.log(formData) aqui"), false);
     assert.equal(apanha("/* nota */ // console.log(policyData);"), false);
+});
+
+// ── Segunda regra: console.error/warn só com texto (LF-100321) ─────────────
+
+// Identificadores que, por convenção deste código, seguram um erro ou uma
+// resposta inteira. O sufixo apanha `saveError`, `axiosError`, `apiResponse`.
+const ERRO_CRU = /^(e|ex|exc|err|errs|error|errors|exception|reason|res|resp|response|[A-Za-z_$][\w$]*(Error|Err|Exception|Response))$/;
+// Membros do erro do axios que levam o pedido e a resposta completos.
+const MEMBRO_PERIGOSO = /(\?\.|\.)\s*(response|config|request)$/;
+
+/**
+ * Devolve os argumentos de cada `console.error(`/`console.warn(` do texto,
+ * como strings, com o número da linha onde a chamada começa. Equilibra
+ * parênteses e salta strings (', ", `) para aguentar chamadas em várias linhas
+ * e mensagens com vírgulas ou parênteses lá dentro.
+ */
+function chamadasErroWarn(texto) {
+    const out = [];
+    const re = /\bconsole\s*\.\s*(error|warn)\s*\(/g;
+    let m;
+    while ((m = re.exec(texto))) {
+        let i = re.lastIndex, nivel = 1, atual = "";
+        const args = [];
+        while (i < texto.length && nivel > 0) {
+            const c = texto[i];
+            if (c === "'" || c === '"' || c === "`") {
+                let j = i + 1;
+                while (j < texto.length && texto[j] !== c) j += texto[j] === "\\" ? 2 : 1;
+                atual += texto.slice(i, j + 1);
+                i = j + 1;
+                continue;
+            }
+            if ("([{".includes(c)) nivel++;
+            if (")]}".includes(c)) nivel--;
+            if (nivel === 0) break;
+            if (c === "," && nivel === 1) { args.push(atual.trim()); atual = ""; }
+            else atual += c;
+            i++;
+        }
+        if (atual.trim()) args.push(atual.trim());
+        out.push({ linha: texto.slice(0, m.index).split("\n").length, args, fonte: texto.slice(m.index, i + 1) });
+    }
+    return out;
+}
+
+const argumentoCru = (a) => ERRO_CRU.test(a) || MEMBRO_PERIGOSO.test(a);
+
+function ofensasErroWarn(ficheiro) {
+    const texto = readFileSync(ficheiro, "utf8").split("\n").map(codigoDaLinha).join("\n");
+    return chamadasErroWarn(texto)
+        .filter(({ args }) => args.some(argumentoCru))
+        .map(({ linha, fonte }) => `${relative(ROOT, ficheiro)}:${linha}: ${fonte.replace(/\s+/g, " ")}`);
+}
+
+// Âncora positiva: o leitor de chamadas tem mesmo de estar a ver as dezenas de
+// console.error/warn que existem — se o regex deixar de casar, o teste
+// seguinte passava a verde sem ter lido nada.
+test("a segunda regra está mesmo a ler os console.error/warn de resources/js", () => {
+    const todas = vigiados.flatMap((f) => chamadasErroWarn(readFileSync(f, "utf8")));
+    assert.ok(todas.length >= 60, `esperava dezenas de console.error/warn em resources/js, vi ${todas.length}`);
+    assert.ok(todas.every(({ args }) => args.length >= 1), "uma chamada saiu sem argumentos — o leitor de parênteses partiu");
+});
+
+test("nenhum console.error/warn de resources/js passa um objeto de erro ou uma resposta inteira", () => {
+    const encontradas = vigiados.flatMap(ofensasErroWarn);
+    assert.deepEqual(
+        encontradas,
+        [],
+        "Estes console.error/warn passam o erro inteiro ao breadcrumb do GlitchTip:\n  "
+            + encontradas.join("\n  ")
+            + "\n\nO erro do axios leva config.data (o corpo do pedido) e response.data."
+            + "\nPassar só texto: error?.message, error?.response?.status, ou os nomes dos"
+            + "\ncampos de um erro Inertia (Object.keys(errors).join(', '))."
+    );
+});
+
+// Os dois lados, com a chamada inteira como o ficheiro a teria. Vermelhos
+// primeiro (âncora positiva), depois o que tem de continuar a passar.
+test("segunda regra: identificador de erro cru fica vermelho, texto e .message passam", () => {
+    const apanha = (fonte) => chamadasErroWarn(fonte).some(({ args }) => args.some(argumentoCru));
+    for (const vermelho of [
+        "console.error(error);",
+        "console.error('Erro ao gravar:', error);",
+        "console.warn('Compressão falhou', err);",
+        "console.error(\"x\", e);",
+        "console.error('x', ex)",
+        "console.error('Form errors:', errors);",
+        "console.error('x', axiosError);",
+        "console.warn('FileSaver falhou:', saveError);",
+        "console.error('x', response);",
+        "console.error('x', error.response);",
+        "console.error('x', error?.config);",
+        "console.error('x', err.request);",
+        "console.error(\n  'Erro, (com vírgulas):',\n  error\n);",
+    ]) {
+        assert.equal(apanha(vermelho), true, `devia ficar vermelho: ${vermelho}`);
+    }
+    for (const verde of [
+        "console.error('x', error.message);",
+        "console.error('x', error?.message, error?.response?.status);",
+        "console.warn('CSRF token expired, attempting to refresh...');",
+        "console.warn(`Unknown form type: ${formType}`);",
+        "console.error('Form errors:', Object.keys(errors ?? {}).join(', '));",
+        "console.error('Missing ids:', Boolean(property.id), Boolean(property.agent_id));",
+        "console.error('Failed:', result.error);",
+    ]) {
+        assert.equal(apanha(verde), false, `devia passar: ${verde}`);
+    }
 });
