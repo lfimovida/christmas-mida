@@ -11,18 +11,18 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
 import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 
-export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
@@ -42,6 +42,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
     // heading stays at the same pixel across the swap (measured 123 → 160 px
@@ -565,7 +570,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 try {
                                     const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
                                     const response = await fetchWithCsrfRetry(
-                                        route(routeName),
+                                        route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                         {
                                             method: "POST",
                                             headers: {
@@ -686,6 +691,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         paymentCode={paymentSplitting || formData.parcel || ""}
                         capitalAdjustment={capitalAdjustment}
                         onPrint={handlePrint}
+                        contact={contact}
                         onNewSimulation={() => {
                             setIsResult(false);
                             setResultData(null);
@@ -698,9 +704,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

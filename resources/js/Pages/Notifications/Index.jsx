@@ -86,6 +86,9 @@ export default function NotificationsIndex({ auth, notifications }) {
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
+        if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
+            return 'Apólices em Risco';
+        }
         return titles[type] || notification.data?.title || 'Notificação';
     };
 
@@ -204,6 +207,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Hoje é o aniversário${who}`;
             }
             case 'policy_payment_at_risk': {
+                // LF-100307: uma notificação por sincronização RVS, com a lista.
+                const count = Number(data.count ?? 1);
+                if (count > 1) {
+                    return `${count} apólices da sua carteira entraram em risco de cancelamento`;
+                }
                 const ref = data.policy_number ? ` ${data.policy_number}` : '';
                 const who = data.holder_name ? ` — ${data.holder_name}` : '';
                 const days = (data.days_overdue ?? 0) > 0 ? ` (${data.days_overdue} dias em atraso)` : '';
@@ -446,7 +454,9 @@ export default function NotificationsIndex({ auth, notifications }) {
                 break;
 
             case 'policy_payment_at_risk':
-                router.visit(route('reminders.at-risk'));
+                // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
+                // vem do servidor, como caminho relativo (LF-100307).
+                router.visit(data.url || route('reminders.at-risk'));
                 break;
 
             case 'new_user_registered':

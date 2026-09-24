@@ -605,6 +605,15 @@ export default function AtRisk({
                                                 <a href={`tel:${String(p.client_phone).replace(/[^\d+]/g, "")}`} className="text-primary hover:underline">
                                                     {formatPhone(p.client_phone)}
                                                 </a>
+                                            ) : p.client_contact_withheld ? (
+                                                // LF-100307 — escondido pela regra: só há contacto
+                                                // com atraso, anulação ou recibo anulado.
+                                                <span
+                                                    className="text-gray-400 italic font-sans"
+                                                    title="O contacto do cliente só aparece em apólices com atraso de pagamento, em anulação ou com recibos anulados."
+                                                >
+                                                    Só com atraso ou anulação
+                                                </span>
                                             ) : (
                                                 <span className="text-gray-400 italic font-sans">Sem contacto registado</span>
                                             )}

@@ -16,6 +16,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
 use App\Services\Reminders\AtRiskPolicyService;
@@ -1525,6 +1526,14 @@ class DashboardController extends Controller
             $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
         }
 
+        // LF-100309 — um separador de rede para quem as listas de destino NÃO
+        // são de rede (o DE / DDJ a quem a definição deu a rede inteira): o
+        // cartão conta a empresa, a lista continua limitada pela estrutura do
+        // papel (getTeamMembers(), LF-100264). O separador diz isso.
+        if (!empty($scopeIds) && $network && !self::readsWholeNetwork(Auth::user())) {
+            $drilldownLimited = true;
+        }
+
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
@@ -1995,10 +2004,44 @@ class DashboardController extends Controller
         return redirect()->route('dashboard');
     }
 
+    /**
+     * LF-100309 — o papel que o separador Equipa mostra quando a definição
+     * «âmbito de visibilidade por papel» dá a rede inteira a um DE ou a um DDJ:
+     * o nível imediatamente abaixo, em toda a empresa. É o mesmo desenho (e o
+     * mesmo caminho de código) que os separadores C's / DE's do Coordenador
+     * Nacional já usam para a rede (LF-1374).
+     */
+    private const WHOLE_NETWORK_TEAM_ROLE = [
+        'TeamDirector' => 'Consultant',
+        'JuniorDistrictDirector' => 'TeamDirector',
+    ];
+
     public function team()
     {
-        return $this->guardTeamTab('team')
-            ?? $this->renderTeamDashboard($this->teamMembers(Auth::user()), 'team');
+        if ($redirect = $this->guardTeamTab('team')) {
+            return $redirect;
+        }
+
+        $user = Auth::user();
+        $role = $user->getRoleNames()->first();
+
+        // LF-100309 — quem decide se o DE / DDJ vê a própria equipa ou a rede é
+        // a definição de backoffice (VisibilityScope), a mesma que o
+        // organograma e os candidatos leem. Por omissão: a própria equipa, que
+        // é o que este separador sempre mostrou. O CEO não passa por aqui.
+        //
+        // Pela definição DO PAPEL do separador, não pela união de papéis: um DE
+        // que também é Formador (ou CN) via, com a definição por omissão, a
+        // rede de consultores aqui — e o separador deixava de ser «o de antes»
+        // (revisão do PR #384).
+        if (isset(self::WHOLE_NETWORK_TEAM_ROLE[$role])
+            && VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK) {
+            $networkRole = self::WHOLE_NETWORK_TEAM_ROLE[$role];
+
+            return $this->renderTeamDashboard($this->networkMembers($networkRole), 'team', true, $networkRole);
+        }
+
+        return $this->renderTeamDashboard($this->teamMembers($user), 'team');
     }
 
     public function ddjs()

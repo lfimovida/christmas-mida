@@ -150,7 +150,13 @@ const html = renderPage(SimulatorHealthResult, {
     data: { numberOfPeople: 1, opcoesPlano: [plano(40), plano(41), plano(42)] },
     isPublic: false,
 });
-const ids = [...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1]);
+// Uma cobertura de várias linhas comerciais tem uma caixa POR LINHA desde o
+// LF-100303 (`cobertura-41-4-0-linha-1`, `-linha-2`, …), mas continua a ser
+// UMA opção: aqui contam-se opções, por isso o sufixo da linha cai e a chave
+// repete-se só uma vez.
+const ids = [...new Set(
+    [...html.matchAll(/ id="cobertura-([^"]+)"/g)].map((m) => m[1].replace(/-linha-\d+$/, "")),
+)];
 const doPlano = (tipo) => ids.filter((k) => k.startsWith(`${tipo}-`));
 
 // --- B. o Total não vende as oito ------------------------------------------
@@ -226,7 +232,7 @@ assert(
 
 // --- D. controlo positivo: o Completo não perdeu nada -----------------------
 console.log("\n   D. CONTROLO POSITIVO — Simples e Completo intactos");
-assert(doPlano(41).length === 10, `Completo: continua a oferecer as dez (vi ${doPlano(41).length})`);
+assert(doPlano(41).length === 10, `Completo: continua a oferecer as dez opções (vi ${doPlano(41).length})`);
 assert(doPlano(40).length === 10, `Simples: continua a oferecer as dez do fixture (vi ${doPlano(40).length})`);
 for (const codigo of INCLUIDAS_NO_TOTAL) {
     assert(ids.some((k) => k.startsWith(`41-${codigo}-`)), `Completo: o código ${codigo} continua à venda`);

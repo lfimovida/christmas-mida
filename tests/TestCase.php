@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 
@@ -138,6 +139,60 @@ abstract class TestCase extends BaseTestCase
     {
         $this->guardTestingDatabase($this->app);
 
-        return parent::setUpTraits();
+        try {
+            return parent::setUpTraits();
+        } catch (QueryException $exception) {
+            $message = $this->unreachableTestDatabaseMessage($exception);
+
+            if ($message === null) {
+                throw $exception;
+            }
+
+            $this->abortRun($message);
+        }
+    }
+
+    /**
+     * LF-100306: quando a base de dados de testes não responde, cada teste que a usa
+     * rebentava no RefreshDatabase com o mesmo «Connection refused». Numa suite inteira
+     * isso tinha a forma de um colapso: os testes Unit (que não tocam a DB) passavam
+     * todos, e depois todas as classes Feature ficavam vermelhas em bloco — 1907 falhas
+     * iguais, lidas como estado deixado pelos Unit no processo. Não era: era a ligação
+     * mysql a ir para um host:porta onde não há nada.
+     *
+     * Só as falhas de LIGAÇÃO contam (o servidor não responde, recusa as credenciais, a
+     * base não existe, ou o utilizador não tem acesso a ela: 1044, que é o que a
+     * mida-test-db devolve para uma DB que não foi criada). O host:porta vem da ligação
+     * que falhou, com a configuração em vigor; não se assume host nenhum. Qualquer
+     * outro erro de SQL é do teste e sai intacto (null).
+     */
+    protected function unreachableTestDatabaseMessage(QueryException $exception): ?string
+    {
+        if (! preg_match('/\[(1044|1045|1049|2002|2005)\]/', $exception->getMessage(), $code)) {
+            return null;
+        }
+
+        $connection = $exception->getConnectionName();
+        $config = $this->app['config']->get("database.connections.{$connection}", []);
+        $where = ($config['host'] ?? '?').':'.($config['port'] ?? '?').'/'.($config['database'] ?? '?');
+
+        return "A base de dados de testes não está acessível em [{$connection}] {$where} (erro {$code[1]}).\n"
+            ."Isto é ambiente, não um teste: a suite parou aqui em vez de falhar em todas as classes que usam a DB.\n"
+            ."O .env da aplicação não traz a DB de testes: exporta as 5 variáveis antes de correr.\n"
+            ."Receita (MariaDB de testes mida-test-db neste servidor, uma DB por processo):\n"
+            ."  DB_HOST=127.0.0.1 DB_PORT=33306 DB_USERNAME=mida DB_PASSWORD=<pass> DB_DATABASE=<a tua DB> php artisan test\n"
+            ."Para parar no primeiro erro de outra natureza usa --stop-on-error (--stop-on-failure não pára em excepções).\n";
+    }
+
+    /**
+     * Pára o processo inteiro com UMA mensagem. Uma excepção aqui só falharia este
+     * teste, e os seguintes repetiriam a mesma falha de ligação. Os testes da guarda
+     * substituem isto para poderem observar a mensagem.
+     */
+    protected function abortRun(string $message): never
+    {
+        fwrite(STDERR, "\n".$message);
+
+        exit(2);
     }
 }
