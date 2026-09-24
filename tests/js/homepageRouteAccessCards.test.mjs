@@ -41,6 +41,8 @@ export const Head = () => null;
 // `accessKey`: o DashboardCard é genérico — quem o usa passa accessKey="…".
 const CARDS = {
     processes: { route: 'processes', card: 'ProcessManagement' },
+    // LF-1166 — Processos de Imobiliário.
+    realEstateProcesses: { route: 'real-estate.processes', card: 'RealEstateProcesses' },
     commissionsFinancial: { route: 'commissions.financial', card: 'Commissions' },
     dashboardTeam: { route: 'dashboard.team', accessKey: true },
     // LF-100326 — uma entrada para os três cartões do Imobiliário.
@@ -133,7 +135,8 @@ for (const [name, spec] of Object.entries(CARDS)) {
 // nenhum, o botão da área desaparece (senão abria vazio ao Coordenador/CN).
 test('ResponsibilitiesContainer: a área «Gestão Imobiliário» só aparece com pelo menos um cartão do imobiliário', async () => {
     const Container = await component('Components/Homepage/ResponsibilitiesContainer.jsx');
-    const noRealEstate = { ...ALL_TRUE, housingManagement: false };
+    // LF-1166 — the area also holds «Processos de Imobiliário».
+    const noRealEstate = { ...ALL_TRUE, housingManagement: false, realEstateProcesses: false };
 
     assert.ok(render(Container, ALL_TRUE).includes('Gestão Imobiliário'));
 

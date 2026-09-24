@@ -74,6 +74,8 @@ class HandleInertiaRequests extends Middleware
                 // (as três rotas têm o mesmo middleware; os três cartões leem esta).
                 'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
                 'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-1166 — Processos de Imobiliário (the route's own guard).
+                'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
                 'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
                 'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
                 'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
@@ -155,6 +157,9 @@ class HandleInertiaRequests extends Middleware
             // this card exists to prevent. It is a static array with no query
             // behind it, so there is nothing to defer.
             'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            // The real-estate counterpart: the footer variant of the public
+            // real-estate pages reads its contacts and disclosure from here.
+            'realEstateMediator' => \App\Support\RealEstateMediator::all(),
         ];
     }
 }

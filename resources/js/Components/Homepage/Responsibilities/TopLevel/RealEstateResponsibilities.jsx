@@ -1,4 +1,5 @@
 import ResponsibilityContainer from "../../ResponsibilityContainer";
+import RealEstateProcessesCard from "../../ResponsibilityCards/RealEstateProcesses";
 import HousesCard from "../../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../../ResponsibilityCards/RealEstateAnalytics";
@@ -9,6 +10,7 @@ import RealEstateAnalyticsCard from "../../ResponsibilityCards/RealEstateAnalyti
 export default function RealEstateResponsibilities({ isOpen }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
+            <RealEstateProcessesCard />
             <HousesCard />
             <RealEstateSettingsCard />
             <RealEstateAnalyticsCard />

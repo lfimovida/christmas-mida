@@ -14,6 +14,7 @@ import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
@@ -80,6 +81,7 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="payments.internal" 
             />
             <ReviewProposalsCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />

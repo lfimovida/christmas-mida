@@ -12,6 +12,7 @@ import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
@@ -33,6 +34,7 @@ export default function TeamDirectorResponsibilities({ user }) {
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {<ProductionCard invertColors />}

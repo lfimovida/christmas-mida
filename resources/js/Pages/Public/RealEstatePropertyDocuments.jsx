@@ -1,0 +1,204 @@
+import { useState } from "react";
+import { router, usePage } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+
+const STATE_META = {
+    missing: { label: "Em falta", className: "bg-[#E6E6E6] text-black" },
+    draft: { label: "Carregado — por submeter", className: "bg-sky-100 text-sky-900" },
+    waiting: { label: "Enviado — a aguardar validação", className: "bg-amber-100 text-amber-900" },
+    rejected: { label: "Rejeitado — envia outro", className: "bg-red-100 text-red-800" },
+    accepted: { label: "Aceite", className: "bg-green-100 text-green-800" },
+};
+
+/**
+ * The public page where the owner sends the property documents asked of him
+ * (LF-100242, 23/09/2026) — same frame and tone as
+ * Public/RealEstateListingContract.jsx.
+ *
+ * One line per document, each with its own upload: the owner rarely has them
+ * all at once (a certidão takes days), and every file he sends is kept. What
+ * he sends waits for the consultant; only an accepted file is closed here.
+ */
+export default function RealEstatePropertyDocuments({ state, token, clientName, propertyLabel, consultantName, documents = [], draftCount = 0, missingRequired = 0, lastSubmittedAt = null, acceptedFormats }) {
+    const { errors = {}, flash = {} } = usePage().props;
+    const [busyId, setBusyId] = useState(null);
+    const [progress, setProgress] = useState(null);
+    const [showConfirm, setShowConfirm] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+
+    // «Submeter documentos», as in credit: uploads stay drafts until then, and
+    // submitting with required documents still missing asks first.
+    const postSubmit = () => {
+        setSubmitting(true);
+        router.post(route("public.real-estate-property-docs.submit", { token }), {}, {
+            preserveScroll: true,
+            onFinish: () => { setSubmitting(false); setShowConfirm(false); },
+        });
+    };
+    const requestSubmit = () => (missingRequired > 0 ? setShowConfirm(true) : postSubmit());
+
+    const accepted = (acceptedFormats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",");
+    const done = documents.filter((d) => d.state === "accepted").length;
+    // Rejected by the consultant and not replaced yet — credit's «A corrigir».
+    const toFix = documents.filter((d) => d.state === "rejected");
+
+    const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : ""; } catch { return iso; } };
+
+    const upload = (doc, file, input) => {
+        if (!file) return;
+        setBusyId(doc.id);
+        router.post(
+            route("public.real-estate-property-docs.upload", { token }),
+            { property_required_document_id: doc.id, file },
+            {
+                forceFormData: true,
+                preserveScroll: true,
+                onProgress: (p) => setProgress(p?.percentage ?? null),
+                onFinish: () => {
+                    setBusyId(null);
+                    setProgress(null);
+                    // As in credit: clear the input, or picking the same file
+                    // again fires no change event and nothing happens.
+                    if (input) input.value = "";
+                },
+            }
+        );
+    };
+
+    return (
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+            <SeoHead title="Documentos do Imóvel — Imobiliário" />
+            <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
+
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+                {state === "open" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">Documentos do teu imóvel</h1>
+                        <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Olá{clientName ? `, ${clientName}` : ""}!</h2>
+                        <p className="mt-4 leading-relaxed text-neutral-700">
+                            Para podermos promover o teu imóvel{propertyLabel ? <> (<span className="font-bold text-black">{propertyLabel}</span>)</> : ""} precisamos dos documentos abaixo.
+                            Carrega-os um a um, em PDF ou numa fotografia legível, e no fim carrega em «Submeter documentos» — não precisas de ter tudo de uma vez.
+                            {consultantName ? <> O teu consultor, <span className="font-bold text-black">{consultantName}</span>, confirma cada um.</> : " O teu consultor confirma cada um."}
+                        </p>
+
+                        <p className="mt-6 text-sm font-bold text-black">{done} de {documents.length} {documents.length === 1 ? "documento aceite" : "documentos aceites"}</p>
+
+                        {flash?.success && <p className="mt-3 rounded-xl bg-green-50 px-4 py-2.5 text-sm text-green-800">{flash.success}</p>}
+                        {(errors.file || errors.submit) && <p className="mt-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file || errors.submit}</p>}
+                        {/* After a submission, as the credit page does: what was
+                            sent and when, and that the rest can follow later. */}
+                        {/* As in credit: a rejection is the owner's next move, so it
+                            leads the page instead of the «Recebido» banner. */}
+                        {toFix.length > 0 && (
+                            <div className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+                                <p className="font-bold">
+                                    {toFix.length === 1 ? "Tens 1 documento a corrigir" : `Tens ${toFix.length} documentos a corrigir`}
+                                </p>
+                                <p className="mt-1">
+                                    O teu consultor não aceitou {toFix.length === 1 ? <>«{toFix[0].title}»</> : toFix.map((d) => `«${d.title}»`).join(", ")}. Vê o motivo em baixo, envia outro ficheiro e volta a carregar em <strong>«Submeter documentos»</strong>.
+                                </p>
+                            </div>
+                        )}
+                        {toFix.length === 0 && draftCount === 0 && lastSubmittedAt && (
+                            <div className="mt-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                                <p className="font-bold">Recebido — o teu consultor já pode começar a validar</p>
+                                <p className="mt-1">
+                                    Enviaste os documentos em <strong>{formatDate(lastSubmittedAt)}</strong>.{" "}
+                                    {missingRequired > 0
+                                        ? <>Ainda podes <strong>carregar os restantes</strong> abaixo e submetê-los quando quiseres.</>
+                                        : "Já entregaste tudo. Se precisares, ainda podes substituir um documento enquanto o teu consultor não o aceitar."}
+                                </p>
+                            </div>
+                        )}
+                        {draftCount > 0 && (
+                            <p className="mt-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900">
+                                Carregaste {draftCount === 1 ? "1 documento" : `${draftCount} documentos`} que ainda <strong>não {draftCount === 1 ? "foi enviado" : "foram enviados"}</strong> ao teu consultor. Carrega em <strong>«Submeter documentos»</strong>, em baixo, para os enviares.
+                            </p>
+                        )}
+
+                        <ul className="mt-4 space-y-3">
+                            {documents.map((doc) => {
+                                const meta = STATE_META[doc.state] || STATE_META.missing;
+                                const canUpload = doc.state !== "accepted";
+                                return (
+                                    <li key={doc.id} className="rounded-xl border border-[#E6E6E6] p-4">
+                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                            <div className="min-w-0">
+                                                <p className="font-bold text-black">
+                                                    {doc.title}
+                                                    {!doc.isRequired && <span className="ml-2 text-xs font-normal text-neutral-500">(opcional)</span>}
+                                                </p>
+                                                {doc.subtitle && <p className="mt-0.5 text-sm text-neutral-500">{doc.subtitle}</p>}
+                                                <span className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-bold ${meta.className}`}>{meta.label}</span>
+                                                {doc.fileName && doc.state !== "missing" && <p className="mt-1 break-all text-xs text-neutral-500">{doc.fileName}</p>}
+                                                {doc.state === "rejected" && doc.rejectionNote && (
+                                                    <p className="mt-2 text-sm text-red-700"><span className="font-bold">Motivo:</span> {doc.rejectionNote}</p>
+                                                )}
+                                            </div>
+                                            {canUpload && (
+                                                <div className="flex-shrink-0">
+                                                    <input id={`doc-${doc.id}`} type="file" accept={accepted} className="hidden" onChange={(e) => upload(doc, e.target.files?.[0] || null, e.target)} />
+                                                    <label
+                                                        htmlFor={`doc-${doc.id}`}
+                                                        className={`inline-flex cursor-pointer items-center rounded-full px-5 py-2.5 text-sm font-bold text-black ${doc.state === "missing" || doc.state === "rejected" ? "bg-[#E2A90C] hover:bg-[#c9970b]" : "bg-[#E6E6E6] hover:bg-[#d9d9d9]"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
+                                                    >
+                                                        {busyId === doc.id
+                                                            ? (progress !== null ? `A enviar… ${Math.round(progress)}%` : "A enviar…")
+                                                            : doc.state === "waiting" || doc.state === "draft" ? "Substituir" : doc.state === "rejected" ? "Enviar outro" : "Carregar"}
+                                                    </label>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+
+                        <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <p className="text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo enquanto o teu consultor não o aceitar.</p>
+                            <button
+                                type="button"
+                                onClick={requestSubmit}
+                                disabled={draftCount === 0 || submitting || busyId !== null}
+                                className="flex-shrink-0 rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                {submitting ? "A submeter…" : draftCount > 0 ? `Submeter documentos (${draftCount})` : "Submeter documentos"}
+                            </button>
+                        </div>
+
+                        {showConfirm && (
+                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
+                                <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8" onClick={(e) => e.stopPropagation()}>
+                                    <h3 className="mb-2 text-center text-lg font-bold text-black">
+                                        Ainda {missingRequired === 1 ? "falta 1 documento" : `faltam ${missingRequired} documentos`}
+                                    </h3>
+                                    <p className="text-center text-sm leading-relaxed text-gray-700">
+                                        Vais submeter <strong>{draftCount === 1 ? "1 documento" : `${draftCount} documentos`}</strong>. O teu consultor pode começar a validá-{draftCount === 1 ? "lo" : "los"} já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
+                                    </p>
+                                    <p className="mt-2 text-center text-sm text-gray-700">Queres submeter assim?</p>
+                                    <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                                        <button type="button" onClick={() => setShowConfirm(false)} className="flex-1 rounded-full bg-gray-100 px-5 py-3 text-sm font-bold text-gray-800 hover:bg-gray-200">
+                                            Continuar a carregar
+                                        </button>
+                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-[#E2A90C] px-5 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                            {submitting ? "A submeter…" : "Submeter assim mesmo"}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </>
+                )}
+
+                {state === "closed" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">Este link já não está ativo</h1>
+                        <p className="mt-5 leading-relaxed text-neutral-700">
+                            Os documentos do imóvel já ficaram tratados, ou o processo avançou. Se precisares de enviar mais alguma coisa, fala com o teu consultor.
+                        </p>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}

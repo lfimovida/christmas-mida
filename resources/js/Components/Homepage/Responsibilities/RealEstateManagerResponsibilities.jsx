@@ -1,5 +1,6 @@
 import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
@@ -23,6 +24,8 @@ export default function RealEstateManagerResponsibilities() {
 
     return (
         <ResponsibilityContainer isOpen>
+            {/* LF-1166 — the module's hub; guards itself with routeAccess.realEstateProcesses. */}
+            <RealEstateProcessesCard invertColors />
             {canManageHousing && <HousesCard invertColors />}
             {canManageHousing && <RealEstateSettingsCard invertColors />}
             {canManageHousing && <RealEstateAnalyticsCard invertColors />}

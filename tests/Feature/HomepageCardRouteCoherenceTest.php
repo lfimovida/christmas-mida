@@ -58,6 +58,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'housingManagement' => 'admin.houses.index',
         // LF-100338
         'processes' => 'processes',
+        // LF-1166 — Processos de Imobiliário.
+        'realEstateProcesses' => 'real-estate.processes',
         'commissionsFinancial' => 'commissions.financial',
         'dashboardTeam' => 'dashboard.team',
         'pdeadsEligible' => 'pdeads.eligible',
@@ -76,6 +78,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'reviewProposals' => 404,
         'housingManagement' => 'homepage',
         'processes' => 404,
+        'realEstateProcesses' => 403,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',
         'pdeadsEligible' => 'homepage',
