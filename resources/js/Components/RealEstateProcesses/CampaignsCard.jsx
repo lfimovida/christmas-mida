@@ -319,7 +319,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 <FaExternalLinkAlt className="w-3 h-3" />
                                                 Analisar leads no Centro de Leads
                                             </a>
-                                            {canManage && leadFor !== c.id && (
+                                            {canWrite && leadFor !== c.id && (
                                                 <button
                                                     type="button"
                                                     onClick={() => setLeadFor(c.id)}
