@@ -7,9 +7,10 @@ import InfoTip from "@/Components/InfoTip";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import { formatPhone } from "@/Components/Homepage/PopupClientDetails";
 
-// Same order and wording as the Real Vida dashboard, so the two screens can be
-// compared side by side without mental translation.
-const CARD_ORDER = ["in_collection", "overdue", "pending_cancellation", "paid", "cancelled"];
+// "Recibos cobrados" (paid) leads: it is the healthy, already-collected figure
+// the client wants read first; the remaining cards keep their Real Vida
+// dashboard order after it, so the risk buckets still read in the same sequence.
+const CARD_ORDER = ["paid", "in_collection", "overdue", "pending_cancellation", "cancelled"];
 
 const CARD_STYLES = {
     in_collection: { bg: "bg-slate-50", badge: "bg-slate-200 text-slate-800" },
