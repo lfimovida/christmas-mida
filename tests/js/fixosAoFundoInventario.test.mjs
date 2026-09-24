@@ -35,9 +35,27 @@
 // escrever `"--lf-lift-base": "0px"` é a prova de que alguém decidiu a
 // distância; a ausência é indistinguível de a ter esquecido.
 //
-// Limite conhecido: classes guardadas numa variável e aplicadas noutra linha
-// (`const c = cn(…)` e depois `<div className={c} style=…>`) são analisadas na
-// chamada, onde o `style` não está — nesse caso escreve-as no próprio elemento.
+// O que a guarda apanha (cada forma tem um caso sintético em CASOS):
+//   `cn`/`clsx`/`twMerge`/`twJoin`/`classNames`/`cva` com as classes em
+//   argumentos separados ou condicionais; `clsx({ fixed: x, 'bottom-4': y })`;
+//   templates, incluindo `bottom-${n}` (o prefixo `bottom-` basta);
+//   variantes (`md:fixed`, `!fixed`, `sm:bottom-4`); `bottom:`/`insetBlockEnd:`
+//   inline com ou sem espaço; classes passadas por prop a um componente
+//   (`<Botao className="fixed bottom-4" />` é visto onde está escrito).
+// O que a guarda NÃO apanha:
+//   - classes guardadas numa variável e aplicadas noutra linha
+//     (`const c = cn(…)` e depois `<div className={c} style=…>`) são
+//     analisadas na chamada, onde o `style` não está: dá vermelho a mais, não a
+//     menos — escreve-as no próprio elemento;
+//   - `fixed` e `bottom` montados em runtime (`'fix' + 'ed'`, `bottom-${lado}`
+//     sem o prefixo literal, classes vindas da base de dados);
+//   - elementos fixos desenhados por bibliotecas (o Toaster da Sonner, em
+//     app.jsx): esses são posicionados em resources/css/app.css e têm teste
+//     próprio (cantoInferiorDireito, PR #392);
+//   - `sticky bottom-*` e painéis de altura inteira (`inset-y-0`), que não
+//     estão ancorados ao fundo da janela;
+//   - CSS em ficheiros .css ou em templates de `<style>` (ex.: o PDF de
+//     impressão em ProcessManagement/Detail.jsx).
 //
 // Correr: `node --test tests/js/fixosAoFundoInventario.test.mjs`
 import { test } from 'node:test';
@@ -206,11 +224,22 @@ export function lexer(fonte) {
 // ------------------------------------------------------------ unidades
 
 const tokens = (texto) => texto.split(/[\s'"`{}$?]+/).filter(Boolean);
-const FIXED = (t) => t === 'fixed';
+// Com ou sem variantes (`md:fixed`, `max-sm:fixed`, `[&.x]:fixed`) e com ou
+// sem `!` (important): um `fixed` só em telemóvel também fica por baixo do
+// aviso em telemóvel.
+const FIXED = (t) => /^(?:[^\s:]+:)*!?fixed$/.test(t);
 // `bottom-full` e `bottom-auto` não ancoram ao fundo da janela (o primeiro
 // põe o elemento ACIMA da referência — é o calendário do DateRangePicker em
 // desktop, que nem é `fixed` nesse ramo).
-const BOTTOM = (t) => /^(?:[a-z0-9-]+:)*-?bottom-/.test(t) && !/bottom-(?:full|auto)$/.test(t);
+const BOTTOM_QUALQUER = (t) => /^(?:[^\s:]+:)*!?-?bottom-/.test(t);
+const BOTTOM = (t) => BOTTOM_QUALQUER(t) && !/bottom-(?:full|auto)$/.test(t);
+// A base: a chave `"--lf-lift-base"` de um `style`, ou a classe arbitrária
+// `[--lf-lift-base:…]`. Só conta dentro de uma string — num comentário, ou
+// solta no código, não declara nada.
+const DECLARA_BASE = (texto) => texto.trim() === BASE || tokens(texto).some((t) => /^(?:[^\s:]+:)*\[/.test(t) && t.includes(`[${BASE}:`));
+// `clsx({ fixed: aberto, 'bottom-4': true })` — a chave `fixed` sem aspas não
+// é uma string, por isso procura-se na cópia do código.
+const FIXED_CHAVE = /[{,]\s*fixed\s*:/;
 
 // Tags JSX de abertura: `<Nome` onde o `<` não é uma comparação (o carácter
 // significativo anterior não é um identificador, `)` ou `]`, salvo `return`).
@@ -272,17 +301,27 @@ export function varrerFonte(rel, fonte) {
             interior(tags, s.inicio) ?? exterior(chamadas, s.inicio) ?? exterior(templates, s.inicio) ?? [s.inicio, s.fim];
         unidades.set(`${r[0]}:${r[1]}`, r);
     }
+    for (const c of chamadas) {
+        if (!FIXED_CHAVE.test(codigo.slice(c[0], c[1]))) continue;
+        const r = interior(tags, c[0]) ?? exterior(chamadas, c[0]);
+        unidades.set(`${r[0]}:${r[1]}`, r);
+    }
 
     const achados = [];
     for (const [a, b] of unidades.values()) {
         const classes = strings.filter((s) => s.inicio >= a && s.fim <= b).flatMap((s) => tokens(s.texto));
         const bruto = fonte.slice(a, b);
-        const fixed = classes.some(FIXED);
+        const semComentarios = codigo.slice(a, b);
+        const doUnidade = strings.filter((s) => s.inicio >= a && s.fim <= b);
+        const fixed = classes.some(FIXED) || FIXED_CHAVE.test(semComentarios);
         const usaRegra = classes.includes(LIFT);
-        // `bottom:` como chave de objecto (style inline), com ou sem aspas.
-        const bottomInline = /(?:^|[\s{,])["']?bottom["']?\s*:(?![\w-])/.test(bruto);
-        const bottomProprio = classes.some(BOTTOM) || bottomInline;
-        const base = usaRegra && bruto.includes(BASE);
+        // `bottom:` como chave de objecto (style inline), com ou sem aspas e
+        // com ou sem espaço (`bottom:0` também). `insetBlockEnd` é o mesmo.
+        const bottomInline =
+            /(?:^|[\s{,])["']?(?:bottom|insetBlockEnd|inset-block-end)["']?\s*:(?!:)/.test(bruto);
+        // Com a regra, QUALQUER bottom-* (também full/auto) anula o levantamento.
+        const bottomProprio = classes.some(usaRegra ? BOTTOM_QUALQUER : BOTTOM) || bottomInline;
+        const base = usaRegra && doUnidade.some((s) => DECLARA_BASE(s.texto));
 
         if ((fixed && bottomProprio) || usaRegra) {
             achados.push({ rel, linha: fonte.slice(0, a).split('\n').length, fixed, usaRegra, bottomProprio, base });
@@ -359,6 +398,17 @@ const CASOS = [
     ['classe sem base', `<div className={cn('fixed', '${LIFT}', 'left-0')} />`, 1, [`sem declarar ${BASE}`]],
     ['classe + bottom-* no mesmo cn()', `<div className={cn('fixed', '${LIFT}', 'bottom-2')} style={{ "${BASE}": "0px" }} />`, 1, ['próprio bottom']],
     ['ecrã inteiro não conta', `<div className={cn('fixed', 'inset-0')} />`, 0, []],
+    // Revisão do #393: formas que a versão por tokens ainda não via.
+    ['variante responsiva md:fixed', `<div className="md:fixed md:bottom-4" />`, 1, ['sem a classe']],
+    ['important !fixed', `<div className="!fixed !bottom-4" />`, 1, ['sem a classe']],
+    ['bottom:0 inline sem espaço', `<div style={{ position: 'fixed', bottom:0 }} />`, 1, ['sem a classe']],
+    ['clsx() com a chave fixed sem aspas', `<div className={clsx({ fixed: open, 'bottom-4': true })} />`, 1, ['sem a classe']],
+    ['base só num comentário', `<div className="fixed ${LIFT}" /* ${BASE} */ />`, 1, [`sem declarar ${BASE}`]],
+    ['classe + bottom-full', `<div className="fixed ${LIFT} bottom-full" style={{ "${BASE}": "0px" }} />`, 1, ['próprio bottom']],
+    // E o que NÃO pode contar (falsos positivos).
+    ['fixed num comentário', `// fixed bottom-4\n/* className="fixed bottom-4" */\n<div>{/* fixed bottom-4 */}</div>`, 0, []],
+    ['fixed-width, toFixed e texto', `<p className="fixed-width bottom-4">{n.toFixed(2)} fixed bottom-4 fixo</p>`, 0, []],
+    ['cn(isFixed && fixed) sem bottom', `<div className={cn(isFixed && 'fixed', 'top-0')} />`, 0, []],
 ];
 
 for (const [nome, fonte, vistos, esperado] of CASOS) {
@@ -375,19 +425,27 @@ for (const [nome, fonte, vistos, esperado] of CASOS) {
 test('ninguém abre a Sheet pelo fundo (é o que permite o sheet.jsx acima)', () => {
     const usos = [];
     const pelFundo = [];
+    const naoLidas = [];
     for (const ficheiro of ficheiros()) {
         const rel = relative(root, ficheiro).split('\\').join('/');
         const fonte = readFileSync(ficheiro, 'utf8');
         const { codigo } = lexer(fonte);
+        // Todas as `<SheetContent` escritas em código (não em comentários nem
+        // strings) têm de ser lidas como tags — senão o `side` delas não é visto.
+        const escritas = (codigo.match(/<SheetContent\b/g) ?? []).length;
+        const lidas = tagsJsx(codigo).filter(([a, b]) => /^<SheetContent\b/.test(codigo.slice(a, b))).length;
+        if (escritas !== lidas) naoLidas.push(`${rel}: ${escritas} escritas, ${lidas} lidas`);
         for (const [a, b] of tagsJsx(codigo)) {
             if (!/^<SheetContent\b/.test(codigo.slice(a, b))) continue;
             usos.push(rel);
             if (/\bside\s*=\s*\{?\s*["'`]bottom["'`]/.test(fonte.slice(a, b))) pelFundo.push(rel);
         }
     }
-    // Âncora positiva: as Sheets que existem são vistas (Mida e comissões).
+    // Âncora positiva: a Sheet da Mida é vista, e cada `<SheetContent` escrita
+    // é lida como tag (invariante — o número de Sheets muda com o código: o
+    // #390 apagou três).
     assert.ok(usos.includes('resources/js/Components/Mida/MidaWidget.jsx'), 'a Sheet da Mida é vista');
-    assert.ok(usos.length >= 4, `só ${usos.length} usos de <SheetContent> vistos`);
+    assert.deepEqual(naoLidas, [], 'todas as <SheetContent> escritas são lidas como tags');
     assert.deepEqual(pelFundo, [], 'uma Sheet aberta pelo fundo fica por baixo do aviso: a variante bottom do sheet.jsx tem de usar a regra');
 });
 
