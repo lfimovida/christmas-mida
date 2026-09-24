@@ -334,7 +334,11 @@ class MidaChatService
     {
         $defaults = ['Nova conversa', 'New Conversation'];
         if (in_array($conversation->title, $defaults, true)) {
-            $conversation->update(['title' => Str::limit(trim($userText), 48)]);
+            $title = trim($userText);
+            if (str_starts_with($title, '[Contexto:') && str_contains($title, '] ')) {
+                $title = Str::after($title, '] ');
+            }
+            $conversation->update(['title' => Str::limit($title, 48)]);
         } else {
             $conversation->touch();
         }

@@ -196,7 +196,7 @@ class MidaController extends Controller
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
             ->orderByDesc('updated_at')
-            ->limit(50)
+            ->orderByDesc('id')
             ->get(['id', 'title', 'updated_at']);
 
         return response()->json(['conversations' => $conversations]);

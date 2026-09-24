@@ -420,6 +420,8 @@ test("mudar de PESSOA limpa a conversa e cala a Mida", () => {
     // O que é da PESSOA e não da página.
     assert.ok(/setMessages\(\[\]\)/.test(body), "a transcrição tem de ser limpa");
     assert.ok(/setConversationId\(null\)/.test(body), "a conversa do servidor deixa de estar acessível daqui");
+    assert.ok(/setConversations\(\[\]\)/.test(body), "o histórico da pessoa anterior deixa de estar visível");
+    assert.ok(/setHistoryOpen\(false\)/.test(body), "a sidebar da pessoa anterior fecha");
     assert.ok(/setInput\(""\)/.test(body), "o que estava por enviar era da pessoa anterior");
     assert.ok(/releaseVoice\(\)/.test(body), "e a voz cala-se");
     assert.ok(/turnGenRef\.current \+= 1;/.test(body), "um turno já a caminho tem de desistir");
