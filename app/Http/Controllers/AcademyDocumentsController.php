@@ -409,7 +409,7 @@ class AcademyDocumentsController extends Controller
             }
 
             // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
-            $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+            $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator']);
             $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
             $hasAccess = $isTopManagement
                 || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
@@ -481,7 +481,7 @@ class AcademyDocumentsController extends Controller
         }
 
         // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
-        $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+        $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator']);
         $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
         $hasAccess = $isTopManagement
             || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))

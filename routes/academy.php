@@ -16,7 +16,8 @@ use App\Http\Controllers\AcademyTraineeFormacaoController;
 use Illuminate\Support\Facades\Route;
 
 // Academy routes - Read-only access (all academy roles)
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
+// LF-100326 — os Coordenadores Norte/Sul entram como o Coordenador (decisão do André, 24/09).
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|NorthCoordinator|SouthCoordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
     // Dashboard
     Route::get('/', [AcademyController::class, 'index'])->name('academy.index');
     Route::get('/dashboard', [AcademyController::class, 'dashboard'])->name('academy.dashboard');
@@ -123,7 +124,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
 // authorization (create/edit/upload/note/advance-stage vs. read-only, and the
 // pre-formando scope) is enforced by AcademyCandidatePolicy inside the controller.
 // JuniorDistrictDirector (DDJ) is added here — it had zero candidate access before.
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|TeamDirector|JuniorDistrictDirector'])->prefix('academia')->group(function () {
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|NorthCoordinator|SouthCoordinator|AdministrativeCoordinator|TeamDirector|JuniorDistrictDirector'])->prefix('academia')->group(function () {
     // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
