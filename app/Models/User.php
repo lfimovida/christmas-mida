@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
-use App\Support\PasswordRehashAuthorization;
 use App\Models\Supervision;
 
 
@@ -252,19 +251,6 @@ class User extends Authenticatable
             if ($user->isDirty('password')) {
                 $originalPassword = $user->getOriginal('password');
                 $newPassword = $user->getAttribute('password');
-
-                // Rehash do login (LF-100334): mesma password, hash com o custo
-                // actual, autorizado pelo provider de autenticação. Não é uma
-                // alteração de password — regista-se em info, sem o email.
-                if (PasswordRehashAuthorization::allows($user, $newPassword)) {
-                    Log::info('Password rehash on login allowed (same password, current bcrypt cost)', [
-                        'user_id' => $user->id,
-                        'original_hash_prefix' => $originalPassword ? substr($originalPassword, 0, 7) : null,
-                        'new_hash_prefix' => substr($newPassword, 0, 7),
-                    ]);
-
-                    return;
-                }
                 
                 // Get route name for checking legitimate password changes
                 $route = request()?->route()?->getName() ?? 'unknown';

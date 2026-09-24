@@ -61,9 +61,7 @@ return [
 
     'providers' => [
         'users' => [
-            // LF-100334: o Eloquent do Laravel com o rehash do login autorizado
-            // perante a guarda de password do User (App\Auth\LfEloquentUserProvider).
-            'driver' => 'lf-eloquent',
+            'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', App\Models\User::class),
         ],
 

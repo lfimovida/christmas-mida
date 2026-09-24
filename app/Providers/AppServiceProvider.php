@@ -4,8 +4,6 @@ namespace App\Providers;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
-use App\Auth\LfEloquentUserProvider;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -79,13 +77,6 @@ class AppServiceProvider extends ServiceProvider
         AboutCommand::add('Filas (LF-100160)', fn () => [
             'Worker' => QueueWorkerGuard::aboutLine(),
         ]);
-
-        // LF-100334: provider Eloquent cujo rehash do login passa pela guarda
-        // de password do User por um caminho autorizado (config/auth.php).
-        Auth::provider('lf-eloquent', fn ($app, array $config) => new LfEloquentUserProvider(
-            $app['hash'],
-            $config['model'],
-        ));
 
         Model::preventLazyLoading(! app()->isProduction());
         RateLimiter::for('api', function (Request $request) {

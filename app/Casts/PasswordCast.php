@@ -3,7 +3,6 @@
 namespace App\Casts;
 
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
-use App\Support\PasswordRehashAuthorization;
 use Illuminate\Support\Facades\Hash;
 
 /**
@@ -61,12 +60,6 @@ class PasswordCast implements CastsAttributes
             
             // If setting to a different hash but it's still a hash, check if it's legitimate
             if ($originalValue && $this->isAlreadyHashed($originalValue) && $originalValue !== $value) {
-                // Rehash do login (LF-100334): a mesma password, verificada pelo
-                // provider de autenticação, com o custo actual. Só este hash.
-                if (PasswordRehashAuthorization::allows($model, $value)) {
-                    return $value;
-                }
-
                 // Allow hash replacement if it's a legitimate password change
                 if ($isLegitimatePasswordChange) {
                     \Illuminate\Support\Facades\Log::info('PasswordCast: Allowing legitimate password change', [
