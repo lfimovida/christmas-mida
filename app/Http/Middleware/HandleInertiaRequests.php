@@ -70,6 +70,12 @@ class HandleInertiaRequests extends Middleware
             // do teste pára-o.
             'routeAccess' => [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // Ranking / Documentos / Calendário / Leads: open to everyone except the
+                // Coordenador Nacional (same answer as their routes' middleware).
+                'ranking' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'documents' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'calendar' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'dashboardLeads' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
                 // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
                 // (as três rotas têm o mesmo middleware; os três cartões leem esta).
                 'housingManagement' => \App\Support\HousingManagementAccess::allows($user),

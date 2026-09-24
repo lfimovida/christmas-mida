@@ -1,4 +1,4 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 // Kept: the "Produção Pessoal Mensal" charts are hidden further down, ready to
@@ -177,7 +177,11 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         user_id: resultados?.viewer_id,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
@@ -189,7 +193,7 @@ export default function PersonalDashboard({ resultados }) {
     // expands — see ProposalStatus::PENDING_FILTER_VALUE. Like every other
     // counter here it carries the period, which periodParams() renders as the
     // month or as the unbounded range the picker labels "Desde sempre".
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         user_id: resultados?.viewer_id,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('insurance_proposals'),

@@ -53,6 +53,11 @@ class HomepageCardRouteCoherenceTest extends TestCase
      */
     private const ROUTE_FOR = [
         'reviewProposals' => 'proposal.review',
+        // Open to all but the Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+        'ranking' => 'ranking.index',
+        'documents' => 'documents',
+        'calendar' => 'calendar',
+        'dashboardLeads' => 'dashboard.leads',
         // LF-100326 — os três cartões do Imobiliário (Casas, Configurações,
         // Estatísticas: as três rotas têm o mesmo middleware).
         'housingManagement' => 'admin.houses.index',
@@ -76,6 +81,10 @@ class HomepageCardRouteCoherenceTest extends TestCase
      */
     private const REFUSED_AS = [
         'reviewProposals' => 404,
+        'ranking' => 'homepage',
+        'documents' => 'homepage',
+        'calendar' => 'homepage',
+        'dashboardLeads' => 'homepage',
         'housingManagement' => 'homepage',
         'processes' => 404,
         'realEstateProcesses' => 403,
@@ -232,9 +241,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
     {
         return [
             'CEO' => ['CEO'],
-            // LF-1374 (4a3a7f86e) abriu a rota ao Coordenador Nacional: o cartão
-            // fica, porque a rota deixa entrar.
-            'Coordenador Nacional' => ['NationalCoordinator'],
+            // O Coordenador Nacional saiu (LF-1374 tinha-lhe aberto a rota): sem
+            // «Área Administrativa», a página também não abre por URL.
             'Coordenador' => ['Coordinator'],
             'Consultor' => ['Consultant'],
             'Formando' => ['Trainee'],
@@ -281,7 +289,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
             // tem id menor que OperationsDirector no RolesSeeder).
             'Diretor de Operações + CEO' => ['OperationsDirector', 'CEO'],
             'Diretor de Operações + Coordenador Nacional' => ['OperationsDirector', 'NationalCoordinator'],
-            // Dois papéis que a rota serve, com ramos de dados diferentes.
+            // O Diretor de Equipa é servido; o Coordenador Nacional já não é.
             'Diretor de Equipa + Coordenador Nacional' => ['TeamDirector', 'NationalCoordinator'],
         ];
     }
@@ -408,7 +416,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $user = $this->userWithRole($role);
         $access = $this->routeAccessOnHomepage($user);
         // O papel continua a receber cartões (não é um routeAccess todo a false).
-        $this->assertTrue($access['reviewProposals']);
+        // «Rever Propostas» só para o Coordenador: o Nacional já não a tem.
+        $this->assertSame($role === 'Coordinator', $access['reviewProposals']);
         $this->assertTrue($access['processes']);
 
         foreach (self::COORDINATOR_REFUSED as $card) {

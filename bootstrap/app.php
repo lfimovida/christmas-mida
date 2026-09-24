@@ -110,6 +110,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
     })
 
