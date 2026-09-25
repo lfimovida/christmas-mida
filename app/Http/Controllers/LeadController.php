@@ -507,7 +507,7 @@ class LeadController extends Controller
                 'id' => $other->id,
                 'reference' => $other->reference(),
                 'origin_label' => $this->originLabel($other->origin()),
-                'source_label' => $this->sourceLabel($other->source),
+                'source_label' => $other->displaySourceLabel(),
                 'status' => $other->status,
                 'status_label' => Lead::statusLabel($other->status),
                 'is_closed' => $other->isClosed(),
@@ -1375,7 +1375,7 @@ class LeadController extends Controller
                         ]);
                     } else {
                         $row = array_merge($row, [
-                            Lead::sourceLabel($lead->source),
+                            $lead->displaySourceLabel(),
                             $this->interestLabel($lead->interest),
                         ]);
                     }
@@ -1631,7 +1631,7 @@ class LeadController extends Controller
             'email' => $lead->email,
             'phone' => $lead->phone,
             'source' => $lead->source,
-            'source_label' => $this->sourceLabel($lead->source),
+            'source_label' => $lead->displaySourceLabel(),
             'interest' => $lead->interest,
             'interest_label' => $this->interestLabel($lead->interest),
             'status' => $lead->status,

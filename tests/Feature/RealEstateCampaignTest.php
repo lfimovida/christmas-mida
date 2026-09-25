@@ -185,6 +185,39 @@ class RealEstateCampaignTest extends TestCase
         $this->assertSame(1, $consultant->notifications()->where('data->type', 'real_estate_campaign_lead')->count());
     }
 
+    /**
+     * A campaign lead reads «Campanha de Imobiliário» as its origin — on the
+     * lead page and in the CSV — not «Pessoais», and keeps it after the
+     * campaign is deleted. Its `source` stays `pessoal` (tabs and reports).
+     */
+    public function test_a_campaign_lead_reads_campanha_de_imobiliario_as_its_origin(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $ceo = $this->userWithRole('CEO');
+
+        $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'Da Campanha', 'phone' => '912345678'])
+            ->assertSessionHasNoErrors();
+        $lead = Lead::where('name', 'Da Campanha')->firstOrFail();
+        $this->assertSame('pessoal', $lead->source);
+        $other = Lead::create(['name' => 'Pessoal Normal', 'phone' => '913333333', 'source' => 'pessoal', 'status' => 'novo']);
+
+        $label = fn (Lead $l) => $this->actingAs($ceo)->get(route('leads.show', ['id' => $l->id]))
+            ->viewData('page')['props']['lead']['source_label'];
+        $this->assertSame('Campanha de Imobiliário', $label($lead));
+        $this->assertSame('Pessoais', $label($other));
+
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas']))->streamedContent();
+        $this->assertMatchesRegularExpression('/"?Da Campanha"?;[^\n]*;"?Campanha de Imobiliário"?;/', $csv);
+        $this->assertMatchesRegularExpression('/"?Pessoal Normal"?;[^\n]*;Pessoais;/', $csv);
+
+        // Deleting the campaign does not turn it back into «Pessoais».
+        $campaign->delete();
+        $this->assertSame('Campanha de Imobiliário', $label($lead->fresh()));
+    }
+
     /** The CSV export follows the campaign banner: only that campaign's leads. */
     public function test_the_export_follows_the_campaign_filter(): void
     {
