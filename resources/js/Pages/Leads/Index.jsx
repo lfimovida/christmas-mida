@@ -82,9 +82,14 @@ export default function Index({
     });
 
     const applyFilter = (patch) => {
+        // `filters` traz o filtro de campanha já resolvido (campaign_id +
+        // campaign_name); o servidor espera-o como `campanha`. Sem esta
+        // tradução, mudar de origem perdia o filtro em silêncio — e o
+        // ecrã continuava a dizer que estava filtrado. LF-100243.
+        const { campaign_id: campaignId, campaign_name: _name, ...rest } = filters || {};
         router.get(
             route("leads.index"),
-            { ...filters, view, ...patch },
+            { ...rest, campanha: campaignId || undefined, view, ...patch },
             { preserveState: true, preserveScroll: true, replace: true }
         );
     };
@@ -144,11 +149,11 @@ export default function Index({
                         >
                             Relatório
                         </Link>
-                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                        {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (
                             <a
-                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
                                 className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 Exportar CSV
@@ -161,6 +166,25 @@ export default function Index({
                 {flash?.success && (
                     <div className="mt-4 rounded-2xl bg-green-50 border border-green-200 text-green-800 px-4 py-2 text-sm">
                         {flash.success}
+                    </div>
+                )}
+
+                {/* LF-100243 — chegou-se aqui de uma campanha de imobiliário.
+                    A frase nomeia a campanha e a contagem é a das leads que
+                    estão mesmo na lista, não um número guardado noutro sítio. */}
+                {filters?.campaign_id && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3">
+                        <span className="text-sm text-primary">
+                            A mostrar apenas as leads da campanha <strong>{filters.campaign_name}</strong>
+                            {" "}({leads.length}).
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => applyFilter({ campanha: undefined })}
+                            className="text-xs font-bold text-accent hover:underline"
+                        >
+                            Ver todas as leads
+                        </button>
                     </div>
                 )}
 

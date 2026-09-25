@@ -9,6 +9,9 @@ import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
 import PropertyDocumentsCard from "@/Components/RealEstateProcesses/PropertyDocumentsCard";
 import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
+import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
+import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
+import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -386,7 +389,7 @@ function OwnerCard({ process, permissions, constants }) {
                                         ? "Contrato de Angariação pedido ao proprietário — à espera do contrato assinado"
                                         : rgpdSigned
                                             ? "Contrato de Angariação pendente — regista as condições e carrega o contrato preparado, ou o PDF assinado se o tens em papel"
-                                            : "Contrato de Angariação — podes já preparar as condições e o contrato; o pedido sai sozinho para o proprietário quando ele assinar o RGPD"}
+                                            : "Contrato de Angariação — podes já preparar as condições e o contrato; o pedido sai sozinho quando o proprietário assinar o RGPD"}
                             action={contract.document ? "Ver PDF" : null}
                             href={contract.document?.url}
                         />
@@ -415,7 +418,7 @@ function OwnerCard({ process, permissions, constants }) {
                         {contract.request?.awaiting && (
                             <div className="mt-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
                                 <p className="text-sm font-bold text-amber-900">Contrato recebido do proprietário — por validar</p>
-                                <p className="mt-1 text-xs text-amber-800">Enviado por ele em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
+                                <p className="mt-1 text-xs text-amber-800">Enviado pelo proprietário em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
                                     {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
                                     {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
@@ -426,7 +429,7 @@ function OwnerCard({ process, permissions, constants }) {
                             <p className="mt-2 ml-10 text-[11px] text-gray-500">
                                 {contract.request.email_failed
                                     ? "O pedido do contrato não chegou a sair — confirma o email do proprietário e pede outra vez."
-                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera que ele envie o contrato assinado.`}
+                                    : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera do contrato assinado.`}
                             </p>
                         )}
 
@@ -789,6 +792,20 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
     const saveStage = () => {
         if (selectedStage === process.stage) return;
         if ((constants.completedStages || []).includes(selectedStage) && !window.confirm(`Fechar o processo como «${selectedStage}»?`)) return;
+        // Entering the advertising stage publishes the house right away
+        // (Ricardo, 25/09): say so before it happens, and warn — not block —
+        // when the advertisement is still missing photos or text.
+        const advertised = constants.advertisedStages || [];
+        if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
+            const ad = process.advertising || {};
+            const lines = ad.house_vetoed
+                ? [`Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`]
+                : [`Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`];
+            if (!ad.house_vetoed && ad.photo_count === 0) lines.push("• Atenção: o anúncio ainda não tem fotografias.");
+            if (!ad.house_vetoed && !ad.has_listing_text) lines.push("• Atenção: o anúncio ainda não tem texto.");
+            lines.push("", "Continuar?");
+            if (!window.confirm(lines.join("\n"))) return;
+        }
         setSavingStage(true);
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
             preserveScroll: true,
@@ -875,6 +892,10 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <HouseCard process={process} permissions={permissions} />
                         <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
                         <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
+                        {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
+                        <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
+                        <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
+                        <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />

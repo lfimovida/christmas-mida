@@ -24,8 +24,10 @@ const toastErrors = (errors, fallback) =>
  */
 export default function MarketingCard({ process, canManage, stages = [] }) {
     const marketing = process.marketing || {};
-    // M3 — sem RGPD assinado e contrato registado não se faz marketing deste
-    // imóvel. As fotografias são públicas: carregá-las é publicá-las.
+    // M3 — sem RGPD assinado e contrato registado não se trabalha o anúncio
+    // deste imóvel. (Desde a LF-1421 carregar já NÃO é publicar: as
+    // fotografias só são visíveis fora da plataforma quando o imóvel estiver
+    // anunciado. O portão fica, pelo motivo certo.)
     const locked = !!marketing.locked_reason;
     const canWrite = canManage && !locked;
     // Starts collapsed until the process reaches «Marketing do Imóvel» — the stage this
@@ -159,9 +161,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">Marketing fechado</strong>
-                                {marketing.locked_reason} As fotografias do anúncio ficam visíveis publicamente,
-                                por isso só se carregam depois de a L&amp;F ter autorização para anunciar o imóvel.
-                                Podes continuar a remover o que já cá esteja.
+                                {marketing.locked_reason} Podes continuar a remover o que já cá esteja.
                             </span>
                         </p>
                     )}
@@ -171,16 +171,22 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="min-w-0">
                                 <h4 className="font-bold text-black text-sm">Fotografias do Anúncio <span className="text-gray-400 font-normal">({images.length})</span></h4>
-                                {/* Este é o ÚNICO sítio destes ecrãs onde um
-                                    ficheiro fica público. Os documentos do
-                                    imóvel (caderneta, certidão, certificado
-                                    energético) são do proprietário e vão para o
-                                    disco privado — carregá-los aqui por engano
-                                    punha-os à vista de toda a gente. */}
-                                <p className="text-xs font-bold text-amber-700 mt-1 flex items-center gap-1.5">
-                                    <FaGlobe className="w-3 h-3" />
-                                    Públicas — são as fotografias do anúncio do imóvel.
-                                </p>
+                                {/* LF-1421 — as fotografias já não estão no
+                                    disco público. Ficam visíveis fora da
+                                    plataforma exactamente enquanto o imóvel
+                                    estiver anunciado, e a frase segue esse
+                                    estado em vez de o afirmar por defeito. */}
+                                {marketing.publicly_visible ? (
+                                    <p className="text-xs font-bold text-amber-700 mt-1 flex items-start gap-1.5">
+                                        <FaGlobe className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                                        Visíveis ao público — o imóvel está anunciado no site.
+                                    </p>
+                                ) : (
+                                    <p className="text-xs font-bold text-green-700 mt-1 flex items-start gap-1.5">
+                                        <FaLock className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                                        Só visíveis aqui — o imóvel não está anunciado no site público.
+                                    </p>
+                                )}
                             </div>
                             {canWrite && (
                                 <>
@@ -198,7 +204,9 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                                 <span>
                                     Carrega aqui <strong>só fotografias do imóvel</strong>. Documentos —
                                     caderneta predial, certidão, certificado energético, cartão de cidadão —
-                                    vão no cartão <strong>Documentos do Imóvel</strong>, acima, onde ficam privados.
+                                    vão no cartão <strong>Documentos do Imóvel</strong>, acima. Estas fotografias
+                                    passam a estar à vista de toda a gente assim que o processo chegar a
+                                    «Anúncio do Imóvel».
                                 </span>
                             </p>
                         )}

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Lembrete DIÁRIO ao proprietário de cada processo de imobiliário cuja
- * pendência está do lado dele (decisão Margarida 09/09: «sempre diários; o
+ * pendência está do seu lado (decisão Margarida 09/09: «sempre diários; o
  * detalhe mostra a data do próximo»).
  *
  * Corre a cada minuto (como banks:send-daily-reminders) para respeitar a hora
@@ -24,7 +24,7 @@ class SendRealEstateOwnerReminders extends Command
 {
     protected $signature = 'reminders:real-estate-owner {--process= : Limitar a um processo} {--force : Ignorar a hora configurada (não ignora o envio de hoje)}';
 
-    protected $description = 'Envia o lembrete diário ao proprietário dos processos de imobiliário com pendência do lado dele.';
+    protected $description = 'Envia o lembrete diário ao proprietário dos processos de imobiliário com pendência do seu lado.';
 
     public function handle(): int
     {
