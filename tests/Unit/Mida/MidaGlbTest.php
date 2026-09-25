@@ -50,6 +50,55 @@ class MidaGlbTest extends TestCase
         }
     }
 
+    public function test_avatar_rejects_malformed_animations_without_server_error(): void
+    {
+        $path = $this->mutate(fn (&$json) => $json['animations'] = 'broken');
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            MidaGlb::validate($path, 'bust');
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_environment_needs_geometry_but_not_avatar_animations_or_morphs(): void
+    {
+        $path = $this->mutate(function (&$json) {
+            unset($json['animations']);
+            foreach ($json['meshes'] as &$mesh) {
+                unset($mesh['extras']['targetNames']);
+            }
+        });
+        try {
+            MidaGlb::validateEnvironment($path);
+            $this->addToAssertionCount(1);
+            $this->expectException(InvalidArgumentException::class);
+            MidaGlb::validate($path, 'full');
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_environment_rejects_external_resources_and_invalid_scene_nodes(): void
+    {
+        foreach ([
+            fn (&$json) => $json['images'][0]['uri'] = 'https://example.com/office.png',
+            fn (&$json) => $json['scenes'][$json['scene'] ?? 0]['nodes'] = [999999],
+        ] as $change) {
+            $path = $this->mutate($change);
+            try {
+                try {
+                    MidaGlb::validateEnvironment($path);
+                    $this->fail('O ambiente inválido foi aceite.');
+                } catch (InvalidArgumentException $e) {
+                    $this->addToAssertionCount(1);
+                }
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
     private function mutate(callable $change): string
     {
         $bytes = file_get_contents(__DIR__.'/../../../public/mida/avatar/mida.glb');

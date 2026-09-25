@@ -26,8 +26,12 @@ export default function MidaVisualAssetPreview({ auth, release, assetUrls, activ
                 <MidaAvatar height={300} state={state} assetUrls={assetUrls} />
             </section>
             <section className="rounded-lg shadow overflow-hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] p-4">
-                <h2 className="font-semibold">Corpo inteiro · ambiente fullscreen atual</h2>
-                <MidaAvatar height={Math.min(typeof window === "undefined" ? 600 : window.innerHeight * 0.7, 700)} state={state} variant="full" assetUrls={assetUrls} />
+                <div className="inline-block rounded-lg bg-white/85 px-3 py-2">
+                    <h2 className="font-semibold">Corpo inteiro · ambiente fullscreen</h2>
+                    <p className="text-xs">Ambiente: {assetUrls.environment ? "escritório 3D da release" : "visual atual"} · Câmara {assetUrls.scene?.camera_distance ?? 3.9} m · Luz {assetUrls.scene?.light_intensity ?? 1}× · Escala MIDA {assetUrls.scene?.model_scale ?? 1}×</p>
+                    {assetUrls.environment && <p className="text-xs">MIDA ({assetUrls.scene?.avatar_x ?? 0}, {assetUrls.scene?.avatar_y ?? 0}, {assetUrls.scene?.avatar_z ?? 0}) m · Escritório ({assetUrls.scene?.environment_x ?? 0}, {assetUrls.scene?.environment_y ?? 0}, {assetUrls.scene?.environment_z ?? 0}) m</p>}
+                </div>
+                <MidaAvatar height={Math.min(typeof window === "undefined" ? 600 : window.innerHeight * 0.7, 700)} state={state} variant="full" assetUrls={assetUrls} sceneConfig={assetUrls.scene} />
             </section>
             <p className="text-xs text-gray-600">Preview visual apenas. Conversa, dados e voz não são abertos nesta página.</p>
         </main>

@@ -41,6 +41,12 @@ class MidaVisualAssetsTest extends TestCase
         return new UploadedFile(public_path("mida/avatar/{$name}"), $name, 'model/gltf-binary', null, true);
     }
 
+    private function officeGlb(): UploadedFile
+    {
+        // No office GLB is available yet; the current full model supplies valid self-contained GLB bytes.
+        return new UploadedFile(public_path('mida/avatar/mida-full.glb'), 'office.glb', 'model/gltf-binary', null, true);
+    }
+
     private function release(User $manager, ?int $bustSource = null): int
     {
         $data = ['note' => 'Nova versão', 'full_glb' => $this->glb('full')];
@@ -239,5 +245,157 @@ class MidaVisualAssetsTest extends TestCase
 
         $this->assertNull(MidaVisualAssets::activeUrls());
         $this->actingAs($viewer)->get($url)->assertNotFound();
+    }
+
+    public function test_environment_and_scene_are_private_until_activation_and_reusable_explicitly(): void
+    {
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('MarketingDirector', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('MarketingDirector');
+        $manager = $this->manager();
+        $scene = array_replace(MidaVisualAssets::SCENE_DEFAULTS, [
+            'camera_distance' => 4.5, 'camera_target_y' => 0.95, 'light_intensity' => 1.2,
+            'model_scale' => 0.9, 'avatar_x' => 0.7, 'avatar_z' => -0.5,
+            'environment_x' => -1.0, 'environment_scale' => 1.3,
+        ]);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Ambiente de teste', 'bust_glb' => $this->glb('bust'), 'full_glb' => $this->glb('full'),
+            'environment_mode' => 'upload', 'environment_glb' => $this->officeGlb(),
+            'scene_mode' => 'new', 'scene' => $scene,
+        ])->assertRedirect();
+        $first = (int) DB::table('mida_visual_releases')->max('id');
+        $record = DB::table('mida_visual_releases')->find($first);
+        $environment = MidaVisualAssets::environment($record);
+        $preview = MidaVisualAssets::urls($record, true);
+        $active = MidaVisualAssets::urls($record);
+
+        $this->assertSame('office.glb', $environment['original_name']);
+        $this->assertEquals($scene, MidaVisualAssets::sceneConfig($record));
+        $this->assertNull(MidaVisualAssets::activeUrls());
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $first))
+            ->assertInertia(fn (Assert $page) => $page->component('Admin/MidaVisualAssetPreview')
+                ->where('assetUrls.environment', $preview['environment'])
+                ->where('assetUrls.scene.avatar_x', 0.7));
+        $this->actingAs($manager)->get($preview['environment'])->assertOk()->assertHeader('Content-Type', 'model/gltf-binary');
+        $this->actingAs($viewer)->get($preview['environment'])->assertForbidden();
+        $this->actingAs($viewer)->get($active['environment'])->assertNotFound();
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 0])->assertRedirect();
+        $this->assertSame($active, MidaVisualAssets::activeUrls());
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))
+            ->assertJsonPath('environment', $active['environment'])
+            ->assertJsonPath('scene.avatar_x', 0.7);
+        $this->actingAs($viewer)->get($active['environment'])->assertOk();
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Só muda a nota', 'bust_source_release_id' => $first, 'full_source_release_id' => $first,
+            'environment_mode' => 'reuse', 'environment_source_release_id' => $first,
+            'scene_mode' => 'reuse', 'scene_source_release_id' => $first,
+        ])->assertRedirect();
+        $second = DB::table('mida_visual_releases')->orderByDesc('id')->first();
+        $this->assertSame($environment['path'], MidaVisualAssets::environment($second)['path']);
+        $this->assertSame($first, MidaVisualAssets::environment($second)['source_release_id']);
+        $this->assertSame($first, MidaVisualAssets::sceneConfig($second)['source_release_id']);
+        $this->assertEquals($scene, array_intersect_key(MidaVisualAssets::sceneConfig($second), $scene));
+        $this->assertSame($first, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Só muda o escritório', 'bust_source_release_id' => $first, 'full_source_release_id' => $first,
+            'environment_mode' => 'upload', 'environment_glb' => $this->officeGlb(),
+            'scene_mode' => 'reuse', 'scene_source_release_id' => $first,
+        ])->assertRedirect();
+        $third = DB::table('mida_visual_releases')->orderByDesc('id')->first();
+        $this->assertNotSame($environment['path'], MidaVisualAssets::environment($third)['path']);
+        $this->assertSame($first, MidaVisualAssets::sceneConfig($third)['source_release_id']);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Só muda a cena', 'bust_source_release_id' => $first, 'full_source_release_id' => $first,
+            'environment_mode' => 'reuse', 'environment_source_release_id' => $third->id,
+            'scene_mode' => 'new', 'scene' => array_replace(MidaVisualAssets::SCENE_DEFAULTS, ['camera_distance' => 3.5, 'avatar_x' => 1]),
+        ])->assertRedirect();
+        $fourth = DB::table('mida_visual_releases')->orderByDesc('id')->first();
+        $this->assertSame($third->id, MidaVisualAssets::environment($fourth)['source_release_id']);
+        $this->assertSame(3.5, MidaVisualAssets::sceneConfig($fourth)['camera_distance']);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $fourth->id), ['expected_revision' => 1])->assertRedirect();
+        $this->assertSame(3.5, MidaVisualAssets::activeUrls()['scene']['camera_distance']);
+        $this->assertSame(MidaVisualAssets::urls($fourth)['environment'], MidaVisualAssets::activeUrls()['environment']);
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 2, 'reason' => 'Rollback do escritório'])->assertRedirect();
+        $this->assertSame($active, MidaVisualAssets::activeUrls());
+    }
+
+    public function test_missing_environment_falls_back_without_disabling_active_avatar(): void
+    {
+        $manager = $this->manager();
+        $old = $this->release($manager);
+        $this->assertNull(MidaVisualAssets::urls(DB::table('mida_visual_releases')->find($old))['environment']);
+        $this->assertSame(MidaVisualAssets::SCENE_DEFAULTS, MidaVisualAssets::sceneConfig(DB::table('mida_visual_releases')->find($old)));
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Escritório frágil', 'bust_source_release_id' => $old, 'full_source_release_id' => $old,
+            'environment_mode' => 'upload', 'environment_glb' => $this->officeGlb(),
+        ])->assertRedirect();
+        $id = (int) DB::table('mida_visual_releases')->max('id');
+        $record = DB::table('mida_visual_releases')->find($id);
+        $environment = MidaVisualAssets::environment($record);
+        $previewUrl = MidaVisualAssets::urls($record, true)['environment'];
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
+        Storage::disk('private')->put($environment['path'], 'alterado');
+
+        $urls = MidaVisualAssets::activeUrls();
+        $this->assertNotNull($urls['bust']);
+        $this->assertNotNull($urls['full']);
+        $this->assertNull($urls['environment']);
+        $this->assertSame(MidaVisualAssets::SCENE_DEFAULTS, $urls['scene']);
+        $this->actingAs($manager)->get($previewUrl)->assertNotFound();
+        Storage::disk('private')->delete($environment['path']);
+        $this->assertNull(MidaVisualAssets::activeUrls()['environment']);
+    }
+
+    public function test_invalid_environment_inputs_and_unauthorized_upload_are_rejected(): void
+    {
+        $manager = $this->manager();
+        $base = ['note' => 'Inválido', 'bust_glb' => $this->glb('bust'), 'full_glb' => $this->glb('full')];
+        $this->actingAs(User::factory()->create())->post(route('admin.mida-assets.store'), $base + [
+            'environment_mode' => 'upload', 'environment_glb' => $this->officeGlb(),
+        ])->assertForbidden();
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $base + [
+            'environment_mode' => 'upload', 'environment_glb' => UploadedFile::fake()->createWithContent('office.glb', 'not a GLB'),
+        ])->assertSessionHasErrors('environment_glb');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $base + [
+            'environment_mode' => 'upload', 'environment_glb' => UploadedFile::fake()->create('huge.glb', 65537),
+        ])->assertSessionHasErrors('environment_glb');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $base + [
+            'environment_mode' => 'upload', 'environment_glb' => new UploadedFile(public_path('mida/avatar/mida-full.glb'), 'office.gltf', 'model/gltf-binary', null, true),
+        ])->assertSessionHasErrors('environment_glb');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $base + [
+            'scene_mode' => 'new', 'scene' => array_replace(MidaVisualAssets::SCENE_DEFAULTS, ['camera_distance' => 99]),
+        ])->assertSessionHasErrors('scene.camera_distance');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $base + [
+            'scene_mode' => 'new', 'scene' => array_replace(MidaVisualAssets::SCENE_DEFAULTS, ['unexpected' => 1]),
+        ])->assertSessionHasErrors('scene');
+        $this->assertSame(0, DB::table('mida_visual_releases')->count());
+    }
+
+    public function test_inactive_scene_form_values_do_not_block_defaults_or_reuse(): void
+    {
+        $manager = $this->manager();
+        $first = $this->release($manager);
+        $assets = ['bust_source_release_id' => $first, 'full_source_release_id' => $first];
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $assets + [
+            'note' => 'Cena default', 'scene_mode' => 'default', 'scene' => ['camera_distance' => 'invalid'],
+        ])->assertRedirect();
+        $second = DB::table('mida_visual_releases')->orderByDesc('id')->first();
+        $this->assertSame(MidaVisualAssets::SCENE_DEFAULTS, MidaVisualAssets::sceneConfig($second));
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $assets + [
+            'note' => 'Cena reutilizada', 'scene_mode' => 'reuse', 'scene_source_release_id' => $second->id,
+            'scene' => ['camera_distance' => 'invalid'],
+        ])->assertRedirect();
+        $third = DB::table('mida_visual_releases')->orderByDesc('id')->first();
+        $this->assertSame($second->id, MidaVisualAssets::sceneConfig($third)['source_release_id']);
     }
 }

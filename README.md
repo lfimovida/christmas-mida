@@ -146,6 +146,8 @@ Ao acrescentar um novo serviço que reutilize esta imagem (worker de filas, tare
 1. Build the frontend: `npm run build`
 2. Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
 
+**MIDA visual releases (DEV rollout):** Set `MIDA_VISUAL_ASSETS_ENABLED=true` in DEV configuration. After deploying the code, run `php artisan config:clear`, `php artisan migrate --force`, then `php artisan mida:bootstrap-visual-release` from the application directory. The command imports the GLB files currently shipped in `public/mida/avatar/` into private versioned storage, creates the first active release and activation event, and is safe to repeat. It does not import releases or history from any local database. If the source files are missing or releases already exist in an inconsistent state, the command fails without creating a release. Do not run it against a local database containing manual test releases to prepare DEV.
+
 **Important:** After changing `vite.config.js`, you MUST rebuild and commit the new build folder.
 
 **Base Path Configuration:**

@@ -1,9 +1,32 @@
-import { forwardRef, useEffect } from "react";
+import { Component, Suspense, forwardRef, useEffect, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
-import { ContactShadows } from "@react-three/drei";
+import { ContactShadows, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import MidaModel from "./MidaModel";
+import MidaEnvironment from "./MidaEnvironment";
+
+class EnvironmentBoundary extends Component {
+    constructor(props) {
+        super(props);
+        this.state = { failed: false };
+    }
+
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+
+    componentDidCatch(error) {
+        console.error("Mida: escritório 3D indisponível; a mostrar o avatar sem escritório.", error);
+        this.props.onError();
+    }
+
+    render() {
+        return this.state.failed
+            ? <Html center><p role="alert" className="rounded bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>
+            : this.props.children;
+    }
+}
 
 /**
  * Image-based lighting without any network fetch: three's procedural
@@ -28,6 +51,20 @@ function StudioEnvironment({ intensity = 0.32 }) {
     return null;
 }
 
+function CameraTarget({ variant, config }) {
+    const { camera, invalidate } = useThree();
+    useEffect(() => {
+        const full = variant === "full";
+        const y = full ? config?.camera_target_y ?? 0.86 : -0.02;
+        camera.position.set(full ? config?.camera_x ?? 0 : 0, y, full ? config?.camera_distance ?? 3.9 : 0.62);
+        camera.fov = full ? 34 : 30;
+        camera.lookAt(0, y, 0);
+        camera.updateProjectionMatrix();
+        invalidate();
+    }, [camera, invalidate, variant, config?.camera_distance, config?.camera_x, config?.camera_target_y]);
+    return null;
+}
+
 /**
  * The R3F canvas for the Mida avatar. Transparent background so it sits on
  * whatever gradient/header the caller places behind it. No drei
@@ -35,9 +72,14 @@ function StudioEnvironment({ intensity = 0.32 }) {
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null }, ref) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null }, ref) {
+    const light = variant === "full" ? sceneConfig?.light_intensity ?? 1 : 1;
+    const [failedOffice, setFailedOffice] = useState(null);
+    const requestedOffice = variant === "full" ? assetUrls?.environment : null;
+    const office = requestedOffice === failedOffice ? null : requestedOffice;
     return (
         <Canvas
+            shadows={!!office}
             gl={{
                 alpha: true,
                 antialias: true,
@@ -59,22 +101,28 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
                     ? { position: [0, 0.86, 3.9], fov: 34 }
                     : { position: [0, -0.02, 0.62], fov: 30 }
             }
-            onCreated={({ camera }) => camera.lookAt(0, variant === "full" ? 0.86 : -0.02, 0)}
         >
-            <StudioEnvironment />
-            <ambientLight intensity={0.18} />
+            <CameraTarget variant={variant} config={sceneConfig} />
+            <StudioEnvironment intensity={0.32 * light} />
+            <ambientLight intensity={0.18 * light} />
             {/* Warm key light, front-top-right. */}
-            <directionalLight position={[0.6, 0.8, 1]} intensity={0.85} color="#fff1d6" />
+            <directionalLight position={office ? [5, 8, 5] : [0.6, 0.8, 1]} intensity={0.85 * light} color="#fff1d6" castShadow={!!office} shadow-mapSize={[1024, 1024]} shadow-camera-left={-10} shadow-camera-right={10} shadow-camera-top={10} shadow-camera-bottom={-10} />
             {/* Soft fill from the front-left, cooler. */}
-            <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3} color="#e8f0ff" />
+            <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3 * light} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
-            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} />
+            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45 * light} color="#bcd8ff" />
+            {office && <EnvironmentBoundary key={office} onError={() => setFailedOffice(office)}>
+                <Suspense fallback={<Html center><p role="status" className="rounded bg-white/90 p-2 text-xs">A carregar escritório 3D…</p></Html>}>
+                    <MidaEnvironment url={office} config={sceneConfig} />
+                </Suspense>
+            </EnvironmentBoundary>}
+            {requestedOffice && !office && <Html center><p role="alert" className="rounded bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>}
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} />
             {/* Full body only: without a contact shadow she reads as pasted onto the gradient
                 rather than standing on anything. The bust has no feet, so it needs none. */}
-            {variant === "full" && (
+            {variant === "full" && !office && (
                 <ContactShadows
-                    position={[0, 0.01, 0]}
+                    position={[sceneConfig?.avatar_x ?? 0, (sceneConfig?.avatar_y ?? 0) + 0.01, sceneConfig?.avatar_z ?? 0]}
                     opacity={0.42}
                     scale={4}
                     blur={2.4}

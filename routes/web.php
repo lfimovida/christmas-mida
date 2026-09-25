@@ -284,12 +284,14 @@ Route::group(['prefix' => 'publico'], function () {
 Route::middleware('auth')->group(function () {
     // MIDA visual releases: disabled outside environments that opt in explicitly.
     Route::get('/mida/visual-assets/current', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'current'])->name('mida.visual-assets.current');
-    Route::get('/mida/visual-assets/{release}/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeFile'])->whereNumber('release')->name('mida.visual-assets.file');
+    Route::get('/mida/visual-assets/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeEnvironment'])->whereNumber('release')->name('mida.visual-assets.environment');
+    Route::get('/mida/visual-assets/{release}/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeFile'])->whereNumber('release')->where('slot', 'bust|full')->name('mida.visual-assets.file');
     Route::prefix('admin/mida-assets')->name('admin.mida-assets.')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'index'])->name('index');
         Route::post('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'store'])->middleware('throttle:10,1')->name('store');
         Route::get('/{release}/preview', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'preview'])->whereNumber('release')->name('preview');
         Route::get('/{release}/files/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewFile'])->whereNumber('release')->name('file');
+        Route::get('/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewEnvironment'])->whereNumber('release')->name('environment');
         Route::post('/{release}/activate', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activate'])->whereNumber('release')->name('activate');
         Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->name('destroy');
     });

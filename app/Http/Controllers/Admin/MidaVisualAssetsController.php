@@ -43,9 +43,11 @@ class MidaVisualAssetsController extends Controller
                 'id' => $release->id,
                 'note' => $release->note,
                 'created_at' => $release->created_at,
-                'creator_name' => $release->creator_name ?? 'Utilizador removido',
+                'creator_name' => $release->creator_name ?? 'Sem utilizador registado',
                 'bust' => MidaVisualAssets::asset($release, 'bust'),
                 'full' => MidaVisualAssets::asset($release, 'full'),
+                'environment' => MidaVisualAssets::environment($release),
+                'scene' => MidaVisualAssets::sceneConfig($release),
             ]);
         $events = DB::table('mida_visual_activation_events as events')
             ->leftJoin('users', 'users.id', '=', 'events.actor_id')
@@ -70,10 +72,33 @@ class MidaVisualAssetsController extends Controller
             'full_glb' => ['nullable', 'file', 'max:32768'],
             'bust_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
             'full_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
+            'environment_mode' => ['nullable', 'in:default,upload,reuse'],
+            'environment_glb' => ['nullable', 'file', 'max:65536'],
+            'environment_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
+            'scene_mode' => ['nullable', 'in:default,new,reuse'],
+            'scene_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
+            'scene' => ['exclude_unless:scene_mode,new', 'required', 'array:camera_distance,camera_x,camera_target_y,light_intensity,model_scale,avatar_x,avatar_y,avatar_z,avatar_rotation_y,environment_x,environment_y,environment_z,environment_rotation_y,environment_scale'],
+            'scene.camera_distance' => ['required_if:scene_mode,new', 'numeric', 'between:2,12'],
+            'scene.camera_x' => ['required_if:scene_mode,new', 'numeric', 'between:-5,5'],
+            'scene.camera_target_y' => ['required_if:scene_mode,new', 'numeric', 'between:0,3'],
+            'scene.light_intensity' => ['required_if:scene_mode,new', 'numeric', 'between:0.2,2'],
+            'scene.model_scale' => ['required_if:scene_mode,new', 'numeric', 'between:0.5,2'],
+            'scene.avatar_x' => ['required_if:scene_mode,new', 'numeric', 'between:-5,5'],
+            'scene.avatar_y' => ['required_if:scene_mode,new', 'numeric', 'between:-1,1'],
+            'scene.avatar_z' => ['required_if:scene_mode,new', 'numeric', 'between:-5,5'],
+            'scene.avatar_rotation_y' => ['required_if:scene_mode,new', 'numeric', 'between:-180,180'],
+            'scene.environment_x' => ['required_if:scene_mode,new', 'numeric', 'between:-20,20'],
+            'scene.environment_y' => ['required_if:scene_mode,new', 'numeric', 'between:-20,20'],
+            'scene.environment_z' => ['required_if:scene_mode,new', 'numeric', 'between:-20,20'],
+            'scene.environment_rotation_y' => ['required_if:scene_mode,new', 'numeric', 'between:-180,180'],
+            'scene.environment_scale' => ['required_if:scene_mode,new', 'numeric', 'between:0.1,10'],
         ], [
             'bust_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
             'full_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
+            'environment_glb.uploaded' => 'O GLB do ambiente excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
         ]);
+        $data['environment_mode'] ??= 'default';
+        $data['scene_mode'] ??= 'default';
 
         $assets = [];
         foreach (['bust', 'full'] as $slot) {
@@ -110,6 +135,71 @@ class MidaVisualAssetsController extends Controller
             }
         }
 
+        $environment = null;
+        $environmentFile = $request->file('environment_glb');
+        $environmentSource = $data['environment_source_release_id'] ?? null;
+        if ($data['environment_mode'] === 'upload') {
+            if (! $environmentFile || $environmentSource) {
+                throw ValidationException::withMessages(['environment_glb' => 'Escolha apenas um GLB para o ambiente.']);
+            }
+            if (strtolower($environmentFile->getClientOriginalExtension()) !== 'glb') {
+                throw ValidationException::withMessages(['environment_glb' => 'É necessário um ficheiro .glb.']);
+            }
+            $mime = $environmentFile->getMimeType();
+            if (! in_array($mime, ['model/gltf-binary', 'application/octet-stream'], true)) {
+                throw ValidationException::withMessages(['environment_glb' => 'O tipo de ficheiro do ambiente 3D é inválido.']);
+            }
+            try {
+                MidaGlb::validateEnvironment($environmentFile->getRealPath());
+            } catch (\InvalidArgumentException $e) {
+                throw ValidationException::withMessages(['environment_glb' => $e->getMessage()]);
+            }
+            $environment = [
+                'original_name' => $environmentFile->getClientOriginalName(),
+                'mime' => $mime,
+                'size' => $environmentFile->getSize(),
+                'hash' => hash_file('sha256', $environmentFile->getRealPath()),
+            ];
+        } elseif ($data['environment_mode'] === 'reuse') {
+            if ($environmentFile || ! $environmentSource) {
+                throw ValidationException::withMessages(['environment_source_release_id' => 'Escolha uma release de origem para o ambiente.']);
+            }
+            $source = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($environmentSource);
+            $environment = $source ? MidaVisualAssets::environment($source) : null;
+            if (! $environment) {
+                throw ValidationException::withMessages(['environment_source_release_id' => 'Esta release não tem um ambiente 3D disponível.']);
+            }
+            if (! MidaVisualAssets::assetPresent($environment)) {
+                throw ValidationException::withMessages(['environment_source_release_id' => 'O GLB da release de origem está indisponível ou foi alterado.']);
+            }
+            $environment['source_release_id'] = $environmentSource;
+        } elseif ($environmentFile || $environmentSource) {
+            throw ValidationException::withMessages(['environment_mode' => 'Escolha um modo para o ambiente 3D.']);
+        }
+
+        $sceneSource = $data['scene_source_release_id'] ?? null;
+        if ($data['scene_mode'] === 'new') {
+            if ($sceneSource) {
+                throw ValidationException::withMessages(['scene_source_release_id' => 'Escolha apenas uma configuração da cena.']);
+            }
+            $scene = array_map('floatval', $data['scene']);
+        } elseif ($data['scene_mode'] === 'reuse') {
+            if (! $sceneSource) {
+                throw ValidationException::withMessages(['scene_source_release_id' => 'Escolha uma release de origem para a cena.']);
+            }
+            $source = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($sceneSource);
+            if (! $source) {
+                throw ValidationException::withMessages(['scene_source_release_id' => 'A release de origem já não está disponível.']);
+            }
+            $scene = MidaVisualAssets::sceneConfig($source);
+            $scene['source_release_id'] = $sceneSource;
+        } else {
+            if ($sceneSource) {
+                throw ValidationException::withMessages(['scene_mode' => 'Escolha um modo para a cena.']);
+            }
+            $scene = MidaVisualAssets::SCENE_DEFAULTS;
+        }
+
         $stored = [];
         try {
             foreach (['bust', 'full'] as $slot) {
@@ -123,10 +213,21 @@ class MidaVisualAssetsController extends Controller
                 }
             }
 
+            if ($environmentFile) {
+                $path = $environmentFile->store('mida-visual', 'private');
+                if (! $path) {
+                    throw new \RuntimeException('Não foi possível guardar o ambiente 3D no storage privado.');
+                }
+                $stored[] = $path;
+                $environment['path'] = $path;
+            }
+
             $id = DB::table('mida_visual_releases')->insertGetId([
                 'note' => $data['note'],
                 'bust' => json_encode($assets['bust'], JSON_THROW_ON_ERROR),
                 'full' => json_encode($assets['full'], JSON_THROW_ON_ERROR),
+                'environment' => $environment ? json_encode($environment, JSON_THROW_ON_ERROR) : null,
+                'scene_config' => json_encode($scene, JSON_THROW_ON_ERROR),
                 'created_by' => $request->user()->id,
                 'created_at' => now(),
             ]);
@@ -219,6 +320,13 @@ class MidaVisualAssetsController extends Controller
         return $this->serve($release, $slot, $hash, true);
     }
 
+    public function previewEnvironment(Request $request, int $release, string $hash)
+    {
+        $this->manage($request);
+
+        return $this->serveEnvironment($release, $hash, true);
+    }
+
     public function activeFile(Request $request, int $release, string $slot, string $hash)
     {
         $this->viewer($request);
@@ -227,6 +335,14 @@ class MidaVisualAssetsController extends Controller
         abort_unless(DB::table('mida_visual_activation_events')->where('to_release_id', $release)->exists(), 404);
 
         return $this->serve($release, $slot, $hash, false);
+    }
+
+    public function activeEnvironment(Request $request, int $release, string $hash)
+    {
+        $this->viewer($request);
+        abort_unless(DB::table('mida_visual_activation_events')->where('to_release_id', $release)->exists(), 404);
+
+        return $this->serveEnvironment($release, $hash, false);
     }
 
     public function current(Request $request)
@@ -248,6 +364,22 @@ class MidaVisualAssetsController extends Controller
         abort_unless(MidaVisualAssets::assetPresent($asset), 404);
 
         return Storage::disk('private')->response($asset['path'], "mida-{$slot}.glb", [
+            'Content-Type' => 'model/gltf-binary',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => $preview ? 'private, no-store' : 'private, max-age=31536000, immutable',
+        ]);
+    }
+
+    private function serveEnvironment(int $release, string $hash, bool $preview)
+    {
+        $record = DB::table('mida_visual_releases')
+            ->when($preview, fn ($query) => $query->whereNull('deleted_at'))
+            ->find($release);
+        abort_unless($record, 404);
+        $asset = MidaVisualAssets::environment($record);
+        abort_unless($asset && hash_equals($asset['hash'], $hash) && MidaVisualAssets::assetPresent($asset), 404);
+
+        return Storage::disk('private')->response($asset['path'], 'mida-environment.glb', [
             'Content-Type' => 'model/gltf-binary',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => $preview ? 'private, no-store' : 'private, max-age=31536000, immutable',

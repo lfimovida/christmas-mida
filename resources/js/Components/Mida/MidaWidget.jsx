@@ -752,6 +752,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 className="w-full h-full"
                                 lipSync={speech}
                                 assetUrls={currentVisualAssets}
+                                sceneConfig={currentVisualAssets?.scene}
                             />
                         </div>
 

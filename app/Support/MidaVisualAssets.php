@@ -8,6 +8,23 @@ use Illuminate\Support\Facades\Storage;
 
 class MidaVisualAssets
 {
+    public const SCENE_DEFAULTS = [
+        'camera_distance' => 3.9,
+        'camera_x' => 0,
+        'camera_target_y' => 0.86,
+        'light_intensity' => 1,
+        'model_scale' => 1,
+        'avatar_x' => 0,
+        'avatar_y' => 0,
+        'avatar_z' => 0,
+        'avatar_rotation_y' => 0,
+        'environment_x' => 0,
+        'environment_y' => 0,
+        'environment_z' => 0,
+        'environment_rotation_y' => 0,
+        'environment_scale' => 1,
+    ];
+
     public static function activeRelease(): ?object
     {
         return DB::table('mida_visual_active as active')
@@ -20,6 +37,18 @@ class MidaVisualAssets
     public static function asset(object $release, string $slot): array
     {
         return json_decode($release->{$slot}, true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    public static function environment(object $release): ?array
+    {
+        return $release->environment ? json_decode($release->environment, true, flags: JSON_THROW_ON_ERROR) : null;
+    }
+
+    public static function sceneConfig(object $release): array
+    {
+        return $release->scene_config
+            ? array_merge(self::SCENE_DEFAULTS, json_decode($release->scene_config, true, flags: JSON_THROW_ON_ERROR))
+            : self::SCENE_DEFAULTS;
     }
 
     public static function filesPresent(object $release): bool
@@ -54,6 +83,20 @@ class MidaVisualAssets
                 'hash' => $asset['hash'],
             ], false);
         }
+
+        $environment = self::environment($release);
+        $urls['environment'] = null;
+        if ($environment) {
+            if (self::assetPresent($environment)) {
+                $urls['environment'] = route($preview ? 'admin.mida-assets.environment' : 'mida.visual-assets.environment', [
+                    'release' => $release->id,
+                    'hash' => $environment['hash'],
+                ], false);
+            } else {
+                Log::warning('MIDA visual release environment is unavailable', ['release_id' => $release->id]);
+            }
+        }
+        $urls['scene'] = self::sceneConfig($release);
 
         return $urls;
     }

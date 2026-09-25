@@ -10,9 +10,21 @@ const formatDate = (value) => {
     });
 };
 
+const sceneGroups = [
+    ["MIDA", [["avatar_x", "Posição X (m)", -5, 5, 0.1], ["avatar_y", "Posição Y (m)", -1, 1, 0.1], ["avatar_z", "Posição Z (m)", -5, 5, 0.1], ["avatar_rotation_y", "Rotação Y (°)", -180, 180, 1], ["model_scale", "Escala", 0.5, 2, 0.05]]],
+    ["Escritório", [["environment_x", "Posição X (m)", -20, 20, 0.1], ["environment_y", "Posição Y (m)", -20, 20, 0.1], ["environment_z", "Posição Z (m)", -20, 20, 0.1], ["environment_rotation_y", "Rotação Y (°)", -180, 180, 1], ["environment_scale", "Escala", 0.1, 10, 0.1]]],
+    ["Câmara", [["camera_x", "Posição X (m)", -5, 5, 0.1], ["camera_distance", "Distância (m)", 2, 12, 0.1], ["camera_target_y", "Altura do enquadramento (m)", 0, 3, 0.01]]],
+    ["Luz", [["light_intensity", "Intensidade (×)", 0.2, 2, 0.1]]],
+];
+
 export default function MidaVisualAssets({ auth, releases = [], activeReleaseId = null, revision = 0, events = [], uploadTooLarge = false }) {
     const { data, setData, post, processing, errors } = useForm({
         bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "", note: "",
+        environment_mode: "default", environment_glb: null, environment_source_release_id: "",
+        scene_mode: "default", scene_source_release_id: "",
+        scene: { camera_distance: 3.9, camera_x: 0, camera_target_y: 0.86, light_intensity: 1, model_scale: 1,
+            avatar_x: 0, avatar_y: 0, avatar_z: 0, avatar_rotation_y: 0,
+            environment_x: 0, environment_y: 0, environment_z: 0, environment_rotation_y: 0, environment_scale: 1 },
     });
     const [actionError, setActionError] = useState("");
     const [serverRejectedUpload, setServerRejectedUpload] = useState(false);
@@ -49,7 +61,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
             <header className="space-y-3">
                 <div>
                     <h1 className="text-2xl font-bold text-primary">Assets visuais da MIDA</h1>
-                    <p className="mt-1 text-sm text-gray-600">Crie e reveja versões do busto e do corpo inteiro antes de as ativar.</p>
+                    <p className="mt-1 text-sm text-gray-600">Crie e reveja versões do avatar e do ambiente fullscreen antes de as ativar.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-gray-600">
                     <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Ambiente DEV</span>
@@ -60,9 +72,9 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
             <form onSubmit={(e) => { e.preventDefault(); post(route("admin.mida-assets.store"), { forceFormData: true }); }} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6 space-y-5">
                 <div>
                     <h2 className="text-lg font-semibold text-gray-900">Nova release</h2>
-                    <p className="mt-1 text-sm text-gray-600">Para cada asset, carregue um GLB ou escolha uma release existente.</p>
+                    <p className="mt-1 text-sm text-gray-600">Para cada avatar, carregue um GLB ou escolha uma release existente. O escritório 3D é opcional.</p>
                 </div>
-                {(uploadTooLarge || serverRejectedUpload) && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">O upload excedeu o limite deste servidor. Reduza o tamanho dos ficheiros GLB e tente novamente.</p>}
+                {(uploadTooLarge || serverRejectedUpload) && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">O upload excedeu o limite deste servidor. Reduza o tamanho dos ficheiros e tente novamente.</p>}
                 {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="min-w-0 rounded-lg border border-gray-200 p-4">
                     <legend className="px-1 font-medium text-gray-900">{label}</legend>
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -79,6 +91,52 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                         </label>
                     </div>
                 </fieldset>)}
+                <fieldset className="min-w-0 rounded-lg border border-gray-200 p-4 space-y-3">
+                    <legend className="px-1 font-medium text-gray-900">Ambiente 3D · escritório</legend>
+                    <p className="text-xs text-gray-600">GLB autocontido até 64 MB. O escritório e a MIDA aparecem na mesma cena fullscreen. Sem GLB, mantém-se o visual atual.</p>
+                    <label className="block text-sm text-gray-700">Ambiente desta release
+                        <select value={data.environment_mode} onChange={(e) => setData({ ...data, environment_mode: e.target.value, environment_glb: null, environment_source_release_id: "" })} className="mt-1 block w-full rounded border-gray-300 text-sm">
+                            <option value="default">Sem escritório 3D</option><option value="upload">Enviar GLB do escritório</option><option value="reuse">Reutilizar de outra release</option>
+                        </select>
+                    </label>
+                    {data.environment_mode === "upload" && <label className="block text-sm text-gray-700">Novo ambiente GLB
+                        <input type="file" accept=".glb,model/gltf-binary" onChange={(e) => setData("environment_glb", e.target.files?.[0] ?? null)} className="mt-1 block w-full min-w-0 text-sm" />
+                    </label>}
+                    {data.environment_mode === "reuse" && <label className="block text-sm text-gray-700">Release de origem
+                        <select value={data.environment_source_release_id} onChange={(e) => setData("environment_source_release_id", e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
+                            <option value="">Selecionar release</option>
+                            {releases.filter((release) => release.environment).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.environment.original_name}</option>)}
+                        </select>
+                    </label>}
+                    {(errors.environment_mode || errors.environment_glb || errors.environment_source_release_id) && <p className="text-xs text-red-600">{errors.environment_mode || errors.environment_glb || errors.environment_source_release_id}</p>}
+                </fieldset>
+                <fieldset className="min-w-0 rounded-lg border border-gray-200 p-4 space-y-3">
+                    <legend className="px-1 font-medium text-gray-900">Configuração da cena · fullscreen</legend>
+                    <label className="block text-sm text-gray-700">Configuração desta release
+                        <select value={data.scene_mode} onChange={(e) => setData({ ...data, scene_mode: e.target.value, scene_source_release_id: "" })} className="mt-1 block w-full rounded border-gray-300 text-sm">
+                            <option value="default">Valores atuais</option><option value="new">Ajustar valores</option><option value="reuse">Reutilizar de outra release</option>
+                        </select>
+                    </label>
+                    {data.scene_mode === "reuse" && <label className="block text-sm text-gray-700">Release de origem
+                        <select value={data.scene_source_release_id} onChange={(e) => setData("scene_source_release_id", e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
+                            <option value="">Selecionar release</option>
+                            {releases.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                        </select>
+                    </label>}
+                    {data.scene_mode === "new" && <div className="space-y-4">
+                        <p className="text-xs text-gray-600">Metros no espaço 3D; rotação em graus. Ajuste no preview antes de ativar.</p>
+                        {sceneGroups.map(([title, fields]) => <div key={title} className="rounded-lg bg-gray-50 p-3">
+                            <h3 className="mb-2 text-sm font-medium text-gray-900">{title}</h3>
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                {fields.map(([key, label, min, max, step]) => <label key={key} className="block min-w-0 text-sm text-gray-700">{label}
+                                    <input type="number" min={min} max={max} step={step} value={data.scene[key]} onChange={(e) => setData("scene", { ...data.scene, [key]: e.target.value })} className="mt-1 block w-full rounded border-gray-300 text-sm" />
+                                    {errors[`scene.${key}`] && <span className="text-xs text-red-600">{errors[`scene.${key}`]}</span>}
+                                </label>)}
+                            </div>
+                        </div>)}
+                    </div>}
+                    {(errors.scene || errors.scene_source_release_id || errors.scene_mode) && <p className="text-xs text-red-600">{errors.scene || errors.scene_source_release_id || errors.scene_mode}</p>}
+                </fieldset>
                 <label className="block text-sm font-medium text-gray-900">Nota da release
                     <textarea required maxLength={2000} value={data.note} onChange={(e) => setData("note", e.target.value)} rows={3} className="mt-1 block w-full rounded border-gray-300 text-sm font-normal" />
                     {errors.note && <span className="text-red-600 text-xs">{errors.note}</span>}
@@ -116,6 +174,19 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                                 <dt className="text-xs text-gray-500">Corpo inteiro</dt>
                                 <dd className="mt-1 break-all text-sm font-medium text-gray-900">{release.full.original_name}</dd>
                             </div>
+                            <div className="min-w-0 rounded-lg bg-gray-50 p-3">
+                                <dt className="text-xs text-gray-500">Ambiente 3D · escritório</dt>
+                                <dd className="mt-1 break-all text-sm font-medium text-gray-900">{release.environment?.original_name ?? "Sem escritório 3D"}</dd>
+                            </div>
+                            <div className="min-w-0 rounded-lg bg-gray-50 p-3">
+                                <dt className="text-xs text-gray-500">Cena · fullscreen</dt>
+                                <dd className="mt-1 space-y-1 text-xs text-gray-900">
+                                    {release.scene.source_release_id && <p className="text-gray-500">Reutilizada da release #{release.scene.source_release_id}</p>}
+                                    <p>Câmara X {release.scene.camera_x} m / distância {release.scene.camera_distance} m / altura {release.scene.camera_target_y} m · Luz {release.scene.light_intensity}×</p>
+                                    <p>MIDA ({release.scene.avatar_x}, {release.scene.avatar_y}, {release.scene.avatar_z}) m · rotação {release.scene.avatar_rotation_y}° · escala {release.scene.model_scale}×</p>
+                                    <p>Escritório ({release.scene.environment_x}, {release.scene.environment_y}, {release.scene.environment_z}) m · rotação {release.scene.environment_rotation_y}° · escala {release.scene.environment_scale}×</p>
+                                </dd>
+                            </div>
                         </dl>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -134,7 +205,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                             <p className="text-sm font-medium text-gray-900">{event.from_release_id ? `#${event.from_release_id}` : "Assets originais"} → #{event.to_release_id}</p>
                             <time dateTime={event.created_at} className="text-xs text-gray-500">{formatDate(event.created_at)}</time>
                         </div>
-                        <p className="mt-1 text-xs text-gray-500">{event.actor_name ?? "Utilizador removido"}</p>
+                        <p className="mt-1 text-xs text-gray-500">{event.actor_name ?? "Sem utilizador registado"}</p>
                         {event.reason && <p className="mt-1 break-words text-sm text-gray-700">Motivo: {event.reason}</p>}
                     </li>)}
                 </ol>}
