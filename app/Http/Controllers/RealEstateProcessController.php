@@ -921,6 +921,8 @@ class RealEstateProcessController extends Controller
                 'campaigns' => $this->campaignsPayload($process),
                 // Cada bloco diz por palavras suas porque é que está fechado.
                 'campaigns_locked_reason' => $this->gateLockedReason($process, 'As campanhas deste imóvel só abrem'),
+                // The date pickers cannot go before the process existed.
+                'campaigns_min_date' => $this->campaignMinDate($process),
                 'flyers' => $this->flyersPayload($process),
                 'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
                 'auto_advance' => [
@@ -2433,7 +2435,7 @@ class RealEstateProcessController extends Controller
         }
         $this->assertMarketingUnlocked($process);
 
-        $process->campaigns()->create($this->validateCampaign($request) + ['created_by' => Auth::id()]);
+        $process->campaigns()->create($this->validateCampaign($request, $process) + ['created_by' => Auth::id()]);
 
         return redirect()->back()->with('success', 'Campanha registada.');
     }
@@ -2448,7 +2450,7 @@ class RealEstateProcessController extends Controller
         $this->assertMarketingUnlocked($process);
 
         $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
-        $campaign->update($this->validateCampaign($request));
+        $campaign->update($this->validateCampaign($request, $process));
 
         return redirect()->back()->with('success', 'Campanha actualizada.');
     }
@@ -2486,21 +2488,36 @@ class RealEstateProcessController extends Controller
         });
     }
 
-    private function validateCampaign(Request $request): array
+    /**
+     * The earliest date a campaign of this process can carry: the day the
+     * process was created (Ricardo, 25/09). A campaign for this house cannot
+     * predate the process that took the house on — but it CAN predate today,
+     * because campaigns are registered by hand and often after they start.
+     */
+    private function campaignMinDate(RealEstateProcess $process): string
     {
+        return $process->created_at->toDateString();
+    }
+
+    private function validateCampaign(Request $request, RealEstateProcess $process): array
+    {
+        $min = $this->campaignMinDate($process);
+        $minLabel = $process->created_at->format('d-m-Y');
+
         return $request->validate([
             'name' => 'required|string|max:160',
             'channel' => 'required|in:' . implode(',', RealEstateCampaign::CHANNELS),
             'investment' => 'nullable|numeric|min:0|max:9999999.99',
-            'starts_at' => 'nullable|date',
-            'ends_at' => 'nullable|date|after_or_equal:starts_at',
+            'starts_at' => 'nullable|date|after_or_equal:' . $min,
+            'ends_at' => 'nullable|date|after_or_equal:' . $min . '|after_or_equal:starts_at',
             'notes' => 'nullable|string|max:2000',
         ], [
             'name.required' => 'Dá um nome à campanha.',
             'channel.required' => 'Escolhe o canal da campanha.',
             'channel.in' => 'Canal desconhecido.',
             'investment.numeric' => 'O investimento tem de ser um número.',
-            'ends_at.after_or_equal' => 'A data de fim não pode ser anterior à de início.',
+            'starts_at.after_or_equal' => 'O início não pode ser anterior à abertura do processo (' . $minLabel . ').',
+            'ends_at.after_or_equal' => 'A data de fim não pode ser anterior à de início nem à abertura do processo (' . $minLabel . ').',
             'notes.max' => 'As notas não podem exceder 2000 caracteres.',
         ]);
     }

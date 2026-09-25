@@ -51,8 +51,10 @@ class RealEstateCampaignTest extends TestCase
                 'name' => 'Meta — Moradia Vila Real',
                 'channel' => 'meta',
                 'investment' => 150.50,
-                'starts_at' => '2026-09-01',
-                'ends_at' => '2026-09-30',
+                // Relative to today: a campaign cannot predate its process,
+                // and the process is opened now.
+                'starts_at' => now()->toDateString(),
+                'ends_at' => now()->addDays(29)->toDateString(),
                 'notes' => 'Público: 30-55, raio 40 km.',
             ])
             ->assertSessionHasNoErrors();
@@ -85,10 +87,12 @@ class RealEstateCampaignTest extends TestCase
             ->post(route('real-estate.process.store-campaign', ['id' => $process->id]), [
                 'name' => 'Campanha',
                 'channel' => 'meta',
-                'starts_at' => '2026-09-10',
-                'ends_at' => '2026-09-01',
+                // Both after the process opened, so the only error is the order.
+                'starts_at' => now()->addDays(10)->toDateString(),
+                'ends_at' => now()->addDay()->toDateString(),
             ])
-            ->assertSessionHasErrors('ends_at');
+            ->assertSessionHasErrors(['ends_at' => 'A data de fim não pode ser anterior à de início nem à abertura do processo (' . $process->created_at->format('d-m-Y') . ').']);
+        $this->assertSame(0, $process->campaigns()->count());
     }
 
     /**
@@ -197,6 +201,36 @@ class RealEstateCampaignTest extends TestCase
         // Control: without the filter both are exported.
         $all = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas']))->streamedContent();
         $this->assertStringContainsString('Fora Da Campanha', $all);
+    }
+
+    /**
+     * A campaign cannot start (or end) before the process existed — 2020 on a
+     * process opened this week was accepted — but it CAN start before today:
+     * campaigns are registered by hand, often after they are already running.
+     */
+    public function test_campaign_dates_cannot_predate_the_process(): void
+    {
+        $process = $this->openProcess();
+        $opened = $process->created_at->copy();
+        $store = fn (array $dates) => $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign', ['id' => $process->id]), ['name' => 'C', 'channel' => 'meta'] + $dates);
+
+        $store(['starts_at' => '2020-01-01', 'ends_at' => '2020-02-01'])
+            ->assertSessionHasErrors(['starts_at', 'ends_at']);
+        $store(['ends_at' => $opened->copy()->subDay()->toDateString()])
+            ->assertSessionHasErrors('ends_at');
+        $this->assertSame(0, $process->campaigns()->count());
+
+        // The day the process opened is fine, and so is any day after it —
+        // including days already in the past by the time it is registered.
+        $this->travel(10)->days();
+        $store(['starts_at' => $opened->toDateString(), 'ends_at' => $opened->copy()->addDays(3)->toDateString()])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, $process->campaigns()->count());
+
+        $this->assertSame($opened->toDateString(), $this->actingAs($process->assignee)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns_min_date']);
     }
 
     public function test_a_lead_with_no_contact_at_all_is_refused(): void

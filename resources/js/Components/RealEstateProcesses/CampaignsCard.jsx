@@ -213,6 +213,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             type="date"
                                             value={form.starts_at || ""}
                                             onChange={(e) => setForm({ ...form, starts_at: e.target.value })}
+                                            min={process.campaigns_min_date || undefined}
                                             className="mt-1 w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent"
                                         />
                                     </label>
@@ -222,6 +223,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             type="date"
                                             value={form.ends_at || ""}
                                             onChange={(e) => setForm({ ...form, ends_at: e.target.value })}
+                                            min={form.starts_at || process.campaigns_min_date || undefined}
                                             className="mt-1 w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent"
                                         />
                                     </label>
