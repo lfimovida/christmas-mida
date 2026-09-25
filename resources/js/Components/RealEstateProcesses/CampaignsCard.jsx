@@ -316,6 +316,10 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                         <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap gap-2">
                                             <a
                                                 href={c.leads_url}
+                                                // New tab (Ricardo, 25/09): the consultant keeps the
+                                                // process open while looking at the leads.
+                                                target="_blank"
+                                                rel="noopener noreferrer"
                                                 className="text-xs font-bold text-primary border border-primary px-4 py-2 rounded-full hover:bg-primary hover:text-white inline-flex items-center justify-center gap-2"
                                             >
                                                 <FaExternalLinkAlt className="w-3 h-3" />
