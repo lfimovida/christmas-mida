@@ -1,3 +1,4 @@
+import { usePage } from "@inertiajs/react";
 import TopWorker from "./TopWorker";
 import UserAvatar from "../UserAvatar";
 import InfoTip from "@/Components/InfoTip";
@@ -64,7 +65,10 @@ export default function TopWorkers({ type, resultados }) {
     // The ranking defaults to "estrutura" for the director tabs — a director's
     // place is their team's place — and without saying which basis we want, a
     // Diretor de Equipa saw himself 3rd here and 5th there.
-    const rankingUrl = rankingTab
+    // No «Ver mais rankings» where the ranking refuses the viewer (the
+    // Coordenador Nacional — NationalCoordinatorBlockedRoutes).
+    const canOpenRanking = usePage().props?.routeAccess?.ranking !== false;
+    const rankingUrl = rankingTab && canOpenRanking
         ? route("ranking.index", {
               sector: isFunding ? "fundings" : "insurances",
               month: previousMonth,

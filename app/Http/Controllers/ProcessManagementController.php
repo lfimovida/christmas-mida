@@ -518,8 +518,15 @@ class ProcessManagementController extends Controller
         if (!$holder) {
             return back()->withErrors(['rgpd_resend' => 'Titular não encontrado.']);
         }
-        if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
-            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido. Edita os dados e tenta novamente.']);
+        // A bad email only blocks the action when WhatsApp cannot carry it
+        // either. dispatchForHolder deliberately sends the WhatsApp BEFORE it
+        // looks at the address, so refusing up here threw away the one channel
+        // still open — and the titular whose email is wrong is exactly the one
+        // for whom WhatsApp is worth having.
+        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder);
+        $emailUsable = (bool) filter_var($holder->email, FILTER_VALIDATE_EMAIL);
+        if (! $emailUsable && ! $rgpdDelivery['whatsapp']) {
+            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido e o WhatsApp não está disponível para ele. Edita os dados e tenta novamente.']);
         }
 
         // Look at the active (non-superseded) consent for this holder.
@@ -541,13 +548,35 @@ class ProcessManagementController extends Controller
         // Refreshes the active consent (or creates a fresh one when the previous
         // was superseded by an email edit) and puts the request in the holder's
         // inbox. sent_at stays null when the send failed.
+        // $rgpdWhatsApp comes back as the ledger row when the WhatsApp half was
+        // actually attempted, so the confirmation can name the channels the
+        // client was really written to instead of the vague "reenviado ao
+        // cliente" that left the gestor guessing whether one message went out or
+        // two. Reported AFTER the fact on purpose: the line under the button is
+        // a prediction and a send can still be refused by Meta.
+        $rgpdWhatsApp = null;
         $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
             $proposal,
             $holder,
-            Auth::id() ?? $proposal->creator_id
+            Auth::id() ?? $proposal->creator_id,
+            $rgpdWhatsApp
         );
 
+        // Three outcomes, not two. The middle one — email failed, WhatsApp
+        // delivered — used to be reported as an outright failure, which had the
+        // gestor pressing the button again and sending the client a SECOND
+        // WhatsApp for a request he had already received.
         if ($consent->sent_at === null) {
+            if ($rgpdWhatsApp?->status === 'sent') {
+                if ($proposal->stage === 'Novo') {
+                    $proposal->stage = 'RGPD enviado';
+                    $proposal->save();
+                }
+
+                return back()->with('warning', 'O email para ' . $holder->name . ' não saiu, mas o pedido de RGPD chegou-lhe por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
             // LF-1133: o motivo real (relay / endereço) quando o houver.
             $why = \App\Models\ProposalEmailLog::failureWarning(
                 \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
@@ -563,7 +592,12 @@ class ProcessManagementController extends Controller
             $proposal->save();
         }
 
-        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name . '.');
+        // 'sent' and not merely "a row came back": sendToHolder returns the
+        // ledger row on any ATTEMPT, so a template Meta rejected comes back as a
+        // row with status 'failed'. Claiming WhatsApp on that would be the page
+        // telling the gestor a client was written to when he was not.
+        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name
+            . ($rgpdWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -591,9 +625,20 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        $docsWhatsApp = null;
+        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
 
+        // dispatch() returns the EMAIL result, and the WhatsApp half is sent
+        // outside that guard — so "email failed" never meant "the client got
+        // nothing". Reporting it as a flat failure was how a client ended up
+        // with two identical WhatsApp messages: the gestor saw an error and
+        // clicked again.
         if (!$ok) {
+            if ($docsWhatsApp?->status === 'sent') {
+                return back()->with('warning', 'O email do pedido de documentos não saiu, mas o cliente recebeu-o por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
             // LF-1133: quando a falha foi do lado do cliente (endereço
             // inválido, relay a recusar), diz-se qual — já está no histórico.
             $why = \App\Models\ProposalEmailLog::failureWarning(
@@ -604,7 +649,9 @@ class ProcessManagementController extends Controller
                 ?: 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
         }
 
-        return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
+        // See resendRgpdForHolder: only a row that actually reached Meta counts.
+        return back()->with('success', 'Pedido de documentos reenviado ao cliente'
+            . ($docsWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -909,6 +956,11 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_reminder' => $why
                 ?: 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
+
+        // Same reminder on WhatsApp (LF-152), through the sender the cron shares,
+        // so a lembrete sent by hand and one sent automatically never say
+        // different things.
+        SendCreditProcessReminders::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
 
         // Unlike the devolution resend, this one gets a history row: an email to
         // the client fired by a person should carry that person's name.
@@ -2774,6 +2826,15 @@ class ProcessManagementController extends Controller
                     'email' => $holder['email'] ?? '',
                     'phone' => $holder['phone'] ?? $holder['phone_number'] ?? '',
                     'phone_number' => $holder['phone'] ?? $holder['phone_number'] ?? '',
+                    'whatsapp_opt_in' => (bool) ($holder['whatsapp_opt_in'] ?? false),
+                    // Evidence mirrored by updateAccountHolder's mock branch, so
+                    // the trainee card reads like the real one.
+                    'whatsapp_opt_in_at' => $holder['whatsapp_opt_in_at'] ?? null,
+                    'whatsapp_opt_in_by' => $holder['whatsapp_opt_in_by'] ?? null,
+                    'whatsapp_opt_in_source' => $holder['whatsapp_opt_in_source'] ?? null,
+                    'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164(
+                        $holder['phone'] ?? $holder['phone_number'] ?? null
+                    ) !== null,
                     'first_holder' => $holder['first_holder'] ?? ($index === 0),
                     'documents' => array_map(function($doc) {
                         return [
@@ -3442,6 +3503,38 @@ class ProcessManagementController extends Controller
                         'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'whatsapp_opt_in' => (bool) $holder->whatsapp_opt_in,
+                        // Evidence for that consent, so the card can say when it
+                        // was recorded and by whom instead of only that it is on.
+                        'whatsapp_opt_in_at' => $holder->whatsapp_opt_in_at
+                            ? \Carbon\Carbon::parse($holder->whatsapp_opt_in_at)->format('d-m-Y H:i')
+                            : null,
+                        'whatsapp_opt_in_by' => $holder->whatsapp_opt_in_by
+                            ? \App\Models\User::find($holder->whatsapp_opt_in_by)?->name
+                            : null,
+                        // WHERE the consent was given. Needed because _by is null
+                        // whenever the client consented himself, and "Registado a
+                        // {data}" with no author reads as "registado por ninguém".
+                        'whatsapp_opt_in_source' => $holder->whatsapp_opt_in_source,
+                        // Would the channel actually be able to write to this
+                        // number? Computed at render time and never stored: the
+                        // RGPD page lets the client rewrite his phone, so a usable
+                        // number can stop being one (and the other way round).
+                        // Without this, a holder who authorised WhatsApp with an
+                        // unusable number looks identical to one who is reachable.
+                        'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164($holder->phone_number) !== null,
+                        // What the two "Reenviar" buttons would ACTUALLY send.
+                        // Both fire email + WhatsApp, and until now the page said
+                        // neither before the click nor after it, so the gestor
+                        // could not tell whether the client got one message or
+                        // two. Computed by WhatsAppService from the same gates
+                        // the send uses — see deliveryPreviewFor().
+                        'rgpd_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'rgpd_consent_request', $holder
+                        ),
+                        'docs_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'funding_documents_request', $holder
+                        ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -3904,6 +3997,142 @@ class ProcessManagementController extends Controller
                         || (bool) ($log->context['failed'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
+            })(),
+            // The two-way WhatsApp conversation of this process (LF-152 Phase 2):
+            // outbound sends (with delivery/read status reconciled from Meta's
+            // status webhooks) AND inbound client replies, oldest→newest so the
+            // panel reads as a chat thread. Capped at the latest 200 messages.
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator) {
+                $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->limit(200)
+                    ->get()
+                    ->reverse();
+                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->filter()->unique())
+                    ->pluck('name', 'key');
+
+                // Which titular each message belongs to. "Cliente" alone is not
+                // an answer on a two-holder process: both titulares can write to
+                // the same number, and the team reads the thread to decide what
+                // to do next. Saying who wrote it is also what makes the reply
+                // rules legible — only the 1st titular has a WhatsApp channel.
+                $holders = \App\Models\AccountHolder::whereIn(
+                    'id',
+                    $messages->pluck('account_holder_id')->filter()->unique()
+                )->get()->keyBy('id');
+                return $messages->map(fn ($m) => [
+                    'id'                => $m->id,
+                    'direction'         => $m->direction,
+                    'type_key'          => $m->type_key,
+                    'type_name'         => $m->type_key ? ($typeNames[$m->type_key] ?? $m->type_key) : null,
+                    // Same anonymisation the holder cards get a few hundred lines
+                    // above: the coordination roles see "N/A" instead of the
+                    // client's phone, email and NIF. This panel is the only place
+                    // on the page that would hand them the real number back, on a
+                    // page that has already decided they may not have it.
+                    'phone'             => $isCoordinator ? 'N/A' : $m->phone,
+                    // Outbound bodies are OUR snapshot of a template, and the
+                    // two templates both end in a tokenised URL — the RGPD
+                    // signing link and the documents upload link. Rendering the
+                    // body verbatim put those tokens on screen for every role
+                    // that can open a process, and the RGPD one is enough to
+                    // sign the consent in the client's name (the public form
+                    // does not verify the name, email, NIF or phone it is given
+                    // — it writes them onto the holder). Staff never need the
+                    // link: the page already has "Reenviar pedido".
+                    //
+                    // Inbound bodies are left exactly as they arrived. That is
+                    // what the client wrote, and editing it would falsify the
+                    // record of the conversation.
+                    'body'              => $m->direction === 'outbound'
+                        ? self::withoutLinks($m->body)
+                        : $m->body,
+                    'status'            => $m->status,
+                    'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
+                    // Null when the phone matched nobody on this process — an
+                    // unlabelled message is honest there, and the panel says so.
+                    'holder_label'      => ($h = $holders->get($m->account_holder_id))
+                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        : null,
+                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                ])->values()->all();
+            })(),
+            // Reply-box state for the WhatsApp panel: whether free text may be
+            // sent right now (Meta's 24h customer-service window anchored on the
+            // client's last inbound message) and, when it may not, why — so the
+            // UI can hint that only approved templates remain available.
+            'whatsappMeta' => (function () use ($proposal) {
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                // The OTHER live processes reachable on the same number.
+                //
+                // A phone is not a process identifier: the same client back for
+                // a second credit, or a couple sharing a handset, puts one
+                // number on two open processes. An inbound message is attached
+                // to one of them — by the message the client quoted when there
+                // is one, by the newest live process otherwise — and until now
+                // nothing on the screen said a choice had been made. Answering
+                // about the wrong credit is a real way to lose a client's trust,
+                // and the person reading the thread is the one who can tell.
+                //
+                // Only once the 1st titular has actually written in. The warning
+                // is about WHICH process a client message belongs to; with no
+                // message there is nothing to attribute and nothing to answer,
+                // and a banner saying "confirm before replying" on a thread the
+                // client never opened is noise the team learns to ignore.
+                //
+                // Only the 1st titular's number: the WhatsApp channel is his
+                // (see WhatsAppService::lastReplyableInboundFor), so a 2nd
+                // titular sharing a phone with some other process says nothing
+                // about this conversation.
+                //
+                // Compared as E.164, the same way the webhook attributes an
+                // inbound message (WhatsAppWebhookController::matchHolderByPhone):
+                // "912 345 678" and "+351912345678" are one handset, and a
+                // warning that misses the case the webhook catches is the
+                // warning that is missing when it matters.
+                $others = [];
+                $firstHolderPhone = \App\Support\PhoneNumber::toE164(
+                    $proposal->proposalDetails?->accountHolders
+                        ?->firstWhere('first_holder', true)?->phone_number
+                );
+
+                if ($firstHolderPhone !== null && \App\Services\WhatsAppService::lastReplyableInboundFor($proposal)) {
+                    $otherIds = collect();
+                    \App\Models\AccountHolder::with('fundingProposal')
+                        ->whereNotNull('phone_number')
+                        ->where('phone_number', '!=', '')
+                        ->chunk(500, function ($holders) use (&$otherIds, $firstHolderPhone) {
+                            foreach ($holders as $holder) {
+                                if (\App\Support\PhoneNumber::toE164($holder->phone_number) === $firstHolderPhone) {
+                                    $otherIds->push($holder->fundingProposal?->proposal_id);
+                                }
+                            }
+                        });
+                    $otherIds = $otherIds->filter()
+                        ->unique()
+                        ->reject(fn ($id) => (int) $id === (int) $proposal->id)
+                        ->values();
+
+                    $others = $otherIds->isEmpty() ? [] : \App\Models\Proposal::whereIn('id', $otherIds)
+                        ->where('business_sector_id', 2)
+                        ->get(['id', 'number', 'stage'])
+                        // array_key_exists, not ??: a terminal stage maps to NULL.
+                        ->filter(fn ($p) => ! array_key_exists($p->stage, \App\Models\Proposal::STAGE_TO_PENDING_SIDE)
+                            || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$p->stage] !== null)
+                        ->map(fn ($p) => [
+                            'id'     => $p->id,
+                            'number' => $p->number ? ('N° GC ' . $p->number) : ('#' . $p->id),
+                            'stage'  => $p->stage,
+                        ])->values()->all();
+                }
+
+                return [
+                    'reply_state'                 => $state['state'],
+                    'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
+                    'other_processes_same_phone'  => $others,
+                ];
             })(),
             // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
             // envio posterior do mesmo tipo para o mesmo endereço resolveu. É o
@@ -4410,6 +4639,63 @@ class ProcessManagementController extends Controller
     /**
      * Update proposal stage (drag-and-drop)
      */
+    /**
+     * The two client-facing stage messages on WhatsApp: "crédito aprovado" and
+     * "escriturado" (LF-152).
+     *
+     * Both guards mirror the email blocks above them exactly — fire only on the
+     * transition INTO the stage, never on a re-save of a process already there.
+     * They carry the same known limitation the email comments already record: a
+     * process that goes back a stage and forward again messages the client twice,
+     * because nothing persists "already told". Fixing that is one column applied
+     * to all three client stage messages at once, not to this one.
+     *
+     * The number is written the way the rest of the platform writes it —
+     * "N° GC 5002" — and not as the bare column value. What is stored is just
+     * "5002"; every screen, PDF and page title puts the prefix in front. A
+     * client who reads "o crédito do processo 5002" has to work out what that
+     * is, when the page he was sent to says "N° GC 5002" at the top.
+     *
+     * The `?: $id` inside is belt-and-braces, not a case we have seen:
+     * Proposal::saving() numbers every credit process, so the column is
+     * effectively never empty. It stays because the failure mode if that ever
+     * changes is silent — WhatsAppService refuses a template with an empty
+     * variable and only logs — and one expression is cheaper than that silence.
+     */
+    private function sendClientStageWhatsApp(
+        Proposal $proposal,
+        $firstHolder,
+        ?string $oldStage,
+        ?string $newStage
+    ): void {
+        if (! $firstHolder) {
+            return;
+        }
+
+        $clientName = $firstHolder->name;
+        $processNumber = 'N° GC ' . ($proposal->number ?: $proposal->id);
+
+        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_approved_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, boas notícias: o crédito do processo {$processNumber} foi aprovado pelo banco. A equipa de crédito do Grupo L&F entra em contacto para os próximos passos.",
+            );
+        }
+
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_deeded_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, o processo {$processNumber} foi escriturado com sucesso. Obrigado pela confiança no Grupo L&F.",
+            );
+        }
+    }
+
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
@@ -4571,6 +4857,12 @@ class ProcessManagementController extends Controller
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -4763,6 +5055,12 @@ class ProcessManagementController extends Controller
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -4793,6 +5091,15 @@ class ProcessManagementController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
+            // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
+            // requests leave the stored value untouched.
+            //
+            // 'boolean' and NOT 'nullable|boolean': under nullable, a request
+            // carrying an explicit null passed validation, satisfied the
+            // array_key_exists check below and was cast to false, silently
+            // WITHDRAWING a consent. Absent still means "leave alone"; present
+            // now has to say true or false.
+            'whatsapp_opt_in' => 'sometimes|boolean',
             // Nullable, NOT required, and deliberately so: the column was made
             // nullable by 2025_12_03_221256 and holders created before the field
             // was collected still have it empty. Requiring it here would block
@@ -4839,6 +5146,25 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
+                if (array_key_exists('whatsapp_opt_in', $validated)) {
+                    $optIn = (bool) $validated['whatsapp_opt_in'];
+                    $accountHolders[$holderIndex]['whatsapp_opt_in'] = $optIn;
+                    // Mirror the evidence too, so a trainee's card reads the same
+                    // sentence a real gestor's does instead of falling into the
+                    // "sem registo" branch meant for pre-2026-09 rows. Stores the
+                    // NAME, not an id: the mock read path has no User lookup.
+                    // Same transition rule as the model — stamp on the way in,
+                    // clear on the way out.
+                    if ($optIn && empty($accountHolders[$holderIndex]['whatsapp_opt_in_at'])) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = now()->format('d-m-Y H:i');
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = Auth::user()?->name;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF;
+                    } elseif (!$optIn) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = null;
+                    }
+                }
                 $accountHolders[$holderIndex]['birth_date'] = $birthDate;
 
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
@@ -4874,6 +5200,25 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
+        if (array_key_exists('whatsapp_opt_in', $validated)) {
+            // The transition rule (stamp only on false→true, leave a standing
+            // consent alone, clear the whole evidence set on withdrawal) lives on
+            // the model, because this is one of THREE places that record this
+            // consent — the public financing form and the RGPD signing page are
+            // the others, and writing the rule out three times is how the "an
+            // unrelated re-save moved the Art. 7 date" bug gets back in.
+            //
+            // The staff label, not the client's first-person sentence: storing
+            // the latter here would claim the client read something he was never
+            // shown. whatsapp_opt_in_source is what tells the two apart later.
+            $holder->recordWhatsAppOptIn(
+                (bool) $validated['whatsapp_opt_in'],
+                \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
+                \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+                Auth::id(),
+                $request->ip(),
+            );
+        }
         $holder->birth_date = $birthDate;
         $holder->save();
 
@@ -4892,6 +5237,38 @@ class ProcessManagementController extends Controller
 
         return redirect()->back()->with('success', 'Account holder updated successfully');
     }
+
+    /**
+     * How long an identical free-text WhatsApp to the same process is treated as
+     * a repeat of the one already sent (L-12). Long enough to swallow a double
+     * click or a retried request, short enough that a deliberate "sim" typed
+     * twice a minute apart still goes out twice.
+     *
+     * Since LF-152 the only sender is a process note addressed to the client
+     * with the WhatsApp channel ticked — see addProcessNote().
+     */
+    private const WHATSAPP_REPLY_DEDUPE_SECONDS = 60;
+
+    /**
+     * Strip URLs out of a WhatsApp body before it is rendered in the backoffice.
+     *
+     * Used only on OUTBOUND rows, whose body is our own snapshot of a Meta
+     * template. Both templates end in a capability URL — the RGPD signing token
+     * and the documents upload token — and neither is something a member of
+     * staff needs in order to read the conversation.
+     *
+     * Replaced rather than truncated so the line still reads as the sentence
+     * that was sent, which is the whole point of showing the body at all.
+     */
+    private static function withoutLinks(?string $body): ?string
+    {
+        if ($body === null || $body === '') {
+            return $body;
+        }
+
+        return preg_replace('~https?://\S+~i', '[ligação]', $body);
+    }
+
 
     /**
      * Whether the current user may add a 2.º titular to a running process
@@ -4983,7 +5360,7 @@ class ProcessManagementController extends Controller
         $result = \App\Services\SecondHolderService::remove($proposal, $holder, Auth::user());
 
         $message = 'Titular ' . $result['holder_name'] . ' removido do processo,'
-            . ' juntamente com os documentos e o consentimento RGPD dele.';
+            . ' juntamente com os documentos, o consentimento RGPD e as mensagens de WhatsApp dele.';
 
         if ($result['restored_to']) {
             $message .= ' O processo voltou a «' . $result['restored_to'] . '».';
@@ -5375,7 +5752,10 @@ class ProcessManagementController extends Controller
             // Legacy value "ambos" is still accepted (= consultor + cliente).
             'assigned_to' => 'nullable|string|max:64',
             'delivery_channels' => 'nullable|array',
-            'delivery_channels.*' => 'in:email,site',
+            // "whatsapp" only reaches the CLIENT, and only inside Meta's 24h
+            // reply window — both enforced below, not here, because a note must
+            // still be SAVED when the channel cannot carry it.
+            'delivery_channels.*' => 'in:email,site,whatsapp',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -5652,6 +6032,93 @@ class ProcessManagementController extends Controller
             );
         }
 
+        // ------------------------------------------------------------------
+        // Terceira via: WhatsApp ao cliente (LF-152).
+        //
+        // Esta é a ÚNICA rota de texto livre para o cliente. Vive aqui, e não
+        // num compositor próprio no painel da conversa, porque escrever ao
+        // cliente é escrever ao cliente: o destinatário e a via escolhem-se no
+        // mesmo sítio em que já se escolhem para o email.
+        //
+        // Só se aplica ao token "cliente": não há canal de WhatsApp para o
+        // consultor nem para o Parceiro(a) de Negócio. Uma nota dirigida a
+        // vários destinatários leva a cópia de WhatsApp só ao cliente.
+        $whatsappRequested = in_array('whatsapp', $channels, true)
+            && in_array('cliente', $targets, true);
+        $whatsappProblem = null;
+        $whatsappWentOut = false;
+
+        if ($whatsappRequested) {
+            try {
+                // O mesmo estado que o painel da conversa mostra — uma só fonte
+                // de verdade para "posso escrever ao cliente agora?".
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                if ($state['state'] !== 'ok') {
+                    // A interface desactiva a opção nestes estados, por isso
+                    // chegar aqui é uma corrida: a janela fechou entre carregar
+                    // a página e guardar a nota. O texto explica o que mudou.
+                    $whatsappProblem = match ($state['state']) {
+                        'disabled'        => 'o envio por WhatsApp está desligado nas Definições de Email',
+                        'not_configured'  => 'faltam as credenciais Meta da integração',
+                        'no_conversation' => 'o cliente ainda não escreveu neste processo, e a Meta só permite texto livre nas 24 horas seguintes a uma mensagem dele',
+                        'window_closed'   => 'a janela de 24 horas fechou e só reabre quando o cliente voltar a escrever',
+                        'no_opt_in'       => 'o cliente não autorizou o contacto por WhatsApp',
+                        'phone_mismatch'  => 'o número que iniciou a conversa já não corresponde ao telefone do titular',
+                        default           => 'o canal não está disponível neste momento',
+                    };
+                } else {
+                    $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
+                    $waHolder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+                    $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($waHolder);
+
+                    if ($replyPhone === null) {
+                        $whatsappProblem = 'o titular não tem um telefone utilizável no processo';
+                    } else {
+                        // Idempotência: o mesmo texto, para o mesmo processo,
+                        // dentro da janela de dedupe conta como UM envio. Uma
+                        // submissão repetida (duplo clique, POST reenviado)
+                        // punha duas mensagens iguais no telemóvel do cliente —
+                        // o envio é um efeito no mundo real, por isso o guarda
+                        // fica no servidor e não no estado do botão.
+                        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                            ->where('direction', 'outbound')
+                            ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
+                            ->where('body', $processNote->note)
+                            ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+                            ->exists();
+
+                        if ($duplicate) {
+                            $whatsappWentOut = true;
+                        } else {
+                            $sent = \App\Services\WhatsAppService::sendText(
+                                (bool) $waHolder?->whatsapp_opt_in,
+                                $replyPhone,
+                                $processNote->note,
+                                $proposal,
+                                $waHolder?->id,
+                                Auth::id(),
+                            );
+
+                            if (!$sent) {
+                                $whatsappProblem = 'o canal recusou o envio — verifica o consentimento e a configuração';
+                            } elseif ($sent->status === 'failed') {
+                                $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
+                            } else {
+                                $whatsappWentOut = true;
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to deliver a process note over WhatsApp: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                    'note_id'     => $processNote->id,
+                ]);
+                $whatsappProblem = 'erro inesperado ao enviar por WhatsApp';
+            }
+        }
+
         // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
         // conta na app (Consultor → Gestor(a) de Crédito; Gestor(a)/CEO →
         // Consultor). Nem o cliente nem o Parceiro(a) de Negócio têm login
@@ -5709,6 +6176,12 @@ class ProcessManagementController extends Controller
                 . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
         }
 
+        // O WhatsApp tem frase própria: dizer "o email NÃO foi enviado" quando o
+        // que falhou foi o WhatsApp mandaria a equipa corrigir o endereço errado.
+        if ($whatsappProblem !== null) {
+            $warningParts[] = 'A nota foi guardada, mas não seguiu por WhatsApp: ' . $whatsappProblem . '.';
+        }
+
         $emailWarning = $warningParts ? implode(' ', $warningParts) : null;
 
         // If this is an Inertia request, redirect back to reload the page
@@ -5722,6 +6195,7 @@ class ProcessManagementController extends Controller
         return response()->json([
             'success' => true,
             'warning' => $emailWarning,
+            'whatsapp_sent' => $whatsappWentOut,
             'message' => 'Process note added successfully',
             'note' => [
                 'id' => $processNote->id,
@@ -9938,6 +10412,15 @@ class ProcessManagementController extends Controller
 
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the WhatsApp ledger (LF-152). The foreign key is
+            // nullOnDelete, so without this the rows SURVIVE the process with
+            // proposal_id nulled — orphaned, unreachable through any screen
+            // (every reader keys on proposal_id) and never pruned, while still
+            // holding the client's phone number and a body snapshot carrying
+            // their name and a live tokenised signing/upload URL. This method
+            // exists to erase the process's data; the table was simply missed.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
 
             // Delete the proposal
             $proposal->delete();

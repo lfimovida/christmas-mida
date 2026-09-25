@@ -251,6 +251,12 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
+    // withdrawing has to be as easy as giving, and the only withdrawal this page
+    // offered cancelled the financing process along with it.
+    Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
+        ->middleware('throttle:10,1')
+        ->name('public.rgpd.whatsapp');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
@@ -297,8 +303,9 @@ Route::middleware('auth')->group(function () {
     // Post-Training Follow-up routes
     // Admins (CEO, SuperAdmin, AcademyDirector) have full access; the trainee's
     // commercial superiors (TeamDirector, JDD, Coordinators) have read-only
-    // access — controller methods enforce the admin-vs-viewer split.
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
+    // access — controller methods enforce the admin-vs-viewer split. Not the
+    // Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
@@ -373,9 +380,9 @@ Route::middleware('auth')->group(function () {
         }],
     ], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
-        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
-        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
-        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
+        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse')->middleware('national-coordinator.blocked');
+        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads')->middleware('national-coordinator.blocked');
+        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts')->middleware('national-coordinator.blocked');
         Route::get('/equipa', [DashboardController::class, 'team'])->name('dashboard.team');
         Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
         Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
@@ -388,6 +395,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/carteiras', [DashboardController::class, 'wallets'])->name('dashboard.wallets');
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
+
+    // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
+    // Lists every consultant and holds one contract file per consultant.
+    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
+    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+        ->prefix('painel/consulta-contratos')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
+            Route::get('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'show'])->whereNumber('userId')->name('consultant-contracts.show');
+            Route::post('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'store'])->whereNumber('userId')->name('consultant-contracts.store');
+            Route::patch('/{userId}/estado', [\App\Http\Controllers\ConsultantContractController::class, 'updateStatus'])->whereNumber('userId')->name('consultant-contracts.status');
+            Route::get('/{userId}/ficheiro', [\App\Http\Controllers\ConsultantContractController::class, 'view'])->whereNumber('userId')->name('consultant-contracts.view');
+            Route::delete('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'destroy'])->whereNumber('userId')->name('consultant-contracts.destroy');
+        });
 
     // Leads (CRM) — general consultant leads pipeline. Visibility is scoped in
     // the controller (consultant: own/assigned, manager: structure, top roles:
@@ -463,15 +484,18 @@ Route::middleware('auth')->group(function () {
     });
 
     // Documents routes (accessible to all authenticated users)
-    Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
-    Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
-    Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    // …except the Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::middleware('national-coordinator.blocked')->group(function () {
+        Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
+        Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
+        Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    });
 
     // Vouchers routes (accessible to all authenticated users)
     Route::get('/vales', [VouchersController::class, 'index'])->name('vouchers');
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
-    Route::get('/calendario', CalendarController::class)->name('calendar');
+    Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
 
     // Insurance simulations — credit-only users are walled off.
     Route::middleware('insurance.access')->group(function () {
@@ -590,7 +614,13 @@ Route::middleware('auth')->group(function () {
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');
 
+        // Throttled since LF-152: a note addressed to the client can now carry a
+        // free-text WhatsApp, which is the one action on this page that puts a
+        // message on a client's personal handset. Nothing else bounds free text
+        // — the 60s dedupe only catches the SAME text twice. 20/min is far above
+        // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->middleware('throttle:20,1')
             ->name('process.add-note');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
@@ -946,11 +976,35 @@ Route::middleware('auth')->group(function () {
 // last registration silently won, which made the endpoint's real middleware
 // hard to read. Removed — the single public registration above is the live one.
 
+// WhatsApp webhook (LF-152, public — Meta signs its POSTs and we verify the
+// signature; the GET handshake echoes a verify-token challenge). CSRF is
+// excepted in bootstrap/app.php. Phase 2 ingests inbound client messages here
+// as well as the delivery statuses of Phase 1.
+//
+// Both routes are throttled because both are reachable by anyone on the
+// internet and both do work before they can refuse: the POST hashes the whole
+// request body to check the signature, and the GET compares a token. Without a
+// limiter, a stranger could pin a worker per request all day for free.
+//
+// The sizes are set from Meta's real behaviour, not from caution. Meta batches
+// several messages into one POST and the L&F volume is a handful of credit
+// processes a day, so 300 requests/minute (5/s) is orders of magnitude above
+// anything Meta will ever send while still capping a flood; the GET handshake
+// happens a few times in a webhook's whole lifetime, so 30/minute is generous.
+// A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
+// then redelivers it, so nothing is lost even if the ceiling is ever touched.
+Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
+    ->middleware('throttle:30,1');
+Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
+    ->middleware('throttle:300,1');
+
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
     Route::group(['prefix' => 'admin/definicoes-email', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
+        // Before PUT /{id}, or that route would take "whatsapp" as an id.
+        Route::put('/whatsapp', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsApp'])->name('admin.email-settings.whatsapp');
         Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
@@ -1019,7 +1073,7 @@ Route::middleware('auth')->group(function () {
     })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
-    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
+    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index')->middleware('national-coordinator.blocked');
 
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');

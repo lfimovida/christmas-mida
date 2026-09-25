@@ -54,6 +54,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_deeded_client': 'Financiamento Escriturado',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
+            'whatsapp_client_replied': 'Cliente Respondeu por WhatsApp',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -136,6 +137,15 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const author = data.author_name ? ` por ${data.author_name}` : '';
                 const forClient = data.client_name ? ` — ${data.client_name}` : '';
                 return `Nova nota no processo ${processRef}${author}${forClient}`;
+            }
+            case 'whatsapp_client_replied': {
+                // O prazo vem à frente de propósito: a Meta só deixa responder
+                // em texto livre durante 24 horas, e é isso que decide se esta
+                // notificação ainda serve para alguma coisa quando for lida.
+                const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
+                const who = data.client_name || 'O cliente';
+                const until = data.reply_until ? ` — responde até ${data.reply_until}` : '';
+                return `${who} escreveu por WhatsApp no processo ${processRef}${until}`;
             }
             case 'policy_created':
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
@@ -415,6 +425,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_deeded':
             case 'funding_rgpd_signed':
             case 'process_note_added':
+            case 'whatsapp_client_replied':
             case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':

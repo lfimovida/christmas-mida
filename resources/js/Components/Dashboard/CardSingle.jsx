@@ -6,10 +6,14 @@ import InfoTip from "@/Components/InfoTip";
  *                        card explains itself). data-dashboard-card marks the
  *                        card for the tooltip-coverage test.
  */
-const CardSingle = ({ title, value, backgroundColor = 'bg-primary-light', textColor = 'text-primary', hint }) => (
+const CardSingle = ({ title, value, backgroundColor = 'bg-primary-light', textColor = 'text-primary', hint, onClick }) => (
     <div
         data-dashboard-card={title}
-        className={`${backgroundColor} rounded-2xl p-3 sm:p-4 text-center min-h-[7rem] sm:min-h-[8rem] flex flex-col justify-center w-full overflow-hidden`}
+        onClick={onClick}
+        role={onClick ? 'button' : undefined}
+        tabIndex={onClick ? 0 : undefined}
+        onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e); } } : undefined}
+        className={`${backgroundColor} rounded-2xl p-3 sm:p-4 text-center min-h-[7rem] sm:min-h-[8rem] flex flex-col justify-center w-full overflow-hidden ${onClick ? 'cursor-pointer transition hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-accent/50' : ''}`}
     >
         <h4 className={`${textColor} text-xs sm:text-sm font-semibold mb-2 break-words px-1`}>
             {title}
