@@ -346,7 +346,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                                     <input value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} placeholder="Nome" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
                                                     <input value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} placeholder="Email" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
-                                                    <input value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} placeholder="Telefone" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
+                                                    <input type="tel" inputMode="tel" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} placeholder="Telefone (9 dígitos)" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
                                                 </div>
                                                 <textarea rows={2} value={lead.notes} onChange={(e) => setLead({ ...lead, notes: e.target.value })} placeholder="Notas (opcional)" className="w-full rounded-xl bg-white border-none text-sm resize-y focus:ring-2 focus:ring-accent" />
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">

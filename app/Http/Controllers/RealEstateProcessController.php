@@ -2549,7 +2549,15 @@ class RealEstateProcessController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:160',
             'email' => 'nullable|email|max:190',
-            'phone' => 'nullable|string|max:40',
+            // A Portuguese number: 9 digits once spaces and a 00351 / +351
+            // prefix are removed (Ricardo, 25/09 — an 8-digit number went in
+            // and was stored as «+91111111»).
+            'phone' => ['nullable', 'string', 'max:40', function ($attribute, $value, $fail) {
+                $digits = Lead::normalisePhone($value);
+                if ($digits !== null && ! preg_match('/^\d{9}$/', $digits)) {
+                    $fail('O telefone tem de ter 9 dígitos (ex.: 912 345 678).');
+                }
+            }],
             'notes' => 'nullable|string|max:2000',
         ], [
             'name.required' => 'Escreve o nome da pessoa.',

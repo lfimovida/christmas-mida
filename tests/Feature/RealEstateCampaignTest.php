@@ -233,6 +233,33 @@ class RealEstateCampaignTest extends TestCase
             ->viewData('page')['props']['process']['campaigns_min_date']);
     }
 
+    /**
+     * A campaign lead's phone is a Portuguese number: 9 digits once spaces and
+     * a +351 / 00351 prefix are removed. An 8-digit number was accepted and
+     * stored as «+91111111».
+     */
+    public function test_a_campaign_lead_phone_must_have_nine_digits(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $post = fn (string $phone) => $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'Pessoa', 'phone' => $phone]);
+
+        foreach (['91111111', '9123456789', '+44 20 7946 0958'] as $bad) {
+            $post($bad)->assertSessionHasErrors(['phone' => 'O telefone tem de ter 9 dígitos (ex.: 912 345 678).']);
+        }
+        $this->assertSame(0, Lead::count());
+
+        foreach (['912 345 678', '+351 912 345 679', '00351912345670'] as $good) {
+            $post($good)->assertSessionHasNoErrors();
+        }
+        $this->assertSame(
+            ['+351912345678', '+351912345679', '+351912345670'],
+            Lead::orderBy('id')->pluck('phone')->all()
+        );
+    }
+
     public function test_a_lead_with_no_contact_at_all_is_refused(): void
     {
         $process = $this->openProcess();
