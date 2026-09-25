@@ -291,6 +291,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{release}/preview', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'preview'])->whereNumber('release')->name('preview');
         Route::get('/{release}/files/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewFile'])->whereNumber('release')->name('file');
         Route::post('/{release}/activate', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activate'])->whereNumber('release')->name('activate');
+        Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->name('destroy');
     });
 
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');

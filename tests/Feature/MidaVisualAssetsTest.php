@@ -92,6 +92,59 @@ class MidaVisualAssetsTest extends TestCase
         $this->assertSame('Rollback', DB::table('mida_visual_activation_events')->orderByDesc('id')->value('reason'));
     }
 
+    public function test_inactive_release_can_be_removed_without_breaking_reused_assets(): void
+    {
+        $manager = $this->manager();
+        $first = $this->release($manager);
+        $second = $this->release($manager, $first);
+        $asset = json_decode(DB::table('mida_visual_releases')->find($first)->bust, true);
+        $previewFile = route('admin.mida-assets.file', ['release' => $first, 'slot' => 'bust', 'hash' => $asset['hash']]);
+
+        $this->actingAs($manager)->delete(route('admin.mida-assets.destroy', $first))
+            ->assertRedirect(route('admin.mida-assets.index'));
+
+        $this->assertNotNull(DB::table('mida_visual_releases')->find($first)->deleted_at);
+        $this->assertTrue(Storage::disk('private')->exists($asset['path']));
+        $this->actingAs($manager)->get(route('admin.mida-assets.index'))
+            ->assertInertia(fn (Assert $page) => $page->component('Admin/MidaVisualAssets')
+                ->has('releases', 1)->where('releases.0.id', $second));
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $first))->assertNotFound();
+        $this->actingAs($manager)->get($previewFile)->assertNotFound();
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $second))->assertOk();
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 0])->assertNotFound();
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Origem removida', 'bust_source_release_id' => $first, 'full_glb' => $this->glb('full'),
+        ])->assertSessionHasErrors('bust_source_release_id');
+        $this->actingAs($manager)->delete(route('admin.mida-assets.destroy', $first))->assertNotFound();
+    }
+
+    public function test_active_release_cannot_be_removed_but_former_active_release_preserves_history(): void
+    {
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('CEO', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('CEO');
+        $manager = $this->manager();
+        $first = $this->release($manager);
+        $second = $this->release($manager);
+        $asset = json_decode(DB::table('mida_visual_releases')->find($first)->bust, true);
+        $oldUrl = route('mida.visual-assets.file', ['release' => $first, 'slot' => 'bust', 'hash' => $asset['hash']]);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 0])->assertRedirect();
+        $this->actingAs($manager)->delete(route('admin.mida-assets.destroy', $first))->assertSessionHasErrors('release');
+        $this->assertNull(DB::table('mida_visual_releases')->find($first)->deleted_at);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $second), ['expected_revision' => 1])->assertRedirect();
+        $this->actingAs($manager)->delete(route('admin.mida-assets.destroy', $first))->assertRedirect();
+
+        $this->assertSame($second, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+        $this->assertSame(2, DB::table('mida_visual_activation_events')->count());
+        $this->assertNotNull(DB::table('mida_visual_releases')->find($first)->deleted_at);
+        $this->actingAs($viewer)->get($oldUrl)->assertOk();
+        $this->actingAs(User::factory()->create())->delete(route('admin.mida-assets.destroy', $second))->assertForbidden();
+        $this->assertNull(DB::table('mida_visual_releases')->find($second)->deleted_at);
+    }
+
     public function test_rejects_invalid_or_missing_assets_without_changing_active_release(): void
     {
         $manager = $this->manager();

@@ -36,6 +36,7 @@ class MidaVisualAssetsController extends Controller
         // ponytail: keep the full DEV history visible; paginate if release counts make this page slow.
         $releases = DB::table('mida_visual_releases as releases')
             ->leftJoin('users', 'users.id', '=', 'releases.created_by')
+            ->whereNull('releases.deleted_at')
             ->select('releases.*', 'users.name as creator_name')
             ->orderByDesc('releases.id')->get()
             ->map(fn ($release) => [
@@ -97,7 +98,10 @@ class MidaVisualAssetsController extends Controller
                     'hash' => hash_file('sha256', $file->getRealPath()),
                 ];
             } else {
-                $release = DB::table('mida_visual_releases')->find($source);
+                $release = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($source);
+                if (! $release) {
+                    throw ValidationException::withMessages(["{$slot}_source_release_id" => 'A release de origem já não está disponível.']);
+                }
                 $assets[$slot] = MidaVisualAssets::asset($release, $slot);
                 if (! MidaVisualAssets::assetPresent($assets[$slot])) {
                     throw ValidationException::withMessages(["{$slot}_source_release_id" => 'O ficheiro da release de origem está indisponível ou foi alterado.']);
@@ -137,7 +141,7 @@ class MidaVisualAssetsController extends Controller
     public function preview(Request $request, int $release)
     {
         $this->manage($request);
-        $record = DB::table('mida_visual_releases')->find($release);
+        $record = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($release);
         abort_unless($record, 404);
 
         return Inertia::render('Admin/MidaVisualAssetPreview', [
@@ -167,7 +171,7 @@ class MidaVisualAssetsController extends Controller
             if ((int) $active->release_id === $release) {
                 throw ValidationException::withMessages(['expected_revision' => 'Esta release já está ativa.']);
             }
-            $record = DB::table('mida_visual_releases')->find($release);
+            $record = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($release);
             abort_unless($record, 404);
             if (! MidaVisualAssets::filesPresent($record)) {
                 throw ValidationException::withMessages(['expected_revision' => 'Falta um ficheiro desta release. A versão ativa não foi alterada.']);
@@ -187,6 +191,25 @@ class MidaVisualAssetsController extends Controller
         });
 
         return redirect()->route('admin.mida-assets.index')->with('success', 'Release ativa atualizada.');
+    }
+
+    public function destroy(Request $request, int $release)
+    {
+        $this->manage($request);
+
+        DB::transaction(function () use ($release) {
+            $active = DB::table('mida_visual_active')->where('id', 1)->lockForUpdate()->first();
+            abort_unless($active, 404);
+            if ((int) $active->release_id === $release) {
+                throw ValidationException::withMessages(['release' => 'A release ativa não pode ser eliminada.']);
+            }
+
+            $updated = DB::table('mida_visual_releases')->where('id', $release)->whereNull('deleted_at')
+                ->update(['deleted_at' => now()]);
+            abort_unless($updated, 404);
+        });
+
+        return redirect()->route('admin.mida-assets.index')->with('success', 'Release eliminada.');
     }
 
     public function previewFile(Request $request, int $release, string $slot, string $hash)
@@ -216,7 +239,9 @@ class MidaVisualAssetsController extends Controller
     private function serve(int $release, string $slot, string $hash, bool $preview)
     {
         abort_unless(in_array($slot, ['bust', 'full'], true), 404);
-        $record = DB::table('mida_visual_releases')->find($release);
+        $record = DB::table('mida_visual_releases')
+            ->when($preview, fn ($query) => $query->whereNull('deleted_at'))
+            ->find($release);
         abort_unless($record, 404);
         $asset = MidaVisualAssets::asset($record, $slot);
         abort_unless(hash_equals($asset['hash'], $hash), 404);

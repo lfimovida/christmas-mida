@@ -1,12 +1,20 @@
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+
+const formatDate = (value) => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-PT", {
+        day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+};
 
 export default function MidaVisualAssets({ auth, releases = [], activeReleaseId = null, revision = 0, events = [], uploadTooLarge = false }) {
     const { data, setData, post, processing, errors } = useForm({
         bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "", note: "",
     });
-    const [activationError, setActivationError] = useState("");
+    const [actionError, setActionError] = useState("");
     const [serverRejectedUpload, setServerRejectedUpload] = useState(false);
 
     useEffect(() => router.on("invalid", (event) => {
@@ -20,70 +28,116 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
     const activate = (release) => {
         const reason = window.prompt(`Motivo para ativar a release #${release.id} (opcional):`, "");
         if (reason === null || !window.confirm(`Ativar a release #${release.id}?`)) return;
-        setActivationError("");
+        setActionError("");
         router.post(route("admin.mida-assets.activate", release.id), {
             expected_revision: revision, reason,
-        }, { onError: (errors) => setActivationError(errors.expected_revision || "Não foi possível ativar a release.") });
+        }, { onError: (errors) => setActionError(errors.expected_revision || "Não foi possível ativar a release.") });
+    };
+
+    const destroy = (release) => {
+        if (!window.confirm(`Eliminar a release #${release.id} da lista? O histórico de ativações será mantido.`)) return;
+        setActionError("");
+        router.delete(route("admin.mida-assets.destroy", release.id), {
+            preserveScroll: true,
+            onError: (errors) => setActionError(errors.release || "Não foi possível eliminar a release."),
+        });
     };
 
     return <AuthenticatedLayout user={auth.user}>
         <Head title="Assets visuais da Mida" />
-        <main className="py-8 max-w-6xl mx-auto px-4 space-y-6">
-            <header>
-                <h1 className="text-2xl font-bold text-primary">Mida · Assets visuais</h1>
-                <p className="text-sm text-gray-600">Ambiente DEV · Release ativa: {activeReleaseId ? `#${activeReleaseId}` : "assets originais"}</p>
+        <main className="py-8 max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+            <header className="space-y-3">
+                <div>
+                    <h1 className="text-2xl font-bold text-primary">Assets visuais da MIDA</h1>
+                    <p className="mt-1 text-sm text-gray-600">Crie e reveja versões do busto e do corpo inteiro antes de as ativar.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-gray-600">
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Ambiente DEV</span>
+                    <span>Release ativa: <strong className="font-semibold text-gray-900">{activeReleaseId ? `#${activeReleaseId}` : "assets originais"}</strong></span>
+                </div>
             </header>
 
-            <form onSubmit={(e) => { e.preventDefault(); post(route("admin.mida-assets.store"), { forceFormData: true }); }} className="bg-white rounded-lg shadow p-6 space-y-4">
-                <h2 className="font-semibold">Nova release</h2>
-                <p className="text-sm text-gray-600">Para cada slot, carregue um GLB ou escolha explicitamente uma release existente.</p>
+            <form onSubmit={(e) => { e.preventDefault(); post(route("admin.mida-assets.store"), { forceFormData: true }); }} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6 space-y-5">
+                <div>
+                    <h2 className="text-lg font-semibold text-gray-900">Nova release</h2>
+                    <p className="mt-1 text-sm text-gray-600">Para cada asset, carregue um GLB ou escolha uma release existente.</p>
+                </div>
                 {(uploadTooLarge || serverRejectedUpload) && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">O upload excedeu o limite deste servidor. Reduza o tamanho dos ficheiros GLB e tente novamente.</p>}
-                {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="grid sm:grid-cols-2 gap-3">
-                    <legend className="font-medium">{label}</legend>
-                    <label className="text-sm">Novo GLB
-                        <input type="file" accept=".glb,model/gltf-binary" onChange={(e) => setData(`${slot}_glb`, e.target.files?.[0] ?? null)} className="block mt-1" />
-                        {errors[`${slot}_glb`] && <span className="text-red-600 text-xs">{errors[`${slot}_glb`]}</span>}
-                    </label>
-                    <label className="text-sm">Ou reutilizar da release
-                        <select value={data[`${slot}_source_release_id`]} onChange={(e) => setData(`${slot}_source_release_id`, e.target.value)} className="block w-full rounded border-gray-300 mt-1">
-                            <option value="">Selecionar release</option>
-                            {releases.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
-                        </select>
-                        {errors[`${slot}_source_release_id`] && <span className="text-red-600 text-xs">{errors[`${slot}_source_release_id`]}</span>}
-                    </label>
+                {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="min-w-0 rounded-lg border border-gray-200 p-4">
+                    <legend className="px-1 font-medium text-gray-900">{label}</legend>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="min-w-0 text-sm text-gray-700">Novo GLB
+                            <input type="file" accept=".glb,model/gltf-binary" onChange={(e) => setData(`${slot}_glb`, e.target.files?.[0] ?? null)} className="mt-1 block w-full min-w-0 text-sm" />
+                            {errors[`${slot}_glb`] && <span className="text-red-600 text-xs">{errors[`${slot}_glb`]}</span>}
+                        </label>
+                        <label className="min-w-0 text-sm text-gray-700">Ou reutilizar da release
+                            <select value={data[`${slot}_source_release_id`]} onChange={(e) => setData(`${slot}_source_release_id`, e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
+                                <option value="">Selecionar release</option>
+                                {releases.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                            </select>
+                            {errors[`${slot}_source_release_id`] && <span className="text-red-600 text-xs">{errors[`${slot}_source_release_id`]}</span>}
+                        </label>
+                    </div>
                 </fieldset>)}
-                <label className="block text-sm">Nota da release
-                    <textarea required maxLength={2000} value={data.note} onChange={(e) => setData("note", e.target.value)} className="mt-1 block w-full rounded border-gray-300" />
+                <label className="block text-sm font-medium text-gray-900">Nota da release
+                    <textarea required maxLength={2000} value={data.note} onChange={(e) => setData("note", e.target.value)} rows={3} className="mt-1 block w-full rounded border-gray-300 text-sm font-normal" />
                     {errors.note && <span className="text-red-600 text-xs">{errors.note}</span>}
                 </label>
-                <button disabled={processing} className="px-4 py-2 rounded bg-primary text-white disabled:opacity-50">Guardar draft</button>
+                <button disabled={processing} className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50">Guardar rascunho</button>
             </form>
 
-            <section className="bg-white rounded-lg shadow p-6 space-y-3">
-                <h2 className="font-semibold">Releases</h2>
-                {activationError && <p role="alert" className="text-sm text-red-600">{activationError}</p>}
+            <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6 space-y-4">
+                <h2 className="text-lg font-semibold text-gray-900">Releases</h2>
+                {actionError && <p role="alert" className="text-sm text-red-600">{actionError}</p>}
                 {releases.length === 0 && <p className="text-sm text-gray-600">Ainda não há releases. A Mida continua a usar os assets originais.</p>}
-                {releases.map((release) => <article key={release.id} className="border-t py-3 flex flex-wrap justify-between gap-3">
-                    <div className="text-sm">
-                        <p className="font-medium">#{release.id} {release.id === activeReleaseId && <span className="text-green-700">· Ativa</span>}</p>
-                        <p>{release.note}</p>
-                        <p className="text-gray-500">{release.creator_name} · {release.created_at}</p>
-                        <p className="text-gray-500">Busto: {release.bust.original_name} · {release.bust.hash.slice(0, 12)}…</p>
-                        <p className="text-gray-500">Corpo: {release.full.original_name} · {release.full.hash.slice(0, 12)}…</p>
+                {releases.map((release) => <article key={release.id} className="min-w-0 space-y-4 rounded-lg border border-gray-200 p-4 sm:p-5">
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="font-semibold text-gray-900">Release #{release.id}</h3>
+                                {release.id === activeReleaseId && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-800">ATIVA</span>}
+                            </div>
+                            <p className="text-xs text-gray-500">{release.creator_name} · <time dateTime={release.created_at}>{formatDate(release.created_at)}</time></p>
+                        </div>
+                        {release.id !== activeReleaseId && <button type="button" onClick={() => destroy(release)} title={`Eliminar release #${release.id}`} aria-label={`Eliminar release #${release.id}`} className="shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600"><Trash2 className="h-4 w-4" /></button>}
                     </div>
-                    <div className="flex gap-3 items-start text-sm">
-                        <Link className="text-primary underline" href={route("admin.mida-assets.preview", release.id)}>Preview</Link>
-                        {release.id !== activeReleaseId && <button type="button" className="text-primary underline" onClick={() => activate(release)}>{activeReleaseId && release.id < activeReleaseId ? "Reativar" : "Ativar"}</button>}
+                    <div>
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Nota</h4>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-800">{release.note}</p>
+                    </div>
+                    <div className="border-t border-gray-100 pt-3">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Assets</h4>
+                        <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                            <div className="min-w-0 rounded-lg bg-gray-50 p-3">
+                                <dt className="text-xs text-gray-500">Busto</dt>
+                                <dd className="mt-1 break-all text-sm font-medium text-gray-900">{release.bust.original_name}</dd>
+                            </div>
+                            <div className="min-w-0 rounded-lg bg-gray-50 p-3">
+                                <dt className="text-xs text-gray-500">Corpo inteiro</dt>
+                                <dd className="mt-1 break-all text-sm font-medium text-gray-900">{release.full.original_name}</dd>
+                            </div>
+                        </dl>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        <Link className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50" href={route("admin.mida-assets.preview", release.id)}>Preview</Link>
+                        {release.id !== activeReleaseId && <button type="button" className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90" onClick={() => activate(release)}>{activeReleaseId && release.id < activeReleaseId ? "Reativar" : "Ativar"}</button>}
                     </div>
                 </article>)}
             </section>
 
-            <section className="bg-white rounded-lg shadow p-6 space-y-2">
-                <h2 className="font-semibold">Histórico de ativações</h2>
+            <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6 space-y-3">
+                <h2 className="text-lg font-semibold text-gray-900">Histórico de ativações</h2>
                 {events.length === 0 && <p className="text-sm text-gray-600">Ainda sem ativações.</p>}
-                {events.map((event) => <p key={event.id} className="text-sm border-t pt-2">
-                    {event.created_at} · #{event.from_release_id ?? "original"} → #{event.to_release_id} · {event.actor_name ?? "Utilizador removido"}{event.reason && ` · ${event.reason}`}
-                </p>)}
+                {events.length > 0 && <ol className="divide-y divide-gray-100">
+                    {events.map((event) => <li key={event.id} className="py-3 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                            <p className="text-sm font-medium text-gray-900">{event.from_release_id ? `#${event.from_release_id}` : "Assets originais"} → #{event.to_release_id}</p>
+                            <time dateTime={event.created_at} className="text-xs text-gray-500">{formatDate(event.created_at)}</time>
+                        </div>
+                        <p className="mt-1 text-xs text-gray-500">{event.actor_name ?? "Utilizador removido"}</p>
+                        {event.reason && <p className="mt-1 break-words text-sm text-gray-700">Motivo: {event.reason}</p>}
+                    </li>)}
+                </ol>}
             </section>
         </main>
     </AuthenticatedLayout>;
