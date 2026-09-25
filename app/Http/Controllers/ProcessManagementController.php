@@ -4011,6 +4011,16 @@ class ProcessManagementController extends Controller
                     ->reverse();
                 $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->filter()->unique())
                     ->pluck('name', 'key');
+
+                // Which titular each message belongs to. "Cliente" alone is not
+                // an answer on a two-holder process: both titulares can write to
+                // the same number, and the team reads the thread to decide what
+                // to do next. Saying who wrote it is also what makes the reply
+                // rules legible — only the 1st titular has a WhatsApp channel.
+                $holders = \App\Models\AccountHolder::whereIn(
+                    'id',
+                    $messages->pluck('account_holder_id')->filter()->unique()
+                )->get()->keyBy('id');
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4040,6 +4050,12 @@ class ProcessManagementController extends Controller
                         : $m->body,
                     'status'            => $m->status,
                     'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
+                    // Null when the phone matched nobody on this process — an
+                    // unlabelled message is honest there, and the panel says so.
+                    'holder_label'      => ($h = $holders->get($m->account_holder_id))
+                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        : null,
+                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
                 ])->values()->all();
             })(),
             // Reply-box state for the WhatsApp panel: whether free text may be

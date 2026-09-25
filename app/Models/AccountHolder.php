@@ -87,6 +87,22 @@ class AccountHolder extends Model
         ?int $userId = null,
         ?string $ip = null
     ): void {
+        // Only the 1st titular has a WhatsApp channel, so only he can consent
+        // to one. Every client-facing message except the RGPD request is
+        // addressed to the 1st titular — the document request is a single one
+        // that covers both, which the 2nd titular's own card says on screen —
+        // and the RGPD request goes out before any consent exists, by email.
+        // A 2nd titular could therefore tick the box and never be sent a single
+        // WhatsApp message: a consent collected for a purpose we do not have.
+        //
+        // The refusal lives here rather than in the three callers (signing
+        // page, the WhatsApp-only toggle on the confirmation page, and the
+        // staff card) because a rule written out three times is a rule that
+        // comes back through the fourth caller nobody remembered.
+        if ($optIn && ! $this->first_holder) {
+            return;
+        }
+
         $clientConfirmsStaffRecord = $optIn
             && $this->whatsapp_opt_in
             && $this->whatsapp_opt_in_source === self::WHATSAPP_SOURCE_STAFF

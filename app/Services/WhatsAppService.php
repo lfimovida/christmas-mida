@@ -361,6 +361,37 @@ class WhatsAppService
     }
 
     /**
+     * The last inbound message from the titular the channel actually talks to.
+     *
+     * Meta's 24h window belongs to a CONVERSATION, and ours is with the 1st
+     * titular: he is the only holder who can hold a WhatsApp consent, and every
+     * template except the RGPD request is addressed to him. A 2nd titular can
+     * still write in — he may have the number from anywhere — and his message
+     * is kept and shown, identified as his. What it must NOT do is stand in
+     * front of the window the 1st titular opened: reading only the newest
+     * inbound row meant one message from the 2nd titular closed the reply box
+     * on a conversation that was still open, for up to 24 hours.
+     */
+    public static function lastReplyableInboundFor(Proposal $proposal): ?WhatsAppMessage
+    {
+        $firstHolderIds = \App\Models\AccountHolder::query()
+            ->whereIn('funding_proposal_id', \App\Models\FundingProposal::where('proposal_id', $proposal->id)->pluck('id'))
+            ->where('first_holder', true)
+            ->pluck('id');
+
+        if ($firstHolderIds->isEmpty()) {
+            return null;
+        }
+
+        return WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->whereIn('account_holder_id', $firstHolderIds)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
      * The number a reply on this process must be delivered to: the titular's
      * CURRENT phone on file, normalised.
      *
@@ -392,8 +423,15 @@ class WhatsAppService
             return ['state' => 'not_configured', 'window_expires_at' => null];
         }
 
-        $lastInbound = self::lastInboundFor($proposal);
+        $lastInbound = self::lastReplyableInboundFor($proposal);
         if (! $lastInbound) {
+            // Somebody wrote, just not the titular we can answer. Saying "o
+            // cliente ainda não escreveu" in front of a thread that visibly
+            // contains a client message reads as a broken screen.
+            if (self::lastInboundFor($proposal)) {
+                return ['state' => 'second_holder_only', 'window_expires_at' => null];
+            }
+
             return ['state' => 'no_conversation', 'window_expires_at' => null];
         }
 

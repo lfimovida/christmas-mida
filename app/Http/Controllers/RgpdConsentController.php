@@ -81,9 +81,16 @@ class RgpdConsentController extends Controller
             // uma autorização viva. A `source` escolhe a nota por baixo: dizer
             // «autorizaste nesta página» a quem nunca a abriu seria uma
             // afirmação que ele consegue desmentir.
+            //
+            // `offered` is false for a 2nd titular: the channel is the 1st
+            // titular's, so asking the 2nd for a consent we would never act on
+            // collects it for a purpose that does not exist. The rule is
+            // enforced in AccountHolder::recordWhatsAppOptIn(); this prop is
+            // what keeps the page from showing a box the server would ignore.
             'whatsappOptIn' => [
                 'granted' => (bool) $holder?->whatsapp_opt_in,
                 'source'  => $holder?->whatsapp_opt_in_source,
+                'offered' => (bool) $holder?->first_holder,
             ],
         ]);
     }

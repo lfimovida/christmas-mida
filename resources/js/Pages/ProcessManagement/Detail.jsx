@@ -1850,7 +1850,22 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 {/* WhatsApp opt-in (RGPD) — LF-152. Nothing is sent via WhatsApp
                     unless this is checked (and the integration is active).
                     A prova de quando e por quem fica por baixo: é um
-                    consentimento, e o Art. 7.º pede que se possa demonstrar. */}
+                    consentimento, e o Art. 7.º pede que se possa demonstrar.
+
+                    Só no 1.º titular. O canal escreve ao 1.º titular e a mais
+                    ninguém: de todas as mensagens ao cliente, a única dirigida
+                    a cada titular é o pedido de RGPD, e esse sai por email,
+                    antes de existir consentimento nenhum. Uma caixa aqui no 2.º
+                    titular recolhia uma autorização que nunca seria usada — e,
+                    pior, dizia a quem lê a página que aquele titular é
+                    contactável por WhatsApp. */}
+                {holderNumber !== 1 ? (
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+                        O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
+                        que é quem o canal contacta. O pedido de documentos é único e cobre os dois titulares;
+                        este titular recebe tudo por email.
+                    </div>
+                ) : (
                 <div>
                     <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-gray-700 cursor-pointer' : 'text-gray-500'}`}>
                         <input
@@ -1893,6 +1908,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         </p>
                     )}
                 </div>
+                )}
             </div>
 
             {/* RGPD — estado do consentimento (dentro do card). */}
@@ -4932,6 +4948,11 @@ function whatsappReplyHint(meta) {
             return 'O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.';
         case 'window_closed':
             return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
+        // Escreveu o 2.º titular, e só ele. O canal fala com o 1.º titular, por
+        // isso não há para onde responder aqui — mas a mensagem está no fio e
+        // tem de ser respondida por alguma via.
+        case 'second_holder_only':
+            return 'Quem escreveu foi o 2.º titular. O WhatsApp do processo é o do 1.º titular, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do titular.';
         case 'no_opt_in':
             return 'O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.';
         // A conversa foi aberta por um número que não é o contacto atual do
@@ -5003,14 +5024,21 @@ function WhatsAppLogCard({ logs = [], meta = null }) {
                         {visibleLogs.map((log) => {
                             const isInbound = log.direction === 'inbound';
                             const status = WHATSAPP_STATUS_STYLES[log.status] || WHATSAPP_STATUS_STYLES.queued;
+                            // Quem escreveu, não só "o cliente": num processo com
+                            // dois titulares ambos podem escrever, e a equipa lê
+                            // este fio para decidir o passo seguinte. É também o
+                            // que torna legível a regra de resposta — só o 1.º
+                            // titular tem canal de WhatsApp.
+                            const who = [log.holder_label, log.holder_name].filter(Boolean).join(' · ');
                             const heading = isInbound
-                                ? 'Cliente'
+                                ? (who || 'Cliente')
                                 : (log.type_key === 'manual_reply' ? 'Resposta manual' : log.type_name);
                             return (
                                 <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
                                     <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-gray-100' : 'bg-emerald-50'}`}>
                                         <p className="text-[11px] font-bold text-gray-500 mb-0.5">
                                             {heading}
+                                            {!isInbound && who && <span className="font-normal"> (para {who})</span>}
                                             <span className="font-normal"> · {log.phone}</span>
                                         </p>
                                         {log.body ? (
