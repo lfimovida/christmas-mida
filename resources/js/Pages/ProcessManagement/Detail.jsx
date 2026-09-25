@@ -1589,7 +1589,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1860,10 +1860,26 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                     pior, dizia a quem lê a página que aquele titular é
                     contactável por WhatsApp. */}
                 {holderNumber !== 1 ? (
+                    /* A nota diz a REGRA e o ESTADO, e a regra sozinha mentia:
+                       "é a ele que o canal escreve" deixa de ser verdade no
+                       instante em que o 1.º titular retira a autorização, e a
+                       caixa dele — que fica ali por cima, desmarcada — passava a
+                       contradizer este texto. Quem lê o processo acreditaria que
+                       há mensagens a sair para alguém. */
                     <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
-                        O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
-                        que é quem o canal contacta. O pedido de documentos é único e cobre os dois titulares;
-                        este titular recebe tudo por email.
+                        {firstHolderOptIn ? (
+                            <>
+                                O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
+                                que é quem o canal contacta. O pedido de documentos é único e cobre os dois titulares;
+                                este titular recebe tudo por email.
+                            </>
+                        ) : (
+                            <>
+                                <span className="font-bold">Este processo não usa WhatsApp</span> — o 1.º titular não
+                                autorizou o contacto por essa via. O WhatsApp, quando existe, é acordado só com ele;
+                                este titular recebe sempre tudo por email.
+                            </>
+                        )}
                     </div>
                 ) : (
                 <div>
@@ -7831,6 +7847,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
+                                                firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
                                                 rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
                                             docsResendDelivery={holder2Data.docs_resend_delivery}
                                             whatsappOptIn={holder2Data.whatsapp_opt_in}

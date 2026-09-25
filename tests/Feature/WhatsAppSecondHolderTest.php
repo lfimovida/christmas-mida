@@ -263,6 +263,45 @@ class WhatsAppSecondHolderTest extends TestCase
     }
 
     /**
+     * The 2nd titular's note carries the process's STATE, not only the rule.
+     *
+     * "é a ele que o canal escreve" stops being true the moment the 1st
+     * titular withdraws — and his own box, right above, is then visibly
+     * unticked. The page would be contradicting itself, and the reading that
+     * wins is the sentence: somebody is being messaged. Nobody is.
+     */
+    public function test_the_note_on_the_second_card_follows_the_first_holders_consent(): void
+    {
+        [$proposal, $first] = $this->makeProcessWithTwoHolders();
+
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        // The note is rendered from the 1st titular's consent as the page
+        // receives it, so that flag is what the assertion has to follow.
+        $firstHolderFlag = function () use ($ceo, $proposal, $first) {
+            $holders = $this->actingAs($ceo)
+                ->get(route('process.detail', ['processId' => $proposal->id]))
+                ->assertOk()
+                ->viewData('page')['props']['proposal']['fundingProposal']['accountHolders'];
+
+            $row = collect($holders)->firstWhere('id', $first->id);
+            $this->assertNotNull($row, 'o 1.º titular não veio no payload');
+
+            return (bool) ($row['whatsapp_opt_in'] ?? false);
+        };
+
+        // Without a consent on the 1st titular, the process uses no WhatsApp
+        // at all — and the page has to have that fact to say so.
+        $this->assertFalse($firstHolderFlag());
+
+        $first->recordWhatsAppOptIn(true, AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, 'Autorizo…');
+        $first->save();
+
+        $this->assertTrue($firstHolderFlag());
+    }
+
+    /**
      * "Cliente" is not an answer on a two-holder process: both can write to the
      * same number, and the team reads the thread to decide what to do next.
      */
