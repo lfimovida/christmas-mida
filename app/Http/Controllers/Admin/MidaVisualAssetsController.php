@@ -56,6 +56,7 @@ class MidaVisualAssetsController extends Controller
             'activeReleaseId' => $active?->release_id,
             'revision' => $active?->revision ?? 0,
             'events' => $events,
+            'uploadTooLarge' => $request->filled('upload_error'),
         ]);
     }
 
@@ -68,6 +69,9 @@ class MidaVisualAssetsController extends Controller
             'full_glb' => ['nullable', 'file', 'max:32768'],
             'bust_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
             'full_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
+        ], [
+            'bust_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
+            'full_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
         ]);
 
         $assets = [];

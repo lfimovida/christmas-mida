@@ -205,6 +205,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // OTHER oversized upload (documents, avatar, microsite, leads…)
             // must NOT be told the academy number — give it a generic message.
             $isAcademyUpload = $request->is('academia/modulos', 'academia/modulos/*');
+            $isMidaUpload = $request->is('admin/mida-assets') && $request->isMethod('post');
 
             if ($isAcademyUpload) {
                 $limitMb = \App\Support\UploadLimit::effectiveVideoUploadMb();
@@ -217,9 +218,13 @@ return Application::configure(basePath: dirname(__DIR__))
             // Inertia request: 303 back to the referring page. The session is
             // NOT started at this point (the exception fires in global
             // middleware), so flash/withErrors would be silently lost — for the
-            // academy upload the error travels as an `upload_error` query flag
-            // instead, which the Create/Edit pages render as a banner.
+            // academy and MIDA uploads the error travels as an `upload_error`
+            // query flag instead, which their pages render as a banner.
             if ($request->header('X-Inertia')) {
+                if ($isMidaUpload) {
+                    return redirect()->route('admin.mida-assets.index', ['upload_error' => 1], 303);
+                }
+
                 // Never redirect to the raw, client-controlled Referer (open
                 // redirect). Constrain the target to an in-app URL, falling
                 // back to a safe named route when the Referer is off-host.

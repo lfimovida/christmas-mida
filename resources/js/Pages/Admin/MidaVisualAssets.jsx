@@ -1,12 +1,21 @@
 import { Head, Link, router, useForm } from "@inertiajs/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
-export default function MidaVisualAssets({ auth, releases = [], activeReleaseId = null, revision = 0, events = [] }) {
+export default function MidaVisualAssets({ auth, releases = [], activeReleaseId = null, revision = 0, events = [], uploadTooLarge = false }) {
     const { data, setData, post, processing, errors } = useForm({
         bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "", note: "",
     });
     const [activationError, setActivationError] = useState("");
+    const [serverRejectedUpload, setServerRejectedUpload] = useState(false);
+
+    useEffect(() => router.on("invalid", (event) => {
+        const response = event.detail.response;
+        if (response.status !== 413 || !response.config?.url ||
+            new URL(response.config.url, window.location.href).pathname !== new URL(route("admin.mida-assets.store")).pathname) return;
+        setServerRejectedUpload(true);
+        return false;
+    }), []);
 
     const activate = (release) => {
         const reason = window.prompt(`Motivo para ativar a release #${release.id} (opcional):`, "");
@@ -28,6 +37,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
             <form onSubmit={(e) => { e.preventDefault(); post(route("admin.mida-assets.store"), { forceFormData: true }); }} className="bg-white rounded-lg shadow p-6 space-y-4">
                 <h2 className="font-semibold">Nova release</h2>
                 <p className="text-sm text-gray-600">Para cada slot, carregue um GLB ou escolha explicitamente uma release existente.</p>
+                {(uploadTooLarge || serverRejectedUpload) && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">O upload excedeu o limite deste servidor. Reduza o tamanho dos ficheiros GLB e tente novamente.</p>}
                 {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="grid sm:grid-cols-2 gap-3">
                     <legend className="font-medium">{label}</legend>
                     <label className="text-sm">Novo GLB

@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -111,6 +112,38 @@ class MidaVisualAssetsTest extends TestCase
         $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertSessionHasErrors('expected_revision');
         $this->assertNull(DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
         $this->assertSame(0, DB::table('mida_visual_activation_events')->count());
+    }
+
+    public function test_post_above_php_limit_shows_upload_error_after_redirect(): void
+    {
+        $response = $this->call('POST', route('admin.mida-assets.store'), [], [], [], [
+            'HTTP_X_INERTIA' => 'true',
+            'HTTP_REFERER' => route('admin.mida-assets.index'),
+            'CONTENT_LENGTH' => 99999999999,
+        ]);
+
+        $response->assertStatus(303);
+        $response->assertRedirect(route('admin.mida-assets.index', ['upload_error' => 1]));
+
+        $this->actingAs($this->manager())->get($response->headers->get('Location'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/MidaVisualAssets')
+                ->where('uploadTooLarge', true)
+            );
+        $this->assertSame(0, DB::table('mida_visual_releases')->count());
+    }
+
+    public function test_php_rejected_file_has_explicit_upload_error(): void
+    {
+        $rejected = new UploadedFile(public_path('mida/avatar/mida.glb'), 'mida.glb', 'model/gltf-binary', UPLOAD_ERR_INI_SIZE, true);
+
+        $this->actingAs($this->manager())->post(route('admin.mida-assets.store'), [
+            'note' => 'Não criar', 'bust_glb' => $rejected, 'full_glb' => $this->glb('full'),
+        ])->assertSessionHasErrors([
+            'bust_glb' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
+        ]);
+
+        $this->assertSame(0, DB::table('mida_visual_releases')->count());
     }
 
     public function test_feature_flag_keeps_production_visuals_unchanged(): void
