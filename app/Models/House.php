@@ -210,7 +210,7 @@ class House extends Model
             // causa, e quem lê precisa de saber que o processo está do lado
             // certo e o interruptor é que não.
             $causes[] = $advertising
-                ? 'o imóvel está desativado na Gestão de Imóveis, apesar de o processo estar em «' . $advertising->stage . '»'
+                ? 'o anúncio está suspenso: o imóvel está desativado na Gestão de Imóveis, apesar de o processo estar em «' . $advertising->stage . '»'
                 : 'o imóvel está desativado na Gestão de Imóveis';
         }
 

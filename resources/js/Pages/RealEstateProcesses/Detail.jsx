@@ -792,6 +792,20 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
     const saveStage = () => {
         if (selectedStage === process.stage) return;
         if ((constants.completedStages || []).includes(selectedStage) && !window.confirm(`Fechar o processo como «${selectedStage}»?`)) return;
+        // Entering the advertising stage publishes the house right away
+        // (Ricardo, 25/09): say so before it happens, and warn — not block —
+        // when the advertisement is still missing photos or text.
+        const advertised = constants.advertisedStages || [];
+        if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
+            const ad = process.advertising || {};
+            const lines = ad.house_vetoed
+                ? [`Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`]
+                : [`Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`];
+            if (!ad.house_vetoed && ad.photo_count === 0) lines.push("• Atenção: o anúncio ainda não tem fotografias.");
+            if (!ad.house_vetoed && !ad.has_listing_text) lines.push("• Atenção: o anúncio ainda não tem texto.");
+            lines.push("", "Continuar?");
+            if (!window.confirm(lines.join("\n"))) return;
+        }
         setSavingStage(true);
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
             preserveScroll: true,
@@ -879,7 +893,7 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
                         <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
                         {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
-                        <AdvertisingCard process={process} constants={constants} />
+                        <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />

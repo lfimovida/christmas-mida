@@ -754,6 +754,10 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
         Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->whereNumber('id')->name('update-auto-advance');
 
+        // LF-100243 — suspend / resume the public advertisement without changing the stage.
+        Route::patch('/{id}/anuncio/suspender', [\App\Http\Controllers\RealEstateProcessController::class, 'suspendAdvertising'])->whereNumber('id')->name('suspend-advertising');
+        Route::patch('/{id}/anuncio/retomar', [\App\Http\Controllers\RealEstateProcessController::class, 'resumeAdvertising'])->whereNumber('id')->name('resume-advertising');
+
         // LF-100243 — campanhas em registo manual, leads do Centro de Leads e flyers.
         Route::post('/{id}/campanhas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaign'])->whereNumber('id')->name('store-campaign');
         Route::patch('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('update-campaign');

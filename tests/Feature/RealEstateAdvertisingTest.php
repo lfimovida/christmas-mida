@@ -707,6 +707,123 @@ class RealEstateAdvertisingTest extends TestCase
     }
 
     /**
+     * «Suspender anúncio» takes the house off the site without leaving the
+     * stage, with the reason in the notes; «Voltar a publicar» puts it back.
+     */
+    public function test_the_advertisement_can_be_suspended_and_resumed_without_changing_the_stage(): void
+    {
+        $process = $this->advertisedProcess();
+        $house = $process->house;
+        $photo = $this->photoFor($house);
+        $consultant = $process->assignee;
+
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertTrue($ad['can_suspend']);
+        $this->assertFalse($ad['can_resume']);
+
+        // The reason is required.
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => ''])
+            ->assertSessionHasErrors('reason');
+        $this->assertTrue((bool) $house->fresh()->is_active);
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'O proprietário pediu uma pausa.'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Anúncio do Imóvel', $process->fresh()->stage);
+        $this->assertFalse((bool) $house->fresh()->is_active);
+        $this->assertDatabaseHas('real_estate_process_notes', [
+            'real_estate_process_id' => $process->id,
+            'user_id' => $consultant->id,
+            'note' => 'Anúncio suspenso — o imóvel saiu do site público. Motivo: O proprietário pediu uma pausa.',
+        ]);
+
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertFalse($ad['can_suspend']);
+        $this->assertTrue($ad['can_resume']);
+        $this->assertStringContainsString('o anúncio está suspenso', mb_strtolower($ad['blocked_reason']));
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertNotFound();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertNotFound();
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $house->fresh()->is_active);
+        $this->assertDatabaseHas('real_estate_process_notes', [
+            'real_estate_process_id' => $process->id,
+            'note' => 'Anúncio retomado — o imóvel voltou ao site público.',
+        ]);
+
+        // «Desde …» must not claim the ad has been up since the stage began.
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertSame('resumed', $ad['since_kind']);
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertOk();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertOk();
+    }
+
+    /**
+     * The confirmation before entering the stage must know when the house will
+     * NOT go up (a manager's veto) — and must not say so for a house that is
+     * only pending review, which the stage approves.
+     */
+    public function test_the_payload_says_when_entering_the_stage_will_not_publish(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+
+        $flag = fn () => $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising']['house_vetoed'];
+
+        $process->house->update(['status' => 'pending', 'is_active' => false]);
+        $this->assertFalse($flag());
+
+        $process->house->update(['status' => 'approved', 'is_active' => false]);
+        $this->assertTrue($flag());
+    }
+
+    /** Nothing to suspend before the stage; nothing to resume after leaving it. */
+    public function test_suspend_and_resume_only_apply_in_the_advertising_stage(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $process->house->update(['status' => 'approved', 'is_active' => true]);
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'x'])
+            ->assertSessionHasErrors('reason');
+
+        $process->house->update(['is_active' => false]);
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))
+            ->assertSessionHasErrors('reason');
+        $this->assertFalse((bool) $process->house->fresh()->is_active);
+    }
+
+    /** Someone who cannot edit the process cannot take its house off the site. */
+    public function test_a_stranger_cannot_suspend_the_advertisement(): void
+    {
+        $process = $this->advertisedProcess();
+        $stranger = $this->userWithRole('RealEstateAgent');
+
+        $this->actingAs($stranger)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'x'])
+            ->assertStatus(404);
+        $this->assertTrue((bool) $process->house->fresh()->is_active);
+    }
+
+    /**
      * Editing house A in Gestão de Imóveis cannot delete a photo of house B by
      * slipping its id into `deleted_images[]` — the id is resolved within the
      * house being edited, as `image_orders` already was.

@@ -2216,6 +2216,19 @@ class RealEstateProcessController extends Controller
             $otherProcess = ['number' => $other->number, 'stage' => $other->stage];
         }
 
+        $since = null;
+        if ($published && $thisOne && ($entered = $process->advertisingStartedAt())) {
+            $since = ['at' => $entered, 'kind' => 'entered_stage'];
+            $resumed = RealEstateProcessNote::where('real_estate_process_id', $process->id)
+                ->where('note', self::ADVERTISING_RESUMED_NOTE)
+                ->where('created_at', '>=', $entered)
+                ->latest('id')
+                ->value('created_at');
+            if ($resumed) {
+                $since = ['at' => \Illuminate\Support\Carbon::parse($resumed), 'kind' => 'resumed'];
+            }
+        }
+
         return [
             'advertising_stage' => RealEstateProcess::ADVERTISING_STAGE,
             'advertised_stages' => RealEstateProcess::ADVERTISED_STAGES,
@@ -2230,15 +2243,102 @@ class RealEstateProcessController extends Controller
             'published_by_other_process' => $otherProcess,
             'property_missing' => $process->propertyMissing(),
             'blocked_reason' => $this->propertyReason($process) ?? $state['reason'],
-            'since_formatted' => ($published && $thisOne)
-                ? $process->advertisingStartedAt()?->format('d-m-Y H:i')
-                : null,
+            'since_formatted' => $since ? $since['at']->format('d-m-Y H:i') : null,
+            // «entered_stage» or «resumed»: a resumed ad has NOT been on the site
+            // since the stage began, and the card must not say it was.
+            'since_kind' => $since['kind'] ?? null,
             'public_url' => $published && $house ? route('property-details', ['id' => $house->id]) : null,
             'photo_count' => $house ? $house->images->count() : 0,
             'has_listing_text' => (bool) $process->marketing_listing_text,
             // A palavra com que saiu (vendido / reservado / cancelado), quando já saiu.
             'exit_reason' => $process->advertisingExitReason(),
+            // Suspend / resume without changing the stage (Ricardo, 25/09).
+            // Only the process that is putting the house on the site can take
+            // it off; only a process in an advertising stage can put it back.
+            'can_suspend' => $published && $thisOne,
+            'can_resume' => $thisOne && $house && ! $house->is_active,
+            // What entering the advertising stage will do to the site, for the
+            // confirmation before the move (see Detail.jsx saveStage).
+            'house_vetoed' => (bool) ($house && ! $house->is_active && ! ($house->status === 'pending' && ! $house->hasPendingChanges())),
         ];
+    }
+
+    /**
+     * Take the house off the public site without leaving the advertising stage
+     * (owner asked for a pause, price or photos about to change, legal hold).
+     *
+     * It flips the same switch as Gestão de Imóveis — `is_active`, the veto
+     * `House::publicationState()` already honours — so there is one rule, not
+     * a second «suspended» flag to keep in sync. The reason goes to the
+     * process notes, which is where the team reads what happened and when.
+     */
+    public function suspendAdvertising(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir o anúncio deste processo.');
+        }
+
+        $validated = $request->validate(
+            ['reason' => 'required|string|max:500'],
+            ['reason.required' => 'Diz porque é que o anúncio fica suspenso.']
+        );
+
+        $house = $process->resolvedHouse();
+        $state = $house?->publicationState();
+        if (! $house || ! $process->advertises() || ! $state['published']
+            || (int) $state['advertising_process']?->id !== (int) $process->id) {
+            throw ValidationException::withMessages([
+                'reason' => 'Este processo não tem o imóvel publicado no site, por isso não há anúncio para suspender.',
+            ]);
+        }
+
+        DB::transaction(function () use ($process, $house, $validated) {
+            $house->update(['is_active' => false]);
+            RealEstateProcessNote::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => Auth::id(),
+                'note' => 'Anúncio suspenso — o imóvel saiu do site público. Motivo: ' . $validated['reason'],
+            ]);
+        });
+
+        return redirect()->back()->with('success', 'Anúncio suspenso. O imóvel saiu do site público.');
+    }
+
+    /** The note «Voltar a publicar» writes; the card's «Desde …» reads it back. */
+    public const ADVERTISING_RESUMED_NOTE = 'Anúncio retomado — o imóvel voltou ao site público.';
+
+    /** Put a suspended advertisement back on the site (same switch). */
+    public function resumeAdvertising(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir o anúncio deste processo.');
+        }
+
+        $house = $process->resolvedHouse();
+        if (! $house || ! $process->advertises() || $house->is_active) {
+            throw ValidationException::withMessages([
+                'reason' => 'Só se volta a publicar um anúncio suspenso de um processo em «' . RealEstateProcess::ADVERTISING_STAGE . '».',
+            ]);
+        }
+
+        DB::transaction(function () use ($process, $house) {
+            // A never-reviewed house is approved on the way, like entering the
+            // stage does; otherwise only the switch goes back on.
+            if (! $house->approveForAdvertising()) {
+                $house->update(['is_active' => true]);
+            }
+            RealEstateProcessNote::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => Auth::id(),
+                'note' => self::ADVERTISING_RESUMED_NOTE,
+            ]);
+        });
+
+        return redirect()->back()->with('success', 'Anúncio retomado. O imóvel voltou ao site público.');
     }
 
     /**
