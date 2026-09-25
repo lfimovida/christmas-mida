@@ -3,10 +3,39 @@
 How the L&F WhatsApp channel is wired to Meta: which two assets in the client's Meta account we need,
 how each one is actually granted, and the traps that cost hours or burn a phone number.
 
-Everything here was verified on screen between 08/09 and 23/09/2026. Where it was not, it says so.
+Everything here was verified on screen between 08/09 and 25/09/2026. Where it was not, it says so.
 
 For what the app does with the channel once access exists — notification types, templates, opt-in — see
 [email-notification.md](./email-notification.md) and the `whatsapp` block in `config/services.php`.
+
+---
+
+## Who runs on what (since 25/09/2026)
+
+One Meta app, one System User and one WhatsApp account **per environment**. Nothing is shared
+between dev and production except the verify token.
+
+| | Meta app | WhatsApp account (WABA) | Number | Portfolio |
+|---|---|---|---|---|
+| **Local** | LF Seguros Mensagens Teste (`1380947743671920`) | Test WhatsApp Business Account (`1712162779860834`) | Meta test number | **Zaplyze** |
+| **Dev** (`lf.outsmartis.dev`) | Grupo Liberdade Financeira Dev (`4126857264281118`) | Test WhatsApp Business Account (`1739764823995739`) | +1 555-168-1829, id `1300556846482243` | L&F |
+| **Production** (`lfimovida.pt`) | Grupo Liberdade Financeira | Equipa Grupo LF - Crédito (`1084225177676601`) | +351 914 818 238, id `1372156942647302` | L&F |
+
+Why it is split this way:
+
+- **A Meta app has one Callback URL.** With one app, pointing it at production cuts dev off from
+  replies and delivery states. One app per environment removes the choice.
+- **A token reaches every WABA its System User holds.** `lf-dev` holds only the dev app and the test
+  WABA, `lf-prod` only the production app and the production WABA — so the environment people
+  experiment in cannot send from the number that talks to clients.
+- **Webhook events go to every app subscribed to the WABA.** Each WABA is subscribed only to its
+  own environment's app; see the check under *Receiving replies*.
+- **The verify token can be the same everywhere.** It is only used by "Verify and save". What
+  authenticates each inbound event is the App Secret, which differs per app.
+
+> **Two accounts are called "Test WhatsApp Business Account"** — Zaplyze's (local) and L&F's (dev).
+> Meta's default name. Always go by the ID; a check run against the wrong one looks perfectly
+> plausible (it cost a wrong finding on 25/09).
 
 ---
 
@@ -109,9 +138,31 @@ they lose it there.
 Do the whole test cycle on the free **test number** — no verification, no cost, talks only to manually
 authorised recipients — and register the real one only at the production switch.
 
+### Adding and registering the real number, as it went on 25/09
+
+- **Use a fresh line.** The first number L&F chose belonged to a former coordinator and nobody had the
+  SIM; their general number was ruled out because it may carry WhatsApp on a handset, and any message
+  from someone with no credit process would go unseen. A new SIM costs little and risks nothing.
+- **The code comes by ordinary SMS** (or a voice call), not inside WhatsApp. Ask for it only with the
+  SIM in a powered-on phone and its holder on the line: each resend spends one of a few attempts
+  before Meta locks the number for hours. A landline can only take the voice call.
+- **Adding a number can create a WhatsApp account.** The add-number flow created a WABA named after
+  the display name; abandoning one number and adding another left two accounts with the same name.
+  Check `Settings → Accounts → WhatsApp accounts` afterwards and delete the stray one (remove its
+  number first).
+- **Added is not registered.** The number then shows *Pending* (Business Settings) / *Not registered*
+  (the app's *Production setup*). Its **Register** button asked only for a **6-digit PIN** — the code
+  had already been verified when the number was added. Keep the PIN: Meta asks for it to re-register
+  the number. After that it reads *Connected*. The API equivalent is
+  `POST /{PHONE_NUMBER_ID}/register` with `{"messaging_product":"whatsapp","pin":"……"}`.
+- **Display name.** The form rejects `&` ("don't add unnecessary punctuation, emojis or symbols");
+  a hyphen passed. Generic words alone ("Equipa", "Crédito") risk the manual review, which compares
+  the name with the website and the portfolio. Put the full brand, `&` included, in the profile
+  description and the logo. Category: *Finance and Banking*.
+
 ---
 
-## Receiving replies: two links, and only one has a screen
+## Receiving replies: two links, and one of them is easy to miss
 
 Inbound messages need **two** connections, and the Meta panel only exposes one
 of them. Getting the visible half right and stopping there produces the most
@@ -130,7 +181,10 @@ and which fails closed without `WHATSAPP_APP_SECRET`.
 > Do not touch *Register your WhatsApp phone number* on that same screen. It is
 > what burns a real number.
 
-**2. The WhatsApp account → the app.** This one has **no screen**. A WABA
+**2. The WhatsApp account → the app.** This one has no screen in Business Settings. The app's
+*Production setup › Register your WhatsApp phone number* card has a **Subscribe webhooks** toggle per
+WABA, which does the same as the `POST` below (used for production on 25/09) — the API remains the
+only way to **read** the list. A WABA
 delivers its events to the app it is subscribed to, and a WABA reached through
 partner access or a portfolio seat is typically subscribed to Meta's own
 tooling app (`WA DevX Webhook Events 1P App`) — so the events go there and our
@@ -151,16 +205,28 @@ curl -s -X POST "https://graph.facebook.com/v21.0/$WABA/subscribed_apps" \
 curl -s -X DELETE "https://graph.facebook.com/v21.0/$WABA/subscribed_apps?access_token=$TOKEN"
 ```
 
-**This is once per WhatsApp account, not once per environment.** Production
-reuses it: what changes at the cutover is the Phone Number ID (env var) and the
-Callback URL (app screen). The exception is a real number that lands in a
-*different* WABA — that account needs its own subscription.
+**It is per WhatsApp account and app.** With one WABA per environment, each
+one is subscribed once, to its own environment's app. Read the list back after
+subscribing: the other environment's app must **not** be in it, or that
+environment receives this one's replies. Meta's `WA DevX Webhook Events 1P App`
+also shows up there and is harmless.
 
 **How to tell the two failures apart.** Look for the request on the host:
 `docker logs --since 20m <app container> | grep webhooks/whatsapp`. A `GET`
 with `hub.challenge` and a `200` means the address and the verify token are
 right. No `POST` after that means Meta is not delivering — and the subscription
-above is the first thing to check, before blaming the app being unpublished.
+above is the first thing to check. (An unpublished app does receive real inbound
+webhooks — settled on 24/09, despite Meta's on-screen warning.)
+
+Before any of that, from anywhere and without credentials:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  "https://<env>/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1"
+```
+
+`403` means the route exists and refused the token — as it should. `404` means the deployed build
+does not have the webhook at all, and "Verify and save" can never pass (production on 25/09).
 
 ---
 
@@ -176,8 +242,24 @@ above is the first thing to check, before blaming the app being unpublished.
 | Sends stop overnight, silently | The token came from the app's test console, which expires in 24 hours | Only ever use a System User token with expiry **Never** |
 | Sends stop with no change on our side | Each *Generate token* invalidates the previous one for that user and app | Regenerate once, update the env, do not generate again |
 | `(#100) Missing Permission` / `(#200) Requires business_management permission` | A token with only the two `whatsapp_*` scopes cannot enumerate accounts | Read the WABA ID off the *API Setup* screen, or add `business_management` to the token |
-| Inbound replies arrive in the wrong environment | A Meta app has **one** Callback URL | Finish all conversation testing before the production switch |
-| A template submitted as Utility comes back **Marketing** | Meta's classifier overrides the category after submission | No appeal while the template is *In review* (verified 08/09); wait for Approved/Rejected, then open a case in Business Support Home |
+| Inbound replies arrive in the wrong environment | A Meta app has **one** Callback URL, or a WABA is subscribed to the other environment's app | One app per environment (see *Who runs on what*), and read `subscribed_apps` back on each WABA |
+| `The Admin System User must be at least 7 days old before creating other Admin System Users.` | A portfolio's System Users are new | Create it as **Employee**. With the app and the WABA assigned at *Full control* it generates tokens and sends normally (verified 25/09) |
+| `The callback URL or verify token couldn't be validated` on "Verify and save" | The deployed build has no `/webhooks/whatsapp` (404), or the verify token differs from the server's | The `curl` probe under *Receiving replies* tells which: 404 → deploy; 403 → token mismatch |
+| A new WABA has **no templates** | Templates belong to the WhatsApp account, not to the app or the portfolio | Copy them from the account where they are approved (below) |
+| Display name rejected: *don't add unnecessary punctuation, emojis or symbols* | `&` in the name | Drop it from the name; keep it in the description |
+| A template submitted as Utility comes back **Marketing** | Meta's classifier overrides the category after submission | No appeal while the template is *In review* (verified 08/09); wait for Approved/Rejected, then open a case in Business Support Home. Happened to `rgpd_consent_request` on both test WABAs; it was resubmitted as Utility on production |
+
+---
+
+## Templates are per WhatsApp account
+
+A new WABA starts empty. The eight templates were copied to production on 25/09 with
+`~/Documents/LF-Seguros/meta-app-setup/clonar-templates.sh` (outside the repo, next to the internal
+runbook): `export` with the dev token reads them **as approved on the dev WABA** — the wording the
+code was tested against — and `import` with the production token submits them to the production
+WABA, rewriting sample URLs to `lfimovida.pt`. Each token reaches only its own account, hence two
+steps. Its older sibling `criar-templates.sh` (09/09) carries hard-coded bodies and should not be
+used any more.
 
 ---
 
@@ -213,12 +295,21 @@ portfolio seat rather than asking the client for a token of their own.
 
 1. **Create the Meta app** and attach it to their Business Portfolio. (Meta rejects app names containing
    "WhatsApp".)
-2. **Register and verify the real phone number** — the verification code arrives *at that number*.
+2. **Hold the SIM of the real number** — the verification code arrives *at that number*. With a
+   portfolio seat we add and register the number ourselves; the client only reads the code out.
 3. **Business verification** — company documents, 2 to 10 working days. Gates the number count (2 → 20)
    and the messaging volume, so start it early.
-4. **Add a payment method.** Every message this app sends is *business-initiated*, and Meta will not
-   deliver those without billing on the client's account. This is the failure mode where everything on
-   our side is correct and nothing sends.
+4. **Add a payment method** — on the **production WABA**, billing is per WhatsApp account. Every
+   message this app sends is *business-initiated*, and Meta will not deliver those without billing
+   on the client's account. This is the failure mode where everything on our side is correct and
+   nothing sends. What the flow asks, as seen on 25/09:
+   - a notice that Meta may place a **temporary pre-authorisation hold** on the card, reversed
+     within about 24 hours — worth telling the client before they see it on the statement;
+   - **business name**: the legal name of the company behind the VAT number (it goes on Meta's
+     invoices), not a person's name nor the brand;
+   - the registered address and the **EU VAT number** (`PT…`); with a valid one Meta, invoicing from
+     Ireland, applies the reverse charge;
+   - the currency, when asked: **EUR** — Meta does not let it be changed afterwards.
 
 ## When the setup is done
 
