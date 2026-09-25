@@ -4075,24 +4075,42 @@ class ProcessManagementController extends Controller
                 // nothing on the screen said a choice had been made. Answering
                 // about the wrong credit is a real way to lose a client's trust,
                 // and the person reading the thread is the one who can tell.
-                // Not whereHas('proposalDetails…'): proposalDetails is loaded by a
-                // method of its own, not an eager-loadable relation, and a
-                // whereHas on it throws. Walk the chain by ids instead.
                 //
-                // Matching on the stored string, not on E164: the same number
-                // typed differently in two processes will not be caught here.
-                // This is a hint for the person reading the thread, not a
-                // guarantee — the attribution itself is decided server-side.
-                $phones = $proposal->proposalDetails?->accountHolders
-                    ?->pluck('phone_number')->filter()->unique()->values()->all() ?? [];
-
+                // Only once the 1st titular has actually written in. The warning
+                // is about WHICH process a client message belongs to; with no
+                // message there is nothing to attribute and nothing to answer,
+                // and a banner saying "confirm before replying" on a thread the
+                // client never opened is noise the team learns to ignore.
+                //
+                // Only the 1st titular's number: the WhatsApp channel is his
+                // (see WhatsAppService::lastReplyableInboundFor), so a 2nd
+                // titular sharing a phone with some other process says nothing
+                // about this conversation.
+                //
+                // Compared as E.164, the same way the webhook attributes an
+                // inbound message (WhatsAppWebhookController::matchHolderByPhone):
+                // "912 345 678" and "+351912345678" are one handset, and a
+                // warning that misses the case the webhook catches is the
+                // warning that is missing when it matters.
                 $others = [];
-                if ($phones !== []) {
-                    $otherIds = \App\Models\AccountHolder::whereIn('phone_number', $phones)
-                        ->with('fundingProposal')
-                        ->get()
-                        ->pluck('fundingProposal.proposal_id')
-                        ->filter()
+                $firstHolderPhone = \App\Support\PhoneNumber::toE164(
+                    $proposal->proposalDetails?->accountHolders
+                        ?->firstWhere('first_holder', true)?->phone_number
+                );
+
+                if ($firstHolderPhone !== null && \App\Services\WhatsAppService::lastReplyableInboundFor($proposal)) {
+                    $otherIds = collect();
+                    \App\Models\AccountHolder::with('fundingProposal')
+                        ->whereNotNull('phone_number')
+                        ->where('phone_number', '!=', '')
+                        ->chunk(500, function ($holders) use (&$otherIds, $firstHolderPhone) {
+                            foreach ($holders as $holder) {
+                                if (\App\Support\PhoneNumber::toE164($holder->phone_number) === $firstHolderPhone) {
+                                    $otherIds->push($holder->fundingProposal?->proposal_id);
+                                }
+                            }
+                        });
+                    $otherIds = $otherIds->filter()
                         ->unique()
                         ->reject(fn ($id) => (int) $id === (int) $proposal->id)
                         ->values();

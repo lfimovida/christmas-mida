@@ -1600,6 +1600,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     const [phoneValue, setPhoneValue] = useState(phone);
     const [whatsappOptInValue, setWhatsappOptInValue] = useState(!!whatsappOptIn);
     const [withdrawConsentOpen, setWithdrawConsentOpen] = useState(false);
+    const [phoneChangeConfirmOpen, setPhoneChangeConfirmOpen] = useState(false);
 
     // Só 'pending': em 'missing' não há pedido de RGPD nenhum, logo não há
     // lembretes a perder, e prometer que os há seria o mesmo erro outra vez.
@@ -1653,9 +1654,34 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         // Um refresh de props por baixo de um diálogo aberto deixaria-o a
         // descrever um consentimento que já não é o que está no ecrã.
         setWithdrawConsentOpen(false);
+        setPhoneChangeConfirmOpen(false);
     }, [holderName, email, phone, whatsappOptIn, birthDate]);
 
-    const handleSave = async () => {
+    // A new number on a 1st titular who authorised WhatsApp: the consent
+    // follows the titular, not the number, so every message from the next one
+    // on goes to the new handset. The client authorised "o número indicado
+    // acima" — the OLD one — and a mistyped digit would send process data to a
+    // stranger with nobody the wiser. So the save asks first.
+    //
+    // Guarded on the PROP, like the withdrawal dialog: a consent ticked inside
+    // this same edit has not reached the server yet and is being given for the
+    // number now on screen. Compared as digits without the country code, so
+    // re-typing "912 345 678" as "+351912345678" is not mistaken for a change.
+    const whatsappPhoneKey = (value) => (value || '').replace(/\D+/g, '').replace(/^00/, '').replace(/^351(?=\d{9}$)/, '');
+    const phoneChangeNeedsConfirm = holderNumber === 1
+        && !!whatsappOptIn
+        && whatsappOptInValue
+        && whatsappPhoneKey(phoneValue) !== whatsappPhoneKey(phone);
+
+    const handleSave = () => {
+        if (phoneChangeNeedsConfirm) {
+            setPhoneChangeConfirmOpen(true);
+            return;
+        }
+        saveHolder();
+    };
+
+    const saveHolder = async () => {
         if (!holderId || !proposalId) return;
 
         setIsSaving(true);
@@ -2017,6 +2043,64 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 e frequente (o cliente pediu para deixarmos de escrever). O que se
                 pede é consciência, não medo — e é o mesmo âmbar do aviso do número
                 não utilizável, duas linhas acima. */}
+            {/* Mudar o número de um 1.º titular com WhatsApp autorizado — a
+                autorização acompanha o titular, por isso tudo passa a sair para
+                o número novo. Âmbar pela mesma razão do diálogo de baixo: é uma
+                ação legítima (o cliente mudou de número), só pede atenção. */}
+            {phoneChangeConfirmOpen && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+                            Mudar o número do WhatsApp?
+                        </h3>
+
+                        <p className="text-sm text-gray-600 mb-3">
+                            {holderName || 'Este titular'} autorizou o contacto por WhatsApp no número
+                            {' '}<strong>{phone || '—'}</strong>. Ao guardar, as mensagens de WhatsApp deste
+                            processo passam a ser enviadas para <strong>{phoneValue || '—'}</strong>.
+                        </p>
+
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                            <ul className="list-disc pl-4 space-y-1.5 text-sm text-amber-900">
+                                <li>
+                                    Confirma que o número está certo e que é do cliente — as mensagens levam
+                                    dados do processo.
+                                </li>
+                                <li>
+                                    Se já houver uma conversa em curso, deixa de ser possível responder-lhe
+                                    por aqui até o cliente escrever a partir do número novo.
+                                </li>
+                                <li>
+                                    Se o cliente não autorizou este número, desmarca a autorização de WhatsApp
+                                    antes de guardar.
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                autoFocus
+                                onClick={() => setPhoneChangeConfirmOpen(false)}
+                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                            >
+                                Rever o número
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPhoneChangeConfirmOpen(false);
+                                    saveHolder();
+                                }}
+                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                            >
+                                Confirmar e guardar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {withdrawConsentOpen && (
                 <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">

@@ -665,4 +665,70 @@ class WhatsAppReviewFixesTest extends TestCase
             'a linha não pode sobreviver órfã com o telefone e o link do cliente'
         );
     }
+
+    // -----------------------------------------------------------------
+    // "Este número está noutros processos em curso"
+    // -----------------------------------------------------------------
+
+    /** @return array<int, array<string, mixed>> */
+    private function otherProcessesSeenOn(Proposal $proposal, User $viewer): array
+    {
+        return $this->actingAs($viewer)
+            ->get(route('process.detail', $proposal->id))
+            ->assertOk()
+            ->viewData('page')['props']['proposal']['whatsappMeta']['other_processes_same_phone'];
+    }
+
+    public function test_the_shared_number_warning_waits_for_the_client_to_write(): void
+    {
+        [$proposal, , $creator] = $this->makeProcess();
+        [$other] = $this->makeProcess($creator);
+
+        $this->assertSame(
+            [],
+            $this->otherProcessesSeenOn($proposal, $creator),
+            'sem mensagem do cliente não há nada a atribuir nem a que responder'
+        );
+    }
+
+    public function test_the_shared_number_warning_appears_once_the_client_wrote_even_typed_differently(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        [$other, $otherHolder] = $this->makeProcess($creator);
+        // The same handset, typed the way the webhook still recognises it.
+        $otherHolder->forceFill(['phone_number' => '+351 912 345 678'])->save();
+
+        WhatsAppMessage::create([
+            'direction' => 'inbound', 'phone' => '+351912345678', 'status' => 'received',
+            'body' => 'Olá', 'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+        ]);
+
+        $this->assertSame([$other->id], array_column($this->otherProcessesSeenOn($proposal, $creator), 'id'));
+    }
+
+    public function test_a_second_titular_sharing_a_number_elsewhere_does_not_raise_the_warning(): void
+    {
+        [$proposal, $holder, $creator] = $this->makeProcess();
+        [, $otherHolder] = $this->makeProcess($creator);
+        $otherHolder->forceFill(['phone_number' => '936666666'])->save();
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $holder->funding_proposal_id,
+            'name'                => 'Rui Martins',
+            'email'               => 'rui@teste.pt',
+            'phone_number'        => '936666666',
+            'first_holder'        => false,
+        ])->save();
+
+        WhatsAppMessage::create([
+            'direction' => 'inbound', 'phone' => '+351912345678', 'status' => 'received',
+            'body' => 'Olá', 'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+        ]);
+
+        $this->assertSame(
+            [],
+            $this->otherProcessesSeenOn($proposal, $creator),
+            'o canal é do 1.º titular — o telemóvel do 2.º não diz nada sobre esta conversa'
+        );
+    }
 }
