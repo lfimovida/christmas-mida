@@ -646,7 +646,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // aqui só se declara a distância base ao fundo. Um `bottom`
                     // inline ganharia à regra e a Mida voltava a ficar tapada.
                     ref={fabRef}
-                    className="fixed z-40 lf-lift-above-cookies"
+                    // print:hidden — the assistant never belongs on paper (it
+                    // was printing in the corner of every flyer, LF-100243).
+                    className="fixed z-40 lf-lift-above-cookies print:hidden"
                     style={{
                         "--lf-lift-base": "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
                         right: "calc(env(safe-area-inset-right, 0px) + 1.25rem)",
@@ -675,7 +677,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 <div
                     ref={stageRef}
                     tabIndex={-1}
-                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
                 >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
