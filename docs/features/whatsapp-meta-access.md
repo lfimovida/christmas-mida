@@ -254,12 +254,12 @@ does not have the webhook at all, and "Verify and save" can never pass (producti
 ## Templates are per WhatsApp account
 
 A new WABA starts empty. The eight templates were copied to production on 25/09 with
-`~/Documents/LF-Seguros/meta-app-setup/clonar-templates.sh` (outside the repo, next to the internal
-runbook): `export` with the dev token reads them **as approved on the dev WABA** — the wording the
-code was tested against — and `import` with the production token submits them to the production
-WABA, rewriting sample URLs to `lfimovida.pt`. Each token reaches only its own account, hence two
-steps. Its older sibling `criar-templates.sh` (09/09) carries hard-coded bodies and should not be
-used any more.
+[`scripts/whatsapp/clone-templates.sh`](../../scripts/whatsapp/clone-templates.sh): `export` with the
+dev token reads them **as approved on the dev WABA** — the wording the code was tested against — into
+`scripts/whatsapp/templates.json`, and `import` with the production token submits them to the
+production WABA, rewriting sample URLs to `lfimovida.pt`. Each token reaches only its own account,
+hence two steps. `templates.json` is committed, so a rejected template can be resubmitted without
+exporting again.
 
 ---
 
