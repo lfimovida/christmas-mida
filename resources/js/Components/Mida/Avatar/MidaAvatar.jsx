@@ -73,7 +73,7 @@ class AvatarErrorBoundary extends Component {
  * The lazy scene element is never rendered, so the three.js chunk and the
  * GLB are never fetched — not "loaded and hidden", simply absent.
  */
-const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false }, ref) {
+const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = "", height = 220, lipSync = false, variant = "bust", static: staticOnly = false, assetUrls = null }, ref) {
     const [webglOk] = useState(supportsWebGL);
     const reducedMotion = useReducedMotion();
 
@@ -92,9 +92,9 @@ const MidaAvatar = forwardRef(function MidaAvatar({ state = "idle", className = 
             style={{ height }}
         >
             {webglOk && !staticOnly ? (
-                <AvatarErrorBoundary fallback={fallback}>
+                <AvatarErrorBoundary key={assetUrls?.[variant] ?? variant} fallback={fallback}>
                     <Suspense fallback={fallback}>
-                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} />
+                        <MidaAvatarScene ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} />
                     </Suspense>
                 </AvatarErrorBoundary>
             ) : (

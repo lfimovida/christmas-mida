@@ -171,6 +171,21 @@ const caps = (tree) => {
 /** Quem a Mida pensa que está autenticado NESTE momento. */
 const whoami = (tree) => find(tree, 'mida').props.userId;
 
+test('a release visual segue a página atual sem remontar e limpa ao sair', () => {
+    const assets = { bust: '/mida/visual-assets/1/bust/a.glb', full: '/mida/visual-assets/1/full/b.glb' };
+    const tree = mount(page({ ...CEO.props, midaVisualAssetsEnabled: true, midaVisualAssets: assets }));
+    assert.deepEqual(find(tree, 'mida').props.visualAssets, assets);
+    assert.equal(find(tree, 'mida').props.visualAssetsEnabled, true);
+
+    const newer = { bust: '/mida/visual-assets/2/bust/c.glb', full: '/mida/visual-assets/2/full/d.glb' };
+    act(() => mod.emit('navigate', page({ ...CEO.props, midaVisualAssetsEnabled: true, midaVisualAssets: newer })));
+    assert.deepEqual(find(tree, 'mida').props.visualAssets, newer);
+    assert.equal(mod.probe.mounts, 1);
+
+    act(() => mod.emit('navigate', LOGIN));
+    assert.equal(find(tree, 'mida').props.visualAssets, null);
+});
+
 test('sem navegação nenhuma, valem os props da página carregada', () => {
     const tree = mount(LOGIN);
     assert.deepEqual(caps(tree), { enabled: false, avatar: false, voice: false, speech: false });

@@ -35,7 +35,7 @@ function StudioEnvironment({ intensity = 0.32 }) {
  * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
  * instead.
  */
-const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust" }, ref) {
+const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null }, ref) {
     return (
         <Canvas
             gl={{
@@ -69,7 +69,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} />
             {/* Full body only: without a contact shadow she reads as pasted onto the gradient
                 rather than standing on anything. The bust has no feet, so it needs none. */}
             {variant === "full" && (

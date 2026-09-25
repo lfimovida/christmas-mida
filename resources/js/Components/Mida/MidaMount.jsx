@@ -1,5 +1,5 @@
 import MidaWidget from "./MidaWidget";
-import { useLivePageFlag, useLivePageUserId } from "@/lib/livePageProps";
+import { useLivePageFlag, useLivePageUserId, useLivePageVisualAssets } from "@/lib/livePageProps";
 
 /**
  * LF-100276 — o ponto de montagem da Mida, e a única razão de este ficheiro
@@ -46,6 +46,8 @@ export default function MidaMount() {
     const voice = useLivePageFlag("midaVoice");
     const speech = useLivePageFlag("midaSpeech");
     const userId = useLivePageUserId();
+    const visualAssets = useLivePageVisualAssets();
+    const visualAssetsEnabled = useLivePageFlag("midaVisualAssetsEnabled");
 
-    return <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} />;
+    return <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} />;
 }

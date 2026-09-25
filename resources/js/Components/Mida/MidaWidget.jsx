@@ -62,7 +62,8 @@ const NO_VOICE = Object.freeze({
     cancelSpeech: noop,
 });
 
-export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null }) {
+export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null, visualAssets = null, visualAssetsEnabled = false }) {
+    const [currentVisualAssets, setCurrentVisualAssets] = useState(visualAssets);
     const avatarRef = useRef(null);
     // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
     // mounted behind the portal). Visemes are delivered through the imperative handle, so an avatar
@@ -137,6 +138,17 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // even when the read-aloud toggle is off (you talk → she talks).
     const lastInputVoiceRef = useRef(false);
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        setCurrentVisualAssets(visualAssets);
+    }, [visualAssets]);
+    useEffect(() => {
+        if (!enabled || !avatar || !visualAssetsEnabled || !open) return undefined;
+        let cancelled = false;
+        window.axios?.get(route("mida.visual-assets.current"))
+            .then(({ data }) => { if (!cancelled) setCurrentVisualAssets(data || null); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [enabled, avatar, visualAssetsEnabled, open]);
     const handleOpenChange = useCallback((nextOpen) => {
         if (!nextOpen) setStage(false);
         setOpen(nextOpen);
@@ -739,6 +751,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 height={stageAvatarHeight}
                                 className="w-full h-full"
                                 lipSync={speech}
+                                assetUrls={currentVisualAssets}
                             />
                         </div>
 
@@ -861,7 +874,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
                                 <p role="status" className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
                                     {voiceTier.error}

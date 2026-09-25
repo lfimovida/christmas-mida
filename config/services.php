@@ -70,6 +70,7 @@ return [
     // the widget never renders in environments that aren't wired up.
     'mida' => [
         'enabled' => env('MIDA_ENABLED', false),
+        'visual_assets_enabled' => env('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => env('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came

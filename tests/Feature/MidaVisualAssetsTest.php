@@ -1,0 +1,157 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Support\MidaVisualAssets;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class MidaVisualAssetsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+        config()->set('services.mida.visual_assets_enabled', true);
+        Storage::fake('private');
+    }
+
+    private function manager(): User
+    {
+        $user = User::factory()->create();
+        Permission::findOrCreate('manage mida visual assets', 'web');
+        $user->givePermissionTo('manage mida visual assets');
+
+        return $user;
+    }
+
+    private function glb(string $slot): UploadedFile
+    {
+        $name = $slot === 'bust' ? 'mida.glb' : 'mida-full.glb';
+
+        return new UploadedFile(public_path("mida/avatar/{$name}"), $name, 'model/gltf-binary', null, true);
+    }
+
+    private function release(User $manager, ?int $bustSource = null): int
+    {
+        $data = ['note' => 'Nova versão', 'full_glb' => $this->glb('full')];
+        if ($bustSource) {
+            $data['bust_source_release_id'] = $bustSource;
+        } else {
+            $data['bust_glb'] = $this->glb('bust');
+        }
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), $data)->assertRedirect();
+
+        return (int) DB::table('mida_visual_releases')->max('id');
+    }
+
+    public function test_permission_and_private_preview(): void
+    {
+        $manager = $this->manager();
+        $other = User::factory()->create();
+        $id = $this->release($manager);
+        $release = DB::table('mida_visual_releases')->find($id);
+        $bust = json_decode($release->bust, true);
+        $file = route('admin.mida-assets.file', ['release' => $id, 'slot' => 'bust', 'hash' => $bust['hash']]);
+
+        $this->actingAs($other)->get(route('admin.mida-assets.index'))->assertForbidden();
+        $this->actingAs($other)->get(route('admin.mida-assets.preview', $id))->assertForbidden();
+        $this->actingAs($other)->get($file)->assertForbidden();
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $id))->assertOk();
+        $this->actingAs($manager)->get($file)->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertNull(DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+    }
+
+    public function test_upload_validation_reuse_activation_and_rollback(): void
+    {
+        $manager = $this->manager();
+        $first = $this->release($manager);
+        $second = $this->release($manager, $first);
+        $one = DB::table('mida_visual_releases')->find($first);
+        $two = DB::table('mida_visual_releases')->find($second);
+        $this->assertSame(json_decode($one->bust, true)['path'], json_decode($two->bust, true)['path']);
+        $this->assertSame($first, json_decode($two->bust, true)['source_release_id']);
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 0])->assertRedirect();
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $second), ['expected_revision' => 0])->assertSessionHasErrors('expected_revision');
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $second), ['expected_revision' => 1])->assertRedirect();
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 2, 'reason' => 'Rollback'])->assertRedirect();
+
+        $this->assertSame($first, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+        $this->assertSame(3, (int) DB::table('mida_visual_active')->where('id', 1)->value('revision'));
+        $this->assertSame([$first, $second, $first], DB::table('mida_visual_activation_events')->orderBy('id')->pluck('to_release_id')->all());
+        $this->assertSame('Rollback', DB::table('mida_visual_activation_events')->orderByDesc('id')->value('reason'));
+    }
+
+    public function test_rejects_invalid_or_missing_assets_without_changing_active_release(): void
+    {
+        $manager = $this->manager();
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Bad', 'bust_glb' => UploadedFile::fake()->createWithContent('bad.glb', 'not a GLB'), 'full_glb' => $this->glb('full'),
+        ])->assertSessionHasErrors('bust_glb');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Bad', 'bust_glb' => UploadedFile::fake()->createWithContent('bad.exe', 'not a GLB'), 'full_glb' => $this->glb('full'),
+        ])->assertSessionHasErrors('bust_glb');
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Bad', 'bust_glb' => UploadedFile::fake()->create('huge.glb', 32769), 'full_glb' => $this->glb('full'),
+        ])->assertSessionHasErrors('bust_glb');
+        $this->assertSame(0, DB::table('mida_visual_releases')->count());
+
+        $id = $this->release($manager);
+        $asset = json_decode(DB::table('mida_visual_releases')->find($id)->bust, true);
+        Storage::disk('private')->delete($asset['path']);
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertSessionHasErrors('expected_revision');
+        $this->assertNull(DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+        $this->assertSame(0, DB::table('mida_visual_activation_events')->count());
+    }
+
+    public function test_feature_flag_keeps_production_visuals_unchanged(): void
+    {
+        config()->set('services.mida.visual_assets_enabled', false);
+        $manager = $this->manager();
+        $this->actingAs($manager)->get(route('admin.mida-assets.index'))->assertNotFound();
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', 1))->assertNotFound();
+    }
+
+    public function test_draft_bytes_do_not_leak_to_mida_viewers(): void
+    {
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('CEO', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('CEO');
+        $manager = $this->manager();
+        $id = $this->release($manager);
+        $asset = json_decode(DB::table('mida_visual_releases')->find($id)->bust, true);
+        $url = route('mida.visual-assets.file', ['release' => $id, 'slot' => 'bust', 'hash' => $asset['hash']]);
+
+        $this->actingAs($viewer)->get($url)->assertNotFound();
+        $this->actingAs($manager)->get($url)->assertForbidden();
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
+        $this->actingAs($viewer)->get($url)->assertOk();
+    }
+
+    public function test_changed_bytes_fall_back_without_reusing_an_immutable_url(): void
+    {
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('CEO', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('CEO');
+        $manager = $this->manager();
+        $id = $this->release($manager);
+        $asset = json_decode(DB::table('mida_visual_releases')->find($id)->bust, true);
+        $url = route('mida.visual-assets.file', ['release' => $id, 'slot' => 'bust', 'hash' => $asset['hash']]);
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
+        Storage::disk('private')->put($asset['path'], 'changed');
+
+        $this->assertNull(MidaVisualAssets::activeUrls());
+        $this->actingAs($viewer)->get($url)->assertNotFound();
+    }
+}

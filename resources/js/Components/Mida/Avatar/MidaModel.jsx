@@ -36,9 +36,10 @@ const rand = (min, max) => min + Math.random() * (max - min);
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust" }, ref) {
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null }, ref) {
     const group = useRef(null);
-    const { scene, animations } = useGLTF(variant === "full" ? MODEL_URL_FULL : MODEL_URL);
+    const url = variant === "full" ? assetUrls?.full || MODEL_URL_FULL : assetUrls?.bust || MODEL_URL;
+    const { scene, animations } = useGLTF(url);
     const { actions, names } = useAnimations(animations, group);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme

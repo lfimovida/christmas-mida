@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Support\MidaAccess;
+use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -118,6 +119,10 @@ class HandleInertiaRequests extends Middleware
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
+            'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            'midaVisualAssets' => $midaAvatar ? MidaVisualAssets::activeUrls() : null,
+            'canManageMidaVisualAssets' => (bool) ($user && config('services.mida.visual_assets_enabled')
+                && ($user->hasAnyRole(['CEO', 'SuperAdmin']) || $user->can('manage mida visual assets'))),
             // This user's role gets the voice: microphone + read-aloud controls.
             'midaVoice' => $midaVoice,
             // Azure Speech tier available (key configured) → the voice, where the role has one,
