@@ -929,6 +929,14 @@ class ProposalsController extends Controller
             abort(404);
         }
 
+        // LF-100341 — a mesma regra da lista «Rever Propostas»: uma proposta
+        // criada pelo CEO é produção pessoal dele e um coordenador não a abre,
+        // nem digitando o id. Sem isto o detalhe mostrava a proposta e, através
+        // dela, a apólice que reviewPolicy() já recusa.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $proposal->creator_id !== null ? (int) $proposal->creator_id : null)) {
+            abort(404);
+        }
+
         // CEO and Coordinator can view all proposals (no restrictions)
         // Consultant can only view proposals they created or are assigned to
         if ($user_role == 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {

@@ -376,6 +376,50 @@ class CoordinatorProductionScopeTest extends TestCase
         $this->open($this->ceo, 'proposal.review-policy', ['id' => $ceoPolicy->id])->assertOk();
     }
 
+    /**
+     * O detalhe da PROPOSTA segue a regra da lista: criada pelo CEO, fica fora.
+     * Revisão do PR #420: a lista escondia-a e o detalhe da apólice dava 404,
+     * mas /proposta/revisao/proposta/seguros/{id} abria-a a qualquer coordenador.
+     */
+    public function test_a_coordinator_cannot_open_a_ceo_proposal_by_id(): void
+    {
+        $fromB = $this->insuranceProposalWithDetails($this->consultantB);
+        $fromCeo = $this->insuranceProposalWithDetails($this->ceo);
+        $national = $this->user('Coordenador Nacional', 'NationalCoordinator');
+
+        foreach ([$this->coordinator, $national] as $coordinator) {
+            // Âncora: a proposta de outra estrutura abre.
+            $this->open($coordinator, 'proposal.review-insurance-specific', ['id' => $fromB->id])
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page->where('proposal.id', $fromB->id)->etc());
+            $this->open($coordinator, 'proposal.review-insurance-specific', ['id' => $fromCeo->id])->assertNotFound();
+        }
+
+        // O CEO abre a sua.
+        $this->open($this->ceo, 'proposal.review-insurance-specific', ['id' => $fromCeo->id])
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('proposal.id', $fromCeo->id)->etc());
+    }
+
+    private function insuranceProposalWithDetails(User $creator): Proposal
+    {
+        $proposal = $this->insuranceProposal($creator);
+
+        // forceCreate: estas tabelas de referência protegem todos os atributos.
+        $splitting = \App\Models\PaymentSplitting::firstWhere('name', 'Anual')
+            ?? \App\Models\PaymentSplitting::forceCreate(['name' => 'Anual', 'order' => 1]);
+
+        \App\Models\InsuranceProposal::forceCreate([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $this->type->id,
+            'policyholder_first_insured' => false,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => $splitting->id,
+        ]);
+
+        return $proposal;
+    }
+
     // -------------------------------------------------------------------
     // Quem não muda
     // -------------------------------------------------------------------
