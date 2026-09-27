@@ -28,7 +28,7 @@ class StaffController extends Controller
      * Role hierarchy rank. Lower number = higher authority.
      * A user can only assign roles strictly below their own rank.
      */
-    private const ROLE_RANKS = [
+    public const ROLE_RANKS = [
         'SuperAdmin' => 0,
         'CEO' => 1,
         'FinancialDirector' => 2,
@@ -101,6 +101,30 @@ class StaffController extends Controller
         }
 
         abort(403, 'Não tem permissão para gerir cargos.');
+    }
+
+    /**
+     * DDJ e Diretor de Equipa só chegam a membros da sua equipa
+     * (getTeamMembers). É a MESMA regra para abrir a ficha (edit) e para a
+     * gravar (update): a leitura não pode ser mais larga do que a escrita.
+     * CEO e SuperAdmin passam sempre, mesmo acumulando um destes papéis; os
+     * restantes papéis com acesso à gestão (Diretor de Operações, Coordenação
+     * Nacional/Administrativa, Diretora Financeira) não são DE/DDJ e passam.
+     */
+    private function assertTeamDirectorReachesTarget(User $target, string $message): void
+    {
+        $authUser = Auth::user();
+        if ($this->isTeamRestricted($authUser)
+            && !$authUser->getTeamMembers()->contains('id', $target->id)) {
+            abort(403, $message);
+        }
+    }
+
+    /** DE/DDJ sem CEO/SuperAdmin acumulado (união de papéis, hasAnyRole). */
+    private function isTeamRestricted(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
+            && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
     }
 
     /**
@@ -520,6 +544,16 @@ class StaffController extends Controller
         $trainees = $calculateWalletValue($trainees);
         $trainers = $calculateWalletValue($trainers);
 
+        // LF-100320 — a listagem nunca mostra o IBAN; o payload também não o
+        // leva, a nenhum papel (antes ia o de cada linha, para DE/DDJ incluído).
+        foreach ([$consultants, $team_directors, $junior_district_directors, $coordinators,
+            $north_coordinators, $south_coordinators, $ceos, $operations_directors,
+            $national_coordinators, $financial_directors, $administrative_coordinators,
+            $marketing_directors, $academy_directors, $credit_managers, $credit_team_managers,
+            $internal_members, $inactive_members, $trainees, $trainers] as $members) {
+            $members->each(fn ($member) => $member->makeHidden(['iban']));
+        }
+
         return Inertia::render('Staff/Display', [
             'internal_members' => $internal_members,
             'consultants' => $consultants,
@@ -688,6 +722,11 @@ class StaffController extends Controller
     public function edit(string $id)
     {
         $user = User::findOrFail($id);
+
+        // LF-100320 — um DE/DDJ só abre a ficha de quem é da sua equipa. Antes
+        // recebia 200 para qualquer id (CEO incluído), com IBAN e NIF no payload.
+        $this->assertTeamDirectorReachesTarget($user, 'Só pode consultar membros da sua equipa.');
+
         $user->role = $user->getRoleNames()->first();
 
         // Get supervisors and responsible persons, excluding the current user
@@ -789,14 +828,28 @@ class StaffController extends Controller
                 'is_current' => $s->isCurrent(),
             ]);
 
+        // LF-100320 — o DE/DDJ limitado à equipa não recebe o que só as
+        // Informações Profissionais e os seletores de supervisor/responsável
+        // usam: as listas globais de pessoas e o IBAN. A página nunca os mostra
+        // a estes papéis; o payload também não os deve levar. Um CEO/SuperAdmin
+        // que acumule DE/DDJ fica de fora do corte: tem edição total e o update
+        // completo exige o IBAN, que o formulário reenvia tal como o recebeu.
+        $restrictedToTeam = $this->isTeamRestricted($authUser);
+        if ($restrictedToTeam) {
+            $possibleSupervisors = collect();
+            $possibleResponsiblePersons = collect();
+            $user->makeHidden(['iban']);
+        }
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllRegistrableRolesWithDisabled(),
             'allowedRoleNames' => $this->allowedRoleNamesForCurrentUser(),
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
-            'possibleCreditManagers' => $this->getPossibleCreditManagers()
-                ->filter(fn($gc) => (int) $gc->id !== $userId)->values(),
+            'possibleCreditManagers' => $restrictedToTeam
+                ? collect()
+                : $this->getPossibleCreditManagers()->filter(fn($gc) => (int) $gc->id !== $userId)->values(),
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
             'supervisionHistory' => $supervisionHistory,
@@ -819,10 +872,8 @@ class StaffController extends Controller
         $authUser = Auth::user();
 
         // DDJ and TeamDirector can only change the role of their own subordinates.
-        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector']) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
-            if (!$authUser->getTeamMembers()->contains('id', $user->id)) {
-                abort(403, 'Só pode alterar cargos de membros da sua equipa.');
-            }
+        if ($this->isTeamRestricted($authUser)) {
+            $this->assertTeamDirectorReachesTarget($user, 'Só pode alterar cargos de membros da sua equipa.');
 
             $allowedRolesForChange = $this->getAllowedRolesToRegister();
             $request->validate([
@@ -958,25 +1009,21 @@ class StaffController extends Controller
 
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
-        // Debug logging
-        Log::info('=== STAFF UPDATE DEBUG ===');
-        Log::info('Request method: ' . $request->method());
-        Log::info('Content type: ' . $request->header('Content-Type'));
-        Log::info('Has photo file: ' . ($request->hasFile('photo') ? 'YES' : 'NO'));
-        Log::info('All request data:', $request->all());
-        Log::info('Individual fields:');
-        Log::info('  name: ' . ($request->input('name') ?? 'NULL'));
-        Log::info('  email: ' . ($request->input('email') ?? 'NULL'));
-        Log::info('  role: ' . ($request->input('role') ?? 'NULL'));
-        Log::info('  birth_date: ' . ($request->input('birth_date') ?? 'NULL'));
-        Log::info('  phone_number: ' . ($request->input('phone_number') ?? 'NULL'));
-        Log::info('  taxpayer_number: ' . ($request->input('taxpayer_number') ?? 'NULL'));
-        Log::info('  agent_code: ' . ($request->input('agent_code') ?? 'NULL'));
-        Log::info('  supervisor: ' . ($request->input('supervisor') ?? 'NULL'));
-        Log::info('  responsible_person: ' . ($request->input('responsible_person') ?? 'NULL'));
-        Log::info('  register_date: ' . ($request->input('register_date') ?? 'NULL'));
-        Log::info('  iban: ' . ($request->input('iban') ?? 'NULL'));
-        Log::info('=======================');
+        // Diagnostic only: which fields the form actually submitted, and how.
+        // The values are deliberately absent — this body carries the staff
+        // member's date of birth, NIF, phone number and IBAN, and laravel.log
+        // has its own retention, backups and readers.
+        $submittedFields = array_keys($request->except(['photo', '_token', '_method']));
+        sort($submittedFields);
+
+        Log::info('Staff update request', [
+            'staff_id'     => $id,
+            'method'       => $request->method(),
+            'content_type' => $request->header('Content-Type'),
+            'has_photo'    => $request->hasFile('photo'),
+            'fields'       => $submittedFields,
+            'role'         => $request->input('role'),
+        ]);
 
         $canEditAgentCodeForValidation = Auth::user()->hasAnyRole([
             'AdministrativeCoordinator',

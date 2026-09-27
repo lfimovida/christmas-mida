@@ -260,38 +260,21 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const bonusReceivable = sumInsuranceField('bonus_receivable');
   const bonusRefund = sumInsuranceField('bonus_refund');
 
-  // Helper function to get splitting factor from payment_splitting name
-  const getSplittingFactor = (paymentSplitting) => {
-    if (!paymentSplitting) {
-      return 12; // Default to 12 if null/undefined
-    }
-    const factors = {
-      'Mensal': 12,
-      'Trimestral': 4,
-      'Semestral': 2,
-      'Anual': 1,
-    };
-    return factors[paymentSplitting] || 12; // Default to 12 if not found
-  };
-
-  // Helper function to calculate charged value (base + complementary) / fractioning
-  const getChargedValue = (commission) => {
-    if (commission.charged_base_ammount && commission.charged_complementary_ammount) {
-      return commission.charged_base_ammount + commission.charged_complementary_ammount;
-    }
-    // Fallback: calculate from annual values
-    const splittingFactor = getSplittingFactor(commission.payment_splitting);
-    const baseCharged = (commission.base_api || 0) / splittingFactor;
-    const complementaryCharged = (commission.complementary_api || 0) / splittingFactor;
-    return baseCharged + complementaryCharged;
-  };
-
-  // Helper function to calculate annualized total (valor cobrado × splitting factor)
-  const getAnnualizedTotal = (commission) => {
-    const chargedValue = getChargedValue(commission);
-    const splittingFactor = getSplittingFactor(commission.payment_splitting);
-    return chargedValue * splittingFactor;
-  };
+  // Valor cobrado (base + complementar), tal como o servidor o calculou e
+  // gravou na linha de comissão.
+  //
+  // LF-100149: este ficheiro tinha a sua própria cópia da tabela de fatores de
+  // fracionamento, divergente da do servidor (config/commissions.php) — foi
+  // essa duplicação que deixou o erro do servidor passar despercebido. A cópia
+  // foi removida: o fator de fracionamento vive só no servidor e o PDF passa a
+  // mostrar exatamente os valores gravados, isto é, o que foi efetivamente pago.
+  //
+  // (A condição anterior era `charged_base && charged_complementary`, pelo que
+  // qualquer apólice sem componente complementar — 0, logo falsy — caía no
+  // recálculo local e o PDF mostrava um valor diferente do pago.)
+  const getChargedValue = (commission) =>
+    (commission.charged_base_ammount ?? 0) +
+    (commission.charged_complementary_ammount ?? 0);
 
   // Filter out soft-deleted (excluded) policies before any further processing
   const visibleCommissions = (commissions || []).filter(c => !c.excluded_at);
@@ -394,11 +377,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     <View key={index} style={styles.tableRow}>
       <View style={styles.tableCol1}>
         <Text style={styles.tableRowText}>{commission.policy_number}</Text>
-        {commission.policy_creator && commission.policy_creator.name && (
+        {commission?.policy_creator?.name ? (
           <Text style={[styles.tableRowText, { fontSize: 10, color: '#AAA', marginTop: 2 }]}>
             Gerado por: {commission.policy_creator.name}
           </Text>
-        )}
+        ) : null}
       </View>
       <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
       <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
@@ -716,11 +699,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <View key={index} style={styles.tableRow}>
               <View style={styles.tableCol1}>
                 <Text style={styles.tableRowText}>{commission.policy_number}</Text>
-                {commission.policy_creator && commission.policy_creator.name && (
+                {commission?.policy_creator?.name ? (
                   <Text style={[styles.tableRowText, { fontSize: 10, color: '#AAA', marginTop: 2 }]}>
                     Gerado por: {commission.policy_creator.name}
                   </Text>
-                )}
+                ) : null}
                 {commission.months_paid > 1 && (
                   <Text style={[styles.tableRowText, { fontSize: 9, color: '#E67E22', marginTop: 2 }]}>
                     Recuperação de {commission.months_paid} meses (reativação)
@@ -1212,7 +1195,7 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
         description: 'O PDF foi gerado e aberto em uma nova aba.'
       });
     } catch (error) {
-      console.error('Erro ao gerar o PDF:', error);
+      console.error('Erro ao gerar o PDF:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao gerar o PDF',
         type: 'error',
@@ -1243,7 +1226,7 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
         description: 'O PDF foi baixado para o seu dispositivo.'
       });
     } catch (error) {
-      console.error('Erro ao baixar o PDF:', error);
+      console.error('Erro ao baixar o PDF:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao baixar o PDF',
         type: 'error',

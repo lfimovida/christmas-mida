@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { router } from "@inertiajs/react";
 import Chart from "../Chart";
 import MonthYearSelector from "./MonthYearSelector";
+import InfoTip from "@/Components/InfoTip";
 
 export default function MonthlyProductionChart({
     inputData = [],
@@ -9,6 +10,9 @@ export default function MonthlyProductionChart({
     selectedYear,
     unit = "API",
     title = "Produção Pessoal Mensal",
+    // WHAT is summed and by which date — the ⓘ next to the title (LF-1390
+    // method). data-dashboard-card marks the chart for the coverage test.
+    hint = null,
 }) {
     const currentDate = new Date();
     const [month, setMonth] = useState(selectedMonth || currentDate.getMonth() + 1);
@@ -35,10 +39,20 @@ export default function MonthlyProductionChart({
     };
 
     return (
-        <div className="bg-secondary rounded-3xl p-3 sm:p-4">
+        <div className="bg-secondary rounded-3xl p-3 sm:p-4" data-dashboard-card={title}>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
-                <div className="text-base sm:text-lg md:text-xl font-black text-primary">
-                    {title}
+                <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-base sm:text-lg md:text-xl font-black text-primary sm:truncate" title={title}>
+                        {title}
+                    </span>
+                    {hint && (
+                        <InfoTip
+                            label={`O que conta em "${title}"`}
+                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                        >
+                            {hint}
+                        </InfoTip>
+                    )}
                 </div>
                 <MonthYearSelector
                     onMonthYearSelect={handleMonthYearChange}

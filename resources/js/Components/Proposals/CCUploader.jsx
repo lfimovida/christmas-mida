@@ -197,7 +197,7 @@ export default function CCUploader({
                 });
             }
         } catch (error) {
-            console.error('Upload error:', error);
+            console.error('Upload error:', error?.message);
         } finally {
             setIsUploadingFront(false);
         }
@@ -239,7 +239,7 @@ export default function CCUploader({
                 });
             }
         } catch (error) {
-            console.error('Upload error:', error);
+            console.error('Upload error:', error?.message);
         } finally {
             setIsUploadingBack(false);
         }
@@ -281,7 +281,7 @@ export default function CCUploader({
                 });
             }
         } catch (error) {
-            console.error('Upload error:', error);
+            console.error('Upload error:', error?.message);
         } finally {
             setIsUploadingSingle(false);
         }
@@ -383,7 +383,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingFront(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -434,7 +434,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingBack(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -482,7 +482,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingSingle(false);
                     handleToast({
                         message: 'Erro ao remover documento',

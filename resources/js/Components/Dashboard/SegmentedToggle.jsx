@@ -22,7 +22,7 @@ export const PERIOD_OPTIONS = [
 
 /**
  * The two-way switches on the dashboards: the period ("Mês atual / Desde sempre")
- * and, on the Equipa tab, what each card stands for ("Individual / Com equipa").
+ * and, on the ranking page, "Com equipa / Individual".
  *
  * One component so they cannot drift apart — they sit within a few hundred
  * pixels of each other and any difference in shape reads as a difference in
@@ -37,7 +37,9 @@ export const PERIOD_OPTIONS = [
  */
 export default function SegmentedToggle({ label, options, value, onChange, hint, hintLabel, keepLabels = false }) {
     return (
-        <div className="flex items-center gap-1.5 self-start">
+        // max-w-full + overflow-x-auto: a long pill row (e.g. the 4 interest options
+        // on the Leads tab) scrolls inside the toggle instead of widening the page.
+        <div className="flex max-w-full items-center gap-1.5 self-start overflow-x-auto">
             {label && <span className="text-xs text-gray-500 mr-0.5">{label}</span>}
 
             <div

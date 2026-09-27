@@ -1,0 +1,508 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lead;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * Centro de Leads da L&F pool mechanics (XD): distribution / "apanhar", the
+ * per-consultant "Máximo de leads" cap, and the "não atendeu" → Resgatadas flow.
+ */
+class LeadPoolTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach ([
+            'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function poolLead(array $overrides = []): Lead
+    {
+        return Lead::create(array_merge([
+            'source' => 'centro_lf',
+            'name' => 'Pool Lead',
+            'phone' => '910000000',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'pool_state' => 'pool',
+        ], $overrides));
+    }
+
+    // --- Distribution / apanhar -----------------------------------------
+
+    public function test_consultant_apanha_pool_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($consultant)
+            ->post(route('leads.claim', $lead->id))
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
+        $this->assertNotNull($lead->distributed_at);
+    }
+
+    public function test_apanhar_enforces_max_active_pool_cap(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+
+        // Fill the consultant up to the cap with active distributed pool leads.
+        for ($i = 0; $i < Lead::MAX_ACTIVE_POOL_LEADS; $i++) {
+            $this->poolLead([
+                'phone' => '9100001' . $i,
+                'pool_state' => 'distributed',
+                'assigned_consultant_id' => $consultant->id,
+            ]);
+        }
+        $this->assertSame(Lead::MAX_ACTIVE_POOL_LEADS, Lead::activePoolLeadCount($consultant->id));
+
+        $extra = $this->poolLead(['phone' => '910999999']);
+
+        $this->actingAs($consultant)
+            ->post(route('leads.claim', $extra->id))
+            ->assertStatus(422);
+
+        $this->assertNull($extra->fresh()->assigned_consultant_id);
+    }
+
+    public function test_won_or_lost_pool_leads_do_not_count_against_cap(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->poolLead(['pool_state' => 'distributed', 'assigned_consultant_id' => $consultant->id, 'status' => 'ganho']);
+        $this->poolLead(['pool_state' => 'distributed', 'assigned_consultant_id' => $consultant->id, 'status' => 'perdido']);
+
+        $this->assertSame(0, Lead::activePoolLeadCount($consultant->id));
+        $this->assertTrue(Lead::canHoldMorePoolLeads($consultant->id));
+    }
+
+    public function test_director_distributes_pool_lead_to_consultant(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($ceo)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
+    }
+
+    public function test_consultant_cannot_distribute(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($consultant)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $other->id])
+            ->assertStatus(403);
+    }
+
+    // --- 1ª tentativa / não atendeu / resgatada -------------------------
+
+    public function test_first_attempt_is_stamped(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead([
+            'pool_state' => 'distributed',
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($consultant)
+            ->post(route('leads.attempt', $lead->id), ['outcome' => 'atendeu'])
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertSame(1, $lead->attempt_count);
+        $this->assertNotNull($lead->first_attempt_at);
+        $this->assertSame('atendeu', $lead->contact_outcome);
+        // A successful first contact moves a brand-new lead forward.
+        $this->assertSame('contactado', $lead->status);
+    }
+
+    public function test_nao_atendeu_after_max_attempts_resgata_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead([
+            'pool_state' => 'distributed',
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        for ($i = 0; $i < Lead::MAX_ATTEMPTS; $i++) {
+            $this->actingAs($consultant)
+                ->post(route('leads.attempt', $lead->id), ['outcome' => 'nao_atendeu'])
+                ->assertRedirect();
+        }
+
+        $lead->refresh();
+        $this->assertSame('resgatada', $lead->pool_state);
+        $this->assertNull($lead->assigned_consultant_id);
+        $this->assertNotNull($lead->resgatada_at);
+        $this->assertTrue($lead->isResgatada());
+        $this->assertSame('resgatadas', $lead->origin());
+    }
+
+    public function test_rescue_returns_lead_to_pool_and_allows_redistribution(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $first = $this->makeUser('Consultant');
+        $second = $this->makeUser('Consultant');
+        $lead = $this->poolLead([
+            'pool_state' => 'distributed',
+            'assigned_consultant_id' => $first->id,
+        ]);
+
+        // Director rescues it.
+        $this->actingAs($ceo)->post(route('leads.rescue', $lead->id))->assertRedirect();
+        $lead->refresh();
+        $this->assertNull($lead->assigned_consultant_id);
+        $this->assertSame('resgatada', $lead->pool_state);
+        $this->assertTrue($lead->isAvailableInPool());
+
+        // A resgatada lead can be redistributed and STILL reads as resgatada.
+        $this->actingAs($ceo)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $second->id])
+            ->assertRedirect();
+        $lead->refresh();
+        $this->assertSame($second->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
+        $this->assertTrue($lead->isResgatada());
+        $this->assertSame('resgatadas', $lead->origin());
+    }
+
+    // --- Origin filter + pool visibility --------------------------------
+
+    public function test_pool_lead_is_visible_to_any_consultant(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead(); // owned by nobody, in pool
+
+        // Even though it is neither owned nor assigned to them, the detail loads.
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertOk();
+    }
+
+    public function test_origin_filter_resgatadas_only_shows_recovered_leads(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $active = $this->poolLead(['name' => 'Ativa']);
+        $recovered = $this->poolLead(['name' => 'Recuperada', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['origin' => 'resgatadas']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Index')
+                ->where('leads', fn ($leads) => collect($leads)->pluck('name')->all() === ['Recuperada'])
+            );
+    }
+
+    public function test_priority_and_rating_quick_toggle(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $lead = $this->poolLead();
+
+        $this->actingAs($ceo)
+            ->patch(route('leads.flags', $lead->id), ['priority_flag' => true, 'rating' => 3])
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertTrue($lead->priority_flag);
+        $this->assertSame(3, $lead->rating);
+    }
+
+    // --- Security: assign cannot bypass the pool cap --------------------
+
+    public function test_assign_self_to_pool_lead_goes_through_cap_and_sets_pool_state(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($consultant)
+            ->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        // Went through distributeTo(), not a bare write, so the pool lifecycle moved.
+        $this->assertSame('distributed', $lead->pool_state);
+        $this->assertNotNull($lead->distributed_at);
+    }
+
+    public function test_assign_to_pool_lead_cannot_bypass_the_cap(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+
+        for ($i = 0; $i < Lead::MAX_ACTIVE_POOL_LEADS; $i++) {
+            $this->poolLead([
+                'phone' => '9200001' . $i,
+                'pool_state' => 'distributed',
+                'assigned_consultant_id' => $consultant->id,
+            ]);
+        }
+        $extra = $this->poolLead(['phone' => '920999999']);
+
+        // Self-assigning a 6th pool lead via the generic "Atribuir a" dropdown
+        // must hit the same cap as "apanhar" — not slip past it.
+        $this->actingAs($consultant)
+            ->patch(route('leads.assign', $extra->id), ['assigned_consultant_id' => $consultant->id])
+            ->assertStatus(422);
+
+        $this->assertNull($extra->fresh()->assigned_consultant_id);
+    }
+
+    // --- Security: rescue only recovers genuine pool leads --------------
+
+    public function test_rescue_rejects_a_personal_lead(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+
+        $personal = Lead::create([
+            'source' => 'pessoal',
+            'name' => 'Pessoal',
+            'phone' => '930000001',
+            'interest' => 'seguro',
+            'status' => 'contactado',
+            'pool_state' => 'none',
+            'owner_id' => $consultant->id,
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($ceo)
+            ->post(route('leads.rescue', $personal->id))
+            ->assertSessionHasErrors('pool');
+
+        $personal->refresh();
+        $this->assertSame($consultant->id, $personal->assigned_consultant_id);
+        $this->assertSame('none', $personal->pool_state);
+        $this->assertNull($personal->resgatada_at);
+    }
+
+    public function test_rescue_rejects_a_microsite_lead(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+
+        $micro = Lead::create([
+            'source' => 'microsite',
+            'name' => 'Microsite',
+            'phone' => '930000002',
+            'interest' => 'financiamento',
+            'status' => 'contactado',
+            'pool_state' => 'none',
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($ceo)
+            ->post(route('leads.rescue', $micro->id))
+            ->assertSessionHasErrors('pool');
+
+        $this->assertSame($consultant->id, $micro->fresh()->assigned_consultant_id);
+    }
+
+    // --- Security: unclaimed pool leads are not mutable -----------------
+
+    public function test_consultant_cannot_move_an_unclaimed_pool_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead(); // in the pool, owned/assigned to nobody
+
+        $this->actingAs($consultant)
+            ->patch(route('leads.move', $lead->id), ['status' => 'ganho'])
+            ->assertStatus(403);
+
+        $this->assertSame('novo', $lead->fresh()->status);
+    }
+
+    public function test_consultant_cannot_convert_an_unclaimed_pool_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead(['interest' => 'financiamento']);
+
+        $this->actingAs($consultant)
+            ->post(route('leads.convert', $lead->id))
+            ->assertStatus(403);
+
+        $this->assertNull($lead->fresh()->proposal_id);
+    }
+
+    public function test_consultant_can_still_view_and_claim_an_unclaimed_pool_lead(): void
+    {
+        // View + claim must keep working — only mutation is locked behind ownership.
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
+        $this->actingAs($consultant)->post(route('leads.claim', $lead->id))->assertRedirect();
+
+        $this->assertSame($consultant->id, $lead->fresh()->assigned_consultant_id);
+    }
+
+    // --- Security: another consultant's OWNED lead is invisible ---------
+    //
+    // The three tests below are the negative half of the visibility guards.
+    // Every other test in this file uses a pool/unowned lead, which reaches the
+    // viewer through availableInPool() / isAvailableInPool() and therefore never
+    // exercises the owner_id restriction at all. A lead owned by someone else AND
+    // outside the pool is the only fixture that does.
+
+    /** A lead owned by another consultant, deliberately NOT in the pool. */
+    private function foreignOwnedLead(User $owner, array $overrides = []): Lead
+    {
+        return Lead::create(array_merge([
+            'source' => 'centro_lf',
+            'name' => 'Lead do Outro Consultor',
+            'phone' => '919999999',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'owner_id' => $owner->id,
+            'assigned_consultant_id' => $owner->id,
+            // 'none', NOT null: pool_state is a NOT NULL enum. This keeps the
+            // lead out of the pool, so availableInPool() cannot short-circuit
+            // the owner_id check the way it does for every other fixture here.
+            'pool_state' => 'none',
+        ], $overrides));
+    }
+
+    public function test_a_consultant_never_sees_another_consultants_owned_lead(): void
+    {
+        // Guards applyScope(): dropping its whereIn('owner_id'/'assigned_consultant_id')
+        // would show every consultant the entire company lead pipeline.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+
+        $mine = $this->poolLead(['name' => 'Minha', 'phone' => '911111111']);
+        $theirs = $this->foreignOwnedLead($other);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index'))
+            ->assertInertia(function (AssertableInertia $page) use ($mine, $theirs) {
+                $ids = collect($page->toArray()['props']['leads'])->pluck('id')->all();
+
+                // Positive control: the pool lead IS on the board, so an empty
+                // board cannot be what makes this test pass.
+                $this->assertContains($mine->id, $ids, 'The pool lead should be visible on the board.');
+                $this->assertNotContains(
+                    $theirs->id,
+                    $ids,
+                    "Another consultant's owned lead leaked onto this consultant's board."
+                );
+            });
+    }
+
+    public function test_a_consultant_gets_403_on_another_consultants_owned_lead(): void
+    {
+        // Guards findScopedLead()'s abort(403), reached by show/assign/claim/
+        // distribute/recordAttempt/rescue. No other test executes that branch,
+        // because they all pass a pool or unowned lead that short-circuits first.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+        $lead = $this->foreignOwnedLead($other);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertForbidden();
+    }
+
+    public function test_a_consultant_report_excludes_another_consultants_owned_lead(): void
+    {
+        // Guards applyOwnedScope(), which had no coverage at all: it is a second,
+        // separate copy of the owner_id restriction feeding the /leads/relatorio
+        // KPIs, so the index test above would not catch its removal.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+
+        $this->foreignOwnedLead($other, ['status' => 'ganho']);
+        $this->foreignOwnedLead($other, ['name' => 'Outra', 'phone' => '919999998']);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.report'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Report')
+                // The acting consultant owns nothing, so every KPI must be zero.
+                ->where('summary.total', 0)
+                ->where('summary.ganho', 0)
+                ->etc()
+            );
+    }
+
+    // --- Merge lock: every mutating action stays on findOwnedLead -------
+
+    /**
+     * The whole mutating surface, in one test, against an unclaimed pool lead.
+     *
+     * This exists because of a merge-order hazard, not a code bug. Fase 2 (#166)
+     * branched off #146 before findOwnedLead() was introduced and never touched
+     * LeadController, so its copy of the file still routed all five mutating
+     * actions through the looser findScopedLead() — which accepts pool
+     * availability as access. Merging in the wrong order, or resolving a future
+     * conflict in this file by taking the fase-2 side, silently reopens
+     * "mutate someone else's unclaimed pool lead".
+     *
+     * move and convert already had single-action tests; update, sinalizar and
+     * nota did not. Covering all five together means the lock fails loudly for
+     * whichever action a bad resolution regresses.
+     */
+    public function test_consultant_cannot_mutate_an_unclaimed_pool_lead_through_any_action(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead([
+            'interest' => 'financiamento',
+            'notes' => 'intacta',
+        ]);
+
+        $this->actingAs($consultant);
+
+        // Every one of these is a findOwnedLead() call site on #146.
+        $this->put(route('leads.update', $lead->id), [
+            'name' => 'Roubada', 'phone' => '912222222', 'interest' => 'seguro', 'status' => 'novo',
+        ])->assertStatus(403);
+        $this->patch(route('leads.move', $lead->id), ['status' => 'ganho'])->assertStatus(403);
+        $this->patch(route('leads.flags', $lead->id), ['priority_flag' => true, 'rating' => 5])->assertStatus(403);
+        $this->post(route('leads.note', $lead->id), ['note' => 'minha'])->assertStatus(403);
+        $this->post(route('leads.convert', $lead->id))->assertStatus(403);
+
+        // Nothing was written by any of them.
+        $lead->refresh();
+        $this->assertSame('Pool Lead', $lead->name);
+        $this->assertSame('novo', $lead->status);
+        $this->assertFalse((bool) $lead->priority_flag);
+        $this->assertSame(0, (int) $lead->rating);
+        $this->assertSame('intacta', $lead->notes);
+        $this->assertNull($lead->proposal_id);
+
+        // The lead is still in the pool for whoever legitimately claims it.
+        $this->assertTrue($lead->isAvailableInPool());
+    }
+}

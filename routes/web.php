@@ -35,7 +35,7 @@ Route::get('/sobre', function () {
     return Inertia::render('About');
 })->name('about');
 
-Route::post('/sobre', [ContactController::class, 'store'])->name('contact.store');
+Route::post('/sobre', [ContactController::class, 'store'])->middleware('throttle:public-forms')->name('contact.store');
 
 Route::get('/condicoes-gerais', function () {
     return Inertia::render('TermsOfUse');
@@ -49,9 +49,23 @@ Route::get('/cookies', function () {
     return Inertia::render('Cookies');
 })->name('cookies');
 
+// Per-agent lead-generation microsite (Leads Fase 2, LF-100053) — public, no
+// auth: these pages are shared on social media / WhatsApp.
+Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
+Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
+    ->middleware('throttle:10,1')
+    ->name('microsite.store');
+
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
-Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->name('property-details');
+// O hub dos Processos de Imobiliário (LF-1166) tem de ficar ANTES de
+// /imobiliario/{id}: registado depois, o {id} público apanhava «processos» e
+// devolvia 404 do imóvel. O resto do módulo (/imobiliario/processos/...) tem
+// mais segmentos e não colide; vive no grupo autenticado mais abaixo.
+Route::get('/imobiliario/processos', [\App\Http\Controllers\RealEstateProcessController::class, 'index'])
+    ->middleware('auth')
+    ->name('real-estate.processes');
+Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->whereNumber('id')->name('property-details');
 Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favorites');
 
 // Email copy-link helper — auto-copies a URL to clipboard when opened in browser
@@ -63,8 +77,14 @@ Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     return view('copy-link', ['url' => $url]);
 })->name('public.copy-link');
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// API routes for real estate leads (public, no auth required). Throttled: a
+// public, unauthenticated capture endpoint must be rate-limited so it cannot be
+// used to flood the CRM / a consultant's board. The limiter is the named one in
+// AppServiceProvider, not a bare `throttle:N,1`, because a bare throttle is
+// keyed on request->ip() — which is Traefik's container IP for every visitor
+// until LF-1129 (#241) lands, i.e. one global bucket. See the note there.
+Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store'])
+    ->middleware('throttle:public-real-estate-lead');
 
 // Public document downloads (no auth) — only documents flagged is_public=true
 // are served here; anything else 404s. Used by the public property page so
@@ -72,15 +92,64 @@ Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadC
 Route::get('/documentos-publicos/{id}/ver', [\App\Http\Controllers\DocumentsController::class, 'publicView'])->name('documents.public.view');
 Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\DocumentsController::class, 'publicDownload'])->name('documents.public.download');
 
+// Fotografias dos imoveis (LF-1421). Rota publica SEM autenticacao de raiz,
+// porque um visitante anonimo tem de ver as fotografias de um imovel anunciado
+// — mas a autorizacao esta no controlador e e a regra de negocio da LF-100243:
+// a fotografia e publica exactamente enquanto o imovel estiver anunciado. Fora
+// disso exige sessao com acesso ao processo, e recusa com 404.
+Route::get('/fotografias-imovel/{id}', [\App\Http\Controllers\HouseImageController::class, 'show'])
+    ->whereNumber('id')
+    ->name('house-images.show');
+
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
-Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
+Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
+
+// LF-264 / LF-100171 — simulador de crédito público: resultados SEM dados do
+// cliente (o POST guarda só os inputs em sessão; a página de resultados
+// calcula os cenários). A lead nasce num passo OPCIONAL, depois dos
+// resultados — /simular-credito/contacto — que é o único que escreve leads:
+// no Centro de Leads (origem «Simulador de Crédito»), LF-1137.
+Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
+Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
+    ->middleware('throttle:credit-simulator-store')
+    ->name('credit-simulator.public.store');
+// Throttle também no GET: as cotações ficam em sessão (sucesso E falha), mas o
+// teto é a segunda linha de defesa contra um refresh em cadeia (B-1).
+Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])
+    ->middleware('throttle:credit-simulator-results')
+    ->name('credit-simulator.public.results');
+// O passo de contacto pode cotar o seguro (se a sessão ainda não o tiver) e
+// manda email: mesmo balde do POST da simulação.
+Route::post('/simular-credito/contacto', [\App\Http\Controllers\CreditSimulatorController::class, 'publicContact'])
+    ->middleware('throttle:credit-simulator-store')
+    ->name('credit-simulator.public.contact');
 
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
 
-Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('recrutamento.store');
+Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware('throttle:public-forms')->name('recrutamento.store');
+
+// Marketing consent — double opt-in confirmation + unsubscribe/withdrawal.
+// Public and token-based: the token proves the link reached the address. These
+// are the read/withdrawal side of marketing_consents (PR #195 records; this
+// honours). See MarketingConsentController.
+//
+// Each action is GET (inert landing page) + POST (the side effect, behind the
+// page's CSRF-protected button) so an email-link scanner's GET can't spend a
+// token. Throttle is keyed by TOKEN, not IP: a corporate NAT / CGNAT / click
+// proxy must never be able to 429 a genuine GDPR unsubscribe by sharing an IP.
+Route::middleware('throttle:marketing-consent')->group(function () {
+    Route::get('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'showConfirm'])
+        ->name('marketing.confirm.show');
+    Route::post('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'confirm'])
+        ->name('marketing.confirm');
+    Route::get('/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'showUnsubscribe'])
+        ->name('marketing.unsubscribe.show');
+    Route::post('/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'unsubscribe'])
+        ->name('marketing.unsubscribe');
+});
 
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simular'], function () {
@@ -90,15 +159,28 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
 
+    // LF-100175 — o simulador de saúde estático (`saude-rvs`) foi retirado:
+    // fica só o `/simular/saude`, o único com escolha de coberturas e com o
+    // Total corrigido. As moradas antigas continuam a responder, para não
+    // partir marcadores nem separadores ainda abertos com o bundle antigo.
+    // O GET é 301 (permanente, para o Google trocar a morada); o POST é 308,
+    // que ao contrário do 301 obriga o cliente a repetir o POST com o mesmo
+    // corpo — um 301 num POST vira GET e a simulação perdia-se em silêncio.
+    // Ficam FORA do grupo `auth` para que um marcador vá directo à morada
+    // nova e seja essa a ser guardada pelo `auth`.
+    // Um `Route::redirect()` aqui registava-se como ANY e apanhava também o
+    // POST com 301 — fica a valer o verbo, um de cada vez, para que a
+    // diferença entre os dois códigos não dependa da ordem do ficheiro.
+    Route::get('/saude-rvs', fn () => redirect('/simular/saude', 301));
+    Route::post('/saude-rvs', fn () => redirect('/simular/saude', 308));
+
     Route::middleware(['auth', 'verified', 'insurance.access'])->group(function () {
         Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
         Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
         Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-        Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
         Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
         Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
         Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-        Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
         Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
         Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
     });
@@ -106,28 +188,94 @@ Route::group(['prefix' => 'simular'], function () {
 
 Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
+// DEV-ONLY: simulador dos pop-ups da homepage (aniversários e apólices em
+// risco). Não escreve nada na base de dados — guarda na sessão "por quem" e
+// "em que data" a homepage deve construir os pop-ups, e os serviços reais
+// correm com esses dois valores. Todas as rotas dão 404 em produção; o portão
+// está no controlador e também no HomepageController, não só aqui.
+Route::middleware(['auth', 'verified'])->prefix('dev/popups')->group(function () {
+    Route::post('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'apply'])
+        ->name('dev.popups.apply');
+    Route::delete('/', [\App\Http\Controllers\DevPopupSimulatorController::class, 'clear'])
+        ->name('dev.popups.clear');
+    Route::get('/ajuda', [\App\Http\Controllers\DevPopupSimulatorController::class, 'help'])
+        ->name('dev.popups.help');
+});
+
 // Public simulator routes (no auth required)
 Route::group(['prefix' => 'publico'], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
     Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
-    Route::get('/simular/saude-rvs', [SimulateController::class, 'healthPublicRVS'])->name('simulate.health.rvs.public');
+    // LF-100175 — a morada pública do simulador estático: era esta que o site
+    // divulgava, e esteve também num email transaccional, por isso
+    // redirecciona em vez de dar 404. Ver acima o porquê de 301/308.
+    Route::get('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 301));
+    Route::post('/simular/saude-rvs', fn () => redirect('/publico/simular/saude', 308));
     Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
-    Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
-    Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
-    Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
-    Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
-    Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+    // Throttled: these five are CSRF-exempt and unauthenticated (the public
+    // simulators), so they are the site's widest-open door. A rate limit is the
+    // baseline defence flagged by the #195 review (LF-100096).
+    Route::middleware('throttle:public-forms')->group(function () {
+        Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
+        Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
+        Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
+        Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+    });
 
-    // Public view to check simulations
-    Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    // Public view to check simulations. The GET is just the search page and is
+    // NOT throttled — reloading a page must never earn a 429. Only the POST
+    // does the lookup, and only the POST is enumerable, so only it is limited.
+    // (Both verbs keep the same URL, so route('simulations.public') still
+    // generates the address the page POSTs to.)
+    Route::get('/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    // LF-100143 — takes an email/phone, unauthenticated and CSRF-exempt, so it
+    // is directly enumerable: throttled per session, per IP and under a global
+    // ceiling (limiters live in AppServiceProvider).
+    Route::post('/simulacoes', [SimulateController::class, 'publicSimulations'])
+        ->middleware('throttle:public-simulation-lookup')
+        ->name('simulations.public.search');
+    // Opened from the lookup above: by id, gated on that session's grant, so
+    // the lookup never has to hand out the permanent token.
+    Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])
+        ->whereNumber('id')
+        ->name('simulations.public.lookup-view');
     Route::get('/simulacoes/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
-    Route::post('/simulacoes/{id}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
+    // LF-100143 — the simulation's public_token is now the proof of ownership;
+    // this used to take the row id and check nothing at all.
+    Route::post('/simulacoes/{token}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])
+        ->middleware('throttle:public-simulation-contact')
+        ->name('simulations.update-contact');
 
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
+    // withdrawing has to be as easy as giving, and the only withdrawal this page
+    // offered cancelled the financing process along with it.
+    Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
+        ->middleware('throttle:10,1')
+        ->name('public.rgpd.whatsapp');
+
+    // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
+    // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
+    Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
+    Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->name('public.real-estate-rgpd.accept');
+    Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->name('public.real-estate-rgpd.reject');
+
+    // O proprietário revê as condições e envia-nos o contrato de angariação
+    // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
+    // acima: token de 64 caracteres, sem autenticação, sem sessão.
+    Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->name('public.real-estate-listing-contract.upload');
+    Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
+
+    // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
+    // do Ricardo 23/09) — como o crédito faz com os documentos do cliente.
+    Route::get('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'show'])->name('public.real-estate-property-docs.show');
+    Route::post('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'upload'])->name('public.real-estate-property-docs.upload');
+    Route::post('/documentos-imovel/{token}/submeter', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'submit'])->name('public.real-estate-property-docs.submit');
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
@@ -135,6 +283,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+
+    // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
+    Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
+    Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
+    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine');
 });
 
 Route::middleware('auth')->group(function () {
@@ -150,11 +303,15 @@ Route::middleware('auth')->group(function () {
     // Post-Training Follow-up routes
     // Admins (CEO, SuperAdmin, AcademyDirector) have full access; the trainee's
     // commercial superiors (TeamDirector, JDD, Coordinators) have read-only
-    // access — controller methods enforce the admin-vs-viewer split.
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
+    // access — controller methods enforce the admin-vs-viewer split. Not the
+    // Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
+        // LF-262 — Diretor(a) de Academia records an acompanhamento during a call (XD screens 08/05/09)
+        Route::get('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordCreate'])->name('record.create');
+        Route::post('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordStore'])->name('record.store');
         Route::get('/submissao/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'showSubmission'])->name('submission.show');
         Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show');
         Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update');
@@ -188,10 +345,17 @@ Route::middleware('auth')->group(function () {
         // Mida — internal AI agent. Each route is scoped to the current user's
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
+            Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->name('speech.token');
+            // O único sítio onde a Mida fala primeiro: o resumo do dia,
+            // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
+            Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
             Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->name('conversations.messages');
+            // Streaming twin of the line above (SSE: tool / delta / done / error).
+            // Same session auth, same persistence — only the latency differs.
+            Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->name('conversations.destroy');
         });
@@ -199,7 +363,13 @@ Route::middleware('auth')->group(function () {
 
     Route::group([
         'prefix' => 'painel',
-        'middleware' => [function ($request, $next) {
+        // LF-100124 — o gate de papel vem PRIMEIRO, e é ele que decide o
+        // acesso (App\Http\Middleware\DashboardAccess: mapa rota→papéis, com
+        // recusa por omissão). O closure a seguir é o interruptor "em breve"
+        // (DASHBOARDS_AVAILABLE), que nunca foi controlo de acesso; com esta
+        // ordem, quem não pode ver um painel leva 403 seja qual for o valor
+        // dessa variável de ambiente.
+        'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
             $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
@@ -216,9 +386,9 @@ Route::middleware('auth')->group(function () {
         }],
     ], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
-        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
-        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
-        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
+        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse')->middleware('national-coordinator.blocked');
+        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads')->middleware('national-coordinator.blocked');
+        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts')->middleware('national-coordinator.blocked');
         Route::get('/equipa', [DashboardController::class, 'team'])->name('dashboard.team');
         Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
         Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
@@ -230,6 +400,46 @@ Route::middleware('auth')->group(function () {
         Route::get('/credito', [DashboardController::class, 'credit'])->name('dashboard.credit');
         Route::get('/carteiras', [DashboardController::class, 'wallets'])->name('dashboard.wallets');
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
+    });
+
+    // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
+    // Lists every consultant and holds one contract file per consultant.
+    // Same audience as the CONTRATOS tab: CEO and Coordenadora Administrativa.
+    Route::middleware(['role:CEO|AdministrativeCoordinator'])
+        ->prefix('painel/consulta-contratos')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\ConsultantContractController::class, 'index'])->name('consultant-contracts.index');
+            Route::get('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'show'])->whereNumber('userId')->name('consultant-contracts.show');
+            Route::post('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'store'])->whereNumber('userId')->name('consultant-contracts.store');
+            Route::patch('/{userId}/estado', [\App\Http\Controllers\ConsultantContractController::class, 'updateStatus'])->whereNumber('userId')->name('consultant-contracts.status');
+            Route::get('/{userId}/ficheiro', [\App\Http\Controllers\ConsultantContractController::class, 'view'])->whereNumber('userId')->name('consultant-contracts.view');
+            Route::delete('/{userId}', [\App\Http\Controllers\ConsultantContractController::class, 'destroy'])->whereNumber('userId')->name('consultant-contracts.destroy');
+        });
+
+    // Leads (CRM) — general consultant leads pipeline. Visibility is scoped in
+    // the controller (consultant: own/assigned, manager: structure, top roles:
+    // all), so the group only needs auth. Verified keeps it consistent with the
+    // other authenticated tooling.
+    Route::group(['prefix' => 'leads', 'middleware' => ['verified']], function () {
+        Route::get('/', [\App\Http\Controllers\LeadController::class, 'index'])->name('leads.index');
+        Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
+        // LF-1137 — exportação CSV (a do LF-1131, agora por origem) e apagamento
+        // RGPD; ambos reservados a quem gere a base de contactos (ver o
+        // controlador). Antes de /{id}: "exportar" nunca pode ser lido como id.
+        Route::get('/exportar', [\App\Http\Controllers\LeadController::class, 'export'])->name('leads.export');
+        Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
+        Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
+        Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
+        Route::patch('/{id}/mover', [\App\Http\Controllers\LeadController::class, 'move'])->whereNumber('id')->name('leads.move');
+        Route::patch('/{id}/atribuir', [\App\Http\Controllers\LeadController::class, 'assign'])->whereNumber('id')->name('leads.assign');
+        Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->whereNumber('id')->name('leads.flags');
+        Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->whereNumber('id')->name('leads.claim');
+        Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->whereNumber('id')->name('leads.distribute');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
+        Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
+        Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
+        Route::delete('/{id}', [\App\Http\Controllers\LeadController::class, 'destroy'])->whereNumber('id')->name('leads.destroy');
     });
 
     // Commission generation is a company-wide financial close — restricted to
@@ -280,15 +490,18 @@ Route::middleware('auth')->group(function () {
     });
 
     // Documents routes (accessible to all authenticated users)
-    Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
-    Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
-    Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    // …except the Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+    Route::middleware('national-coordinator.blocked')->group(function () {
+        Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
+        Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
+        Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
+    });
 
     // Vouchers routes (accessible to all authenticated users)
     Route::get('/vales', [VouchersController::class, 'index'])->name('vouchers');
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
-    Route::get('/calendario', CalendarController::class)->name('calendar');
+    Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
 
     // Insurance simulations — credit-only users are walled off.
     Route::middleware('insurance.access')->group(function () {
@@ -331,6 +544,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');
 
+        // Sentinela do detalhe (LF-1087): assinatura do estado do processo, para
+        // a página aberta perceber que algo mudou do lado do servidor (o cliente
+        // submeteu documentos, a etapa avançou sozinha) e se recarregar sozinha.
+        Route::get('/detalhe/{processId}/estado', [\App\Http\Controllers\ProcessManagementController::class, 'detailState'])
+            ->name('process.detail.state');
+
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
             ->name('process.update-priority');
@@ -344,6 +563,14 @@ Route::middleware('auth')->group(function () {
         // Detail page updates
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
+
+        // Add a 2.º titular to a process already running (LF-100084)
+        Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
+            ->name('process.add-holder');
+
+        // Undo that addition — only for a titular carrying added_at
+        Route::delete('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'removeAccountHolder'])
+            ->name('process.remove-holder');
 
         // DEV-ONLY reminder-day simulator (404s in production; see controller)
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
@@ -362,11 +589,24 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs-request/resend-type-change', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsForTypeChange'])
             ->name('process.docs-request.resend-type-change');
 
-        // Approve / reject the client's docs submission (CreditManager + CEO only)
-        Route::post('/{proposalId}/docs/approve', [\App\Http\Controllers\ProcessManagementController::class, 'approveDocs'])
-            ->name('process.docs.approve');
-        Route::post('/{proposalId}/docs/reject', [\App\Http\Controllers\ProcessManagementController::class, 'rejectDocs'])
-            ->name('process.docs.reject');
+        // Fecho do ciclo de validação: aprova ou devolve ao cliente conforme o
+        // estado por documento, e é o único ponto que notifica o cliente.
+        Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
+            ->name('process.docs.finalize');
+        // Reenviar o email da última devolução, sem mexer no estado do processo.
+        Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
+            ->name('process.docs.resend-rejection');
+        // Lembrete manual dos documentos ainda em falta — o mesmo email que o
+        // cron envia, disparado pela equipa (1 por processo por dia).
+        Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
+            ->name('process.docs.reminder');
+        // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
+        Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
+            ->name('process.docs.approve-selected');
+        Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
+            ->name('process.docs.reject-selected');
+        Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
+            ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
@@ -376,17 +616,37 @@ Route::middleware('auth')->group(function () {
             ->name('process.upload-document');
 
 
-        Route::get('/{proposalId}/documents/download-all', [\App\Http\Controllers\ProcessManagementController::class, 'downloadAllDocuments'])
-            ->name('process.download-all');
 
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');
 
+        // Throttled since LF-152: a note addressed to the client can now carry a
+        // free-text WhatsApp, which is the one action on this page that puts a
+        // message on a client's personal handset. Nothing else bounds free text
+        // — the 60s dedupe only catches the SAME text twice. 20/min is far above
+        // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->middleware('throttle:20,1')
             ->name('process.add-note');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->name('process.send-documents-to-banks');
+        Route::post('/{id}/enviar-aos-bancos/agendar', [\App\Http\Controllers\ProcessManagementController::class, 'scheduleBankSend'])
+            ->name('process.schedule-bank-send');
+        Route::post('/{id}/enviar-aos-bancos/rascunho', [\App\Http\Controllers\ProcessManagementController::class, 'saveBankSendDraft'])
+            ->name('process.bank-send-draft');
+        Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
+            ->name('process.mark-banks-responded');
+        Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
+            ->name('process.bank-responded');
+        Route::post('/{id}/banco-lembretes', [\App\Http\Controllers\ProcessManagementController::class, 'muteBankReminders'])
+            ->name('process.bank-reminders-mute');
+        Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
+            ->name('process.banks-daily-reminder');
+        Route::post('/{id}/cancelar-envio-agendado', [\App\Http\Controllers\ProcessManagementController::class, 'cancelScheduledBankSend'])
+            ->name('process.cancel-scheduled-bank-send');
+        Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
+            ->name('process.bank-choice.reopen');
 
         // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
@@ -395,10 +655,38 @@ Route::middleware('auth')->group(function () {
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
             ->name('process.fines.upload');
+        // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
+        // so this route — not a /storage URL — is how an internal user opens one.
+        Route::get('/{id}/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'viewFine'])
+            ->whereNumber('fineId')
+            ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
+        // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
+        // banco, a FINE nunca aparece na página de escolha do cliente. O id do
+        // processo faz parte da rota para a FINE ficar sempre no seu processo
+        // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
+        Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
+            ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
+
+        // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
+        // GC para seguir no relatório em vez da que geramos a partir do mapa.
+        // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
+        // nunca um /storage/… público.
+        Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
+            ->name('process.client-report.insurance.upload');
+        Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
+            ->name('process.client-report.insurance.view');
+        Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
+            ->name('process.client-report.insurance.delete');
+
+        // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
+        // nunca por cima do body) a partir do mapa de simulações aprovado. Não
+        // envia nada; o "Enviar" da GC continua a ser o portão humano.
+        Route::post('/{id}/relatorio-cliente/rascunho-ia', [\App\Http\Controllers\ProcessManagementController::class, 'generateClientReportDraft'])
+            ->name('process.client-report.ai-draft');
 
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
@@ -406,11 +694,34 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
+        // POST alias for the on-unload beacon (HIGH-3): the last-second flush of
+        // the Mapa de Simulações hits the same controller through this route.
+        // It started life as a navigator.sendBeacon (POST-only, no headers, CSRF
+        // token in the JSON body); LF-1149 moved it to a keepalive fetch that
+        // sends X-XSRF-TOKEN from the cookie, but the alias stays — the flush
+        // still POSTs here and the URL is baked into the shipped ziggy routes.
+        Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->name('process.update-simulation-map.beacon');
+
+        // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
+        // back a prefill suggestion. Feature-flag gated (404 when disabled).
+        Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
+            ->name('process.analyze-fine');
+        // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
+        // previews; this is the confirm step that publishes the FINE as a BankFine.
+        Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
+            ->name('process.fines.submit-analysed');
+
+        // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
+        // valor da FINE do banco (Excel linha 340).
+        Route::post('/{id}/simular-seguro-vida', [\App\Http\Controllers\ProcessManagementController::class, 'quoteLifeInsurance'])
+            ->name('process.simulate-life-insurance');
+
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');
 
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
 
         // LF-148 — assign/reassign/clear the Gestor(a) de Crédito of a credit
@@ -420,12 +731,79 @@ Route::middleware('auth')->group(function () {
             ->middleware('role:CreditManager,CEO,JuniorDistrictDirector')
             ->name('process.update-credit-manager');
 
+        // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
+        // crédito. Equipa de crédito em qualquer processo; o Consultor apenas no
+        // seu (LF-100085). O middleware não vê a proposta, por isso o scope do
+        // consultor é validado no controller — mesmo padrão da rota
+        // process.update-credit-manager acima.
+        Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
+            ->middleware('role:CreditManager,CEO,CreditTeamManager,Consultant')
+            ->name('process.update-business-partner');
+
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,NorthCoordinator,SouthCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
             ->name('process.delete');
+    });
+
+    // Processos de Imobiliário (LF-1166, F0–F2). O acesso por papel é
+    // verificado no controlador (403 para quem não tem papel no módulo), como
+    // no crédito; a visibilidade é o scope RealEstateProcess::visibleTo.
+    // (o GET do hub, /imobiliario/processos, está registado no topo do ficheiro
+    // — ver a nota junto a /imobiliario/{id}.)
+    Route::group(['prefix' => 'imobiliario/processos', 'as' => 'real-estate.process.'], function () {
+        Route::get('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'create'])->name('create');
+        Route::post('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'store'])->name('store');
+        Route::get('/pesquisa', [\App\Http\Controllers\RealEstateProcessController::class, 'search'])->name('search');
+        Route::get('/prioridade/{priority}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByPriority'])->name('priority');
+        Route::get('/etapa/{stage}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByStage'])->name('stage');
+        Route::get('/concluidos/{status}', [\App\Http\Controllers\RealEstateProcessController::class, 'showCompleted'])->name('completed');
+        Route::get('/consultor/{userId}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByConsultant'])->whereNumber('userId')->name('consultant');
+        Route::get('/detalhe/{id}', [\App\Http\Controllers\RealEstateProcessController::class, 'showDetail'])->whereNumber('id')->name('detail');
+
+        Route::patch('/{id}/prioridade', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePriority'])->whereNumber('id')->name('update-priority');
+        Route::patch('/{id}/etapa', [\App\Http\Controllers\RealEstateProcessController::class, 'updateStage'])->whereNumber('id')->name('update-stage');
+        Route::patch('/{id}/pendencia', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePendingSide'])->whereNumber('id')->name('update-pending-side');
+        Route::patch('/{id}/proprietario', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOwner'])->whereNumber('id')->name('update-owner');
+        Route::patch('/{id}/imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'updateHouse'])->whereNumber('id')->name('update-house');
+        Route::post('/{id}/notas', [\App\Http\Controllers\RealEstateProcessController::class, 'addNote'])->whereNumber('id')->name('add-note');
+        Route::post('/{id}/rgpd/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendRgpd'])->whereNumber('id')->name('send-rgpd');
+        Route::post('/{id}/contrato', [\App\Http\Controllers\RealEstateProcessController::class, 'saveListingContract'])->whereNumber('id')->name('save-contract');
+        Route::post('/{id}/contrato/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendListingContractLink'])->whereNumber('id')->name('request-contract');
+        Route::post('/{id}/contrato/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateListingContract'])->whereNumber('id')->name('validate-contract');
+        Route::patch('/{id}/lembretes', [\App\Http\Controllers\RealEstateProcessController::class, 'updateReminders'])->whereNumber('id')->name('update-reminders');
+        Route::post('/{id}/lembretes/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendReminderNow'])->whereNumber('id')->name('send-reminder');
+
+        // LF-100242 — documentos do imóvel, marketing e avanço automático.
+        Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->whereNumber('id')->name('upload-property-document');
+        Route::post('/{id}/documentos-imovel/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'requestPropertyDocuments'])->whereNumber('id')->name('request-property-documents');
+        Route::post('/{id}/documentos-imovel/{documentId}/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('approve-property-document');
+        Route::post('/{id}/documentos-imovel/{documentId}/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('reject-property-document');
+        Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
+        Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->whereNumber('id')->name('upload-house-images');
+        Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
+        Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->whereNumber('id')->name('save-marketing-text');
+        Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->whereNumber('id')->name('generate-marketing-text');
+        Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->whereNumber('id')->name('upload-marketing-material');
+        Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
+        Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->whereNumber('id')->name('update-auto-advance');
+
+        // LF-100243 — suspend / resume the public advertisement without changing the stage.
+        Route::patch('/{id}/anuncio/suspender', [\App\Http\Controllers\RealEstateProcessController::class, 'suspendAdvertising'])->whereNumber('id')->name('suspend-advertising');
+        Route::patch('/{id}/anuncio/retomar', [\App\Http\Controllers\RealEstateProcessController::class, 'resumeAdvertising'])->whereNumber('id')->name('resume-advertising');
+
+        // LF-100243 — campanhas em registo manual, leads do Centro de Leads e flyers.
+        Route::post('/{id}/campanhas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaign'])->whereNumber('id')->name('store-campaign');
+        Route::patch('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('update-campaign');
+        Route::delete('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('delete-campaign');
+        Route::post('/{id}/campanhas/{campaignId}/leads', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaignLead'])->whereNumber('id')->whereNumber('campaignId')->name('store-campaign-lead');
+
+        Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->whereNumber('id')->name('store-flyer');
+        Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
+        Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
     });
 
     // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
@@ -573,9 +951,16 @@ Route::middleware('auth')->group(function () {
     });
 
     // Real Estate Agent routes
-    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
+    // LF-100326 — o Gestor(a) de Imobiliário VÊ as estatísticas e as leads dos
+    // agentes (decisão do André, 24/09): as duas páginas de leitura abrem aos
+    // papéis de RealEstateAgentController::VIEWER_ROLES. Criar/editar/apagar
+    // uma lead continua só do agente dono dela.
+    Route::middleware(['auth', 'role:'.implode('|', \App\Http\Controllers\RealEstateAgentController::VIEWER_ROLES)])->group(function () {
         Route::get('/agente-imobiliario/estatisticas', [\App\Http\Controllers\RealEstateAgentController::class, 'statistics'])->name('real-estate-agent.statistics');
         Route::get('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'leads'])->name('real-estate-agent.leads');
+    });
+
+    Route::middleware(['auth', 'role:RealEstateAgent'])->group(function () {
         Route::post('/agente-imobiliario/leads', [\App\Http\Controllers\RealEstateAgentController::class, 'storeLead'])->name('real-estate-agent.leads.store');
         Route::put('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'updateLead'])->name('real-estate-agent.leads.update');
         Route::delete('/agente-imobiliario/leads/{id}', [\App\Http\Controllers\RealEstateAgentController::class, 'deleteLead'])->name('real-estate-agent.leads.delete');
@@ -592,18 +977,52 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// (LF-100143) The duplicate registration of POST /api/real-estate/leads that
+// used to sit here was byte-identical to the one at the top of this file; the
+// last registration silently won, which made the endpoint's real middleware
+// hard to read. Removed — the single public registration above is the live one.
+
+// WhatsApp webhook (LF-152, public — Meta signs its POSTs and we verify the
+// signature; the GET handshake echoes a verify-token challenge). CSRF is
+// excepted in bootstrap/app.php. Phase 2 ingests inbound client messages here
+// as well as the delivery statuses of Phase 1.
+//
+// Both routes are throttled because both are reachable by anyone on the
+// internet and both do work before they can refuse: the POST hashes the whole
+// request body to check the signature, and the GET compares a token. Without a
+// limiter, a stranger could pin a worker per request all day for free.
+//
+// The sizes are set from Meta's real behaviour, not from caution. Meta batches
+// several messages into one POST and the L&F volume is a handful of credit
+// processes a day, so 300 requests/minute (5/s) is orders of magnitude above
+// anything Meta will ever send while still capping a flood; the GET handshake
+// happens a few times in a webhook's whole lifetime, so 30/minute is generous.
+// A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
+// then redelivers it, so nothing is lost even if the ceiling is ever touched.
+Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
+    ->middleware('throttle:30,1');
+Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
+    ->middleware('throttle:300,1');
 
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
     Route::group(['prefix' => 'admin/definicoes-email', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
+        // Before PUT /{id}, or that route would take "whatsapp" as an id.
+        Route::put('/whatsapp', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'updateWhatsApp'])->name('admin.email-settings.whatsapp');
         Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
         Route::post('/{id}/testar-customizado', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTestCustom'])->name('admin.email-settings.test-custom');
+    });
+
+    // Marketing consents admin (CEO / SuperAdmin / MarketingDirector) — view the
+    // state of every recorded consent and honour a withdrawal by hand. Same
+    // access gate as email settings.
+    Route::group(['prefix' => 'admin/consentimentos-marketing', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'index'])->name('admin.marketing-consents.index');
+        Route::post('/{id}/retirar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'withdraw'])->name('admin.marketing-consents.withdraw');
     });
 
     // General settings routes (CEO only)
@@ -613,8 +1032,54 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // User manual (Manual / Ajuda) — visible to every authenticated user; the
+    // controller filters articles by the viewer's roles (with a "ver tudo"
+    // toggle for privileged roles).
+    Route::middleware('verified')->group(function () {
+        Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
+        Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+    });
+
+    // LF-264 — simulador de crédito interno: todos os perfis autenticados
+    // (como o manual), sem captura de lead.
+    Route::middleware('verified')->group(function () {
+        Route::get('/simulador-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'internalShow'])->name('credit-simulator.internal');
+        // M-5 — cada simulação abre chamadas SOAP síncronas ao segurador; o
+        // balde é por utilizador autenticado.
+        Route::post('/simulador-credito/simular', [\App\Http\Controllers\CreditSimulatorController::class, 'internalSimulate'])
+            ->middleware('throttle:credit-simulator-internal')
+            ->name('credit-simulator.internal.simulate');
+    });
+
+    // Manual management (content owners only)
+    Route::group(['prefix' => 'admin/manual', 'middleware' => [\App\Http\Middleware\ManualManagementAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\ManualController::class, 'index'])->name('admin.manual.index');
+        Route::get('/criar', [\App\Http\Controllers\Admin\ManualController::class, 'create'])->name('admin.manual.create');
+        Route::post('/', [\App\Http\Controllers\Admin\ManualController::class, 'store'])->name('admin.manual.store');
+        Route::post('/imagens', [\App\Http\Controllers\Admin\ManualController::class, 'uploadImage'])->name('admin.manual.images.upload');
+        Route::get('/{id}/editar', [\App\Http\Controllers\Admin\ManualController::class, 'edit'])->name('admin.manual.edit');
+        Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'update'])->name('admin.manual.update');
+        Route::delete('/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'destroy'])->name('admin.manual.destroy');
+        Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
+    });
+
+    // LF-1137 — a listagem própria das leads do simulador (/admin/leads-simulador,
+    // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
+    // antigos ficam como redirecionamentos porque há emails internos já
+    // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
+    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // antigo (lead_credit_simulations.legacy_id).
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
+        $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
+
+        return $leadId
+            ? redirect()->route('leads.show', $leadId)
+            : redirect()->route('leads.index', ['origin' => 'simulador']);
+    })->whereNumber('legacy');
+
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
-    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
+    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index')->middleware('national-coordinator.blocked');
 
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
@@ -639,6 +1104,25 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
         Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
+    });
+
+    // LF-264 (A1/A2/A3) — valores regulatórios do simulador de crédito
+    // (escalões de IMT, Imposto do Selo, apresentação da TAEG). CEO/SuperAdmin.
+    Route::group(['prefix' => 'admin/definicoes-simulador-credito', 'middleware' => [\App\Http\Middleware\CreditSimulatorSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'index'])->name('admin.credit-simulator-settings.index');
+        Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'update'])->name('admin.credit-simulator-settings.update');
+        // M-B — IMT antes/depois com a tabela proposta, antes de guardar.
+        Route::post('/pre-visualizar', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'preview'])->name('admin.credit-simulator-settings.preview');
+        // H-B — histórico de alterações, só de leitura.
+        Route::get('/historico', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'history'])->name('admin.credit-simulator-settings.history');
+    });
+
+    // LF-100242 — Documentos Exigidos: as duas checklists (documentos do
+    // imóvel e documentos de financiamento) editáveis pela L&F. CEO/SuperAdmin.
+    Route::group(['prefix' => 'admin/documentos-exigidos', 'middleware' => [\App\Http\Middleware\RequiredDocumentsSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'index'])->name('admin.required-documents.index');
+        Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'update'])->name('admin.required-documents.update');
+        Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
     });
 
     // Homepage content routes (CEO and MarketingDirector)
@@ -673,6 +1157,14 @@ if (app()->environment('local')) {
             // 'Nova Aquisição' usa apenas a base 6.
         ];
         $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
+        // «Documentos Abrangidos» dos emails de RGPD (LF-225): a mesma lista por
+        // tipo de financiamento, na forma que App\Support\ConsentDocumentScope
+        // devolve — só os títulos, porque nestas superfícies a lista é o âmbito
+        // do consentimento e não o progresso da entrega.
+        $scopeDocs = collect($fdDocs)->values()->map(fn ($d) => [
+            'title'    => $d['title'],
+            'subtitle' => $d['subtitle'] ?? null,
+        ])->all();
 
         $samples = [
             'rgpd-consent-request' => [
@@ -682,6 +1174,12 @@ if (app()->environment('local')) {
                 'signing_url'       => url('/public/rgpd/preview-token-1234'),
                 'rgpd_withdraw_url' => url('/public/rgpd/preview-token-1234'),
                 'proposal_id'       => 9999,
+                // No pedido o NIF e o telefone ainda não existem — é o cliente que
+                // os preenche na página — e a pré-visualização mostra-os como «—».
+                'client_email'      => 'maria@example.com',
+                'client_nif'        => null,
+                'client_phone'      => null,
+                'scope_documents'   => $scopeDocs,
             ],
             'rgpd-consent-rejected' => [
                 'client_name' => 'Maria Silva',
@@ -716,6 +1214,14 @@ if (app()->environment('local')) {
                 // Toggle via ?remaining=1 to preview the two-holder pending variant.
                 'remaining_signatures'  => (int) request('remaining', 0),
                 'rgpd_withdraw_url'     => url('/public/rgpd/preview-token-1234'),
+                // ?marketing=0 pré-visualiza a variante recusada; sem o parâmetro,
+                // autorizada. Um consentimento anterior à funcionalidade não traz
+                // a chave de todo e a linha não aparece.
+                'marketing_consent'     => (bool) request('marketing', 1),
+                'scope_documents'       => $scopeDocs,
+                'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                // ?marketing=0 tira também o bloco das comunicações de marketing.
+                'marketing_unsubscribe_url' => request('marketing', 1) ? url('/marketing/anular-subscricao/preview-token-1234') : null,
             ],
             'funding-documents-request' => [
                 'client_name'        => 'Maria Silva',
@@ -765,7 +1271,7 @@ if (app()->environment('local')) {
                 'new_stage'       => 'Documentos Aprovados',
             ],
             // --- Lembretes automáticos (LF-143/144). Estado via ?day=N e ?final=1 ---
-            'rgpd-consent-reminder' => (function () {
+            'rgpd-consent-reminder' => (function () use ($scopeDocs) {
                 $day   = (int) request('day', request('final') ? 7 : 4);
                 $final = (bool) request('final') || $day >= 7;
                 return [
@@ -780,10 +1286,23 @@ if (app()->environment('local')) {
                     'is_final_day'      => $final,
                     'deadline_date'     => now()->addDays(max(0, 7 - $day))->format('d-m-Y'),
                     'consent_id'        => 1,
+                    'client_email'      => 'maria@example.com',
+                    'client_nif'        => null,
+                    'client_phone'      => null,
+                    'scope_documents'   => $scopeDocs,
                 ];
             })(),
             'funding-documents-reminder' => (function () {
                 $day = (int) request('day', 5);
+                // ?partial=1 previews the variant sent to a client who already
+                // submitted part of the set: lists what is missing and never
+                // mentions the deadline (those processes are not cancelled).
+                $partial = (bool) request('partial');
+                // ?returned=1 previews the variant sent while a devolution is
+                // open: repeats the corrections instead of asking for a
+                // submission, and keeps the deadline copy (those processes do
+                // get cancelled). Combine with &day=30 for the ultimatum.
+                $returned = (bool) request('returned');
                 return [
                     'client_name'       => 'Maria Silva',
                     'financing_type'    => request('type', 'Crédito Pessoal'),
@@ -792,11 +1311,29 @@ if (app()->environment('local')) {
                     'proposal_id'       => 9999,
                     'reminder_day'      => $day,
                     'reminder_window'   => 'docs',
-                    'days_left'         => max(0, 30 - $day),
-                    'is_final_day'      => $day >= 30,
+                    'days_left'         => $partial ? null : max(0, 30 - $day),
+                    'is_final_day'      => !$partial && $day >= 30,
+                    'is_partial'        => $partial,
+                    'is_returned'       => $returned,
+                    'rejection_lines'   => $returned ? [
+                        'João Silva — Recibos de vencimento, Extratos bancários: Os ficheiros estão ilegíveis. Volta a submeter com melhor qualidade.',
+                        'João Silva — Cartão de Cidadão (frente): A frente do Cartão de Cidadão está cortada no canto inferior direito.',
+                        'Maria Santos — Declaração de efetividade: O documento está fora do prazo de validade.',
+                    ] : [],
                     'deadline_date'     => now()->addDays(max(0, 30 - $day))->format('d-m-Y'),
-                    'documents_filled'  => request('filled'),
-                    'documents_total'   => request('total'),
+                    'documents_filled'  => request('filled', $partial ? 4 : null),
+                    'documents_total'   => request('total', $partial ? 12 : null),
+                    // Um processo devolvido normalmente já tem tudo preenchido:
+                    // ?returned=1 sozinho mostra só as correções, &missing=1
+                    // acrescenta a segunda lista para ver os dois blocos.
+                    'missing_documents' => ($returned && !request('missing')) ? [] : [
+                        'Declaração de IRS + Nota de Liquidação — 2º Titular',
+                        'Mapa de Responsabilidades do Banco de Portugal — 1º Titular',
+                        'Recibos de vencimento — 1º Titular',
+                        'Recibos de vencimento — 2º Titular',
+                        'Extratos bancários — 1º Titular',
+                    ],
+                    'has_pending_uploads' => (bool) request('pending'),
                 ];
             })(),
             'funding-documents-expired' => [
@@ -821,6 +1358,36 @@ if (app()->environment('local')) {
                 'proposal_detail_url' => url('/processos/detalhe/9999'),
             ],
         ];
+
+        // The client report also lives outside emails.notifications. ?internal=1
+        // previews the staff copy (no choice button).
+        if ($view === 'client-report') {
+            $internal = request()->boolean('internal');
+            return view('emails.client-report', [
+                'bodyText'      => "Analisámos as propostas dos bancos para o teu financiamento.\nEm anexo segue o mapa de simulações e as FINEs para comparação.",
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'recipientName' => $internal ? 'Liliana Maio Meireles' : 'Maria Silva',
+                'audience'      => $internal ? 'internal' : 'client',
+                'choiceUrl'     => $internal ? null : url('/publico/escolha/preview-token-1234'),
+            ]);
+        }
+
+        // The bank email lives outside emails.notifications and takes direct
+        // variables. ?reminder=1 previews the no-attachment daily reminder.
+        if ($view === 'process-documents-to-banks') {
+            $isReminder = request()->boolean('reminder');
+            return view('emails.process-documents-to-banks', [
+                'bankName'      => 'Bankinter',
+                'noteText'      => $isReminder
+                    ? \App\Console\Commands\SendDailyBankReminders::REMINDER_TEXT
+                    : "Enviamos em anexo a documentação do processo para a vossa análise.\nAgradecemos o envio da vossa proposta de simulação.",
+                // Current numbering is the plain 5000-series (e.g. 5006).
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'hasAttachment' => !$isReminder,
+            ]);
+        }
 
         abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);
 

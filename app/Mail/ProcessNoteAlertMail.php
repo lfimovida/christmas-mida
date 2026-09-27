@@ -22,6 +22,14 @@ class ProcessNoteAlertMail extends Mailable
         public string $processNumber,
         public ?string $recipientName = null,
         public ?string $authorLabel = null,
+        // Preposição contraída correta para preceder o rótulo do autor na frase
+        // ("pela" / "pelo" / "por"). Resolvida por papel no controller (LF-332)
+        // para o pt-PT ficar correto para todos os papéis, não só a GC.
+        public string $authorPreposition = 'por',
+        // Contactos da GC atribuída (LF-100134) — só quando o destinatário é o
+        // CLIENTE do processo de crédito; null = contactos genéricos da empresa
+        // (destinatários internos / parceiro).
+        public ?array $footerContact = null,
     ) {}
 
     public function envelope(): Envelope
@@ -40,6 +48,8 @@ class ProcessNoteAlertMail extends Mailable
                 'processNumber' => $this->processNumber,
                 'recipientName' => $this->recipientName,
                 'authorLabel' => $this->authorLabel,
+                'authorPreposition' => $this->authorPreposition,
+                'footerContact' => $this->footerContact,
             ],
         );
     }

@@ -108,5 +108,9 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
         Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
+
+        // LF-249 — secção exclusiva "Documento Importante" na emissão (single slot).
+        Route::post('/upload-documento-importante', [CCDocumentController::class, 'uploadImportantDuringCreation'])->name('proposal.upload-important-doc');
+        Route::delete('/delete-documento-importante', [CCDocumentController::class, 'deleteImportantDuringCreation'])->name('proposal.delete-important-doc');
     });
 });

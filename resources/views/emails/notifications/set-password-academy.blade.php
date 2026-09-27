@@ -1,61 +1,96 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Bem-vindo à Academia - Defina a sua Password</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Bem-vindo(a) à Academia LF Seguros, {{ $user->name ?? '' }}!</h2>
+@section('title', 'Bem-vindo à Academia - Defina a sua Password')
+@section('preheader', 'A sua candidatura foi aprovada. Defina a sua password de acesso à Academia.')
 
-        <p>Parabéns! A sua candidatura foi aprovada e agora faz parte da nossa Academia de Formação.</p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Academia</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Bem-vindo(a) à Academia LF Seguros, {{ $user->name ?? '' }}!</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Definir Password</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p>Para aceder à plataforma e começar a sua formação, precisa de definir a sua password de acesso. Clique no botão abaixo:</p>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 14px; line-height: 1.6;">Parabéns! A sua candidatura foi aprovada e agora faz parte da nossa Academia de Formação.</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Para aceder à plataforma e começar a sua formação, precisa de definir a sua password de acesso. Clique no botão abaixo:</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="text-align: center; margin: 30px 0;">
-            <a href="{{ $url }}" style="background-color: #00A4DF; color: white; padding: 12px 30px; text-decoration: none; border-radius: 25px; font-weight: bold; display: inline-block;">Definir Password</a>
-        </p>
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 24px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $url }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Definir Password</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f0f7ff; padding: 15px; border-radius: 5px; margin: 20px 0; border-left: 4px solid #3b82f6;">
-            <p style="margin: 0; color: #1e40af; font-size: 14px;">
-                <strong>Email de acesso:</strong> {{ $user->email }}
-            </p>
-        </div>
+    {{-- ============ EMAIL DE ACESSO ============ --}}
+    <tr>
+        <td style="padding: 20px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E2A90C; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 18px; color: #000000; font-size: 14px;">
+                        <strong>Email de acesso:</strong> {{ $user->email }}
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #ecfdf5; padding: 15px; border-radius: 5px; margin: 20px 0; border-left: 4px solid #10b981;">
-            <p style="margin: 0 0 10px 0; color: #065f46; font-weight: bold;">O que esperar:</p>
-            <ul style="margin: 0; padding-left: 20px; color: #065f46; font-size: 14px;">
-                <li>Acesso ao seu calendário de formação</li>
-                <li>Materiais e documentos de apoio</li>
-                <li>Testes de avaliação e avaliações</li>
-                <li>Acompanhamento do seu progresso</li>
-            </ul>
-        </div>
+    {{-- ============ O QUE ESPERAR ============ --}}
+    <tr>
+        <td style="padding: 14px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 14px; line-height: 1.6;">
+                        <p style="margin: 0 0 10px; font-weight: bold;">O que esperar:</p>
+                        <ul style="margin: 0; padding-left: 20px;">
+                            <li>Acesso ao seu calendário de formação</li>
+                            <li>Materiais e documentos de apoio</li>
+                            <li>Testes de avaliação e avaliações</li>
+                            <li>Acompanhamento do seu progresso</li>
+                        </ul>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="margin-top: 30px; color: #666; font-size: 14px;">
-            Este link irá expirar em <strong>60 minutos</strong>. Após esse período, poderá utilizar a funcionalidade "Esqueci a Password" na página de login.
-        </p>
+    {{-- ============ NOTAS ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0 0 12px; color: #000000; font-size: 14px; line-height: 1.6;">Este link irá expirar em <strong>60 minutos</strong>. Após esse período, poderá utilizar a funcionalidade "Esqueci a Password" na página de login.</p>
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Desejamos-lhe uma excelente formação!<br>A Equipa da Academia</p>
+        </td>
+    </tr>
 
-        <p style="color: #333;">
-            Desejamos-lhe uma excelente formação!<br>
-            A Equipa da Academia
-        </p>
-
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
-
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Se estiver com dificuldade para clicar no botão, copie e cole a URL abaixo no seu navegador:<br>
-            <a target="_blank" href="{{ $url }}" style="color: #00A4DF; word-break: break-all;">{{ $url }}</a>
-        </p>
-
-        <p style="font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente. Por favor, não responda a este email.
-        </p>
-    </div>
-</body>
-</html>
-
+    {{-- ============ LINK DE FALLBACK ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0 0 8px; color: #888888; font-size: 12px; line-height: 1.5;">Se estiver com dificuldade para clicar no botão, copie e cole a URL abaixo no seu navegador:<br><a target="_blank" href="{{ $url }}" style="color: #555555; word-break: break-all;">{{ $url }}</a></p>
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente. Por favor, não responda a este email.</p>
+        </td>
+    </tr>
+@endsection

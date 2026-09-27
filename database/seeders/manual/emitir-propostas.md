@@ -1,0 +1,22 @@
+O **Emitir Propostas** inicia o assistente de criação de uma nova proposta.
+
+![Emitir Propostas](/img/manual/emitir-propostas.png)
+
+## O que é
+
+Primeiro passo do fluxo de emissão de propostas: escolher o **sector de negócio** antes de avançar para o preenchimento dos restantes dados.
+
+## Como aceder
+
+Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, abra o cartão **Emitir Propostas** (caminho `/proposta/sector-de-negocio`). Fica visível apenas para as funções com acesso à emissão de propostas.
+
+## Passo a passo
+
+1. No ecrã **Emitir Proposta**, em **Sector de Negócio** (campo obrigatório), escolha a opção pretendida: **Seguros** ou **Financiamentos**.
+2. Clique em **Seguinte** para avançar para o passo seguinte do assistente.
+3. Preencha os dados solicitados em cada etapa até concluir a proposta.
+
+## Dicas
+
+- Use o botão **Ver Rascunhos** para retomar uma proposta começada e ainda não submetida.
+- O sector de negócio escolhido determina os passos e os campos apresentados a seguir.

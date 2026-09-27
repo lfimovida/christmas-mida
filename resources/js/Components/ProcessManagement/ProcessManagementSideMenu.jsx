@@ -1,5 +1,7 @@
 import { router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
+// LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
@@ -100,6 +102,8 @@ function ProcessManagementSideMenu({
     const issuerRef = useRef(null);
     const creditManagerRef = useRef(null);
     const scrollContainerRef = useRef(null);
+    // Última seleção para que se rolou — ver o efeito de auto-scroll abaixo.
+    const lastScrollKeyRef = useRef(null);
 
     // Fallback data — only used if the backend doesn't pass stages. The
     // controller now always sends data (and already filters out "Novo" /
@@ -137,6 +141,20 @@ function ProcessManagementSideMenu({
         { value: "recusados-rgpd", label: "Recusados RGPD", Icon: RecusadosRgpdIcon },
     ], []);
 
+    // A etapa marcada passou a ser a etapa DO PROCESSO aberto (LF-1087), e pode
+    // estar escondida atrás do "Ver mais": com "Novo" e "RGPD Submetido" fora da
+    // lista, "Crédito Aprovado" e "Escrituras Agendada" caem depois dos
+    // primeiros 7. Expandir não pode depender de esta ser a secção que ganha o
+    // auto-scroll abaixo — entrando num processo a partir de "Por prioridade",
+    // quem ganha o scroll é a prioridade, e a etapa ficaria marcada num sítio que
+    // não se vê. Daí ser um efeito à parte.
+    useEffect(() => {
+        if (!currentStage || showMoreStage) return;
+        if (stagesData.findIndex((s) => s.label === currentStage) >= 7) {
+            setShowMoreStage(true);
+        }
+    }, [currentStage, stagesData, showMoreStage]);
+
     // Auto-scroll to selected item when it changes
     useEffect(() => {
         // Only run auto-scroll if menu is open (for mobile) or always for desktop
@@ -146,6 +164,19 @@ function ProcessManagementSideMenu({
         if (!isDesktop && !menuOpen) {
             return; // Don't scroll if mobile menu is closed
         }
+
+        // "When it changes" tem de querer dizer mesmo isso (LF-1087). As
+        // contagens deste menu passaram a atualizar-se sozinhas em fundo, e como
+        // `stagesData` está nas dependências, qualquer processo visível que se
+        // mexa — em qualquer lado — voltava a correr este efeito e re-centrava o
+        // menu por baixo de quem estava a ler. O destino do scroll é a SELEÇÃO,
+        // não os dados: se ela não mudou, não há para onde rolar.
+        const scrollKey = [
+            currentPriority, currentStage, currentCompleted, currentIssuerId, currentCreditManagerId,
+            menuOpen, showMorePriority, showMoreStage, showMoreCompleted, showMoreIssuer, showMoreCreditManager,
+        ].join('|');
+        const scrollKeyUnchanged = lastScrollKeyRef.current === scrollKey;
+        lastScrollKeyRef.current = scrollKey;
 
         let selectedRef = null;
         let shouldExpand = false;
@@ -195,6 +226,13 @@ function ProcessManagementSideMenu({
         // If we expanded a section, wait a bit longer for DOM to update
         const delay = shouldExpand ? 200 : 100;
 
+        // Só os `setShowMore*` acima é que têm de correr sempre (são idempotentes
+        // e mantêm a etapa marcada visível). Rolar, não: sem seleção nova seria
+        // roubar o scroll à utilizadora.
+        if (scrollKeyUnchanged && !shouldExpand) {
+            return;
+        }
+
         if (selectedRef?.current && scrollContainerRef.current) {
             const timeoutId = setTimeout(() => {
                 const container = scrollContainerRef.current;
@@ -237,7 +275,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.priority', { priority }));
+            router.visit(creditRoute('process.priority', { priority }));
         }, 50);
     };
 
@@ -248,7 +286,7 @@ function ProcessManagementSideMenu({
         const encodedStage = encodeURIComponent(stageLabel);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.stage', { stage: encodedStage }));
+            router.visit(creditRoute('process.stage', { stage: encodedStage }));
         }, 50);
     };
 
@@ -257,7 +295,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.completed', { status: completedStatus }));
+            router.visit(creditRoute('process.completed', { status: completedStatus }));
         }, 50);
     };
 
@@ -266,7 +304,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.issuer', { issuerId }));
+            router.visit(creditRoute('process.issuer', { issuerId }));
         }, 50);
     };
 
@@ -275,7 +313,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.credit-manager.unassigned'));
+            router.visit(creditRoute('process.credit-manager.unassigned'));
         }, 50);
     };
 
@@ -284,7 +322,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.credit-manager', { gcId }));
+            router.visit(creditRoute('process.credit-manager', { gcId }));
         }, 50);
     };
 
@@ -292,11 +330,19 @@ function ProcessManagementSideMenu({
         if (onBack) {
             onBack();
         } else {
-            router.visit(route('processes'));
+            router.visit(creditRoute('processes'));
         }
         setMenuOpen(false);
     };
 
+    // NÃO transformar isto num componente usado como <MenuContent/>: sendo
+    // declarado aqui dentro, a sua identidade muda a cada render, o React trata-o
+    // como outro TIPO de componente e desmonta/remonta a árvore toda do menu —
+    // levando com ela a posição de scroll da utilizadora. Enquanto o menu quase
+    // nunca re-renderizava dentro de um processo isto não se via; com as
+    // contagens a atualizarem-se sozinhas (LF-1087), passou a ver-se a cada
+    // mexida em qualquer processo visível. Chamado como função, o JSX que devolve
+    // pertence a este componente e a subárvore mantém a identidade.
     const MenuContent = ({ isMobile = false }) => (
         <div className={`flex flex-col ${isMobile ? 'h-full' : 'max-h-[calc(100vh-8rem)] bg-white rounded-2xl shadow-below'}`}>
             {/* Scrollable Content */}
@@ -573,14 +619,14 @@ function ProcessManagementSideMenu({
                         </button>
                     </div>
                     <div className="flex-1 overflow-hidden">
-                        <MenuContent isMobile={true} />
+                        {MenuContent({ isMobile: true })}
                     </div>
                 </div>
             </div>
 
             {/* Desktop Side Menu */}
             <aside className="hidden lg:block w-80 xl:w-96 flex-shrink-0 sticky top-24 self-start">
-                <MenuContent isMobile={false} />
+                {MenuContent({ isMobile: false })}
             </aside>
         </>
     );

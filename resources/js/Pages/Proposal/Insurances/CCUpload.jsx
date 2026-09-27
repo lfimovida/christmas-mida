@@ -1,5 +1,6 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
+import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
@@ -8,7 +9,7 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -108,7 +109,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onError: (errors) => {
                 setIsSubmitting(false);
-                console.error('Error submitting proposal:', errors);
+                console.error('Error submitting proposal:', Object.keys(errors ?? {}).join(', '));
                 // Show error toast with specific error message if available
                 const errorMessage = errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({
@@ -161,6 +162,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             />
                         ))
                     )}
+
+                    {/* LF-249 — secção exclusiva para anexar um documento importante. */}
+                    <ImportantDocumentUploader existingDocument={importantDocument} />
                 </div>
 
                 <div className="flex flex-wrap mt-8 gap-2">

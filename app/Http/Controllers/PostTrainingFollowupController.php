@@ -6,6 +6,7 @@ use App\Models\PostTrainingQuestionSet;
 use App\Models\PostTrainingQuestionSetVersion;
 use App\Models\PostTrainingQuestion;
 use App\Models\PostTrainingFormSubmission;
+use App\Models\PostTrainingFormAnswer;
 use App\Models\User;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
@@ -21,7 +22,6 @@ class PostTrainingFollowupController extends Controller
         'TeamDirector',
         'JuniorDistrictDirector',
         'Coordinator',
-        'NationalCoordinator',
         'NorthCoordinator',
         'SouthCoordinator',
     ];
@@ -114,7 +114,7 @@ class PostTrainingFollowupController extends Controller
 
         // Submissions tab: filterable by any question set, defaults to the active one
         $filterQuestionSetId = request('question_set_id', $questionSet?->id);
-        $submissions = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user'])
+        $submissions = PostTrainingFormSubmission::with(['user', 'filledBy', 'version.questionSet', 'answers.question', 'notes.user'])
             ->when($filterQuestionSetId, function ($query) use ($filterQuestionSetId) {
                 $query->whereHas('version', function ($q) use ($filterQuestionSetId) {
                     $q->where('question_set_id', $filterQuestionSetId);
@@ -428,6 +428,131 @@ class PostTrainingFollowupController extends Controller
     }
 
     /**
+     * LF-262 — Show the "Registar Acompanhamento" form the Diretor(a) de Academia
+     * fills in during a call to a consultor/DE (Adobe XD screens 08/05/09).
+     *
+     * Optional ?user_id preselects the person (used when launched from the
+     * formando detail page).
+     */
+    public function recordCreate(Request $request)
+    {
+        $this->checkAdminAccess();
+
+        $questionSet = PostTrainingQuestionSet::where('is_active', true)
+            ->with(['activeVersion.questions' => fn ($q) => $q->orderBy('order')])
+            ->first();
+
+        if (!$questionSet || !$questionSet->activeVersion) {
+            return redirect()->route('post-training-followup.create')
+                ->with('error', 'Crie primeiro o conjunto de perguntas do formulário de acompanhamento.');
+        }
+
+        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->orderBy('name')
+            ->get(['id', 'name', 'email'])
+            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email]);
+
+        return Inertia::render('PostTrainingFollowup/RecordForm', [
+            'questionSet' => [
+                'id' => $questionSet->id,
+                'name' => $questionSet->name,
+                'active_version' => [
+                    'id' => $questionSet->activeVersion->id,
+                    'version_number' => $questionSet->activeVersion->version_number,
+                    'questions' => $questionSet->activeVersion->questions->map(fn ($q) => [
+                        'id' => $q->id,
+                        'question_text' => $q->question_text,
+                        'order' => $q->order,
+                    ])->values(),
+                ],
+            ],
+            'users' => $users,
+            'preselectedUserId' => $request->integer('user_id') ?: null,
+        ]);
+    }
+
+    /**
+     * LF-262 — Persist a DA-recorded acompanhamento.
+     *
+     * Mirrors the XD gate: "Atendeu?" SIM requires the full questionnaire, NÃO
+     * short-circuits to a closed record with just the observações. The record is
+     * stored as a normal submission (so it surfaces in the existing management,
+     * formando detail and dashboard views) but marked filled_by the DA and
+     * reviewed straight away.
+     */
+    public function recordStore(Request $request)
+    {
+        $this->checkAdminAccess();
+
+        $validated = $request->validate([
+            'user_id' => 'required|exists:users,id',
+            'question_set_version_id' => 'required|exists:post_training_question_set_versions,id',
+            'atendeu' => 'required|boolean',
+            'consultor_nome' => 'nullable|string|max:255',
+            'observacoes' => 'required|string',
+            'answers' => 'nullable|array',
+            'answers.*.question_id' => 'required_with:answers|exists:post_training_questions,id',
+            'answers.*.answer_text' => 'nullable|string',
+        ]);
+
+        $atendeu = (bool) $validated['atendeu'];
+
+        // When the person answered the call, the questionnaire must come through.
+        if ($atendeu && empty(array_filter($validated['answers'] ?? [], fn ($a) => trim((string) ($a['answer_text'] ?? '')) !== ''))) {
+            return redirect()->back()
+                ->withErrors(['answers' => 'Preencha o questionário de acompanhamento.'])
+                ->withInput();
+        }
+
+        $targetUser = User::findOrFail($validated['user_id']);
+        if (!$targetUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+            return redirect()->back()
+                ->withErrors(['user_id' => 'O acompanhamento só pode ser registado para consultores ou diretores de equipa.'])
+                ->withInput();
+        }
+
+        DB::beginTransaction();
+        try {
+            $submission = PostTrainingFormSubmission::create([
+                'question_set_version_id' => $validated['question_set_version_id'],
+                'user_id' => $validated['user_id'],
+                'sent_by' => Auth::id(),
+                'filled_by' => Auth::id(),
+                'sent_at' => now(),
+                'status' => 'reviewed',
+                'atendeu' => $atendeu,
+                'observacoes' => $validated['observacoes'],
+                'consultor_nome' => $validated['consultor_nome'] ?? null,
+                'submitted_at' => now(),
+                'reviewed_at' => now(),
+            ]);
+
+            if ($atendeu) {
+                foreach ($validated['answers'] ?? [] as $answer) {
+                    if (trim((string) ($answer['answer_text'] ?? '')) === '') {
+                        continue;
+                    }
+                    PostTrainingFormAnswer::create([
+                        'submission_id' => $submission->id,
+                        'question_id' => $answer['question_id'],
+                        'answer_text' => $answer['answer_text'],
+                    ]);
+                }
+            }
+
+            DB::commit();
+
+            return redirect()->route('post-training-followup.index', ['tab' => 'submissions'])
+                ->with('success', 'Acompanhamento registado com sucesso.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()
+                ->withErrors(['error' => 'Erro ao registar acompanhamento: ' . $e->getMessage()])
+                ->withInput();
+        }
+    }
+
+    /**
      * Get list of users (formandos + consultores + diretores de equipa + diretores de distrito júnior)
      */
     public function getUsers()
@@ -492,6 +617,7 @@ class PostTrainingFollowupController extends Controller
 
         $submission = PostTrainingFormSubmission::with([
             'user',
+            'filledBy',
             'version.questionSet',
             'version.questions',
             'answers.question',
@@ -524,6 +650,13 @@ class PostTrainingFollowupController extends Controller
             'submission' => [
                 'id' => $submission->id,
                 'status' => $submission->status,
+                'atendeu' => $submission->atendeu,
+                'observacoes' => $submission->observacoes,
+                'consultor_nome' => $submission->consultor_nome,
+                'filled_by' => $submission->filledBy ? [
+                    'id' => $submission->filledBy->id,
+                    'name' => $submission->filledBy->name,
+                ] : null,
                 'sent_at' => $submission->sent_at?->toISOString(),
                 'submitted_at' => $submission->submitted_at?->toISOString(),
                 'user' => [

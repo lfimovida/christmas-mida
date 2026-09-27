@@ -68,21 +68,40 @@ class DocumentUploadController extends Controller
             ->get()
             ->groupBy('account_holder_id');
 
+        // Consent gate. The upload link survives a rewind — adding a 2.º
+        // titular mid-process deliberately keeps docs_request_token and
+        // docs_submitted_at so nothing the 1st titular sent is lost — which
+        // means whoever holds the link could otherwise upload the new
+        // titular's documents and submit them while he has consented to
+        // nothing. That is both an RGPD breach and a way to walk the process
+        // past the staff-side stage gate, so the page goes read-only until
+        // every titular has signed.
+        $pendingRgpdHolders = $proposal->documentsBlockedByPendingRgpd()
+            ? $proposal->pendingRgpdHolderNames()
+            : [];
+        $awaitingRgpd = $pendingRgpdHolders !== [];
+
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
-        $wasRejected = $proposal->docs_last_rejection_at !== null;
+        // A devolução só continua em aberto enquanto o cliente não voltar a
+        // submeter.
+        $rejectionPending = $proposal->docsReturnedToClient();
         // Partial submission with staging: the client may submit with at least
         // one document and keep adding more until the staff approves. Uploads
         // only reach the credit team when the client clicks "Submeter", so the
         // button enables only when there's something new to publish — a pending
-        // upload, or a first submission with at least one filled slot (which
-        // includes the CC given at creation).
+        // upload, or a first submission with at least one slot the CLIENT
+        // filled (which includes the CC given at creation). Slots filled only
+        // by staff files ("Outros Documentos" uploads carry created_by) do not
+        // count here: they'd enable "Submeter" on a process where the client
+        // uploaded nothing.
         $slotSummary = $proposal->fundingDocumentSlotSummary();
         $hasPending = $proposal->hasPendingFundingUploads();
         // The Cartão de Cidadão is mandatory — block submission until each holder
         // has one (on file or uploaded).
         $ccMet = $proposal->ccRequirementMet();
-        $canSubmit = !$isApproved && $ccMet && ($hasPending || (!$isSubmitted && $slotSummary['filled'] >= 1));
+        $canSubmit = !$isApproved && $ccMet && !$awaitingRgpd
+            && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
         // Per-holder Cartão de Cidadão identity docs (given at creation). These
         // surface in the CC slot so the client can view/remove them. Only actual
@@ -96,6 +115,11 @@ class DocumentUploadController extends Controller
         $viewUrl = fn ($id) => route('public.docs.view', ['token' => $token, 'documentId' => $id]);
 
         // Map a collection of uploaded docs for one slot into the payload shape.
+        //
+        // review_status/review_note travel with each file so the page can mark
+        // exactly which one has to be replaced. Without them the client only had
+        // the note at the top of the page and had to match it to the files by
+        // hand — the whole point of a devolution is telling him what to fix.
         $mapUploads = fn ($docs) => ($docs ?? collect())->map(fn ($d) => [
             'id'   => $d->id,
             'submitted' => $d->submitted_at !== null,
@@ -104,6 +128,11 @@ class DocumentUploadController extends Controller
             'name' => $d->name,
             'view_url' => $viewUrl($d->id),
             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+            'review_status' => $d->review_status ?: 'pending',
+            'review_note'   => $d->review_note,
+            // Filed by the team through "Outros Documentos" — the page hides the
+            // remove button for these (deleteUpload refuses them server-side).
+            'staff_upload'  => $d->created_by !== null,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
@@ -124,6 +153,13 @@ class DocumentUploadController extends Controller
                             'name' => $d->name,
                             'view_url' => $viewUrl($d->id),
                             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                            'review_status' => $d->review_status ?: 'pending',
+                            'review_note'   => $d->review_note,
+                            // Identity documents are stored by the team (creation form /
+                            // "Outros Documentos"), so created_by is set and deleteUpload
+                            // refuses them — the page must hide the remove button instead
+                            // of offering a click that errors.
+                            'staff_upload'  => $d->created_by !== null,
                         ])->values()->all();
                         $uploaded = array_merge($ccItems, $uploaded);
                     }
@@ -161,9 +197,13 @@ class DocumentUploadController extends Controller
         return Inertia::render('Public/DocumentsRequest', [
             'token'          => $token,
             'financingType'  => $financingType,
+            // Waiting on a titular's signature: the page explains itself and
+            // accepts nothing until then.
+            'awaitingRgpd'   => $awaitingRgpd,
+            'awaitingRgpdHolders' => $pendingRgpdHolders,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
-            'wasRejected'    => $wasRejected,
+            'rejectionPending' => $rejectionPending,
             'canSubmit'      => $canSubmit,
             'hasPending'     => $hasPending,
             'ccMissing'      => !$ccMet,
@@ -178,6 +218,21 @@ class DocumentUploadController extends Controller
             'hasSecondHolder' => $secondHolder !== null,
             'requiredDocuments' => $requiredDocsPayload,
         ]);
+    }
+
+    /**
+     * The titulares the page is waiting on, written out for the client
+     * ("Maria Santos" / "Maria Santos e João Silva").
+     */
+    private static function holderList(Proposal $proposal): string
+    {
+        $names = $proposal->pendingRgpdHolderNames();
+
+        if (count($names) <= 1) {
+            return $names[0] ?? 'um dos titulares';
+        }
+
+        return implode(', ', array_slice($names, 0, -1)) . ' e ' . end($names);
     }
 
     /**
@@ -234,13 +289,38 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
         }
 
+        // No document is accepted while a titular has not consented to having
+        // his data processed — see show(). Deleting stays allowed below:
+        // removing data never needs consent.
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return back()->withErrors([
+                'file' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($proposal)
+                    . '. Assim que estiver assinada, podes voltar a carregar documentos.',
+            ]);
+        }
+
+        // O titular tem de ser DESTE processo. `exists:account_holders,id`
+        // sozinho aceitava o id de um titular de qualquer outra proposta: esta
+        // rota é pública (o token é o acesso) e o serviço grava o valor tal e
+        // qual em documents.account_holder_id, pelo que um id alheio arquivava
+        // o ficheiro na pasta de outro cliente — e passava a ser servido a esse
+        // cliente, que viewDocument() autoriza por titular. viewDocument() e
+        // deleteUpload() já faziam este scope; o upload era o que faltava.
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id')->all() ?? [];
+
         $validated = $request->validate([
             'required_document_id' => 'required|integer|exists:funding_required_documents,id',
-            'account_holder_id'    => 'nullable|integer|exists:account_holders,id',
+            'account_holder_id'    => [
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::in($holderIds),
+            ],
             'cc_side'              => 'nullable|in:front,back',
             'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'account_holder_id.in' => 'Titular inválido para este processo.',
         ]);
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
@@ -306,6 +386,27 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
+        // A document the credit team has already approved is a decision taken on
+        // this side: removing it here is a hard delete, the slot would go back to
+        // "Não submetido" and nobody would be told. Rejected ones stay removable
+        // on purpose — replacing them is exactly what the client was asked to do.
+        if ($document->review_status === 'approved') {
+            return back()->withErrors([
+                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
+            ]);
+        }
+
+        // Same protection for a file the team filed through "Outros Documentos"
+        // (created_by set): it is implicitly validated — the client emailed it to
+        // the GC in the first place (client decision 19/08) — so letting the
+        // client hard-delete it here would silently undo the team's work and
+        // reopen the slot in the reminders.
+        if ($document->created_by !== null) {
+            return back()->withErrors([
+                'file' => 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.',
+            ]);
+        }
+
         DocumentStorageService::deleteDocument($document);
 
         return back();
@@ -322,6 +423,17 @@ class DocumentUploadController extends Controller
 
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+        }
+        // Nothing is published to the credit team while a titular is still
+        // without RGPD. Without this the client could complete the whole
+        // documentation phase — and drag the process to "Documentos em
+        // validação" — with a titular who never consented, walking straight
+        // past the staff-side stage gate.
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return back()->withErrors([
+                'submit' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($proposal)
+                    . '. Assim que estiver assinada, podes submeter a documentação.',
+            ]);
         }
         // The Cartão de Cidadão is mandatory for every holder.
         if (!$proposal->ccRequirementMet()) {

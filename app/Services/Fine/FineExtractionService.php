@@ -1,0 +1,741 @@
+<?php
+
+namespace App\Services\Fine;
+
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Support\BankNameMatcher;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+use Symfony\Component\Process\Exception\ProcessFailedException;
+use Symfony\Component\Process\Process;
+
+/**
+ * Turns an uploaded FINE PDF into normalized, per-field-confident values ready
+ * to prefill a Mapa de Simulações bank row.
+ *
+ * Pipeline: PDF -> plain text (pdftotext -layout) -> Azure OpenAI (the same
+ * deployment Mida uses — no second AI stack) with a strict-JSON prompt built
+ * from the canonical FINE schema -> FineFieldMapper normalization + column map.
+ */
+class FineExtractionService
+{
+    /** LF-100211 (M1) — um PDF com FINEs de bancos diferentes. */
+    public const MULTIPLE_BANKS_MESSAGE = 'Este PDF tem FINEs de mais do que um banco — carrega uma FINE por banco.';
+
+    /** LF-100211 (S1) — a extração não encontrou nenhum dos números de uma FINE. */
+    public const NOT_A_FINE_MESSAGE = 'Este PDF não parece uma FINE — não foi encontrado montante, prazo, taxa nem prestação. Confirma o ficheiro.';
+
+    /**
+     * Os campos sem os quais nenhuma FINE existe: montante, prazo, as taxas
+     * (TAN, taxa fixa, spread — o esquema não tem TAEG) e a prestação.
+     */
+    public const KEY_FIELDS = ['montante_credito', 'prazo_meses', 'tan', 'taxa_fixa_taxa', 'spread', 'prestacao'];
+
+    /**
+     * Revisão P-3 — nomes normalizados que não dizem que banco é: «Caixa» é a
+     * CGD, o Crédito Agrícola ou o Montepio (ver BankNameMatcher::ALIASES).
+     */
+    private const AMBIGUOUS_BANK_NAMES = ['caixa'];
+
+    public function __construct(
+        private readonly MidaProvider $provider,
+        private readonly FineFieldMapper $mapper,
+    ) {
+    }
+
+    /**
+     * @return array{extracted: array, confidence: array, mapped: array, scenarios: array, raw_response: string}
+     *
+     * @throws RuntimeException on any unrecoverable failure (caller surfaces it).
+     */
+    public function extractFromPdf(string $absolutePath): array
+    {
+        if (! is_readable($absolutePath)) {
+            throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
+        }
+
+        $text = $this->pdfToText($absolutePath);
+        // pdftotext emits a FORM FEED (\x0C) per page, so a no-text-layer/scanned
+        // PDF yields only \x0C characters. PHP's default trim charlist omits \x0C,
+        // so it must be added explicitly or this "sem OCR" guard never fires and we
+        // bill a gpt-4o call that returns every field blank.
+        if (trim($text, " \t\n\r\0\x0B\x0C") === '') {
+            throw new RuntimeException('Não foi possível extrair texto do PDF da FINE (documento vazio ou digitalizado sem OCR).');
+        }
+
+        // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
+        // seguros (Secção 8) and reembolso antecipado (Secção 9) sit deep in the
+        // document, so send the whole thing — a hard cap only guards against
+        // pathological uploads. gpt-4o's 128k-token window swallows this easily
+        // (~50k tokens at the 200k-char default). Tunable via FINE_MAX_CHARS.
+        $maxChars = (int) config('services.fine.max_chars', 200000);
+        if ($maxChars > 0) {
+            $text = mb_substr($text, 0, $maxChars);
+        }
+
+        $response = $this->provider->chat([
+            ['role' => 'system', 'content' => $this->systemPrompt()],
+            ['role' => 'user', 'content' => $this->userPrompt($text)],
+        ]);
+
+        $raw = (string) ($response['content'] ?? '');
+
+        // LF-1165 — o modelo parou por ter esgotado o limite de resposta: o
+        // JSON chega sem o fim e o erro genérico «não devolveu um resultado
+        // válido» escondia a causa (Liliana, prod, 09/09, três tentativas).
+        if (($response['finish_reason'] ?? 'stop') === 'length') {
+            Log::error('FINE extraction truncated by the model output limit', [
+                'completion_tokens' => $response['completion_tokens'] ?? null,
+                'raw_chars' => strlen($raw),
+            ]);
+            throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
+        }
+
+        $fields = $this->decodeStrictJson($raw);
+
+        $normalized = $this->mapper->normalize($fields);
+
+        // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
+        // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo
+        // oferecia «Aplicar e submeter FINE» sobre nada.
+        if (! self::hasKeyFineField($normalized)) {
+            Log::warning('FINE extraction: no key FINE field found — not a FINE?', ['text_chars' => strlen($text)]);
+            throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
+        }
+
+        $normalized['raw_response'] = $raw;
+
+        return $normalized;
+    }
+
+    /**
+     * Some scenario (or the flat view) has at least one KEY_FIELDS value as
+     * the MODEL returned it (raw, non-empty).
+     *
+     * Revisão L-15: decidia sobre os valores já normalizados, por isso uma FINE
+     * verdadeira cujos números o mapper estrito recusa («200,000», «30 anos
+     * (300 meses)») era dada como «não parece uma FINE». O que conta é o modelo
+     * ter encontrado os campos; os que não se leem ficam vazios para a GC.
+     */
+    private static function hasKeyFineField(array $normalized): bool
+    {
+        $views = array_merge([$normalized['extracted'] ?? []], array_column($normalized['scenarios'] ?? [], 'extracted'));
+        foreach ($views as $extracted) {
+            foreach (self::KEY_FIELDS as $field) {
+                $raw = $extracted[$field]['raw'] ?? null;
+                // Revisão P-5: «n/d», «-», «não aplicável» ou 0 nos campos-chave
+                // não são números de uma FINE — só conta um valor com um
+                // algarismo diferente de zero.
+                if ($raw !== null && preg_match('/[1-9]/', (string) $raw)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Run pdftotext -layout on the PDF and return the plain text. */
+    private function pdfToText(string $absolutePath): string
+    {
+        $bin = (string) config('services.fine.pdftotext_bin', 'pdftotext') ?: 'pdftotext';
+
+        $process = new Process([$bin, '-layout', '-enc', 'UTF-8', $absolutePath, '-']);
+        $process->setTimeout(60);
+
+        try {
+            $process->mustRun();
+        } catch (ProcessFailedException $e) {
+            Log::error('FINE pdftotext failed', ['error' => $e->getMessage()]);
+            throw new RuntimeException('Falha ao converter o PDF da FINE em texto. Verifique que o Poppler está instalado no servidor (apt install poppler-utils).');
+        }
+
+        return $process->getOutput();
+    }
+
+    /**
+     * Parse the model output as JSON, tolerating a ```json fence or leading prose.
+     * Returns the "fields" object (or the top-level object if not wrapped).
+     *
+     * LF-100211 (M1 + O1) — além do objeto único:
+     *  - VÁRIAS FINEs: `{…},{…}` (duas FINEs no mesmo PDF, stress test 10/09),
+     *    uma lista `[{…},{…}]` ou `{"fines": […]}`. Do mesmo banco juntam-se os
+     *    cenários; de bancos diferentes é um erro que diz o que fazer. O antigo
+     *    recurso `/\{.*\}/s` era guloso e apanhava os dois objetos de uma vez.
+     *  - JSON quase-válido (reparado, nunca avaliado como código): contas com
+     *    números literais (`354.14 / 12`, `30 * 12`, parênteses), decimal PT sem
+     *    aspas (`2,955`), `€` sem aspas, NaN, vírgula final, comentários `//`.
+     */
+    private function decodeStrictJson(string $raw): array
+    {
+        $json = trim($raw);
+
+        // Strip a markdown code fence if present.
+        if (str_starts_with($json, '```')) {
+            $json = preg_replace('/^```[a-zA-Z]*\s*/', '', $json);
+            $json = preg_replace('/\s*```$/', '', $json);
+        }
+
+        $decoded = json_decode(trim($json), true);
+        if (is_array($decoded)) {
+            return $this->mergeDocuments(self::documentsFrom($decoded));
+        }
+
+        $documents = [];
+        foreach (self::topLevelJsonValues($json) as $chunk) {
+            $value = json_decode($chunk, true);
+            if (! is_array($value)) {
+                $repaired = self::repairJson($chunk);
+                $value = $repaired !== $chunk ? json_decode($repaired, true) : null;
+                if (is_array($value)) {
+                    // 10/09 (prod, processo 185): a soma `3542.02 + 1600 + 1080`
+                    // no value foi a primeira destas reparações.
+                    Log::warning('FINE extraction: malformed JSON repaired', ['chars' => strlen($raw)]);
+                }
+            }
+            if (! is_array($value)) {
+                $documents = [];
+                break;
+            }
+            array_push($documents, ...self::documentsFrom($value));
+        }
+
+        if ($documents === []) {
+            // Início E fim: um JSON que começa bem e não descodifica está quase
+            // sempre cortado — só o fim o mostra.
+            Log::error('FINE extraction returned non-JSON', [
+                'chars' => strlen($raw),
+                'json_error' => json_last_error_msg(),
+                'head' => mb_substr($raw, 0, 300),
+                'tail' => mb_substr($raw, -300),
+            ]);
+            throw new RuntimeException('O serviço de IA não devolveu um resultado válido para a FINE.');
+        }
+
+        if (count($documents) > 1) {
+            Log::warning('FINE extraction: several FINE documents in one response', ['documents' => count($documents)]);
+        }
+
+        return $this->mergeDocuments($documents);
+    }
+
+    /**
+     * Os documentos FINE de um valor JSON de topo: uma lista, `{"fines": […]}`
+     * ou um objeto único; cada um desembrulhado do seu `fields`.
+     *
+     * @return list<array>
+     */
+    private static function documentsFrom(array $value): array
+    {
+        $items = match (true) {
+            array_is_list($value) => $value,
+            isset($value['fines']) && is_array($value['fines']) && array_is_list($value['fines']) => $value['fines'],
+            default => [$value],
+        };
+
+        $documents = [];
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $documents[] = isset($item['fields']) && is_array($item['fields']) ? $item['fields'] : $item;
+        }
+
+        return $documents;
+    }
+
+    /**
+     * Vários documentos → um só. Bancos diferentes (canonicamente, pelo
+     * mutuante) → erro claro; o mesmo banco (ou mutuante ilegível) → os
+     * cenários de todos, campos do documento do primeiro que os tiver.
+     */
+    private function mergeDocuments(array $documents): array
+    {
+        if (count($documents) <= 1) {
+            return $documents[0] ?? [];
+        }
+
+        // Revisão L-4: o mesmo banco escrito de duas maneiras que não estão na
+        // tabela de aliases («Banco Exemplo» / «Banco Exemplo Atlântico, S.A.»)
+        // dava «mais do que um banco». Ver sameBank().
+        $banks = [];
+        // Revisão P-3: um banco juntado por um nome contido no outro («Banco
+        // Atlântico» / «Banco Exemplo Atlântico»), ou por um nome ambíguo
+        // («Caixa»), pode ser outro banco — junta-se, mas vai tudo para «Rever».
+        // Só o mesmo código (o nome exato ou um alias) mantém a confiança.
+        $looseMerge = false;
+        foreach ($documents as $document) {
+            $name = self::scalarValue($document['mutuante_nome'] ?? null);
+            $code = BankNameMatcher::canonical($name);
+            if ($code === '') {
+                continue;
+            }
+            $normalized = BankNameMatcher::normalize($name);
+            foreach ($banks as [$otherCode, $otherNormalized]) {
+                if (self::sameBank($code, $normalized, $otherCode, $otherNormalized)) {
+                    if ($code !== $otherCode || array_intersect([$normalized, $otherNormalized], self::AMBIGUOUS_BANK_NAMES) !== []) {
+                        $looseMerge = true;
+                    }
+                    continue 2;
+                }
+            }
+            $banks[] = [$code, $normalized];
+        }
+        if (count($banks) > 1) {
+            Log::warning('FINE extraction: FINEs from more than one bank in one PDF', ['banks' => count($banks)]);
+            throw new RuntimeException(self::MULTIPLE_BANKS_MESSAGE);
+        }
+
+        $merged = [];
+        $scenarios = [];
+        foreach ($documents as $document) {
+            $own = $document['cenarios'] ?? $document['scenarios'] ?? null;
+            unset($document['cenarios'], $document['scenarios']);
+
+            // Revisão L-5: um documento sem mutuante juntava-se em silêncio ao
+            // banco com nome — pode ser de outro banco. Junta-se, mas os seus
+            // campos vão para «Rever».
+            // Revisão P-4: um mutuante que se normaliza para nada («Banco»,
+            // «Portugal») também é um documento sem nome.
+            $unnamed = BankNameMatcher::canonical(self::scalarValue($document['mutuante_nome'] ?? null)) === '';
+            if ($looseMerge || ($banks !== [] && $unnamed)) {
+                Log::warning($looseMerge
+                    ? 'FINE extraction: FINE documents merged by a partial or ambiguous bank name'
+                    : 'FINE extraction: a FINE document without mutuante merged with a named one');
+                $document = self::capConfidence($document);
+                if (is_array($own)) {
+                    $own = array_map(fn ($scenario) => is_array($scenario) ? self::capConfidence($scenario) : $scenario, $own);
+                }
+            }
+
+            if (is_array($own) && $own !== []) {
+                foreach ($own as $scenario) {
+                    $scenarios[] = $scenario;
+                }
+            } else {
+                // Documento plano = um único cenário.
+                $scenarios[] = array_diff_key($document, FineFieldMapper::DOCUMENT_FIELDS);
+            }
+
+            foreach ($document as $key => $entry) {
+                if (! array_key_exists($key, $merged) || self::scalarValue($merged[$key]) === null) {
+                    $merged[$key] = $entry;
+                }
+            }
+        }
+
+        $merged['cenarios'] = $scenarios;
+
+        return $merged;
+    }
+
+    /**
+     * Dois mutuantes são o mesmo banco quando têm o mesmo código canónico, ou —
+     * se pelo menos um NÃO é um banco da tabela de aliases — quando um nome
+     * normalizado está contido, palavra a palavra, no outro. Dois bancos
+     * conhecidos com códigos diferentes são sempre bancos diferentes.
+     */
+    private static function sameBank(string $codeA, string $nameA, string $codeB, string $nameB): bool
+    {
+        if ($codeA === $codeB) {
+            return true;
+        }
+
+        $known = array_values(BankNameMatcher::lookup());
+        if (in_array($codeA, $known, true) && in_array($codeB, $known, true)) {
+            return false;
+        }
+
+        [$short, $long] = strlen($nameA) <= strlen($nameB) ? [$nameA, $nameB] : [$nameB, $nameA];
+
+        return $short !== '' && str_contains(' ' . $long . ' ', ' ' . $short . ' ');
+    }
+
+    /** Confiança ≤ $cap em cada campo `{value, confidence}` de um objeto. */
+    private static function capConfidence(array $fields, float $cap = 0.5): array
+    {
+        foreach ($fields as $key => $entry) {
+            if (is_array($entry) && (array_key_exists('value', $entry) || array_key_exists('confidence', $entry))) {
+                $fields[$key]['confidence'] = min((float) ($entry['confidence'] ?? $cap), $cap);
+            }
+        }
+
+        return $fields;
+    }
+
+    /** O valor de um campo `{value, confidence}` ou escalar; vazio → null. */
+    private static function scalarValue($entry): ?string
+    {
+        $value = is_array($entry) ? ($entry['value'] ?? null) : $entry;
+        if (! is_scalar($value)) {
+            return null;
+        }
+        $value = trim((string) $value);
+
+        return $value === '' ? null : $value;
+    }
+
+    /**
+     * Os valores JSON de topo (`{…}` / `[…]`) de um texto, pela ordem: tudo o
+     * que está fora deles (prosa, vírgulas entre objetos) é ignorado. Aspas e
+     * comentários só contam DENTRO de um valor. Um valor por fechar (resposta
+     * cortada) segue tal como está, para falhar com o erro de sempre.
+     *
+     * @return list<string>
+     */
+    public static function topLevelJsonValues(string $text): array
+    {
+        $values = [];
+        $depth = 0;
+        $start = null;
+        $inString = false;
+        $length = strlen($text);
+
+        for ($i = 0; $i < $length; $i++) {
+            $c = $text[$i];
+
+            if ($depth > 0 && $inString) {
+                if ($c === '\\') {
+                    $i++;
+                } elseif ($c === '"') {
+                    $inString = false;
+                }
+                continue;
+            }
+
+            if ($depth > 0 && $c === '"') {
+                $inString = true;
+            } elseif ($depth > 0 && $c === '/' && ($text[$i + 1] ?? '') === '/') {
+                $newline = strpos($text, "\n", $i);
+                $i = $newline === false ? $length : $newline;
+            } elseif ($c === '{' || $c === '[') {
+                if ($depth === 0) {
+                    $start = $i;
+                }
+                $depth++;
+            } elseif (($c === '}' || $c === ']') && $depth > 0) {
+                $depth--;
+                if ($depth === 0) {
+                    $values[] = substr($text, $start, $i - $start + 1);
+                    $start = null;
+                }
+            }
+        }
+
+        if ($start !== null) {
+            $values[] = substr($text, $start);
+        }
+
+        return $values === [] ? [$text] : $values;
+    }
+
+    /**
+     * Repara um JSON quase-válido. Fora das strings: tira comentários de linha
+     * e de bloco e vírgulas finais; depois, em cada `"value"`, resolve contas de
+     * números literais, troca NaN/Infinity por null e põe entre aspas um número
+     * formatado à portuguesa ou com unidade (`2,955`, `200.000,00`, `836.53€`)
+     * — o FineFieldMapper é o único sítio que lê números PT, por tipo de campo.
+     */
+    public static function repairJson(string $json): string
+    {
+        $out = '';
+        $inString = false;
+        $length = strlen($json);
+
+        for ($i = 0; $i < $length; $i++) {
+            $c = $json[$i];
+
+            if ($inString) {
+                $out .= $c;
+                if ($c === '\\' && $i + 1 < $length) {
+                    $out .= $json[++$i];
+                } elseif ($c === '"') {
+                    $inString = false;
+                }
+                continue;
+            }
+
+            if ($c === '"') {
+                $inString = true;
+                $out .= $c;
+            } elseif ($c === '/' && ($json[$i + 1] ?? '') === '/') {
+                $newline = strpos($json, "\n", $i);
+                $i = $newline === false ? $length : $newline - 1;
+            } elseif ($c === '/' && ($json[$i + 1] ?? '') === '*') {
+                $close = strpos($json, '*/', $i + 2);
+                $i = $close === false ? $length : $close + 1;
+            } elseif ($c === ',' && preg_match('/\G\s*[}\]]/', $json, $m, 0, $i + 1)) {
+                // vírgula final antes de } ou ]
+            } else {
+                $out .= $c;
+            }
+        }
+
+        return (string) preg_replace_callback(
+            '/("value"\s*:\s*)([^"{}\[\]]*?)(?=\s*(?:,\s*"|\}))/u',
+            function (array $m): string {
+                $v = trim($m[2]);
+                if ($v === '' || preg_match('/^(?:-?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?|true|false|null)$/', $v)) {
+                    return $m[0];
+                }
+                if (preg_match('/^(?:-?nan|-?infinity|undefined)$/i', $v)) {
+                    return $m[1] . 'null';
+                }
+                $total = self::evaluateArithmetic($v);
+                if ($total !== null) {
+                    return $m[1] . self::jsonNumber($total);
+                }
+                if (preg_match('/^(?:€\s*)?-?\d[\d.,\s\x{00A0}]*(?:\s*(?:€|EUR|euros?|%))?$/iu', $v)) {
+                    return $m[1] . '"' . $v . '"';
+                }
+
+                return $m[0];
+            },
+            $out
+        );
+    }
+
+    /**
+     * `"value": 3542.02 + 1600 + 1080` → `"value": 6222.02`. Só números literais
+     * ligados por + − * / e parênteses; nada é avaliado como código.
+     */
+    public static function resolveArithmeticValues(string $json): string
+    {
+        return (string) preg_replace_callback(
+            '/("value"\s*:\s*)([\d.\s+\-*\/()]*\d[\d.\s+\-*\/()]*)(?=\s*[,}])/',
+            function (array $m): string {
+                $total = self::evaluateArithmetic(trim($m[2]));
+                // O espaço antes da vírgula/chaveta fica onde estava.
+                preg_match('/\s*$/', $m[2], $trailing);
+
+                return $total === null ? $m[0] : $m[1] . self::jsonNumber($total) . $trailing[0];
+            },
+            $json
+        );
+    }
+
+    /**
+     * Uma conta de números literais (+ − * / e parênteses) por descida
+     * recursiva. null quando não é uma conta (um número sozinho também não é),
+     * quando tem outra coisa, ou quando divide por zero.
+     */
+    private static function evaluateArithmetic(string $expression): ?float
+    {
+        // Revisão L-1: um ponto sem algarismo dos dois lados («.5 + .25») era
+        // largado pelo tokenizador e dava 30 — não é uma conta que se resolva.
+        if (! preg_match('/^[\d.\s+\-*\/()]+$/', $expression) || ! preg_match('/\d\s*[+\-*\/]|\)\s*[+\-*\/]|^\(/', $expression)
+            || preg_match('/(?<!\d)\.|\.(?!\d)/', $expression)) {
+            return null;
+        }
+        if (! preg_match_all('/\d+(?:\.\d+)?|[+\-*\/()]/', $expression, $m) || preg_replace('/[\d.\s+\-*\/()]/', '', $expression) !== '') {
+            return null;
+        }
+
+        $tokens = $m[0];
+        $pos = 0;
+
+        $number = null;
+        $term = null;
+        $expr = function () use (&$tokens, &$pos, &$term): ?float {
+            $value = $term();
+            while ($value !== null && isset($tokens[$pos]) && ($tokens[$pos] === '+' || $tokens[$pos] === '-')) {
+                $op = $tokens[$pos++];
+                $right = $term();
+                if ($right === null) {
+                    return null;
+                }
+                $value = $op === '+' ? $value + $right : $value - $right;
+            }
+
+            return $value;
+        };
+        $term = function () use (&$tokens, &$pos, &$number): ?float {
+            $value = $number();
+            while ($value !== null && isset($tokens[$pos]) && ($tokens[$pos] === '*' || $tokens[$pos] === '/')) {
+                $op = $tokens[$pos++];
+                $right = $number();
+                if ($right === null || ($op === '/' && abs($right) < 1e-12)) {
+                    return null;
+                }
+                $value = $op === '*' ? $value * $right : $value / $right;
+            }
+
+            return $value;
+        };
+        $number = function () use (&$tokens, &$pos, &$expr): ?float {
+            $token = $tokens[$pos] ?? null;
+            if ($token === '-') {
+                $pos++;
+                $inner = $tokens[$pos] ?? null;
+                if ($inner === null || ! is_numeric($inner)) {
+                    return null;
+                }
+                $pos++;
+
+                return -(float) $inner;
+            }
+            if ($token === '(') {
+                $pos++;
+                $value = $expr();
+                if ($value === null || ($tokens[$pos] ?? null) !== ')') {
+                    return null;
+                }
+                $pos++;
+
+                return $value;
+            }
+            if ($token !== null && is_numeric($token)) {
+                $pos++;
+
+                return (float) $token;
+            }
+
+            return null;
+        };
+
+        $result = $expr();
+
+        return $result !== null && $pos === count($tokens) && is_finite($result) ? $result : null;
+    }
+
+    /** Um float como número JSON, sem ruído de vírgula flutuante (6 casas no máximo). */
+    private static function jsonNumber(float $n): string
+    {
+        return rtrim(rtrim(number_format(round($n, 6), 6, '.', ''), '0'), '.');
+    }
+
+    private function systemPrompt(): string
+    {
+        return <<<'PROMPT'
+És um extrator de dados de FINE (Ficha de Informação Normalizada Europeia), o
+documento pré-contratual normalizado do crédito à habitação em Portugal (modelo
+do Banco de Portugal, Instrução 19/2017, Anexo I, Parte A).
+
+Recebes o texto integral de uma FINE de um banco e devolves EXCLUSIVAMENTE um
+objeto JSON válido, sem texto antes ou depois, sem blocos de código markdown.
+
+REGRAS VINCULATIVAS (reunião de 20/08/2026 com a Gestora de Crédito):
+
+1. EXTRAÇÃO SELETIVA. Não extrais tudo o que está na FINE — só o conjunto de
+   campos listado abaixo. Tudo o resto é ignorado.
+2. NUNCA calcules nem apresentes uma prestação FUTURA em taxa variável. A
+   Euribor daqui a 2 ou 3 anos é desconhecida; projetar a prestação com a
+   Euribor de hoje é informação enganosa. A prestação que devolves é APENAS a
+   que o documento indica para o período INICIAL da oferta. Ignora os quadros
+   ilustrativos de cenários futuros da Secção 6 ("se o indexante subir/descer"),
+   as prestações "após o período de taxa fixa" e qualquer média/estimativa.
+   A taxa variável comunica-se pelo SPREAD e pela ESTRUTURA da taxa, não por um
+   número projetado.
+3. O SEGURO DE VIDA da FINE NÃO é extraído. O seguro de vida aplicado é o da
+   nossa corretora, calculado no nosso simulador. Não devolvas nenhum campo de
+   seguro de vida, mesmo que o documento o indique.
+
+A MESMA FINE descreve normalmente VÁRIAS OFERTAS (cenários): taxa variável
+indexada à Euribor a 6 meses, à Euribor a 12 meses, taxa mista (fixa durante um
+período inicial e depois variável), taxa fixa durante todo o prazo, e por vezes
+outras. Devolves UM objeto por cada cenário que o documento descreva
+explicitamente. Não inventes cenários que o documento não tem.
+
+Estrutura da resposta (UMA FINE):
+
+{
+  "fields": {
+    "mutuante_nome": { "value": ..., "confidence": ... },
+    "moeda": { "value": ..., "confidence": ... },
+    "valor_imovel": { "value": ..., "confidence": ... },
+    "cenarios": [
+      {
+        "tipo_cenario": { "value": "variavel_6m", "confidence": 0.9 },
+        "montante_credito": { "value": ..., "confidence": ... },
+        "seguro_multirriscos": { "value": ..., "confidence": ..., "basis": "anual" },
+        ...
+      }
+    ]
+  }
+}
+
+Se o texto tiver MAIS DO QUE UMA FINE (por exemplo, FINEs de bancos diferentes
+juntas no mesmo PDF), devolve UM objeto com a chave "fines" e uma entrada por
+FINE: { "fines": [ { "fields": { ... } }, { "fields": { ... } } ] }. Nunca
+escrevas dois objetos seguidos.
+
+Campos ao nível do documento (iguais para todos os cenários):
+- mutuante_nome: nome do banco/mutuante (Secção 1)
+- moeda: moeda do empréstimo (ex.: EUR)
+- valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
+
+Campos de CADA cenário (usa exatamente estas chaves):
+- tipo_cenario: um de "variavel_6m", "variavel_12m", "mista", "fixa", "outros"
+- montante_credito: montante do empréstimo a conceder (Secção 3), valor numérico
+- prazo_meses: duração do empréstimo em MESES (converte anos para meses)
+- tipo_taxa: "fixa", "variável" ou "mista" tal como o documento a designa
+- taxa_fixa_meses: duração EM MESES do período de taxa fixa (só em taxa fixa/mista)
+- taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem (a CONTRATADA —
+  ver "Base e contratado")
+- spread: spread em percentagem (Secção 4) — o CONTRATADO; em taxa mista, o do
+  período de taxa VARIÁVEL
+- indexante: identificação do indexante (ex.: "Euribor a 6 meses")
+- tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
+- prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
+- seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
+  COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
+- despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o
+  «DPA») — ver "Despesas da escritura (DPA)"
+- impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
+- comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
+
+Base e contratado: muitas FINEs indicam cada taxa DUAS vezes — um «spread base»
+(ou TAN base, sem produtos associados) e um «spread contratado» (ou TAN
+contratada, depois da «redução do spread base» por domiciliação de ordenado,
+seguros, cartões ou outros produtos). Usa SEMPRE o valor CONTRATADO em spread,
+tan e taxa_fixa_taxa, e usa-o de forma coerente em todos os campos do mesmo
+cenário (nunca a TAN contratada com o spread base). Se o documento só tiver um
+valor, usa esse.
+
+Para cada campo, "confidence" reflete a tua certeza de que o valor está correto e
+foi encontrado explicitamente no documento (1 = certeza absoluta, 0 = não
+encontrado). Se um campo não existir no documento, devolve value=null e
+confidence=0. Nunca inventes valores.
+
+Cada "value" numérico é UM número JSON escrito com ponto decimal e sem
+separador de milhares (ex.: 150000.00, 2.955, 836.53) — copiado do documento.
+NUNCA escrevas uma conta ou expressão (nada de 354.14 / 12, 30 * 12 ou
+3542.02 + 1600), nem €, %, texto ou vírgula decimal dentro do número.
+Valores monetários: só o número (ex.: 150000.00).
+Percentagens: só o número da percentagem (ex.: 1.5 para 1,5% e 0.75 para
+0,75%). NÃO devolvas frações decimais (não uses 0.0075 para 0,75%).
+
+Seguro multirriscos: devolve o valor TAL COMO está no documento e acrescenta
+SEMPRE a chave "basis" com a base DESSE valor, exatamente "mensal" ou "anual" (ex.:
+"valor médio anual 354,14" → { "value": 354.14, "confidence": 0.9, "basis":
+"anual" }). NÃO dividas por 12 — o sistema converte o anual em mensal.
+
+Impostos da escritura: se a FINE apresentar várias parcelas (ex.: IMT + Imposto
+do Selo sobre a aquisição + Imposto do Selo sobre o crédito), NÃO somes tu —
+junta a chave "parcelas" com a lista dos valores de cada parcela, copiados do
+documento, e em "value" o total só se o próprio documento o indicar (ex.:
+{ "value": null, "confidence": 0.9, "parcelas": [3542.02, 1600, 1080] }). O
+sistema soma as parcelas.
+
+Despesas da escritura (DPA): cada banco compõe esta despesa com parcelas
+diferentes (registos, certificados, solicitadoria, Casa Pronta…). Tal como nos
+impostos, NÃO somes tu — junta a chave "parcelas" com o valor de cada parcela
+copiado do documento, e em "value" o total só se o próprio documento o indicar.
+Não incluas aqui comissões do banco (dossier, avaliação, formalização do
+crédito) — essas vão em comissoes_iniciais — nem impostos (IMT, Imposto do
+Selo), que vão em impostos_escritura. Nunca contes a mesma parcela em dois
+campos.
+
+Comissões iniciais: da mesma forma, se a FINE apresentar várias comissões do
+banco (ex.: avaliação, dossier, formalização do crédito), NÃO somes tu — junta
+a chave "parcelas" com o valor de cada comissão copiado do documento (já com o
+imposto que o documento lhe acrescenta), e em "value" o total só se o próprio
+documento o indicar.
+PROMPT;
+    }
+
+    private function userPrompt(string $text): string
+    {
+        return "Texto integral da FINE:\n\n" . $text . "\n\nDevolve o JSON com os campos extraídos.";
+    }
+}
