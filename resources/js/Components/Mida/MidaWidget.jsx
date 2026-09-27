@@ -577,6 +577,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         }
     }, [open, stopListening, cancelSpeech]);
 
+    // LF-1424 — abaixo de 640 px o histórico é uma gaveta POR CIMA das mensagens
+    // (absolute, w-64). Escolhida a conversa, a gaveta fecha; senão a pessoa
+    // abria uma conversa e continuava a ver só a lista.
+    const closeHistoryOnNarrow = () => {
+        if (window.matchMedia?.("(max-width: 639px)").matches) setHistoryOpen(false);
+    };
+
     const newConversation = async () => {
         if (loading || historyBusy) return;
         const gen = ++turnGenRef.current;
@@ -592,6 +599,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             stopListening();
             cancelSpeech();
             loadConversations();
+            closeHistoryOnNarrow();
         } catch {
             if (gen === turnGenRef.current) {
                 setHistoryOpen(true);
@@ -616,6 +624,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             setMessages(res.data.messages);
             setInput("");
             setToolStatus(null);
+            closeHistoryOnNarrow();
         } catch {
             if (gen === turnGenRef.current) setHistoryError("Não foi possível abrir a conversa.");
         } finally {
