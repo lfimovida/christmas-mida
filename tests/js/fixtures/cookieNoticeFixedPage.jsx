@@ -13,7 +13,10 @@ import { Toaster, toast } from 'sonner';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
 import MidaWidget from '@/Components/Mida/MidaWidget';
 
-export default function CookieNoticeFixedPage({ comToast }) {
+// `utilizador` (opcional): sem ele a Mida não pede o histórico (a lista de
+// conversas fica vazia). O cantoInferiorDireito passa-o, com um `window.axios`
+// falso, para medir a gaveta do histórico CHEIA (LF-1424).
+export default function CookieNoticeFixedPage({ comToast, utilizador }) {
     useEffect(() => {
         if (!comToast) return;
         toast('Toast de teste', { duration: Infinity, id: 'toast-teste' });
@@ -29,7 +32,7 @@ export default function CookieNoticeFixedPage({ comToast }) {
                 subindo a pilha por cima do botão. Uma posição diferente aqui
                 esconderia essa colisão. */}
             <Toaster />
-            <MidaWidget enabled />
+            <MidaWidget enabled userId={utilizador} />
             <CookieConsentBanner />
         </>
     );
