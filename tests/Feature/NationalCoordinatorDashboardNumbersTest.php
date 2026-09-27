@@ -990,8 +990,9 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         foreach ([[], ['team_scope' => 'team']] as $query) {
             $branch = $this->props($this->tab($regional, 'dashboard.cs', $query))['resultados'];
             $this->assertSame('personal', $branch['team']['scope']);
-            // Âncora positiva: o C1 está no âmbito; o DDJ abaixo dele não.
-            $this->assertContains($this->c1->id, $branch['team']['scope_ids']);
+            // Âncora positiva: exactamente os três C's da rede (o C1 incluído);
+            // o DDJ pendurado debaixo do C1 não entra.
+            $this->assertTrue(($this->sameIds([$this->c1->id, $this->c2->id, $this->c3->id]))($branch['team']['scope_ids']));
             $this->assertNotContains($this->ddj->id, $branch['team']['scope_ids']);
         }
     }
