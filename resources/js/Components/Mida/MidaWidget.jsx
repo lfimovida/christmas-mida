@@ -1014,10 +1014,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         </div>
                     </SheetHeader>
 
-                    {/* The cookie notice rule needs this direct child of the Sheet. */}
-                    <div className="relative flex flex-1 min-h-0 lf-keep-above-cookies">
+                    {/* LF-1424 — `lf-hold-above-cookies`: com o aviso à vista este invólucro
+                        (histórico + mensagens + compositor) não desce abaixo do que tem
+                        dentro: o piso das mensagens MAIS o compositor. Com `min-h-0` o
+                        compositor saía pelo fundo da Sheet (app.css). */}
+                    <div className="relative flex flex-1 min-h-0 lf-hold-above-cookies">
                         {historyOpen && (
-                            <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none">
+                            <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none lf-drawer-above-cookies">
                                 <div className="p-3 border-b">
                                     <button type="button" onClick={newConversation} disabled={loading || historyBusy} className="w-full rounded-lg bg-neutral-900 px-3 py-2 text-left text-sm text-white hover:bg-primary disabled:opacity-40">
                                         + Nova conversa
@@ -1047,9 +1050,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             </aside>
                         )}
                         <div className="flex flex-1 min-w-0 flex-col">
+                    {/* LF-100327 — `lf-keep-above-cookies`: com o aviso à vista a área de
+                        mensagens guarda pelo menos 40 % da altura da Sheet (app.css). */}
                     <div
                         ref={scrollRef}
-                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-secondary"
+                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-secondary lf-keep-above-cookies"
                     >
                         {messages.length === 0 && (
                             <div className="text-center text-sm text-neutral-500 mt-10 px-6">

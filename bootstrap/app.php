@@ -82,6 +82,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->web(append: [
+            // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
+            // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
+            // Inertia partilhar dados com ele.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -94,6 +98,10 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
+            // /api/commission-policies, /api/commission-summary, mock-mode)
+            // também autenticam pela sessão: um Inactive não passa delas.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
 
@@ -109,6 +117,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
+            'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
