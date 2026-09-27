@@ -8,7 +8,7 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
-import { FaUser } from "react-icons/fa";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
     return (
@@ -172,9 +172,7 @@ export default function AboutUsPage() {
                                 </Dropdown.Content>
                             </Dropdown> */}
 
-                            <Link href={route("login")}>
-                                <FaUser className="w-[30px] h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-[30px] h-[30px] text-white" />
 
                             {/* <Dropdown>
                                 <Dropdown.Trigger>

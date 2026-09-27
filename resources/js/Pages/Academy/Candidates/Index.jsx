@@ -71,12 +71,8 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                             Candidatos à Academia
                         </h2>
                         {!isReadOnly && (
-                            <Link
-                                href={route('academy.candidates.create')}
-                                className="inline-block"
-                            >
-                                <PrimaryButton>Criar Candidato</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route('academy.candidates.create')}
+                                className="inline-block">Criar Candidato</PrimaryButton>
                         )}
                     </div>
 
@@ -172,9 +168,7 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                                         <p><span className="font-medium">Contacto:</span> {candidate.contacto}</p>
                                         <p><span className="font-medium">Data:</span> {new Date(candidate.created_at).toLocaleDateString('pt-PT')}</p>
                                     </div>
-                                    <Link href={route('academy.candidates.show', candidate.id)}>
-                                        <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route('academy.candidates.show', candidate.id)} className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                 </div>
                             ))
                         )}
@@ -210,9 +204,7 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{getStatusBadge(candidate.status)}</td>
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{new Date(candidate.created_at).toLocaleDateString('pt-PT')}</td>
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                    <Link href={route('academy.candidates.show', candidate.id)}>
-                                                        <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
-                                                    </Link>
+                                                    <SecondaryButton href={route('academy.candidates.show', candidate.id)} className="text-sm">Ver Detalhes</SecondaryButton>
                                                 </td>
                                             </tr>
                                         ))

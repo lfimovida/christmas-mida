@@ -5,6 +5,7 @@ import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
+import { useFocusTrap } from "@/lib/focusTrap";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
@@ -89,6 +90,8 @@ function ProcessManagementSideMenu({
     const [internalMobileMenuOpen, setInternalMobileMenuOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalMobileMenuOpen;
     const setMenuOpen = setIsMobileMenuOpen || setInternalMobileMenuOpen;
+    const mobilePanelRef = useRef(null);
+    useFocusTrap(mobilePanelRef, menuOpen, { onEscape: () => setMenuOpen(false) });
     const [showMorePriority, setShowMorePriority] = useState(false);
     const [showMoreStage, setShowMoreStage] = useState(false);
     const [showMoreIssuer, setShowMoreIssuer] = useState(false);
@@ -594,26 +597,36 @@ function ProcessManagementSideMenu({
             {/* Mobile Menu Button - Will be rendered by parent component */}
 
             {/* Mobile Menu Overlay */}
+            {/* LF-100369 B6 — fechado, o painel ficava só transparente e os
+                links continuavam no Tab; agora é `inert`. Aberto: diálogo com
+                nome, Tab preso e Esc a fechar. */}
             <div
                 className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${
                     menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
+                inert={menuOpen ? undefined : ""}
             >
                 <div
                     className="fixed inset-0 bg-black/50"
                     onClick={() => setMenuOpen(false)}
                 />
                 <div
+                    ref={mobilePanelRef}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="pm-side-menu-title"
                     className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${
                         menuOpen ? 'translate-x-0' : '-translate-x-full'
                     }`}
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 className="text-primary font-bold text-lg">Processos de Crédito</h2>
+                        <h2 id="pm-side-menu-title" className="text-primary font-bold text-lg">Processos de Crédito</h2>
                         <button
+                            type="button"
                             onClick={() => setMenuOpen(false)}
-                            className="p-2 hover:bg-gray-100 rounded-lg"
+                            aria-label="Fechar menu"
+                            className="p-3 hover:bg-gray-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                             <FaClose className="w-5 h-5 text-gray-600" />
                         </button>

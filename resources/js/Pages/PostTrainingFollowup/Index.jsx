@@ -181,15 +181,11 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                         Fechar Conjunto
                                     </SecondaryButton>
                                 )}
-                                <Link href={route('post-training-followup.create')}>
-                                    <SecondaryButton>
-                                        {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
-                                    </SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('post-training-followup.create')}>
+                                    {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
+                                </SecondaryButton>
                                 {questionSet && (
-                                    <Link href={route('post-training-followup.record.create')}>
-                                        <PrimaryButton>Registar Acompanhamento</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('post-training-followup.record.create')}>Registar Acompanhamento</PrimaryButton>
                                 )}
                             </div>
                         )}
@@ -499,9 +495,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(submission.status)}</td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm">
-                                                                    <Link href={route('post-training-followup.submission.show', submission.id)}>
-                                                                        <SecondaryButton className="text-xs">Ver Detalhes</SecondaryButton>
-                                                                    </Link>
+                                                                    <SecondaryButton href={route('post-training-followup.submission.show', submission.id)} className="text-xs">Ver Detalhes</SecondaryButton>
                                                                 </td>
                                                             </tr>
                                                             {isExpanded && (

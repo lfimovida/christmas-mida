@@ -25,16 +25,12 @@ export default function Public404() {
                             </p>
                         </div>
                         <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
-                            <Link href={route("home")}>
-                                <PrimaryButton className="px-8 py-3 text-lg">
-                                    Voltar à página inicial
-                                </PrimaryButton>
-                            </Link>
-                            <Link href={route("about")}>
-                               <SecondaryButton className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
-                                Sobre nós
-                                </SecondaryButton>
-                            </Link>
+                            <PrimaryButton href={route("home")} className="px-8 py-3 text-lg">
+                                Voltar à página inicial
+                            </PrimaryButton>
+                            <SecondaryButton href={route("about")} className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
+                            Sobre nós
+                            </SecondaryButton>
                         </div>
                     </div>
                 </div>

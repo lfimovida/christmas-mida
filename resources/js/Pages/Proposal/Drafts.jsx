@@ -87,11 +87,9 @@ export default function Drafts({ auth }) {
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-6">
                                 <h2 className="text-2xl font-bold text-gray-900">Rascunhos de Propostas</h2>
-                                <Link href={route(newProposalRoute)}>
-                                    <PrimaryButton>
-                                        Criar Nova Proposta
-                                    </PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route(newProposalRoute)}>
+                                    Criar Nova Proposta
+                                </PrimaryButton>
                             </div>
 
                             {!isLocalStorageAvailable() ? (

@@ -25,12 +25,8 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Testes de Avaliação</h2>
                         {canManage && (
                             <div className="flex gap-2">
-                                <Link href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>
-                                    <SecondaryButton>Ver Rascunhos</SecondaryButton>
-                                </Link>
-                                <Link href={route(`${routePrefix}.create`)}>
-                                    <PrimaryButton>+ Criar Teste de Avaliação</PrimaryButton>
-                                </Link>
+                                <SecondaryButton href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>Ver Rascunhos</SecondaryButton>
+                                <PrimaryButton href={route(`${routePrefix}.create`)}>+ Criar Teste de Avaliação</PrimaryButton>
                             </div>
                         )}
                     </div>
@@ -51,9 +47,7 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                                         : "Crie o primeiro teste de avaliação para avaliar os formandos."}
                                 </p>
                                 {canManage && (
-                                    <Link href={route(`${routePrefix}.create`)}>
-                                        <PrimaryButton>Criar Primeiro Teste de Avaliação</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route(`${routePrefix}.create`)}>Criar Primeiro Teste de Avaliação</PrimaryButton>
                                 )}
                             </div>
                         </div>
@@ -152,9 +146,7 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                                                         </span>
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                        <Link href={route(`${routePrefix}.show`, quiz.id)}>
-                                                            <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
-                                                        </Link>
+                                                        <SecondaryButton href={route(`${routePrefix}.show`, quiz.id)} className="text-sm">Ver Detalhes</SecondaryButton>
                                                     </td>
                                                 </tr>
                                             ))}

@@ -8,8 +8,9 @@ import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediat
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
 import { FINANCING_TYPES } from "@/lib/financingTypes";
-import { FaUser, FaSpinner } from "react-icons/fa";
+import { FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function FinanciamentoPage({ flash, creditDisclosure = {}, creditSimulatorEnabled = false }) {
     const [dataConsent, setDataConsent] = useState(false);
@@ -95,9 +96,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">

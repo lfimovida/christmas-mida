@@ -189,9 +189,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                 </button>
                             </div>
                             {(isAcademyDirector || isTrainer) && (
-                                <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                    <PrimaryButton>+ Criar Agendamento</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>+ Criar Agendamento</PrimaryButton>
                             )}
                         </div>
                     </div>
@@ -272,9 +270,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                 <div className="p-8 text-center">
                                     <p className="text-gray-500 mb-4">Nenhum agendamento disponível</p>
                                     {(isAcademyDirector || isTrainer) && (
-                                        <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                            <PrimaryButton>Criar Primeiro Agendamento</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>Criar Primeiro Agendamento</PrimaryButton>
                                     )}
                                 </div>
                             )}

@@ -45,12 +45,8 @@ export default function Index({ auth, drafts, isTrainer }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Rascunhos de Testes</h2>
                         <div className="flex gap-2">
-                            <Link href={route(`${quizzesPrefix}.index`)}>
-                                <SecondaryButton>Ver Testes Finalizados</SecondaryButton>
-                            </Link>
-                            <Link href={route(`${routePrefix}.create`)}>
-                                <PrimaryButton>+ Criar Rascunho</PrimaryButton>
-                            </Link>
+                            <SecondaryButton href={route(`${quizzesPrefix}.index`)}>Ver Testes Finalizados</SecondaryButton>
+                            <PrimaryButton href={route(`${routePrefix}.create`)}>+ Criar Rascunho</PrimaryButton>
                         </div>
                     </div>
 
@@ -69,9 +65,7 @@ export default function Index({ auth, drafts, isTrainer }) {
                                         ? "Ainda não criou nenhum rascunho."
                                         : "Crie o primeiro rascunho para começar a preparar um teste de avaliação."}
                                 </p>
-                                <Link href={route(`${routePrefix}.create`)}>
-                                    <PrimaryButton>Criar Primeiro Rascunho</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route(`${routePrefix}.create`)}>Criar Primeiro Rascunho</PrimaryButton>
                             </div>
                         </div>
                     ) : (
@@ -159,9 +153,7 @@ export default function Index({ auth, drafts, isTrainer }) {
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         <div className="flex gap-2">
-                                                            <Link href={route(`${routePrefix}.edit`, draft.id)}>
-                                                                <PrimaryButton className="text-sm">Continuar</PrimaryButton>
-                                                            </Link>
+                                                            <PrimaryButton href={route(`${routePrefix}.edit`, draft.id)} className="text-sm">Continuar</PrimaryButton>
                                                             <button
                                                                 onClick={() => handleDelete(draft.id)}
                                                                 className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-md"

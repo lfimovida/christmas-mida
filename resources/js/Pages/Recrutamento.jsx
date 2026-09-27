@@ -7,9 +7,9 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
-import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function RecrutamentoPage() {
     const { flash } = usePage().props;
@@ -156,9 +156,7 @@ export default function RecrutamentoPage() {
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">

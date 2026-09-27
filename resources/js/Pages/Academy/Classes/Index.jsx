@@ -75,9 +75,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Turmas</h2>
                         {(isAcademyDirector || isTrainer) && (
-                            <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
-                                <PrimaryButton>+ Criar Turma</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>+ Criar Turma</PrimaryButton>
                         )}
                     </div>
 
@@ -120,9 +118,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma turma criada</h3>
                                 <p className="text-gray-500 mb-6">Comece por criar a primeira turma de formação.</p>
                                 {(isAcademyDirector || isTrainer) && (
-                                    <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
-                                        <PrimaryButton>Criar Primeira Turma</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>Criar Primeira Turma</PrimaryButton>
                                 )}
                             </div>
                         </div>
@@ -149,9 +145,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                                             <p><span className="font-medium">Tipo:</span> {getTipoLabel(classItem.tipo)}</p>
                                             <p><span className="font-medium">Data Início:</span> {classItem.start_date ? new Date(classItem.start_date).toLocaleDateString('pt-PT') : '-'}</p>
                                         </div>
-                                        <Link href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)}>
-                                            <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
-                                        </Link>
+                                        <SecondaryButton href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)} className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                     </div>
                                 ))}
                             </div>
@@ -190,9 +184,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                                                         {getStatusBadge(classItem.status)}
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                        <Link href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)}>
-                                                            <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
-                                                        </Link>
+                                                        <SecondaryButton href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)} className="text-sm">Ver Detalhes</SecondaryButton>
                                                     </td>
                                                 </tr>
                                             ))}

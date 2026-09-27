@@ -145,9 +145,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Carregar Documento</h2>
-                        <Link href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>Voltar</SecondaryButton>
                     </div>
 
                     {/* Form */}

@@ -1086,9 +1086,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 </div>
                             )}
                         </div>
-                        <Link href={route(`${routePrefix}.index`)}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(`${routePrefix}.index`)}>Voltar</SecondaryButton>
                     </div>
 
                     <form onSubmit={handleSubmit}>
@@ -1510,9 +1508,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                             )}
                             <div className="flex flex-col sm:flex-row justify-between gap-4">
                                 <div className="flex gap-4">
-                                    <Link href={route(`${routePrefix}.index`)}>
-                                        <SecondaryButton>Cancelar</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route(`${routePrefix}.index`)}>Cancelar</SecondaryButton>
                                     {isDraft ? (
                                         <>
                                             <PrimaryButton

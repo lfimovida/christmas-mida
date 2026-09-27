@@ -7,7 +7,6 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
-import { FaUser } from "react-icons/fa";
 import { BsFillHouseFill } from "react-icons/bs";
 import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
@@ -15,6 +14,7 @@ import { FaPersonFalling } from "react-icons/fa6";
 import { FaEuroSign } from "react-icons/fa";
 import { useEffect } from "react";
 import { googleAdsSendTo } from "@/lib/tracking";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function Simulate({ title, type, creditSimulatorEnabled = false, canAccessInsurance = true, realVidaPortalUrl = null, ...props }) {
     const { auth } = usePage().props;
@@ -60,9 +60,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                                     />
                                 </Link>
                                 <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                                    <Link href={route("login")}>
-                                        <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                                    </Link>
+                                    <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                                 </div>
                             </div>
                             <div className="flex-1 flex items-center justify-center">

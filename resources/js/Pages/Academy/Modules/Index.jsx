@@ -78,9 +78,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Módulos</h2>
                         {isAcademyDirector && (
-                            <Link href={route('academy.modules.create')}>
-                                <PrimaryButton>+ Criar Módulo</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route('academy.modules.create')}>+ Criar Módulo</PrimaryButton>
                         )}
                     </div>
 
@@ -127,9 +125,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                         : 'Comece por criar o primeiro módulo de formação.'}
                                 </p>
                                 {isAcademyDirector && !hasActiveFilters && (
-                                    <Link href={route('academy.modules.create')}>
-                                        <PrimaryButton>Criar Primeiro Módulo</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('academy.modules.create')}>Criar Primeiro Módulo</PrimaryButton>
                                 )}
                             </div>
                         </div>
@@ -163,9 +159,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                         </div>
                                         {isAcademyDirector && (
                                             <div className="space-y-2">
-                                                <Link href={route('academy.modules.edit', module.id)}>
-                                                    <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
-                                                </Link>
+                                                <SecondaryButton href={route('academy.modules.edit', module.id)} className="w-full text-sm">Editar</SecondaryButton>
                                                 <SecondaryButton
                                                     className={`w-full text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
                                                     onClick={() => handleToggleArchive(module)}
@@ -221,9 +215,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                     {isAcademyDirector && (
                                                         <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                             <div className="flex gap-2">
-                                                                <Link href={route('academy.modules.edit', module.id)}>
-                                                                    <SecondaryButton className="text-sm">Editar</SecondaryButton>
-                                                                </Link>
+                                                                <SecondaryButton href={route('academy.modules.edit', module.id)} className="text-sm">Editar</SecondaryButton>
                                                                 <SecondaryButton
                                                                     className={`text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
                                                                     onClick={() => handleToggleArchive(module)}

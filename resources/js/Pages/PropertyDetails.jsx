@@ -1,6 +1,6 @@
 import { Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { FaUser, FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
+import { FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -10,6 +10,7 @@ import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, lotSizeLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 // wa.me needs the number in international form with no «+», spaces or «00».
 // Agents' phones are stored as typed (usually 9 digits), which sent the
@@ -171,9 +172,7 @@ export default function PropertyDetails({ property }) {
                             className="w-auto h-12 sm:h-16 lg:h-20"
                         />
                     </Link>
-                    <Link href={route("login")}>
-                        <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-neutral-900 hover:text-primary transition-colors" />
-                    </Link>
+                    <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-neutral-900 hover:text-primary transition-colors" />
                 </header>
 
                 {/* Main Content */}

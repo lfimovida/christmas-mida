@@ -14,7 +14,7 @@ export default function SearchInput({ placeholder, onSearch, bgColor = "bg-white
     };
 
     return (
-        <div className={`flex items-center rounded-full ${bgColor} px-4 py-2 focus-within:outline-none focus-within:ring-0 min-w-0`}>
+        <div className={`flex items-center rounded-full ${bgColor} px-4 py-2 border border-transparent focus-within:border-primary focus-within:ring-2 focus-within:ring-accent min-w-0`}>
             <input
                 type="text"
                 className="flex-1 min-w-0 w-full bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-0"

@@ -53,11 +53,9 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
     return (
         <ProposalsLayout auth={auth}>
             <div className="mb-6 flex justify-end">
-                <Link href={route('proposal.drafts')}>
-                    <SecondaryButton>
-                        Ver Rascunhos
-                    </SecondaryButton>
-                </Link>
+                <SecondaryButton href={route('proposal.drafts')}>
+                    Ver Rascunhos
+                </SecondaryButton>
             </div>
             
             {isCoordinator && (

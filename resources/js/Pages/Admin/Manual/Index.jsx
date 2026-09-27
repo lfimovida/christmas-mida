@@ -78,9 +78,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                 <BookOpen className="w-7 h-7" />
                                 Manual do Utilizador
                             </h1>
-                            <Link href={route("admin.manual.create")}>
-                                <PrimaryButton>Novo artigo</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("admin.manual.create")}>Novo artigo</PrimaryButton>
                         </div>
 
                         {/* Filters */}

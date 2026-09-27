@@ -174,9 +174,7 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Novo Candidato</h2>
-                        <Link href={route('academy.candidates.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route('academy.candidates.index')}>Voltar</SecondaryButton>
                     </div>
 
                     <form onSubmit={handleSubmit}>

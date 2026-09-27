@@ -339,9 +339,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                     <DangerButton onClick={handleDelete}>Eliminar</DangerButton>
                                 </>
                             )}
-                            <Link href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            <SecondaryButton href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>Voltar</SecondaryButton>
                         </div>
                     </div>
 

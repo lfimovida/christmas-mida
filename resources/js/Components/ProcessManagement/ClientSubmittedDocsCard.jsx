@@ -23,6 +23,7 @@ import { maybeCompressImage } from '@/lib/compressImage';
 import { validationCounterState } from '@/lib/docValidation';
 import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
 import { uploadDisabledNotice } from '@/Utils/uploadDisabledNotice';
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -2209,7 +2210,8 @@ export function OtherDocumentsCard({
                             <button
                                 type="button"
                                 onClick={() => setCatOpen((v) => !v)}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                                aria-expanded={catOpen}
+                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
                                     <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-neutral-600">(opcional)</span></span>
@@ -2255,7 +2257,8 @@ export function OtherDocumentsCard({
                             <button
                                 type="button"
                                 onClick={() => setHolderOpen((v) => !v)}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                                aria-expanded={holderOpen}
+                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
                                     <span className="block text-sm font-semibold text-gray-700">Titular do documento</span>
@@ -2320,8 +2323,8 @@ export function OtherDocumentsCard({
                             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
                             onDragLeave={() => setDragOver(false)}
                             onDrop={(e) => { e.preventDefault(); setDragOver(false); startUpload(e.dataTransfer.files); }}
-                            onClick={() => !uploading && inputRef.current?.click()}
-                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
+                            {...pressable(() => !uploading && inputRef.current?.click(), "Escolher ficheiros para carregar")}
+                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${PRESSABLE_FOCUS} ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
                         >
                             <input
                                 ref={inputRef}

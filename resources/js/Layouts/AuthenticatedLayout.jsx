@@ -37,6 +37,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
         window.addEventListener("process-email:unread", onUnread);
         return () => window.removeEventListener("process-email:unread", onUnread);
     }, []);
+    // LF-100369 C3 — o nome do sininho era só o número («2»).
+    const emailLabel = emailUnread > 0
+        ? `Email dos processos (${emailUnread} por ler)`
+        : "Email dos processos";
+    const bellLabel = unreadCount > 0
+        ? `Notificações (${unreadCount} por ler)`
+        : "Notificações";
 
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
@@ -85,7 +92,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <div className="inline-flex items-center gap-3 sm:hidden">
                             <Link
                                 href={route("manual.index")}
-                                className="text-white"
+                                className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 title="Manual"
                                 aria-label="Manual"
                             >
@@ -103,13 +110,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             {showProcessEmail && (
                                 <Link
                                     href={route("process-email.inbox")}
-                                    className="relative text-white"
+                                    className="relative text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                     title="Email dos processos"
-                                    aria-label="Email dos processos"
+                                    aria-label={emailLabel}
                                 >
                                     <Mail className="w-6 h-6" />
                                     {emailUnread > 0 && (
-                                        <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        <span aria-hidden="true" className="absolute top-1.5 right-1.5 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                             {emailUnread}
                                         </span>
                                     )}
@@ -118,18 +125,19 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             {!restrictedToVisualAssets && (
                             <Link
                                 href={route("notifications.index")}
-                                className="relative text-white"
+                                className="relative text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                aria-label={bellLabel}
                             >
                                 <BellIcon className="w-6 h-6" />
                                 {unreadCount > 0 && (
-                                    <span className="absolute -top-1 -right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                    <span aria-hidden="true" className="absolute top-1.5 right-1.5 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                         {unreadCount}
                                     </span>
                                 )}
                             </Link>
                             )}
                             <Dropdown>
-                                <Dropdown.Trigger>
+                                <Dropdown.Trigger label="Menu da conta">
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
                                 </Dropdown.Trigger>
 
@@ -174,7 +182,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
                         <Link
                             href={route("manual.index")}
-                            className="text-white hover:text-accent transition-colors"
+                            className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             title="Manual"
                             aria-label="Manual"
                         >
@@ -192,13 +200,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         {showProcessEmail && (
                             <Link
                                 href={route("process-email.inbox")}
-                                className="relative text-white hover:text-primary transition-colors"
+                                className="relative text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 title="Email dos processos"
-                                aria-label="Email dos processos"
+                                aria-label={emailLabel}
                             >
                                 <Mail className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                                 {emailUnread > 0 && (
-                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                    <span aria-hidden="true" className="absolute top-1.5 right-1.5 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                         {emailUnread}
                                     </span>
                                 )}
@@ -207,18 +215,19 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         {!restrictedToVisualAssets && (
                         <Link
                             href={route("notifications.index")}
-                            className="relative text-white hover:text-accent transition-colors"
+                            className="relative text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            aria-label={bellLabel}
                         >
                             <BellIcon className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                             {unreadCount > 0 && (
-                                <span className="absolute -top-1 -right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                <span aria-hidden="true" className="absolute top-1.5 right-1.5 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                     {unreadCount}
                                 </span>
                             )}
                         </Link>
                         )}
                         <Dropdown>
-                            <Dropdown.Trigger>
+                            <Dropdown.Trigger label="Menu da conta">
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                             </Dropdown.Trigger>
 

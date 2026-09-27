@@ -197,9 +197,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Editar Módulo</h2>
-                        <Link href={route('academy.modules.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route('academy.modules.index')}>Voltar</SecondaryButton>
                     </div>
 
                     {uploadTooLarge && (

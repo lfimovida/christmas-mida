@@ -46,9 +46,7 @@ export default function NewsIndex({ auth, news }) {
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6 flex justify-between items-center">
                             <h1 className="text-3xl font-bold text-primary">Notícias</h1>
-                            <Link href={route("news.create")}>
-                                <PrimaryButton>Criar Nova Notícia</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("news.create")}>Criar Nova Notícia</PrimaryButton>
                         </div>
 
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
@@ -135,9 +133,7 @@ export default function NewsIndex({ auth, news }) {
                                         <p className="text-gray-500 text-lg">
                                             Ainda não há notícias criadas.
                                         </p>
-                                        <Link href={route("news.create")} className="mt-4 inline-block">
-                                            <PrimaryButton>Criar Primeira Notícia</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("news.create")} className="mt-4 inline-block">Criar Primeira Notícia</PrimaryButton>
                                     </div>
                                 )}
                             </div>

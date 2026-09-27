@@ -43,9 +43,7 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
             header={
                 <div className="flex justify-between items-center">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">Criar Turma</h2>
-                    <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
-                        <SecondaryButton>Voltar</SecondaryButton>
-                    </Link>
+                    <SecondaryButton href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>Voltar</SecondaryButton>
                 </div>
             }
         >
@@ -183,9 +181,7 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
                             </div>
 
                             <div className="flex justify-end gap-4">
-                                <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
-                                    <SecondaryButton>Cancelar</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>Cancelar</SecondaryButton>
                                 <PrimaryButton type="submit" disabled={processing}>
                                     {processing ? 'A criar...' : 'Criar Turma'}
                                 </PrimaryButton>

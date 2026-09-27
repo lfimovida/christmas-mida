@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState } from "react";
+import { forwardRef, useId, useEffect, useRef, useState } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 
 // Parse a permissive money string ("1.234,56", "1234,56", "1234.56", "1234")
@@ -47,6 +47,11 @@ export default forwardRef(function MonetaryInput(
     ref
 ) {
     const input = ref ? ref : useRef();
+    // LF-100369 C1 — o título sai como <label htmlFor> e o erro fica ligado ao
+    // campo (aria-describedby): sem isto o input não tinha nome acessível.
+    const autoId = useId();
+    const fieldId = props.id ?? autoId;
+    const errorId = `${fieldId}-error`;
 
     // Local "as-typed" state so we never rewrite what the user is typing.
     // Synchronised with the parent's `value` only when the input isn't focused
@@ -103,6 +108,8 @@ export default forwardRef(function MonetaryInput(
     return (
         <div className="flex flex-col">
             <TitleWithErrorInput
+                htmlFor={fieldId}
+                errorId={errorId}
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
@@ -111,14 +118,17 @@ export default forwardRef(function MonetaryInput(
 
             <input
                 {...props}
+                id={fieldId}
+                aria-invalid={errorMessage ? true : undefined}
+                aria-describedby={errorMessage ? errorId : undefined}
                 type="text"
                 inputMode="decimal"
                 ref={input}
                 className={
-                    "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
+                    "rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : "border-none focus:border-none focus:ring-0 ") +
+                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
+                        : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
                     (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className

@@ -74,9 +74,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                         optional
                                     />
                                 </div>
-                                <Link href={route("vouchers.create")}>
-                                    <PrimaryButton>Criar Novo Voucher</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route("vouchers.create")}>Criar Novo Voucher</PrimaryButton>
                             </div>
                         </div>
 
@@ -130,9 +128,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                         <p className="text-gray-500 text-lg">
                                             Ainda não há vouchers criados.
                                         </p>
-                                        <Link href={route("vouchers.create")} className="mt-4 inline-block">
-                                            <PrimaryButton>Criar Primeiro Voucher</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("vouchers.create")} className="mt-4 inline-block">Criar Primeiro Voucher</PrimaryButton>
                                     </div>
                                 )}
                             </div>

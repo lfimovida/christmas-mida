@@ -15,6 +15,7 @@ import { flashToastPayload } from "@/lib/flashToast";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -295,8 +296,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
 
     return (
         <div
-            onClick={handleClick}
-            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${
+            {...pressable(handleClick)}
+            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${PRESSABLE_FOCUS} ${
                 isDraggingLocal ? 'opacity-50 scale-95' : ''
             }`}
         >

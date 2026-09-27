@@ -1,6 +1,6 @@
 import { Link, router, usePage } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
-import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
+import { FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -8,6 +8,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function RealEstate({ settings, statistics, houses }) {
     // «Fala connosco» goes to the real-estate team's WhatsApp, the same number
@@ -443,9 +444,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                                 </Link>
                             )}
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white hover:text-primary transition-colors" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white hover:text-primary transition-colors" />
                         </div>
                     </div>
 

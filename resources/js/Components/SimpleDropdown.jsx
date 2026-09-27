@@ -70,8 +70,10 @@ const SimpleDropdown = ({
         <div className="relative" ref={dropdownRef} onKeyDown={handleKeyDown}>
             {/* Dropdown Button */}
             <button
+                type="button"
                 onClick={toggleDropdown}
-                className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase  text-black"
+                aria-expanded={isOpen}
+                className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase text-black focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
                 {(() => {
                     const selectedOptionObj = options.find(opt => opt.id == selectedOption);
@@ -107,6 +109,8 @@ const SimpleDropdown = ({
                             filteredOptions.map((option, i) => (
                                 <div key={option.id ?? i}>
                                     <button
+                                        type="button"
+                                        aria-pressed={selectedOption == option.id}
                                         onClick={() => {
                                             if (selectedOption === option.id) {
                                                 setSelectedOption(0);

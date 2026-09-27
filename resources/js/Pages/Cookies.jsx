@@ -2,7 +2,7 @@ import { Link } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
-import { FaUser } from "react-icons/fa";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function CookiesPage() {
     return (
@@ -30,9 +30,7 @@ export default function CookiesPage() {
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                 </section>

@@ -457,15 +457,13 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                             {!isEditing && !isReadOnly && (
                                 <PrimaryButton onClick={() => setIsEditing(true)}>Editar</PrimaryButton>
                             )}
-                            <Link href={(() => {
+                            <SecondaryButton href={(() => {
                                 const params = new URLSearchParams(window.location.search);
                                 if (params.get('from') === 'trainee' && params.get('trainee_id')) {
                                     return route('academy.trainees.show', params.get('trainee_id'));
                                 }
                                 return route('academy.candidates.index');
-                            })()}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            })()}>Voltar</SecondaryButton>
                         </div>
                     </div>
                     {isEditing ? (

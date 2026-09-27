@@ -163,9 +163,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                         <p><span className="font-medium">Email:</span> {trainee.candidate?.email || trainee.user?.email}</p>
                                         <p><span className="font-medium">Data Registo:</span> {trainee.registration_date ? new Date(trainee.registration_date).toLocaleDateString('pt-PT') : '-'}</p>
                                     </div>
-                                    <Link href={getTraineeShowRoute(trainee.id)}>
-                                        <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={getTraineeShowRoute(trainee.id)} className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                 </div>
                             ))
                         )}
@@ -219,9 +217,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                                     {getStatusBadge(trainee.status)}
                                                 </td>
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                    <Link href={getTraineeShowRoute(trainee.id)}>
-                                                        <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
-                                                    </Link>
+                                                    <SecondaryButton href={getTraineeShowRoute(trainee.id)} className="text-sm">Ver Detalhes</SecondaryButton>
                                                 </td>
                                             </tr>
                                         ))

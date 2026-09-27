@@ -151,13 +151,9 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                                 </button>
                             )}
                             {trainee.candidate?.id && isAcademyDirector() && (
-                                <Link href={route('academy.candidates.show', trainee.candidate.id) + '?from=trainee&trainee_id=' + trainee.id}>
-                                    <PrimaryButton>Ver Candidatura</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route('academy.candidates.show', trainee.candidate.id) + '?from=trainee&trainee_id=' + trainee.id}>Ver Candidatura</PrimaryButton>
                             )}
-                            <Link href={getTraineesIndexRoute()}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            <SecondaryButton href={getTraineesIndexRoute()}>Voltar</SecondaryButton>
                         </div>
                     </div>
 
@@ -323,20 +319,16 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
 
                                             {attempt.status === 'graded' && isAcademyDirector() && (
                                                 <div className="mt-3">
-                                                    <Link href={getQuizAttemptRoute(attempt.id)}>
-                                                        <PrimaryButton className="text-sm py-1 px-3">
-                                                            Ver Resultado
-                                                        </PrimaryButton>
-                                                    </Link>
+                                                    <PrimaryButton href={getQuizAttemptRoute(attempt.id)} className="text-sm py-1 px-3">
+                                                        Ver Resultado
+                                                    </PrimaryButton>
                                                 </div>
                                             )}
                                             {attempt.status === 'completed' && (hasRole('Trainer') || isAcademyDirector()) && (
                                                 <div className="mt-3">
-                                                    <Link href={getQuizAttemptRoute(attempt.id)}>
-                                                        <PrimaryButton className="text-sm py-1 px-3">
-                                                            Avaliar Teste de Avaliação
-                                                        </PrimaryButton>
-                                                    </Link>
+                                                    <PrimaryButton href={getQuizAttemptRoute(attempt.id)} className="text-sm py-1 px-3">
+                                                        Avaliar Teste de Avaliação
+                                                    </PrimaryButton>
                                                 </div>
                                             )}
                                             {attempt.status === 'completed' && !hasRole('Trainer') && !isAcademyDirector() && (
@@ -458,9 +450,7 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                                 <h3 className="text-lg font-semibold">Acompanhamentos de 30 dias</h3>
                                 {trainee.user_id && (
-                                    <Link href={route('post-training-followup.record.create', { user_id: trainee.user_id })}>
-                                        <PrimaryButton className="text-sm py-1 px-3">Registar Acompanhamento</PrimaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('post-training-followup.record.create', { user_id: trainee.user_id })} className="text-sm py-1 px-3">Registar Acompanhamento</PrimaryButton>
                                 )}
                             </div>
                             {acompanhamentos.length > 0 ? (

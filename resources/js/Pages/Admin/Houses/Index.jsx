@@ -172,9 +172,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6 flex justify-between items-center">
                             <h1 className="text-3xl font-bold text-primary">Casas</h1>
-                            <Link href={route("admin.houses.create")}>
-                                <PrimaryButton>Criar Nova Casa</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("admin.houses.create")}>Criar Nova Casa</PrimaryButton>
                         </div>
 
                         {/* Tabs */}

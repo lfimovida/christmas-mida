@@ -32,16 +32,12 @@ export default function Private404({ auth }) {
                                 </p>
                             </div>
                             <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
-                                <Link href={route("homepage")}>
-                                    <PrimaryButton className="px-8 py-3 text-lg">
-                                        Voltar à página inicial
-                                    </PrimaryButton>
-                                </Link>
-                                <Link href={route("homepage")}>
-                                    <SecondaryButton className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
-                                        Ir para a página inicial
-                                    </SecondaryButton>
-                                </Link>
+                                <PrimaryButton href={route("homepage")} className="px-8 py-3 text-lg">
+                                    Voltar à página inicial
+                                </PrimaryButton>
+                                <SecondaryButton href={route("homepage")} className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
+                                    Ir para a página inicial
+                                </SecondaryButton>
                             </div>
                         </div>
                     </div>

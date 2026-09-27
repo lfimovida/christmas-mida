@@ -8,7 +8,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import NeutralButton from "@/Components/NeutralButton";
 import SeoHead from "@/Components/SeoHead";
 import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser, FaWhatsapp } from "react-icons/fa";
+import { FaWhatsapp } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
 import Dropdown from "@/Components/Dropdown";
 import { BsFillHouseFill } from "react-icons/bs";
@@ -17,6 +17,7 @@ import { GiHealthNormal } from "react-icons/gi";
 import { FaPills } from "react-icons/fa";
 import { FaEuroSign } from "react-icons/fa";
 import { FaPersonFalling } from "react-icons/fa6";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 function HeaderText({ children }) {
     return (
@@ -81,9 +82,7 @@ export default function WelcomePage() {
                                 </Dropdown.Content>
                             </Dropdown> */}
 
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
 
                             {/* <Dropdown>
                                 <Dropdown.Trigger>
@@ -115,11 +114,9 @@ export default function WelcomePage() {
                                 <span className="text-white">|</span>
                                 <span className="whitespace-nowrap">DINHEIRO</span>
                             </div>
-                            <Link href={route("simulate")}>
-                                <PrimaryButton className="text-lg">
-                                    Quero simular
-                                </PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("simulate")} className="text-lg">
+                                Quero simular
+                            </PrimaryButton>
                         </div>
                     </div>
 
@@ -152,8 +149,10 @@ export default function WelcomePage() {
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-6 lg:gap-8 xl:gap-10 w-full">
                             {/* Primeira Linha */}
                             {/* Coluna 1: Vida Habitação */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Vida Habitação"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Habitação")
                                         setServiceToShow("");
@@ -164,11 +163,13 @@ export default function WelcomePage() {
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Habitação
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 2: Vida Pleno */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Vida Pleno"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Pleno")
                                         setServiceToShow("");
@@ -179,11 +180,13 @@ export default function WelcomePage() {
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Pleno
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 3: Acidentes Pessoais Global */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Acidentes Pessoais Global"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (
                                         serviceToShow ==
@@ -200,12 +203,14 @@ export default function WelcomePage() {
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Acidentes<br></br>Pessoais Global
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Segunda Linha */}
                             {/* Coluna 1: Seguro Saúde */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Seguro Saúde"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Seguro Saúde")
                                         setServiceToShow("");
@@ -216,7 +221,7 @@ export default function WelcomePage() {
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Seguro<br></br>Saúde
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 2: Imobiliário */}
                             <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
@@ -279,21 +284,15 @@ export default function WelcomePage() {
 
                         {/* Botões */}
                         <div className="mt-8 sm:mt-10 md:mt-12 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
-                            <Link href={route("about")}>
-                                <NeutralButton variant="light">
-                                    Conheça-nos melhor
-                                </NeutralButton>
-                            </Link>
-                            <Link href={route("recrutamento")}>
-                                <PrimaryButton>
-                                    Quero ser consultor
-                                </PrimaryButton>
-                            </Link>
-                            <Link href={`${route("about")}#contact`}>
-                                <PrimaryButton>
-                                    Contacte-nos
-                                </PrimaryButton>
-                            </Link>
+                            <NeutralButton href={route("about")} variant="light">
+                                Conheça-nos melhor
+                            </NeutralButton>
+                            <PrimaryButton href={route("recrutamento")}>
+                                Quero ser consultor
+                            </PrimaryButton>
+                            <PrimaryButton href={`${route("about")}#contact`}>
+                                Contacte-nos
+                            </PrimaryButton>
                         </div>
                     </div>
                 </section>
@@ -411,11 +410,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></BsFillHouseFill>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vh.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.vh.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -494,11 +491,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaCloudRain>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vp.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.vp.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -571,11 +566,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></GiHealthNormal>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.health.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -628,11 +621,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPersonFalling>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.personal-accidents.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.personal-accidents.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>

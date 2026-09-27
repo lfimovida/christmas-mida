@@ -44,11 +44,9 @@ const SuccessPopup = ({ isOpen, onClose }) => {
                             Continua com o bom trabalho!
                         </p>
                         <div>
-                            <Link href={route("proposal.review")}>
-                                <PrimaryButton className="mt-2">
-                                    Ver Propostas
-                                </PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("proposal.review")} className="mt-2">
+                                Ver Propostas
+                            </PrimaryButton>
                         </div>
                     </div>
                     <div className="flex-[1.5]">

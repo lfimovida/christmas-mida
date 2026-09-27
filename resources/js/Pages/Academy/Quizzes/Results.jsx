@@ -851,13 +851,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mt-6">
                         <div className="flex flex-col sm:flex-row justify-between gap-4">
                             {traineeId ? (
-                                <Link href={getTraineeShowRoute()}>
-                                    <SecondaryButton>Voltar ao Formando</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={getTraineeShowRoute()}>Voltar ao Formando</SecondaryButton>
                             ) : (
-                                <Link href={route('academy.quizzes.show', quiz.id)}>
-                                    <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.quizzes.show', quiz.id)}>Voltar ao Teste de Avaliação</SecondaryButton>
                             )}
                         </div>
                     </div>

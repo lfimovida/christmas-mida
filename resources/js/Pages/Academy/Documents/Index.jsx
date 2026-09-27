@@ -131,9 +131,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Documentos da Academia</h2>
-                        <Link href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>
-                            <PrimaryButton>+ Carregar Documento</PrimaryButton>
-                        </Link>
+                        <PrimaryButton href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>+ Carregar Documento</PrimaryButton>
                     </div>
 
                     {/* Filters */}
@@ -397,9 +395,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 </svg>
                                 <p className="text-gray-500 mt-4 mb-4">Não há documentos disponíveis.</p>
                                 <p className="text-neutral-600 text-sm mb-4">Os documentos da academia aparecerão aqui quando forem carregados.</p>
-                                <Link href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>
-                                    <PrimaryButton>Carregar Primeiro Documento</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>Carregar Primeiro Documento</PrimaryButton>
                             </div>
                         )}
                     </div>

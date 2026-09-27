@@ -1011,9 +1011,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Teste de Avaliação</h2>
-                        <Link href={route(`${routePrefix}.index`)}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(`${routePrefix}.index`)}>Voltar</SecondaryButton>
                     </div>
 
                     <form onSubmit={(e) => e.preventDefault()}>
@@ -1437,9 +1435,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
                                 {isDraftOnly ? (
                                     <>
                                         <div className="flex gap-4">
-                                            <Link href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>
-                                                <SecondaryButton>Cancelar</SecondaryButton>
-                                            </Link>
+                                            <SecondaryButton href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>Cancelar</SecondaryButton>
                                             <PrimaryButton
                                                 type="button"
                                                 onClick={handleSaveDraft}
@@ -1461,9 +1457,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
                                             {processing ? 'A guardar...' : 'Guardar Rascunho'}
                                         </SecondaryButton>
                                         <div className="flex gap-4">
-                                            <Link href={route(`${routePrefix}.index`)}>
-                                                <SecondaryButton>Cancelar</SecondaryButton>
-                                            </Link>
+                                            <SecondaryButton href={route(`${routePrefix}.index`)}>Cancelar</SecondaryButton>
                                             <PrimaryButton
                                                 type="button"
                                                 onClick={handleCreateTest}

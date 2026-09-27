@@ -62,9 +62,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             </div>
                             <p className="text-gray-600 mt-1">{quiz.titulo}</p>
                         </div>
-                        <Link href={route(`${routePrefix}.show`, quiz.id)}>
-                            <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(`${routePrefix}.show`, quiz.id)}>Voltar ao Teste de Avaliação</SecondaryButton>
                     </div>
 
                     {/* Automatic Assignment Warning */}

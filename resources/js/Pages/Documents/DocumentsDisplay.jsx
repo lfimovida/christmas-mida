@@ -6,6 +6,7 @@ import { IoDownloadOutline } from "react-icons/io5";
 import { IoChevronForward } from "react-icons/io5";
 import { IoSearch, IoClose } from "react-icons/io5";
 import { router } from "@inertiajs/react";
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 
 const capitalizeFirstLetter = (str) => {
     if (!str) return ""; // Handle empty strings
@@ -353,8 +354,8 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 return (
                                     <div
                                         key={item}
-                                        className="cursor-pointer grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
-                                        onClick={() => enterFolder(item)}
+                                        className={`cursor-pointer grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center rounded-lg ${PRESSABLE_FOCUS}`}
+                                        {...pressable(() => enterFolder(item), `Abrir a pasta ${item}`)}
                                     >
                                         <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoMdFolder

@@ -100,9 +100,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">As minhas turmas</h3>
-                                <Link href={route('academy.trainer.classes.index')}>
-                                    <SecondaryButton className="text-sm">Ver todas</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.trainer.classes.index')} className="text-sm">Ver todas</SecondaryButton>
                             </div>
                             {myClasses && myClasses.length > 0 ? (
                                 <div className="space-y-3">
@@ -140,9 +138,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">Próximos eventos</h3>
-                                <Link href={route('academy.trainer.schedule.index')}>
-                                    <SecondaryButton className="text-sm">Ver calendário</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.trainer.schedule.index')} className="text-sm">Ver calendário</SecondaryButton>
                             </div>
                             {upcomingSchedule && upcomingSchedule.length > 0 ? (
                                 <div className="space-y-3">

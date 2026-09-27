@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { IoChevronDown, IoChevronUp, IoPeople, IoPersonOutline, IoAdd, IoRemove, IoRefresh, IoMove } from "react-icons/io5";
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
+import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
 
 const ROLE_LABELS = {
     Consultant: "Consultor(a)",
@@ -88,8 +89,10 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
     return (
         <div
             {...dragProps}
-            onClick={() => hasChildren && onToggle()}
-            className={`relative w-52 rounded-xl border border-gray-200 ${style.tint} shadow-sm overflow-hidden transition-all hover:shadow-md ${
+            {...(hasChildren
+                ? { ...pressable(() => onToggle()), "aria-expanded": !!expanded }
+                : {})}
+            className={`relative w-52 rounded-xl border border-gray-200 ${style.tint} shadow-sm overflow-hidden transition-all hover:shadow-md ${PRESSABLE_FOCUS} ${
                 canEdit ? "cursor-grab active:cursor-grabbing" : hasChildren ? "cursor-pointer" : ""
             } ${beingDragged ? "opacity-40" : ""} ${ringClass}`}
         >

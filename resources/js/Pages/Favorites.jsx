@@ -96,7 +96,7 @@ export default function Favorites({ houses: initialHouses }) {
                             className="w-auto h-12 sm:h-16 lg:h-20"
                         />
                     </Link>
-                    <Link href={route("login")}>
+                    <Link href={route("login")} aria-label="Iniciar sessão para ver os favoritos" className="inline-flex p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                         <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                     </Link>
                 </header>
@@ -137,11 +137,9 @@ export default function Favorites({ houses: initialHouses }) {
                                 <p className="text-neutral-600 text-lg mb-4">
                                     Ainda não tem propriedades favoritas.
                                 </p>
-                                <Link href={route("real-estate")}>
-                                    <PrimaryButton>
-                                        Explorar Propriedades
-                                    </PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route("real-estate")}>
+                                    Explorar Propriedades
+                                </PrimaryButton>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 sm:gap-8">

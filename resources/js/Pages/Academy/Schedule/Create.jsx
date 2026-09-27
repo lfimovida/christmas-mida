@@ -89,9 +89,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Agendamento</h2>
-                        <Link href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>
-                            <SecondaryButton>Voltar</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>Voltar</SecondaryButton>
                     </div>
 
                     {/* Form */}

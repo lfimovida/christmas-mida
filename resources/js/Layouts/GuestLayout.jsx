@@ -2,8 +2,8 @@ import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function GuestLayout({ title, children }) {
     const { auth } = usePage().props;
@@ -30,7 +30,7 @@ export default function GuestLayout({ title, children }) {
                             <div className="inline-flex items-center space-x-6">
                                 {isAuthenticated ? (
                                     <Dropdown>
-                                        <Dropdown.Trigger>
+                                        <Dropdown.Trigger label="Menu da conta">
                                             <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                                         </Dropdown.Trigger>
 
@@ -49,9 +49,7 @@ export default function GuestLayout({ title, children }) {
                                         </Dropdown.Content>
                                     </Dropdown>
                                 ) : (
-                                    <Link href={route("login")}>
-                                        <FaUser className="w-[30px] h-[30px] text-white" />
-                                    </Link>
+                                    <LoginIconLink iconClassName="w-[30px] h-[30px] text-white" />
                                 )}
                             </div>
                         </div>

@@ -1,5 +1,6 @@
 import { router } from "@inertiajs/react";
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
+import { useFocusTrap } from "@/lib/focusTrap";
 import { FaStar, FaTimes, FaExclamationTriangle, FaHourglassEnd, FaTimes as FaClose } from "react-icons/fa";
 import { PersonIcon } from "@/Components/Icons";
 import PriorityIcon from "./PriorityIcon";
@@ -57,6 +58,9 @@ function SideMenu({
     const [internalOpen, setInternalOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalOpen;
     const setMenuOpen = setIsMobileMenuOpen || setInternalOpen;
+    // LF-100369 B6 — diálogo no telemóvel: Tab preso, Esc fecha.
+    const mobilePanelRef = useRef(null);
+    useFocusTrap(mobilePanelRef, menuOpen, { onEscape: () => setMenuOpen(false) });
     const [showMoreConsultants, setShowMoreConsultants] = useState(false);
 
     const go = (url) => {
@@ -140,12 +144,12 @@ function SideMenu({
 
     return (
         <>
-            <div className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${menuOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}>
+            <div className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${menuOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`} inert={menuOpen ? undefined : ""}>
                 <div className="fixed inset-0 bg-black/50" onClick={() => setMenuOpen(false)} />
-                <div className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${menuOpen ? "translate-x-0" : "-translate-x-full"}`} onClick={(e) => e.stopPropagation()}>
+                <div ref={mobilePanelRef} role="dialog" aria-modal="true" aria-labelledby="re-side-menu-title" className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${menuOpen ? "translate-x-0" : "-translate-x-full"}`} onClick={(e) => e.stopPropagation()}>
                     <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 className="text-primary font-bold text-lg">Processos de Imobiliário</h2>
-                        <button onClick={() => setMenuOpen(false)} className="p-2 hover:bg-gray-100 rounded-lg" aria-label="Fechar menu"><FaClose className="w-5 h-5 text-gray-600" /></button>
+                        <h2 id="re-side-menu-title" className="text-primary font-bold text-lg">Processos de Imobiliário</h2>
+                        <button type="button" onClick={() => setMenuOpen(false)} className="p-3 hover:bg-gray-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Fechar menu"><FaClose className="w-5 h-5 text-gray-600" /></button>
                     </div>
                     <div className="flex-1 overflow-hidden">{content(true)}</div>
                 </div>

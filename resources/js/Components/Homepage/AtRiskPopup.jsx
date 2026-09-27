@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
+import { useFocusTrap } from '@/lib/focusTrap';
 
 // Pop-up de prioridade alta: apólices em risco de cancelamento por atraso de
 // pagamento. Cinco níveis de gravidade, cada um com o seu design/mensagem:
@@ -93,9 +94,9 @@ function MbBox({ amount, entity, reference }) {
     );
     return (
         <div className="mx-auto mt-5 max-w-sm rounded-2xl bg-white p-4 flex items-center gap-4 shadow-inner">
-            <div className="shrink-0 w-16 h-16 rounded-xl bg-gray-50 border border-gray-200 flex flex-col items-center justify-center">
+            <div className="shrink-0 w-24 h-16 rounded-xl bg-gray-50 border border-gray-200 flex flex-col items-center justify-center">
                 <span className="text-[#003DA5] font-black text-xl leading-none">MB</span>
-                <span className="text-[7px] font-bold text-neutral-600 mt-0.5 tracking-wider">MULTIBANCO</span>
+                <span className="text-xs font-bold text-neutral-600 mt-0.5">MULTIBANCO</span>
             </div>
             <div className="flex-1 space-y-1.5">
                 <Row label="Entidade" value={entity} />
@@ -131,7 +132,7 @@ function PolicyRow({ policy, onClose }) {
             <p className="mt-2 text-xs sm:text-sm opacity-95">{cfg.body}</p>
             {cfg.mb && <MbBox amount={policy.amount} entity={policy.entity} reference={policy.reference} />}
             <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={onClose} className="bg-black text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-black/80 transition-colors">
+                <button type="button" onClick={onClose} className="border-2 border-white text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                     Fechar
                 </button>
                 <ProcessLink url={policy.process_url} onOpen={onClose} className="px-5 py-2 text-sm" />
@@ -168,7 +169,10 @@ export default function AtRiskPopup() {
     const [hiddenNow, setHiddenNow] = useState(false);
 
     const titleRef = useRef(null);
+    const dialogRef = useRef(null);
     const open = pending.length > 0 && !hiddenNow;
+    // LF-100369 U12 — o Tab já não foge para trás do fundo escuro.
+    useFocusTrap(dialogRef, open);
     const mode = pending.length === 1 ? `one:${idOf(pending[0])}` : `list`;
 
     useEffect(() => {
@@ -199,6 +203,7 @@ export default function AtRiskPopup() {
         return (
             <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
                 <div
+                    ref={dialogRef}
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="at-risk-popup-title"
@@ -216,7 +221,7 @@ export default function AtRiskPopup() {
                     {cfg.mb && <MbBox amount={current.amount} entity={current.entity} reference={current.reference} />}
 
                     <div className="mt-8 flex flex-wrap justify-center gap-3">
-                        <button type="button" onClick={close} className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
+                        <button type="button" onClick={close} className="border-2 border-white text-white px-8 py-3 rounded-full font-bold hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                             Fechar
                         </button>
                         {/* Opens this policy, not the whole at-risk list (LF-100240). */}
@@ -232,6 +237,7 @@ export default function AtRiskPopup() {
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="at-risk-popup-title"
@@ -251,7 +257,7 @@ export default function AtRiskPopup() {
                 </ul>
 
                 <div className="mt-5 flex justify-center">
-                    <button type="button" onClick={() => dismiss(pending)} className="bg-black text-white px-10 py-3 rounded-full font-bold hover:bg-black/80 transition-colors">
+                    <button type="button" onClick={() => dismiss(pending)} className="border-2 border-gray-900 text-gray-900 px-10 py-3 rounded-full font-bold hover:bg-gray-900/5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
                         Fechar tudo
                     </button>
                 </div>

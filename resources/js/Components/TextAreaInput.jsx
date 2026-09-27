@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useId, useEffect, useRef } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 
 export default forwardRef(function TextAreaInput(
@@ -16,6 +16,11 @@ export default forwardRef(function TextAreaInput(
     ref
 ) {
     const input = ref ? ref : useRef();
+    // LF-100369 C1 — o título sai como <label htmlFor> e o erro fica ligado ao
+    // campo (aria-describedby): sem isto o input não tinha nome acessível.
+    const autoId = useId();
+    const fieldId = props.id ?? autoId;
+    const errorId = `${fieldId}-error`;
 
     useEffect(() => {
         if (isFocused) {
@@ -26,6 +31,8 @@ export default forwardRef(function TextAreaInput(
     return (
         <div className="flex flex-col">
             <TitleWithErrorInput
+                htmlFor={fieldId}
+                errorId={errorId}
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
@@ -35,14 +42,17 @@ export default forwardRef(function TextAreaInput(
 
             <textarea
                 {...props}
+                id={fieldId}
+                aria-invalid={errorMessage ? true : undefined}
+                aria-describedby={errorMessage ? errorId : undefined}
                 type={type}
                 className={
-                    "focus:ring-0 rounded-3xl min-h-[6rem] mt-1 block w-full bg-primary-light text-black " +
+                    "rounded-3xl min-h-[6rem] mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 "
+                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
                         : className.includes('border')
-                            ? "focus:ring-0 "
-                            : "border-none focus:border-none focus:ring-0 ") +
+                            ? "focus:ring-2 focus:ring-accent "
+                            : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
                     (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className

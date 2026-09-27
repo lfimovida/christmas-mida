@@ -213,9 +213,7 @@ export default function Dashboard({
                             <div className="bg-white rounded-lg shadow-sm p-6">
                                 <div className="flex justify-between items-center mb-4">
                                     <h3 className="text-lg font-semibold text-gray-800">Candidatos Pendentes</h3>
-                                    <Link href={route('academy.candidates.index')}>
-                                        <SecondaryButton className="text-sm">Ver Todos</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route('academy.candidates.index')} className="text-sm">Ver Todos</SecondaryButton>
                                 </div>
                                 <div className="space-y-3">
                                     {recentCandidates.map((candidate) => (
@@ -241,9 +239,7 @@ export default function Dashboard({
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">Turmas Ativas</h3>
-                                <Link href={route('academy.classes.index')}>
-                                    <SecondaryButton className="text-sm">Ver Todas</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.classes.index')} className="text-sm">Ver Todas</SecondaryButton>
                             </div>
                             {activeFormations && activeFormations.length > 0 ? (
                                 <div className="space-y-3">
@@ -287,9 +283,7 @@ export default function Dashboard({
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">Próximos Agendamentos</h3>
-                                <Link href={route('academy.schedule.index')}>
-                                    <SecondaryButton className="text-sm">Ver Calendário</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.schedule.index')} className="text-sm">Ver Calendário</SecondaryButton>
                             </div>
                             {upcomingSchedule && upcomingSchedule.length > 0 ? (
                                 <div className="space-y-3">
@@ -321,9 +315,7 @@ export default function Dashboard({
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">Formandos Recentes</h3>
-                                <Link href={route('academy.trainees.index')}>
-                                    <SecondaryButton className="text-sm">Ver Todos</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route('academy.trainees.index')} className="text-sm">Ver Todos</SecondaryButton>
                             </div>
                             {recentTrainees && recentTrainees.length > 0 ? (
                                 <div className="space-y-3">
@@ -403,12 +395,8 @@ export default function Dashboard({
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                                 <h3 className="text-lg font-semibold text-gray-800">Acompanhamentos Recentes</h3>
                                 <div className="flex gap-2">
-                                    <Link href={route('post-training-followup.record.create')}>
-                                        <PrimaryButton className="text-sm">Registar Acompanhamento</PrimaryButton>
-                                    </Link>
-                                    <Link href={route('post-training-followup.index')}>
-                                        <SecondaryButton className="text-sm">Ver Todos</SecondaryButton>
-                                    </Link>
+                                    <PrimaryButton href={route('post-training-followup.record.create')} className="text-sm">Registar Acompanhamento</PrimaryButton>
+                                    <SecondaryButton href={route('post-training-followup.index')} className="text-sm">Ver Todos</SecondaryButton>
                                 </div>
                             </div>
                             {recentAcompanhamentos && recentAcompanhamentos.length > 0 ? (

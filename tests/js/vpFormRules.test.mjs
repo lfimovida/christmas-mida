@@ -225,7 +225,7 @@ test("PaymentSplittingSelector: a mensagem sai debaixo do campo Fracionamento, e
     const withError = html(Sel, { paymentSplittings: SPLITTINGS, onChange() {}, errorMessage: REQUIRED });
     assert.equal(count(text(withError), REQUIRED), 1, "a mensagem aparece exactamente uma vez");
     assert.ok(text(withError).indexOf("Fracionamento") < text(withError).indexOf(REQUIRED), "a mensagem vem depois do rótulo");
-    assert.match(withError, /<input[^>]*border-red-500/, "o campo fica com contorno vermelho");
+    assert.match(withError, /<select[^>]*border-red-500/, "o campo fica com contorno vermelho");
     const clean = html(Sel, { paymentSplittings: SPLITTINGS, onChange() {} });
     assert.equal(count(text(clean), REQUIRED), 0);
     assert.doesNotMatch(clean, /border-red-500/);

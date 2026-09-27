@@ -44,9 +44,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
             header={
                 <div className="flex justify-between items-center">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">Editar Turma</h2>
-                    <Link href={showRoute(classItem.id)}>
-                        <SecondaryButton>Voltar</SecondaryButton>
-                    </Link>
+                    <SecondaryButton href={showRoute(classItem.id)}>Voltar</SecondaryButton>
                 </div>
             }
         >
@@ -180,9 +178,7 @@ export default function Edit({ auth, class: classItem, trainers, additional_trai
                             </div>
 
                             <div className="flex justify-end gap-4">
-                                <Link href={showRoute(classItem.id)}>
-                                    <SecondaryButton>Cancelar</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={showRoute(classItem.id)}>Cancelar</SecondaryButton>
                                 <PrimaryButton type="submit" disabled={processing}>
                                     {processing ? 'A atualizar...' : 'Atualizar Turma'}
                                 </PrimaryButton>

@@ -54,11 +54,9 @@ export default function Index({ auth, submissions }) {
                                                 </div>
                                                 <div className="flex items-center gap-3">
                                                     {getStatusBadge(submission.status)}
-                                                    <Link href={route('my-post-training-followup.show', submission.id)}>
-                                                        <SecondaryButton>
-                                                            {submission.status === 'sent' ? 'Preencher' : 'Continuar'}
-                                                        </SecondaryButton>
-                                                    </Link>
+                                                    <SecondaryButton href={route('my-post-training-followup.show', submission.id)}>
+                                                        {submission.status === 'sent' ? 'Preencher' : 'Continuar'}
+                                                    </SecondaryButton>
                                                 </div>
                                             </div>
                                         </div>
@@ -85,9 +83,7 @@ export default function Index({ auth, submissions }) {
                                                 </div>
                                                 <div className="flex items-center gap-3">
                                                     {getStatusBadge(submission.status)}
-                                                    <Link href={route('my-post-training-followup.show', submission.id)}>
-                                                        <SecondaryButton>Ver</SecondaryButton>
-                                                    </Link>
+                                                    <SecondaryButton href={route('my-post-training-followup.show', submission.id)}>Ver</SecondaryButton>
                                                 </div>
                                             </div>
                                         </div>

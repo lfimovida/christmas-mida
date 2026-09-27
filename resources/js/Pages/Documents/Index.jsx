@@ -172,9 +172,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                         <p className="text-gray-500 text-lg">
                                             Ainda não há documentos criados.
                                         </p>
-                                        <Link href={route("documents.create")} className="mt-4 inline-block">
-                                            <PrimaryButton>Criar Primeiro Documento</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("documents.create")} className="mt-4 inline-block">Criar Primeiro Documento</PrimaryButton>
                                     </div>
                                 )}
                             </div>

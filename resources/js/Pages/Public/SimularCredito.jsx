@@ -5,7 +5,8 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import SimulationFields from "@/Components/CreditSimulator/SimulationFields";
-import { FaUser, FaSpinner } from "react-icons/fa";
+import { FaSpinner } from "react-icons/fa";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 // LF-264 / LF-100171 — simulador de crédito público. Os resultados aparecem
 // SEM pedir nome nem contactos (decisão do Francisco, 02/09: «os dados do
@@ -51,9 +52,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                             <ApplicationLogo src="img/logo.png" className="w-auto h-12 sm:h-16 md:h-20" />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">

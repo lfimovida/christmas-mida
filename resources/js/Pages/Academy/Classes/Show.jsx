@@ -129,13 +129,9 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
                             {canEdit && (
-                                <Link href={route(isTrainer ? 'academy.trainer.classes.edit' : 'academy.classes.edit', classItem.id)}>
-                                    <SecondaryButton>Editar</SecondaryButton>
-                                </Link>
+                                <SecondaryButton href={route(isTrainer ? 'academy.trainer.classes.edit' : 'academy.classes.edit', classItem.id)}>Editar</SecondaryButton>
                             )}
-                            <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            <SecondaryButton href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>Voltar</SecondaryButton>
                         </div>
                     </div>
 

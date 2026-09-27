@@ -3,6 +3,8 @@ import LoginLayout from "@/Layouts/LoginLayout";
 import LoginButton from "@/Components/Login/LoginButton";
 import LoginInput from "@/Components/Login/LoginInput";
 import { Head, Link, useForm } from "@inertiajs/react";
+import { useRef } from "react";
+import { createSubmitGuard } from "@/lib/submitGuard";
 
 export default function Login({ status, canResetPassword }) {
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -11,26 +13,42 @@ export default function Login({ status, canResetPassword }) {
         remember: false,
     });
 
+    // LF-100369 D6 — um clique, um POST (ver lib/submitGuard).
+    const guard = useRef(createSubmitGuard()).current;
+
     const submit = (e) => {
         e.preventDefault();
 
-        post(route("login"), {
-            onFinish: () => reset("password"),
-        });
+        guard.run((release) =>
+            post(route("login"), {
+                onFinish: () => {
+                    reset("password");
+                    release();
+                },
+            }),
+        );
     };
 
     return (
         <LoginLayout>
-            <Head title="Log in" />
+            <Head title="Iniciar sessão" />
 
-            <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+            <h1 className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
                 <span className="sm:text-5xl text-3xl font-black uppercase text-white">
                     Olá,
                 </span>
                 <span className="sm:text-3xl text-xl font-black uppercase text-white">
-                    Bem vindo/a de volta
+                    Bem-vindo/a de volta
                 </span>
-            </div>
+            </h1>
+
+            {/* D6 — a mensagem de «palavra-passe redefinida» chegava aqui e
+                nunca era desenhada. */}
+            {status && (
+                <p role="status" className="mt-6 text-center text-sm font-medium text-green-400">
+                    {status}
+                </p>
+            )}
 
             <div className="flex justify-center">
                 <div className="mt-10  inline-flex justify-center items-center px-4 py-1 mx-auto">
@@ -48,6 +66,7 @@ export default function Login({ status, canResetPassword }) {
                             name="email"
                             value={data.email}
                             autoComplete="username"
+                            label="Email"
                             onChangeCallback={(e) =>
                                 setData("email", e.target.value)
                             }
@@ -60,6 +79,7 @@ export default function Login({ status, canResetPassword }) {
                             name="password"
                             value={data.password}
                             autoComplete="current-password"
+                            label="Palavra-passe"
                             onChangeCallback={(e) =>
                                 setData("password", e.target.value)
                             }
@@ -87,14 +107,14 @@ export default function Login({ status, canResetPassword }) {
                                     href={route("password.request")}
                                     className="underline text-sm text-white"
                                 >
-                                    Esqueci a minha password
+                                    Esqueci-me da palavra-passe
                                 </Link>
                             </div>
                         )}
 
                         <div className="flex mt-4 justify-center">
                             <LoginButton disabled={processing}>
-                                Login
+                                {processing ? "A entrar…" : "Entrar"}
                             </LoginButton>
                         </div>
                     </div>

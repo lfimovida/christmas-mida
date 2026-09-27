@@ -95,13 +95,9 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                             {(isAcademyDirector || (isTrainer && canEdit)) && (
                                 <>
                                     {quiz.is_active && (
-                                        <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
-                                            <PrimaryButton>Atribuir</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route(`${routePrefix}.assign-form`, quiz.id)}>Atribuir</PrimaryButton>
                                     )}
-                                    <Link href={route(`${routePrefix}.edit`, quiz.id)}>
-                                        <SecondaryButton>Editar</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={route(`${routePrefix}.edit`, quiz.id)}>Editar</SecondaryButton>
                                     {/* Actions Dropdown */}
                                     <div className="relative" ref={menuRef}>
                                         <SecondaryButton
@@ -152,9 +148,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                                     </div>
                                 </>
                             )}
-                            <Link href={route(`${routePrefix}.index`)}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            <SecondaryButton href={route(`${routePrefix}.index`)}>Voltar</SecondaryButton>
                         </div>
                     </div>
 

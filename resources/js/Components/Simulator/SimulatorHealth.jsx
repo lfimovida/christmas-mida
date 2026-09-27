@@ -176,7 +176,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     message={errors.generic}
                                 />
                             )}
-                            <div>
+                            <label className="inline-flex items-center min-h-11 cursor-pointer">
                                 <Checkbox
                                     className="bg-gray-100 p-3 checked:bg-primary"
                                     onClick={() => {
@@ -192,7 +192,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                 <span className="p-4">
                                     Este seguro é para si?
                                 </span>
-                            </div>
+                            </label>
 
                             {hasPolicyholder && (
                                 <div className="p-2 md:p-4 w-full md:w-1/4 rounded-3xl">
@@ -209,7 +209,9 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                             )}
                         </div>
                         <div className="p-2 md:p-4 mt-2 pb-2 text-primary">
-                            <div className="flex items-center cursor-pointer" onClick={toggleHousehold}>
+                            {/* LF-100369 C2 — <label>: dá nome à caixa e o clique no
+                                texto chega à caixa sem um segundo handler. */}
+                            <label className="flex items-center cursor-pointer">
                                 <Checkbox
                                     className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
                                     checked={householdSelected}
@@ -219,7 +221,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     Adicione o seu agregado familiar e beneficie
                                     de descontos
                                 </span>
-                            </div>
+                            </label>
                         </div>
 
                         {householdSelected &&

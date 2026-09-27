@@ -29,7 +29,8 @@ export default forwardRef(function NifInput(
     const autoId = useId();
     const inputId = props.id || `nif-${autoId}`;
     const hintId = hint ? `${inputId}-hint` : undefined;
-    const describedBy = [props["aria-describedby"], hintId].filter(Boolean).join(" ") || undefined;
+    const errorId = errorMessage ? `${inputId}-error` : undefined;
+    const describedBy = [props["aria-describedby"], hintId, errorId].filter(Boolean).join(" ") || undefined;
 
     const handleInputChange = (e) => {
         let newValue = e.target.value;
@@ -71,17 +72,20 @@ export default forwardRef(function NifInput(
                 disabled={disabled}
                 noUppercase={noUppercase}
                 htmlFor={inputId}
+                errorId={`${inputId}-error`}
             />
             <input
                 {...props}
                 id={inputId}
                 aria-describedby={describedBy}
+                aria-invalid={errorMessage ? true : undefined}
                 type="text"
+                inputMode={isForeign ? "text" : "numeric"}
                 className={
-                    "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
+                    "rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : "border-none focus:border-none focus:ring-0 ") +
+                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
+                        : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
                     (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className
@@ -110,7 +114,7 @@ export default forwardRef(function NifInput(
             )}
 
             {errorPositionBottom &&
-                <InputError message={errorMessage} />
+                <InputError id={`${inputId}-error`} message={errorMessage} />
             }
         </div>
     );

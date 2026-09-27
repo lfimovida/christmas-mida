@@ -1,5 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router } from "@inertiajs/react";
+import { Head, Link, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 // LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
@@ -39,24 +39,26 @@ function PriorityLowIcon({ className = "" }) {
 
 // Priority Card Component
 function PriorityCard({ Icon, label, priority }) {
-    const handleClick = () => {
+    // LF-100369 B3 — os cartões eram <div onClick>: sem foco, por teclado não
+    // se abria nenhum processo. Um <Link> dá foco, Enter e nome de graça.
+    const priorityValue = (() => {
         const priorityMap = {
             "Alta": "alta",
             "Média": "media",
             "Baixa": "baixa"
         };
-        const priorityValue = priorityMap[label] || "alta";
-        router.visit(creditRoute('process.priority', { priority: priorityValue }));
-    };
+        return priorityMap[label] || "alta";
+    })();
 
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.priority', { priority: priorityValue })}
+                aria-label={`Prioridade ${label}`}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon className="w-12 sm:w-14 md:w-16" />
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
         </div>
     );
@@ -64,20 +66,18 @@ function PriorityCard({ Icon, label, priority }) {
 
 // Stage Component
 function Stage({ count, label }) {
-    const handleClick = () => {
-        // URL encode the stage label to handle spaces and special characters
-        const encodedStage = encodeURIComponent(label);
-        router.visit(creditRoute('process.stage', { stage: encodedStage }));
-    };
+    // URL encode the stage label to handle spaces and special characters
+    const encodedStage = encodeURIComponent(label);
 
     return (
         <div className="flex flex-col items-center">
-            <div
-                onClick={handleClick}
-                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+            <Link
+                href={creditRoute('process.stage', { stage: encodedStage })}
+                aria-label={`${label}: ${count}`}
+                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
-            </div>
+            </Link>
             <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
             </span>
@@ -87,18 +87,15 @@ function Stage({ count, label }) {
 
 // Issuer Card Component
 function IssuerCard({ id, name, isMe = false }) {
-    const handleClick = () => {
-        router.visit(creditRoute('process.issuer', { issuerId: id }));
-    };
-
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.issuer', { issuerId: id })}
+                aria-label={`Processos de ${name}`}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
                 {name}{isMe && <span className="text-gray-500"> (eu)</span>}
             </span>
@@ -109,21 +106,18 @@ function IssuerCard({ id, name, isMe = false }) {
 // Gestor(a) de Crédito Card Component (LF-148) — same shape and colours as
 // IssuerCard, so the grouping sections read as one family.
 function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
-    const handleClick = () => {
-        router.visit(creditRoute('process.credit-manager', { gcId: id }));
-    };
-
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.credit-manager', { gcId: id })}
+                aria-label={count > 0 ? `Processos de ${name}: ${count}` : `Processos de ${name}`}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-neutral-600' : 'text-accent-ink'}`} />
                 {count > 0 && (
                     <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent-ink'}`}>{count}</span>
                 )}
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
                 {name}{isMe && <span className="text-gray-500"> (eu)</span>}
             </span>
@@ -197,7 +191,7 @@ function RecusadosRgpdIcon({ className = "" }) {
 
 // Completed Card Component
 function CompletedCard({ Icon, label }) {
-    const handleClick = () => {
+    const status = (() => {
         // Map label to route status value
         const statusMap = {
             "Escriturados": "escriturados",
@@ -205,18 +199,18 @@ function CompletedCard({ Icon, label }) {
             "Cancelados": "cancelados",
             "Recusados RGPD": "recusados-rgpd",
         };
-        const status = statusMap[label] || label.toLowerCase();
-        router.visit(creditRoute('process.completed', { status: status }));
-    };
+        return statusMap[label] || label.toLowerCase();
+    })();
 
     return (
         <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            <Link
+                href={creditRoute('process.completed', { status: status })}
+                aria-label={label}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon />
-            </div>
+            </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
         </div>
     );
