@@ -98,6 +98,10 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
+            // /api/commission-policies, /api/commission-summary, mock-mode)
+            // também autenticam pela sessão: um Inactive não passa delas.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
 

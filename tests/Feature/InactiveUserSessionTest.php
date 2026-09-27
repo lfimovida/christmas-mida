@@ -212,4 +212,69 @@ class InactiveUserSessionTest extends TestCase
         $this->assertSame(1, DB::table('sessions')->where('user_id', $user->id)->count());
         $this->assertSame('tok-antes', $user->fresh()->remember_token);
     }
+
+    public function test_the_login_page_shows_the_message_without_a_redirect_loop(): void
+    {
+        // Um Inactive com a sessão aberta que abre o próprio login: é
+        // desligado, volta ao login UMA vez, e o segundo pedido (já visitante)
+        // desenha o login com a frase.
+        $user = $this->userWithRole('Inactive');
+        $this->actingAs($user)->get(route('login'))
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors(['email' => EnsureUserIsActive::MESSAGE]);
+        $this->assertGuest();
+        Auth::forgetGuards();
+
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('errors.email', EnsureUserIsActive::MESSAGE));
+    }
+
+    public function test_a_public_page_opens_as_a_guest_for_a_stale_inactive_session(): void
+    {
+        // Um ex-colaborador com a sessão (ou o cookie) antigo que abre um
+        // simulador público vê o simulador — como visitante — e não o login.
+        $user = $this->userWithRole('Inactive');
+        $this->actingAs($user)->get('/publico/simular/saude')->assertOk();
+        $this->assertGuest();
+    }
+
+    public function test_api_session_routes_refuse_an_inactive_user(): void
+    {
+        // Âncora: um activo lê as suas políticas de comissão pela API.
+        $active = $this->userWithRole('Consultant');
+        $this->actingAs($active)->getJson('/api/commission-policies')->assertOk();
+        Auth::forgetGuards();
+        $this->flushSession();
+
+        $user = $this->userWithRole('Inactive');
+        $this->actingAs($user)->getJson('/api/commission-policies')
+            ->assertStatus(403)
+            ->assertJson(['message' => EnsureUserIsActive::MESSAGE]);
+        $this->assertGuest();
+    }
+
+    public function test_re_archiving_an_inactive_user_does_not_end_sessions_again(): void
+    {
+        // Só a PASSAGEM a Inactive termina sessões. O spatie syncRoles tira
+        // os papéis e chama assignRole: sem a guarda, o assignRole interno via
+        // «sem papel → Inactive» e contava um re-arquivo como passagem.
+        config(['session.driver' => 'database']);
+        $user = $this->userWithRole('Consultant');
+        $user->forceFill(['remember_token' => 'tok-antes'])->saveQuietly();
+
+        // Âncora: a passagem a Inactive roda o token.
+        $user->syncRoles(['Inactive']);
+        $rotated = $user->fresh()->remember_token;
+        $this->assertNotSame('tok-antes', $rotated);
+
+        DB::table('sessions')->insert([
+            'id' => 'sess-r', 'user_id' => $user->id, 'ip_address' => '127.0.0.1',
+            'user_agent' => 'phpunit', 'payload' => base64_encode(serialize([])), 'last_activity' => time(),
+        ]);
+        $user->fresh()->syncRoles(['Inactive']);
+
+        $this->assertSame($rotated, $user->fresh()->remember_token);
+        $this->assertSame(1, DB::table('sessions')->where('user_id', $user->id)->count());
+    }
 }

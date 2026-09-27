@@ -88,6 +88,13 @@ class User extends Authenticatable
      */
     public function assignRole(...$roles)
     {
+        // Dentro de syncRoles: o spatie tira os papéis e chama este método;
+        // o estado «antes» já foi lido lá fora (aqui seria sempre «sem papel»,
+        // e um re-arquivo contaria como passagem a Inactive).
+        if ($this->syncingRoles) {
+            return $this->spatieAssignRole(...$roles);
+        }
+
         $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
@@ -99,12 +106,20 @@ class User extends Authenticatable
     public function syncRoles(...$roles)
     {
         $wasInactive = $this->exists && $this->hasRole('Inactive');
-        $result = $this->spatieSyncRoles(...$roles);
+        $this->syncingRoles = true;
+        try {
+            $result = $this->spatieSyncRoles(...$roles);
+        } finally {
+            $this->syncingRoles = false;
+        }
         $this->ensureMicrositeSlug();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
     }
+
+    /** LF-100349 — true enquanto o spatie syncRoles chama o assignRole. */
+    private bool $syncingRoles = false;
 
     /**
      * LF-100349 — no momento em que um utilizador PASSA a Inactive (arquivar,
