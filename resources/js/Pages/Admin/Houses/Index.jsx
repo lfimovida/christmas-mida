@@ -369,7 +369,8 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         >
                                                             Editar
                                                         </Link>
-                                                        {house.status === 'approved' && (
+                                                        {/* LF-100348: o agente pode desativar a sua casa; ativar é da gestão */}
+                                                        {house.status === 'approved' && (!isRealEstateAgent || house.is_active) && (
                                                             <button
                                                                 onClick={() => handleToggleActive(house.id, house.location, house.is_active)}
                                                                 className={`px-4 py-2 rounded-full font-bold transition-colors text-center text-sm ${

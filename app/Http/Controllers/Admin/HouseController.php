@@ -12,6 +12,7 @@ use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 
 class HouseController extends Controller
@@ -218,6 +219,7 @@ class HouseController extends Controller
     public function edit($id)
     {
         $house = House::with(['images', 'agent', 'documents'])->findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348: só o agente dono ou a gestão
 
         $agents = User::role('RealEstateAgent')->get()->map(function ($user) {
             return [
@@ -287,6 +289,7 @@ class HouseController extends Controller
     public function update(Request $request, $id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
 
         // Ensure listing_type is present, default to existing value if not provided
         if (!$request->has('listing_type') || $request->listing_type === '') {
@@ -345,9 +348,21 @@ class HouseController extends Controller
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
         $isRealEstateAgent = $userRole === 'RealEstateAgent';
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
+        $isManager = \App\Policies\HousePolicy::isManager($user);
 
         $houseData = $validated;
+
+        // LF-100348: o agente não reatribui a casa (nem directamente, nem por
+        // uma alteração pendente que a gestão aprovaria sem ver) e não a põe
+        // no ar — numa casa ainda não aprovada o update abaixo gravava o
+        // `is_active` do pedido directamente, sem aprovação. Numa casa
+        // aprovada, desactivar continua a ser uma alteração para aprovação.
+        if (! $isManager) {
+            unset($houseData['agent_id']);
+            if ($house->status !== 'approved') {
+                unset($houseData['is_active']);
+            }
+        }
         // Only managers and the agent who owns the house can update private_notes
         if (!($isManager || ($isRealEstateAgent && $house->agent_id === $user->id))) {
             unset($houseData['private_notes']);
@@ -559,6 +574,7 @@ class HouseController extends Controller
     public function destroy($id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('delete', $house); // LF-100348: só a gestão apaga
 
         // Delete images
         foreach ($house->images as $image) {
@@ -587,6 +603,8 @@ class HouseController extends Controller
     public function toggleActive($id)
     {
         $house = House::findOrFail($id);
+        // LF-100348: o agente dono pode tirar do ar; pôr no ar é da gestão.
+        Gate::authorize('toggleActive', $house);
         $house->is_active = !$house->is_active;
         $house->save();
 
@@ -599,6 +617,7 @@ class HouseController extends Controller
     public function uploadDocument(Request $request, $id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
 
         $validated = $request->validate([
             'file' => 'required|file|max:16384', // 16MB max
@@ -656,6 +675,7 @@ class HouseController extends Controller
     public function deleteDocument(Request $request, $id, $documentId)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
         $document = Document::findOrFail($documentId);
 
         if ($document->house_id !== $house->id) {
@@ -681,15 +701,8 @@ class HouseController extends Controller
      */
     public function approve(Request $request, $id)
     {
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
-
-        if (!$isManager) {
-            abort(403, 'Apenas gestores podem aprovar casas.');
-        }
-
         $house = House::findOrFail($id);
+        Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
         // If there are pending changes, apply them
         if ($house->hasPendingChanges()) {
@@ -720,15 +733,8 @@ class HouseController extends Controller
      */
     public function reject(Request $request, $id)
     {
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
-
-        if (!$isManager) {
-            abort(403, 'Apenas gestores podem rejeitar casas.');
-        }
-
         $house = House::findOrFail($id);
+        Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
         $validated = $request->validate([
             'rejection_reason' => 'nullable|string|max:500',
