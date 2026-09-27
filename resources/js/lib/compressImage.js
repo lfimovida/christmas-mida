@@ -59,12 +59,7 @@ export async function compressImage(file, options = {}) {
 export async function maybeCompressImage(file) {
     if (!file.type.startsWith('image/')) return file;
     try {
-        const originalSizeMB = (file.size / (1024 * 1024)).toFixed(1);
         const compressed = await compressImage(file);
-        const compressedSizeMB = (compressed.size / (1024 * 1024)).toFixed(1);
-        if (parseFloat(originalSizeMB) > parseFloat(compressedSizeMB)) {
-            console.info(`Compressed: ${originalSizeMB}MB → ${compressedSizeMB}MB`);
-        }
 
         // Safety net: if the compressed image still exceeds 16MB (the server
         // upload limit), reject it so the caller can show an error.
@@ -78,7 +73,7 @@ export async function maybeCompressImage(file) {
         return compressed;
     } catch (err) {
         if (err?.imageTooLarge) throw err; // caller shows error UI
-        console.warn('Compression failed, using original', err);
+        console.warn('Compression failed, using original', err?.message);
         return file;
     }
 }

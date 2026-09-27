@@ -11,6 +11,8 @@ import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/Sort
 import StatusSelect from "@/Components/ProcessManagement/StatusSelect";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -187,8 +189,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             "Recusados RGPD": "recusados-rgpd",
         };
         const routeStatus = statusToRoute[consultant.status] || consultant.status.toLowerCase();
-        const url = route('process.detail', { processId: consultant.processId });
-        router.visit(`${url}?from=completed&filter=${encodeURIComponent(routeStatus)}`);
+        // LF-1374 — a ida para o detalhe leva o estreitamento, senão o Voltar
+        // lá de dentro não tem por onde o reconstruir e a volta cai no quadro
+        // inteiro. `from`/`filter` já viajavam pela mesma razão: são a mesma
+        // migalha de pão, uma para a PÁGINA e outra para as PESSOAS.
+        router.visit(creditRoute('process.detail', {
+            processId: consultant.processId,
+            from: 'completed',
+            filter: routeStatus,
+        }));
     };
 
     const handleMobileMenuClick = (e) => {
@@ -605,7 +614,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };
@@ -676,7 +685,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                     {/* Top Row: Back Button + Menu Button */}
                                     <div className="flex justify-between items-center">
                                         <button
-                                            onClick={() => router.visit(route('processes'))}
+                                            onClick={() => router.visit(creditRoute('processes'))}
                                             className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
                                         >
                                             <FaArrowLeft className="w-4 h-4" />

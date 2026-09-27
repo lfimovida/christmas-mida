@@ -1,5 +1,7 @@
 import { router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
+// LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
@@ -273,7 +275,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.priority', { priority }));
+            router.visit(creditRoute('process.priority', { priority }));
         }, 50);
     };
 
@@ -284,7 +286,7 @@ function ProcessManagementSideMenu({
         const encodedStage = encodeURIComponent(stageLabel);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.stage', { stage: encodedStage }));
+            router.visit(creditRoute('process.stage', { stage: encodedStage }));
         }, 50);
     };
 
@@ -293,7 +295,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.completed', { status: completedStatus }));
+            router.visit(creditRoute('process.completed', { status: completedStatus }));
         }, 50);
     };
 
@@ -302,7 +304,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.issuer', { issuerId }));
+            router.visit(creditRoute('process.issuer', { issuerId }));
         }, 50);
     };
 
@@ -311,7 +313,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.credit-manager.unassigned'));
+            router.visit(creditRoute('process.credit-manager.unassigned'));
         }, 50);
     };
 
@@ -320,7 +322,7 @@ function ProcessManagementSideMenu({
         setMenuOpen(false);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.credit-manager', { gcId }));
+            router.visit(creditRoute('process.credit-manager', { gcId }));
         }, 50);
     };
 
@@ -328,7 +330,7 @@ function ProcessManagementSideMenu({
         if (onBack) {
             onBack();
         } else {
-            router.visit(route('processes'));
+            router.visit(creditRoute('processes'));
         }
         setMenuOpen(false);
     };

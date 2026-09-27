@@ -22,7 +22,7 @@ export const PERIOD_OPTIONS = [
 
 /**
  * The two-way switches on the dashboards: the period ("Mês atual / Desde sempre")
- * and, on the Equipa tab, what each card stands for ("Individual / Com equipa").
+ * and, on the ranking page, "Com equipa / Individual".
  *
  * One component so they cannot drift apart — they sit within a few hundred
  * pixels of each other and any difference in shape reads as a difference in

@@ -70,7 +70,7 @@ export async function refreshCsrfToken() {
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
         });
     } catch (error) {
-        console.error('Error refreshing CSRF token:', error);
+        console.error('Error refreshing CSRF token:', error?.message, error?.response?.status);
         return '';
     }
     return getCsrfToken();

@@ -2,6 +2,17 @@ import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
 
+/**
+ * The Coordenador Nacional's dashboard (LF-1374).
+ *
+ * Pessoal is the coordinator's OWN production — the same tab, numbers and
+ * tooltips as the consultant's (LF-1390). C's / DE's / DDJ's are the WHOLE
+ * production network: every consultant, Diretor de Equipa and Diretor
+ * Distrital Júnior in the company, whoever they report to, so the two
+ * coordinators read the same network figures (DashboardController::tabMembers).
+ * The tab wording, headings and ⓘ say "de todos os … da L&F" so a network
+ * figure is never mistaken for a branch's.
+ */
 export default function NationalCoordinatorDashboard({
     role,
     reference,

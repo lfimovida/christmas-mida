@@ -834,8 +834,12 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
-                        {/* Assignment Section - Only show for users with reassign permission */}
-                        {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
+                        {/* Assignment Section - Only show for users with reassign
+                            permission. !isCoordinator is belt and braces: the
+                            server no longer sends canReassign for a coordinator
+                            (LF-1374, read-only), and the card must not come back
+                            if some other role ever inherits that flag. */}
+                        {canReassign && !isCoordinator && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
                             <AssignmentCard
                                 itemId={proposal?.id}
                                 currentAssignedId={proposal?.assigned_id || null}
