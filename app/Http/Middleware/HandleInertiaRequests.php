@@ -150,6 +150,24 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
+            // LF-100124 — the gated /painel/* panels this user can NOT open,
+            // read from DashboardAccess's own route→roles map so a homepage
+            // card and the gate can never disagree. DashboardCard and
+            // ContractsCard render nothing for a denied target instead of
+            // leading to "Acesso Negado". Homepage only — the only page that
+            // draws those cards; null everywhere else.
+            // Route::has(): o mapa pode classificar uma rota antes de ela
+            // existir (uma rota que chega noutro PR em voo — ver o comentário
+            // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
+            // não esconde cartão nenhum e rebenta em quem tente route($nome).
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+                ? array_keys(array_filter(
+                    DashboardAccess::ROUTE_ROLES,
+                    fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
+                        && ! $user->hasAnyRole($roles),
+                    ARRAY_FILTER_USE_BOTH
+                ))
+                : null,
             // LF-100167: the credit-intermediation legal disclosure, from
             // config/credit_intermediary.php — the same source the email footer
             // reads. GuestFooter and CreditIntermediationDisclosure render it

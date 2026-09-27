@@ -363,7 +363,13 @@ Route::middleware('auth')->group(function () {
 
     Route::group([
         'prefix' => 'painel',
-        'middleware' => [function ($request, $next) {
+        // LF-100124 — o gate de papel vem PRIMEIRO, e é ele que decide o
+        // acesso (App\Http\Middleware\DashboardAccess: mapa rota→papéis, com
+        // recusa por omissão). O closure a seguir é o interruptor "em breve"
+        // (DASHBOARDS_AVAILABLE), que nunca foi controlo de acesso; com esta
+        // ordem, quem não pode ver um painel leva 403 seja qual for o valor
+        // dessa variável de ambiente.
+        'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
             $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];

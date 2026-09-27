@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\DashboardAccess;
 use App\Models\CommissionSetting;
 use App\Models\Lead;
 use App\Models\Policy;
@@ -1241,7 +1242,7 @@ class DashboardController extends Controller
      *    is the SHORTER of the two even in a hierarchy deeper than the cap.
      *    The comparison can only answer false.
      *  - CreditTeamManager: never reaches this payload at all. No team tab in
-     *    TEAM_TAB_ROLES lists that role.
+     *    teamTabRoles() (DashboardAccess::ROUTE_ROLES) lists that role.
      *
      * This list is NOT what makes the warning correct — the comparison in
      * buildTeamPayload() is, and it answers false for these two by itself
@@ -1950,13 +1951,15 @@ class DashboardController extends Controller
      * her direct subordinates, of which she has none, so it rendered an empty
      * carousel over zeros. Since LF-1375 it is the company-wide Produção tab
      * (dashboard.production), the same the Financeira sees.
+     *
+     * LF-100124 — as listas mudaram de casa: vivem agora no mapa por rota do
+     * middleware DashboardAccess, que gateia TODO o grupo /painel/*. Ler de lá
+     * mantém uma verdade só; este método fica como defesa em profundidade.
      */
-    private const TEAM_TAB_ROLES = [
-        'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
-        'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'des'  => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator'],
-    ];
+    private static function teamTabRoles(string $reference): array
+    {
+        return DashboardAccess::ROUTE_ROLES['dashboard.' . $reference] ?? [];
+    }
 
     /**
      * Send back anyone whose dashboard has no such tab.
@@ -1983,9 +1986,17 @@ class DashboardController extends Controller
      */
     public static function canOpenTeamTab(?User $user, string $reference): bool
     {
-        $role = $user?->getRoleNames()->first();
-
-        return in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true);
+        // hasAnyRole() e não getRoleNames()->first(): o middleware
+        // DashboardAccess decide com a primeira e este método decidia com a
+        // segunda, o que dava DOIS resultados a partir da MESMA lista. Um CEO
+        // que também fosse Consultor(a) ou Gestor(a) de Crédito passava o
+        // middleware e era mandado embora aqui, porque ->first() colapsa o
+        // utilizador ao papel que calhou ser gravado primeiro. hasAnyRole([])
+        // é falso, portanto a recusa por omissão mantém-se.
+        // LF-100124 (merge com o LF-100338): guardTeamTab() e o cartão da
+        // página inicial (routeAccess.dashboardTeam) fazem a MESMA pergunta,
+        // e a lista vem do mapa do middleware — uma verdade só para os três.
+        return $user !== null && $user->hasAnyRole(self::teamTabRoles($reference));
     }
 
     /**
@@ -2829,7 +2840,13 @@ class DashboardController extends Controller
                 'data' => $monthlyFundingsArray,
                 'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
             ],
-            'top_users' => $topUsersByFunding
+            'top_users' => $topUsersByFunding,
+            // LF-100124 — o cartão "Total Financiamentos" deste painel navega
+            // para /painel/producao (CreditPanel.jsx), e as duas audiências não
+            // se cruzam fora do CEO/SuperAdmin: um CreditManager abre o painel
+            // de crédito e o cartão levava-o a um 403. O cartão só é clicável
+            // quando o destino aceita quem está a ver.
+            'can_open_production' => Auth::user()->hasAnyRole(DashboardAccess::ROUTE_ROLES['dashboard.production']),
         ];
 
         $props = [
