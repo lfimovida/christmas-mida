@@ -722,6 +722,26 @@ export function simBankIsCurrentLoan(name) {
     return /\batual\b/.test(simBankNormalize(name));
 }
 
+// ---- LF-100232: composição da linha DPA por banco ----
+//
+// Cada banco compõe a despesa DPA de forma diferente (UCI: solicitadoria + Casa
+// Pronta; Santander: cinco registos…). A lista vem das definições do simulador
+// (CreditSimulatorSettings::dpaCompositionsByBank), já indexada pelo código
+// canónico do banco. Um banco sem entrada devolve [] — linha DPA genérica.
+
+/** Parcelas do DPA do banco da coluna, ou [] quando não há composição conhecida. */
+export function simDpaCompositionFor(compositions, bankName) {
+    if (!compositions || simBankIsCurrentLoan(bankName)) return [];
+    const code = simBankCanonical(bankName);
+    const parts = code === '' ? null : compositions[code];
+    return Array.isArray(parts) ? parts : [];
+}
+
+/** ["Registos prediais", "Documentos particulares"] → "Registos prediais + Documentos particulares" (split back on the server). */
+export function simDpaPartsToText(parts) {
+    return (parts || []).join(' + ');
+}
+
 /**
  * Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá.
  * A coluna do empréstimo ATUAL nunca responde por um banco (nem o contrário):

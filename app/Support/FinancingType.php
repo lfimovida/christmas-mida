@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Support;
+
+/**
+ * The financing types, and how they are written on screen — the PHP side.
+ *
+ * `resources/js/lib/financingTypes.js` already owns this for everything React
+ * renders, and it exists because four hardcoded copies of the list had drifted.
+ * The server had no equivalent, so every server-rendered surface re-implemented
+ * the rule or skipped it: `funding-documents-request.blade.php` hand-writes the
+ * one exception in a $byType map, and the WhatsApp snapshot skipped it entirely
+ * and printed the raw stored value into a Portuguese sentence.
+ *
+ * VALUE vs LABEL, same as the JS module. The value is data — it is what sits in
+ * funding_proposals.financing_type, what Rule::in validates, what
+ * FundingRequiredDocument::forType() keys the document set on and what
+ * App\Support\BankEligibility reads. It must never change to make a screen read
+ * better. The label is only ever presentation.
+ *
+ * Kept deliberately in step with the JS module: FinancingTypeParityTest fails
+ * when the two lists disagree, so a type added on one side cannot silently stay
+ * missing on the other.
+ */
+class FinancingType
+{
+    /**
+     * stored value => how it is written on screen.
+     *
+     * Same order and same contents as FINANCING_TYPES in the JS module. Only
+     * "Crédito ao Consumo" has a label different from its value: it is sold
+     * through a single lender, and the bank is part of how the option reads.
+     */
+    public const LABELS = [
+        'Financiamento a 100%' => 'Financiamento a 100%',
+        'Nova Aquisição'       => 'Nova Aquisição',
+        'Transferência'        => 'Transferência',
+        // LF-1142: it is CRÉDITO PESSOAL that is the Novo Banco product. #209 put
+        // the bank on the wrong one; André's correction (03/09/2026) swaps them.
+        // resources/js/lib/financingTypes.js holds the same two labels, and
+        // test_the_php_and_js_financing_type_lists_agree fails if they drift.
+        'Crédito Pessoal'      => 'Crédito Pessoal (Novo Banco)',
+        'Crédito ao Consumo'   => 'Crédito ao Consumo (Empresarial)',
+    ];
+
+    /**
+     * How to write a stored financing type on screen.
+     *
+     * Falls back to the raw value on purpose, exactly as financingTypeLabel()
+     * does in JS: processes created before the list was fixed hold free text
+     * ("Transferência BBVA", "Construção - Linha de Crédito") and those have to
+     * keep rendering as they are.
+     */
+    public static function label(?string $value): string
+    {
+        if ($value === null || trim($value) === '') {
+            return '';
+        }
+
+        return self::LABELS[$value] ?? $value;
+    }
+
+    /**
+     * The label for a sentence that names the process, e.g.
+     * "no seu processo de {X}". Falls back to the generic word when the process
+     * has no type on file, so the sentence still reads.
+     *
+     * Exists because the WhatsApp message is the only surface that puts the type
+     * INSIDE a Portuguese sentence rather than rendering it as a standalone
+     * label. "do seu Nova Aquisição" and "do seu Transferência" are both wrong
+     * in a way no label map can fix — the sentence has to be built so that every
+     * value in the list, and every legacy free-text value, agrees with it.
+     */
+    public static function labelOrGeneric(?string $value, string $fallback = 'financiamento'): string
+    {
+        $label = self::label($value);
+
+        return $label !== '' ? $label : $fallback;
+    }
+}

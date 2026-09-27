@@ -8,7 +8,7 @@ Ecrã onde escolhe o produto a simular. A partir daqui abre o simulador correspo
 
 ## Como aceder
 
-Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, abra o cartão **Simular** (caminho `/simular`). Fica visível apenas para as funções com acesso ao simulador.
+Na **Página Inicial**, dentro da **Área Comercial**, abra o cartão **Simular** (caminho `/simular`) — é uma única entrada para todos os produtos. Fica visível apenas para as funções com acesso ao simulador.
 
 ## Passo a passo
 
@@ -21,3 +21,5 @@ Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, ab
 
 - Cada produto tem o seu próprio simulador; comece sempre por escolher o produto certo neste ecrã.
 - As simulações que criar ficam depois guardadas e acessíveis em **Ver Simulações**.
+- Para quem não tem seguros, a página mostra ainda a alternativa do portal da Real Vida; formandos não veem esse atalho.
+- Os simuladores abertos aos visitantes no site funcionam sem registo — ver **Simuladores públicos (site)**.

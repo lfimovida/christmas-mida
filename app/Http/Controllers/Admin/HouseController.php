@@ -49,7 +49,7 @@ class HouseController extends Controller
                     'is_active' => $house->is_active,
                     'is_highlighted' => $house->is_highlighted,
                     'highlight_message' => $house->highlight_message,
-                    'main_image' => $house->images->first()?->image_path,
+                    'main_image' => $house->images->first()?->url,
                     'agent_id' => $house->agent_id,
                     'agent_name' => $house->agent_name,
                     'status' => $house->status ?? 'approved', // Default to approved for existing houses
@@ -114,14 +114,16 @@ class HouseController extends Controller
             'is_highlighted' => 'boolean',
             'highlight_message' => 'nullable|string|max:255',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:16384',
+            'agent_photo' => 'nullable|image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:16384', // 16MB max
+            // LF-1422: `image` alone lets an SVG through, and these go to the
+            // public disk — an SVG is XML that can carry a <script>.
+            'images.*' => 'image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384', // 16MB max
             'documents' => 'nullable|array',
             'documents.*' => 'file|max:16384', // 16MB max
             'document_names' => 'nullable|array',
@@ -159,15 +161,12 @@ class HouseController extends Controller
             ]);
         }
 
-        // Handle image uploads
+        // Handle image uploads. LF-1421: HouseImage::storeFor e o UNICO sitio
+        // que escreve fotografias de imoveis — disco privado, servidas pela
+        // rota que so as mostra enquanto o imovel estiver anunciado.
         if ($request->hasFile('images')) {
             foreach ($request->file('images') as $index => $image) {
-                $path = $image->store('houses/' . $house->id, 'public');
-                HouseImage::create([
-                    'house_id' => $house->id,
-                    'image_path' => Storage::url($path),
-                    'order' => $index,
-                ]);
+                HouseImage::storeFor($house, $image, $index);
             }
         }
 
@@ -260,7 +259,7 @@ class HouseController extends Controller
                 'images' => $house->images->map(function ($image) {
                     return [
                         'id' => $image->id,
-                        'image_path' => $image->image_path,
+                        'image_path' => $image->url,
                         'order' => $image->order,
                     ];
                 })->sortBy('order')->values(),
@@ -314,14 +313,16 @@ class HouseController extends Controller
             'highlight_message' => 'nullable|string|max:255',
             'is_active' => 'boolean',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:16384',
+            'agent_photo' => 'nullable|image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:16384', // 16MB max
+            // LF-1422: `image` alone lets an SVG through, and these go to the
+            // public disk — an SVG is XML that can carry a <script>.
+            'images.*' => 'image|mimes:' . \App\Http\Controllers\RealEstateProcessController::HOUSE_IMAGE_MIMES . '|max:16384', // 16MB max
             'deleted_images' => 'nullable|array',
             'deleted_images.*' => 'integer|exists:house_images,id',
             'image_orders' => 'nullable|array',
@@ -522,12 +523,11 @@ class HouseController extends Controller
         // Handle deleted images
         if ($request->has('deleted_images')) {
             foreach ($request->deleted_images as $imageId) {
-                $image = HouseImage::find($imageId);
+                // Scoped to this house, like image_orders below: an id from
+                // another house must not delete that house's photo.
+                $image = HouseImage::where('house_id', $house->id)->find($imageId);
                 if ($image) {
-                    // Delete file from storage
-                    $path = str_replace('/storage/', '', $image->image_path);
-                    Storage::disk('public')->delete($path);
-                    $image->delete();
+                    $image->deleteWithFile();
                 }
             }
         }
@@ -542,16 +542,11 @@ class HouseController extends Controller
             }
         }
 
-        // Handle new image uploads
+        // Handle new image uploads (LF-1421 — ver acima).
         if ($request->hasFile('images')) {
             $maxOrder = $house->images()->max('order') ?? -1;
             foreach ($request->file('images') as $index => $image) {
-                $path = $image->store('houses/' . $house->id, 'public');
-                HouseImage::create([
-                    'house_id' => $house->id,
-                    'image_path' => Storage::url($path),
-                    'order' => $maxOrder + $index + 1,
-                ]);
+                HouseImage::storeFor($house, $image, $maxOrder + $index + 1);
             }
         }
 
@@ -567,8 +562,7 @@ class HouseController extends Controller
 
         // Delete images
         foreach ($house->images as $image) {
-            $path = str_replace('/storage/', '', $image->image_path);
-            Storage::disk('public')->delete($path);
+            $image->deleteWithFile();
         }
 
         // Delete documents
@@ -576,8 +570,9 @@ class HouseController extends Controller
             DocumentStorageService::deleteFile($document->path);
         }
 
-        // Delete the directory on BOTH disks: the images are still public, the
-        // documents moved to the private one (LF-100089).
+        // Delete the directory on BOTH disks: nothing should be left behind on
+        // the public one either (the images moved to the private disk in
+        // LF-1421, the documents in LF-100089).
         Storage::disk('public')->deleteDirectory('houses/' . $house->id);
         Storage::disk(DocumentStorageService::DISK)->deleteDirectory('houses/' . $house->id);
 

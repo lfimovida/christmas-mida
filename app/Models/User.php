@@ -103,6 +103,84 @@ class User extends Authenticatable
     }
 
     /**
+     * LF-100331 — este utilizador tem um microsite vivo: tem slug, tem um
+     * papel da estrutura comercial (MICROSITE_ROLES) e não é Inactive.
+     *
+     * É a ÚNICA regra: a página pública (findMicrositeAgent → 404), a posse das
+     * simulações feitas a partir dela e o link do backoffice (micrositeUrl)
+     * passam todos por aqui, para que o link nunca aponte para uma página que
+     * recusa. Arquivar faz syncRoles(['Inactive']), que já tira o papel
+     * comercial, mas um utilizador com Inactive E um papel comercial
+     * (atribuição por assignRole, importação) passava a guarda dos papéis
+     * (revisão do #381). O login recusa quem tem Inactive, seja qual for o
+     * resto (LoginRequest); o microsite e as leads seguem a mesma regra.
+     */
+    public function hasLiveMicrosite(): bool
+    {
+        return (bool) $this->microsite_slug
+            && $this->hasAnyRole(self::MICROSITE_ROLES)
+            && ! $this->hasRole('Inactive');
+    }
+
+    /**
+     * O URL público do microsite deste utilizador (/consultor/{slug}), ou null
+     * se não tiver um microsite vivo (hasLiveMicrosite: a mesma regra com que
+     * a página pública decide servir ou dar 404), por isso um link devolvido
+     * aqui nunca abre num 404.
+     */
+    public function micrositeUrl(): ?string
+    {
+        if (! $this->hasLiveMicrosite()) {
+            return null;
+        }
+
+        return route('microsite.show', ['slug' => $this->microsite_slug]);
+    }
+
+    /**
+     * LF-100313 — o dono de um microsite a partir do slug público, ou null.
+     *
+     * É a ÚNICA guarda do slug: serve a página do microsite
+     * (MicrositeController::resolveAgent, que dá 404 com null) e decide a quem
+     * pertence uma simulação pública feita a partir dele (?consultor={slug}),
+     * que com null cai no cesto central. A regra é hasLiveMicrosite (slug,
+     * papel MICROSITE_ROLES, não Inactive) — um slug antigo de quem saiu da
+     * venda (Inactive, back-office) não gera leads para ninguém. O cliente só manda
+     * o slug; o utilizador é sempre resolvido aqui, nunca a partir de um id.
+     */
+    public static function findMicrositeAgent(mixed $slug): ?self
+    {
+        if (! is_string($slug) || trim($slug) === '') {
+            return null;
+        }
+
+        $agent = static::where('microsite_slug', $slug)->first();
+
+        return $agent && $agent->hasLiveMicrosite() ? $agent : null;
+    }
+
+    /**
+     * LF-100313 — o número deste utilizador pronto para https://wa.me/{n}:
+     * só dígitos, com o indicativo 351 quando o número tem os 9 dígitos de um
+     * número português (a mesma normalização do BirthdayPopup), e sem o «00»
+     * internacional, que o wa.me não aceita. null quando o perfil não tem um
+     * número utilizável — quem chama decide o recurso.
+     */
+    public function whatsappNumber(): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $this->phone_number);
+        if (str_starts_with($digits, '00')) {
+            $digits = substr($digits, 2);
+        }
+        if (strlen($digits) === 9) {
+            $digits = '351' . $digits;
+        }
+
+        // E.164: no máximo 15 dígitos; menos de 10 não é um número completo.
+        return strlen($digits) >= 10 && strlen($digits) <= 15 ? $digits : null;
+    }
+
+    /**
      * Give this user a microsite slug if they belong to the selling structure
      * and do not have one yet. Idempotent and safe to call from anywhere.
      * Writes the column directly (no model events) so it cannot interfere
@@ -150,6 +228,11 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        // LF-100339: só é escrito (registo, importação, seeders); nenhum guard,
+        // rota ou ecrã o lê. Não tem de sair em nenhum payload que leve o
+        // modelo inteiro. IBAN e NIF ficam de fora de propósito: a ficha e a
+        // listagem da equipa usam-nos, e o IBAN já é filtrado por papel (PR #387).
+        'api_token',
     ];
 
     /**

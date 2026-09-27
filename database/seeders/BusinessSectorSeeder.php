@@ -15,5 +15,7 @@ class BusinessSectorSeeder extends Seeder
     {
         BusinessSector::firstOrCreate(['name' => 'Seguros', 'slug' => 'insurances']);
         BusinessSector::firstOrCreate(['name' => 'Financiamentos', 'slug' => 'fundings']);
+        // Processos de Imobiliário (LF-1166). O slug é o que o código usa.
+        BusinessSector::firstOrCreate(['name' => 'Imobiliário', 'slug' => 'real-estate']);
     }
 }

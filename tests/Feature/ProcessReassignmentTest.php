@@ -58,25 +58,24 @@ class ProcessReassignmentTest extends TestCase
     }
 
     /**
-     * Test that Coordinator can reassign processes
+     * LF-1374 — the coordinators do NOT reassign: their access to a proposal is
+     * read-only (client anonymised, no documents), so the one write left on the
+     * page is gone too. Was assertTrue until 21/09/2026; see REASSIGN_ROLES.
      */
-    public function test_coordinator_can_reassign(): void
+    public function test_coordinator_cannot_reassign(): void
     {
         $coordinator = User::factory()->create();
         $coordinator->assignRole('Coordinator');
 
-        $this->assertTrue(ProcessAssignmentService::canReassign($coordinator));
+        $this->assertFalse(ProcessAssignmentService::canReassign($coordinator));
     }
 
-    /**
-     * Test that NationalCoordinator can reassign processes
-     */
-    public function test_national_coordinator_can_reassign(): void
+    public function test_national_coordinator_cannot_reassign(): void
     {
         $nationalCoordinator = User::factory()->create();
         $nationalCoordinator->assignRole('NationalCoordinator');
 
-        $this->assertTrue(ProcessAssignmentService::canReassign($nationalCoordinator));
+        $this->assertFalse(ProcessAssignmentService::canReassign($nationalCoordinator));
     }
 
     /**

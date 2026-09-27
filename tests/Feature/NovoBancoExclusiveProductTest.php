@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AccountHolder;
 use App\Models\BankContact;
+use App\Models\BankFine;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
 use App\Models\FundingSimulationMap;
@@ -288,6 +289,17 @@ class NovoBancoExclusiveProductTest extends TestCase
             'bank_choice_sent_at'        => now(),
             'bank_choice_scenario_index' => 0,
         ])->save();
+
+        // LF-100234: um banco sem FINE deixou de ser uma escolha válida. Este
+        // teste é sobre a exclusividade do NovoBanco, não sobre FINEs — dar
+        // FINE às duas colunas mantém-no a testar só isso.
+        foreach (['NOVOBANCO', 'CGD'] as $bank) {
+            BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_name'   => $bank,
+                'path'        => 'test/fake-fine.pdf',
+            ]);
+        }
 
         $this->post(route('public.bank-choice.choose', ['token' => $token]), ['bank_name' => 'CGD'])
             ->assertSessionHasErrors('bank_name');
