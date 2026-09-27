@@ -5096,7 +5096,7 @@ function WhatsAppLogCard({ logs = [], meta = null }) {
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={route("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
