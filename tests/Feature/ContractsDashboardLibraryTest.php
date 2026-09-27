@@ -7,6 +7,7 @@ use App\Models\ConsultantContract;
 use App\Models\InsuranceType;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -370,5 +371,87 @@ class ContractsDashboardLibraryTest extends TestCase
         $this->assertSame(ConsultantContract::STATUS_FINALIZADO, ConsultantContract::firstWhere('user_id', $director->id)->status);
         Storage::disk('private')->assertExists($path);
         $this->assertFalse(ConsultantContract::where('user_id', $ddj->id)->exists());
+    }
+
+    /**
+     * Revisão #416 — fronteira do mês no fuso da app (Europe/Lisbon em dev e
+     * prod). created_at é gravado em hora de Lisboa e o filtro compara nessa
+     * mesma hora: 30/09 23:30 é setembro e 01/10 00:30 é outubro. Um filtro
+     * com limites convertidos para UTC poria as duas em outubro.
+     */
+    public function test_the_emissoes_month_boundary_follows_lisbon_time(): void
+    {
+        $tz = date_default_timezone_get();
+        $appTz = config('app.timezone');
+        try {
+            date_default_timezone_set('Europe/Lisbon');
+            config(['app.timezone' => 'Europe/Lisbon']);
+            $pending = ProposalStatus::where('slug', 'insurance-pending-validation')->value('id');
+            // Uma na última meia hora de setembro e outra na primeira de
+            // outubro, ambas em hora de Lisboa: cada mês tem exatamente uma.
+            foreach (['2026-09-30 23:30:00', '2026-10-01 00:30:00'] as $at) {
+                \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse($at, 'Europe/Lisbon'));
+                Proposal::factory()->insurance()->create(['proposal_status_id' => $pending, 'creator_id' => $this->ceo->id]);
+            }
+            \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-10-15 12:00:00', 'Europe/Lisbon'));
+
+            $this->actingAs($this->ceo)->get(route('dashboard.contracts'))
+                ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.1.value', '02'));
+
+            foreach ([9, 10] as $month) {
+                $this->actingAs($this->ceo)
+                    ->get(route('dashboard.contracts', ['emissoes_month' => $month, 'emissoes_year' => 2026]))
+                    ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.1.value', '01'));
+            }
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+            date_default_timezone_set($tz);
+            config(['app.timezone' => $appTz]);
+        }
+    }
+
+    /**
+     * Revisão #416 — uma apólice cancelada sem data de cancelamento conta nos
+     * totais (sem mês) e em nenhum mês. Dev tem 0 casos a 27/09 (70
+     * canceladas, todas com data); o teste fixa a regra para quando houver.
+     */
+    public function test_a_cancelled_policy_without_date_counts_in_totals_only(): void
+    {
+        $owner = $this->person('Consultora Com Cancelada', 'Consultant');
+        $this->policy($owner, now()->toDateString(), now()->toDateString());
+        Policy::latest('id')->first()->update(['cancel_date' => null]);
+
+        $this->actingAs($this->ceo)->get(route('dashboard.contracts'))
+            ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.2.value', '01'));
+
+        $this->actingAs($this->ceo)
+            ->get(route('dashboard.contracts', ['emissoes_month' => now()->month, 'emissoes_year' => now()->year]))
+            ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.2.value', '00'));
+    }
+
+    /**
+     * Revisão #416 — um mês sem dados dá zeros em «Emissões» e não mexe no
+     * arquivo; um mês inválido é «sem filtro» (totais de sempre).
+     */
+    public function test_a_month_without_data_zeroes_emissoes_only_and_bad_months_mean_no_filter(): void
+    {
+        $this->seedLibrary();
+
+        $all = $this->actingAs($this->ceo)->get(route('dashboard.contracts'))->viewData('page')['props']['resultados'];
+        $this->assertSame('4', $all['emissoes'][0]['value']);
+
+        $empty = $this->actingAs($this->ceo)
+            ->get(route('dashboard.contracts', ['emissoes_month' => 1, 'emissoes_year' => 2001]))
+            ->viewData('page')['props']['resultados'];
+        $this->assertSame(['0', '00', '00'], array_column($empty['emissoes'], 'value'));
+        $this->assertSame($all['porcargo'], $empty['porcargo']);
+        $this->assertSame($all['mediadores'], $empty['mediadores']);
+
+        foreach ([13, 0, 'abc'] as $bad) {
+            $this->actingAs($this->ceo)
+                ->get(route('dashboard.contracts', ['emissoes_month' => $bad]))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page->where('resultados.emissoes.0.value', '4'));
+        }
     }
 }
