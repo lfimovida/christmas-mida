@@ -633,7 +633,7 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
             }
         >
             <Head title={unassignedMode ? 'Processos sem Gestor(a) de Crédito' : `Gestor(a) de Crédito: ${creditManagerName}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -693,9 +693,9 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                 {/* Desktop Layout (>1023px): GC + Search side by side */}
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                             {unassignedMode ? 'PROCESSOS' : 'GESTOR(A) DE CRÉDITO'}
-                                        </span>
+                                        </h1>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                             {(creditManagerName).toUpperCase()}
                                         </span>

@@ -347,7 +347,7 @@ export default function PersonalDashboard({ resultados }) {
                             ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {maxValueFunding.toLocaleString("de-DE")} €
                         </span>
                     ) : (
-                        <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos dos últimos 12 meses</span>
+                        <span className="text-center text-xs">Financiamentos realizados face à meta da L&amp;F de financiamentos dos últimos 12 meses</span>
                     )}
                     <InfoTip label='O que conta em "Meta de financiamentos"' side="bottom">
                         {HINTS.fundingTarget(resultados?.funding?.from)}

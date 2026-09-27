@@ -56,9 +56,11 @@ export default function GuestLayout({ title, children }) {
                     </div>
                     {title && (
                         <div className="flex justify-center">
-                            <span className="uppercase font-black text-3xl sm:text-4xl md:text-5xl lg:text-6xl text-white text-center">
+                            {/* LF-100369 F1/F2/E2 — é o título da página (h1) e parte
+                                a palavra com texto grande em vez de sair do ecrã. */}
+                            <h1 lang="pt-PT" className="uppercase font-black text-3xl sm:text-4xl md:text-5xl lg:text-6xl text-white text-center break-words hyphens-auto">
                                 {title}
-                            </span>
+                            </h1>
                         </div>
                     )}
                 </div>

@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
+    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 }, component } = usePage();
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
@@ -20,7 +20,10 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const [showTicketModal, setShowTicketModal] = useState(false);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
-    const showNews = news && !isTrainee && !restrictedToVisualAssets;
+    // LF-100369 F1 — o carrossel de novidades só na página inicial: em cada
+    // ecrã empurrava o título da página para y≈500 px de 900.
+    const isHomepage = component === "Homepage" || String(component ?? "").startsWith("Homepage/");
+    const showNews = news && !isTrainee && !restrictedToVisualAssets && isHomepage;
 
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
@@ -78,7 +81,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className="lf-hero-above-cookies bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
+                className={`lf-hero-above-cookies bg-hero w-full pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:pt-12 lg:px-12 bg-neutral-900 ${showNews ? "min-h-[300px] [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px]" : ""}`}
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
@@ -174,7 +177,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     </div>
 
                     {/* Greeting text */}
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
+                    {/* LF-100369 F1 — a saudação era maior que o título da página. */}
+                    <span className="uppercase font-bold text-lg sm:text-xl text-white leading-tight text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
                         Olá {formatUserName(user.name)}
                     </span>
 
@@ -263,11 +267,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     </div>
                 </div>
 
-                <div className="mt-6 sm:mt-8 lg:mt-10 min-h-24">
-                    {showNews && (
+                {showNews && (
+                    <div className="mt-6 sm:mt-8 lg:mt-10 min-h-24">
                         <NewsContainer />
-                    )}
-                </div>
+                    </div>
+                )}
             </header>
 
             <main className="overflow-x-clip">{children}</main>

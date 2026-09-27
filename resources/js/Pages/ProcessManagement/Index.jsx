@@ -253,9 +253,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         PROCESSOS DE CRÉDITO
-                    </span>
+                    </h1>
                     {canCreateProcesso && (
                         <button
                             onClick={() => router.visit(route('process.create'))}

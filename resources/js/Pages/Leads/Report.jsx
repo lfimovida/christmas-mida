@@ -29,9 +29,9 @@ export default function Report({ auth, stageCounts, summary, period, byConsultan
             <div className="pt-4 sm:pt-6 lg:pt-10 px-4 sm:px-6 lg:px-12 xl:px-20 pb-10">
                 <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                     <div className="flex flex-col gap-y-1">
-                        <span className="uppercase font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
+                        <h1 className="uppercase font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
                             Relatório de Leads
-                        </span>
+                        </h1>
                         <span className="text-xs text-gray-500">
                             {can?.seeAll ? "Todas as leads da L&F" : "As tuas leads e as da tua estrutura"}
                         </span>

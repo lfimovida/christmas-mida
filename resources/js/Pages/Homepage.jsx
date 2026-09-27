@@ -21,9 +21,9 @@ export default function Homepage({ auth }) {
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                             Página inicial
-                        </span>
+                        </h1>
                         {/* Search box commented out for now */}
                         {/* <div className="w-full sm:w-auto">
                             <SearchInput />
@@ -83,7 +83,7 @@ export default function Homepage({ auth }) {
                             href="https://www.facebook.com/groups/570707111381801/"
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-lf-blue uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-lf-orange transition-colors"
+                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary-hover transition-colors"
                         >
                             <FaFacebook className="w-5 h-5 sm:w-6 sm:h-6" />
                             Visitar

@@ -31,7 +31,7 @@ export default function Homepage({ auth, children }) {
                 </h2>
             }
         >
-            <Head title="Homepage" />
+            <Head title="Página inicial" />
             <BirthdayPopup />
             <AtRiskPopup />
             {/* Cartão DEV para testar os dois pop-ups acima (404 em produção). */}
@@ -39,9 +39,9 @@ export default function Homepage({ auth, children }) {
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
+                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
                             Página inicial
-                        </span>
+                        </h1>
                         {/* Search box commented out for now */}
                         {/* <SearchInput /> */}
                     </div>

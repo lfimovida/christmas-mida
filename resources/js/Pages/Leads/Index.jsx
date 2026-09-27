@@ -135,9 +135,9 @@ export default function Index({
             <div className="pt-4 sm:pt-6 lg:pt-10 px-4 sm:px-6 lg:px-12 xl:px-20">
                 <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                     <div className="flex flex-col gap-y-1">
-                        <span className="uppercase font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
+                        <h1 className="uppercase font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
                             Leads
-                        </span>
+                        </h1>
                         <span className="text-xs text-gray-500">
                             {can?.seeAll ? "Todas as leads da L&F" : "As tuas leads e as da tua estrutura"}
                         </span>
@@ -303,19 +303,22 @@ export default function Index({
                         ))}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
                         <SelectInput
                             options={[{ id: "", name: "Todos os interesses" }, ...interests]}
                             value={filters?.interest || ""}
                             onChange={(e) => applyFilter({ interest: e.target.value })}
                             className="min-w-[10rem]"
                         />
-                        <form onSubmit={submitSearch} className="flex gap-1">
+                        {/* LF-100369 E1 — com texto a 200 % o «Procurar» ficava com
+                            24 de 200 px à vista: a linha agora parte. */}
+                        <form onSubmit={submitSearch} className="flex flex-wrap gap-2">
                             <TextInput
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                                 placeholder="Procurar nome/contacto"
-                                className="min-w-[12rem] px-4 py-2"
+                                aria-label="Procurar leads por nome ou contacto"
+                                className="min-w-0 sm:min-w-[12rem] px-4 py-2"
                             />
                             <SecondaryButton type="submit">Procurar</SecondaryButton>
                         </form>

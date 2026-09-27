@@ -74,9 +74,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                         <FaArrowLeft />
                         <span>Voltar</span>
                     </button>
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         CRIAR NOVO PROCESSO DE CRÉDITO
-                    </span>
+                    </h1>
                 </section>
 
                 {/* Form Section */}
@@ -264,7 +264,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     <select
                                         value={data.priority}
                                         onChange={(e) => setData('priority', e.target.value)}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
+                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                                     >
                                         <option value="alta">Alta</option>
                                         <option value="media">Média</option>

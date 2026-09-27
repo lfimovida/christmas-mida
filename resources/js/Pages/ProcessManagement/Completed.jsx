@@ -749,9 +749,9 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                 {/* Desktop Layout (>1023px): Status + Search side by side */}
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                             CONCLUÍDOS
-                                        </span>
+                                        </h1>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                             {statusLabel.toUpperCase()}
                                         </span>
