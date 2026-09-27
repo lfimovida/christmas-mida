@@ -1,0 +1,77 @@
+# Problemas conhecidos — `test.fixme` activos
+
+Cada entrada é um defeito real da app, já registado, com um teste
+`test.fixme('<id> — …')` que o descreve. **Não se corrige a app neste PR.**
+Quando o defeito for corrigido: troca `test.fixme` por `test`, confirma que
+passa, e apaga a entrada daqui. O objectivo é esta lista chegar a zero.
+
+Ids A–H: auditoria de UI LF-100369 (`/root/Shared/lf-seguros-estado/ui-audit/LISTA-CONSOLIDADA.md`,
+27/09/2026, main `ccf67d2b5`). Ids `E2E-n`: encontrados por esta suite.
+
+Todos os `fixme` abaixo foram corridos como `test` normal a 27/09/2026 e
+**falham hoje** (prova de que descrevem o defeito e não passam por acaso).
+
+## Site público
+
+| Id | Teste | O que falha hoje |
+|---|---|---|
+| A1/A2 | `regression/public/a11y.spec.ts` — contraste suficiente | axe `color-contrast`: 4 nós em /inicio, 16 em /simular-credito, 11 em /financiamento (texto branco sobre dourado, dourado sobre claro) |
+| C1 | `regression/public/a11y.spec.ts` — campos do login e da recuperação têm `<label>` | axe `label` em /iniciar-sessao (2) e /recuperar-password (1) |
+| C3 | `regression/public/a11y.spec.ts` — todos os links têm nome | o ícone do login (`a[href$="/iniciar-sessao"]`) não tem nome acessível |
+| G1 | `regression/public/a11y.spec.ts` — `<h1>` na página inicial | /inicio não tem `<h1>` |
+| G4 | `regression/public/homepage.spec.ts` — data fixa nas páginas legais | «Última atualização:» mostra sempre a data de hoje (`new Date()`) |
+| D4 | `regression/public/simulators.spec.ts` — erro da seguradora mostra o bloco de contacto | com a seguradora a falhar (503 simulado) o painel de erro não oferece contacto; a lead perde-se |
+| D7 | `regression/public/simulators.spec.ts` — Vida Habitação mostra os erros junto aos campos | valida um campo de cada vez, por toast |
+| E7 | `regression/mobile/public-mobile.spec.ts` — aviso de cookies ≤ 30 % do ecrã | ocupa ~45–51 % de um ecrã 390×844 |
+
+## Login e conta
+
+| Id | Teste | O que falha hoje |
+|---|---|---|
+| B1 | `regression/auth/login.spec.ts` — foco visível | o foco muda a cor de uma borda inexistente e desenha um anel de 0 px |
+| B2 | `regression/auth/login.spec.ts` — menu da conta pelo teclado | o gatilho é um `<div>` 24×24 sem nome nem papel de botão |
+| C1 | `regression/auth/login.spec.ts` — campos com nome acessível | `getByLabel('Email')` não encontra o campo |
+| C3 | `regression/auth/login.spec.ts` — «mostrar password» em pt-PT | o botão chama-se «Show password» |
+| G9 | `regression/auth/login.spec.ts` — recuperação neutra | um email desconhecido recebe «Utilizador não está registado na nossa plataforma.» |
+| E4 | `regression/mobile/backoffice-mobile.spec.ts` — gatilho do menu ≥ 44×44 | 24×24 |
+
+## Backoffice
+
+| Id | Teste | O que falha hoje |
+|---|---|---|
+| D1 | `regression/rede/known-ui-bugs.spec.ts` — recusa mostra a razão | Consultor em /comissoes/gerar volta à página inicial sem mensagem (o flash de erro não é desenhado) |
+| F1 | `regression/rede/known-ui-bugs.spec.ts` — um `<h1>` por página | nenhuma página do backoffice tem `<h1>` |
+| G5 | `regression/rede/known-ui-bugs.spec.ts` — título da página inicial | «Grupo L&F - Homepage» |
+| G7 | `regression/rede/known-ui-bugs.spec.ts` — menu sem «Em breve» | a página inicial oferece /calendario, que abre «Em breve» |
+| D10 | `regression/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
+| E3 | `regression/mobile/backoffice-mobile.spec.ts` — pesquisa das Comissões ≥ 16 px | 14 px (o iOS faz zoom) |
+| E2E-1 | `regression/rede/credit-process.spec.ts` — /processos/criar e o Consultor | o GET abre o formulário ao Consultor, o POST dá 403 (`ProcessManagementController::store`) e o ecrã não diz nada |
+
+## Ruído de consola tolerado (não é `fixme`)
+
+Em `KNOWN_NOISE` (`e2e/helpers/page-errors.helper.ts`), cada um com id. O smoke
+ignora estas mensagens; apaga a entrada quando o problema for corrigido.
+
+| Id | Padrão | Porquê |
+|---|---|---|
+| G10 | `fonts.cdnfonts.com`, `ERR_BLOCKED_BY_RESPONSE.NotSameOrigin` | ligação partida à fonte cdnfonts em todas as páginas |
+| H5 | imagens em `/storage/…` com 404 | imagens da página inicial do backoffice em falta em dev e staging |
+| H5-academia | `/academia/modulos/videos/<id>` com 404 | vídeos dos módulos não existem na staging (ficheiros não vêm no dump) |
+| media-abort | `.mp4` abortado | o browser interrompe o vídeo da página inicial ao navegar |
+| env-network | `net::ERR_NETWORK_CHANGED` | ambiente, não app: numa máquina com Docker o Chromium cancela pedidos quando as interfaces de rede mudam |
+
+## Regras de axe desligadas nos testes de acessibilidade
+
+`regression/public/a11y.spec.ts` (`KNOWN_RULES`): `color-contrast` (A1/A2),
+`link-in-text-block` (A2), `link-name` (C3), `label` (C1). Os restantes
+critérios WCAG 2.1 AA são exigidos já.
+
+## Observações sem teste (a decidir)
+
+- **D6** («3 cliques = 3 POSTs» no login) **não se reproduz** em `ccf67d2b5`
+  com o servidor atrasado 2 s: o botão fica bloqueado. Ficou um teste normal
+  a guardar esse comportamento (`regression/auth/login.spec.ts`).
+- **E2E-2** — o SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode
+  apagar leads) mas não em `Lead::COMPANY_WIDE_ROLES`: abrir a lead de um
+  Consultor dá 403, por isso não consegue apagá-la. A suite usa a Gestora de
+  Crédito para a limpeza. Decidir se é defeito.

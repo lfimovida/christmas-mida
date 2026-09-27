@@ -1,0 +1,108 @@
+# Suite E2E (Playwright) — corrida nocturna (LF-100370).
+#
+# Site público (E2E_PUBLIC_URL, DEV por omissão) + backoffice numa staging
+# SANITIZADA (E2E_BACKOFFICE_URL). Credenciais por papel nos segredos do
+# repositório; um papel sem segredo é saltado, não falha. Ver e2e/README.md.
+#
+# Nunca aponta E2E_BACKOFFICE_URL ao DEV nem a produção: a suite cria dados
+# (leads, processos) com o prefixo «E2E ».
+name: E2E nocturno
+
+on:
+  schedule:
+    - cron: '30 3 * * *' # 03:30 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      E2E_PUBLIC_URL: ${{ vars.E2E_PUBLIC_URL || 'https://lf.outsmartis.dev' }}
+      E2E_BACKOFFICE_URL: ${{ secrets.E2E_BACKOFFICE_URL }}
+      E2E_MICROSITE_SLUG: ${{ secrets.E2E_MICROSITE_SLUG }}
+      E2E_CEO_EMAIL: ${{ secrets.E2E_CEO_EMAIL }}
+      E2E_CEO_PASSWORD: ${{ secrets.E2E_CEO_PASSWORD }}
+      E2E_SUPERADMIN_EMAIL: ${{ secrets.E2E_SUPERADMIN_EMAIL }}
+      E2E_SUPERADMIN_PASSWORD: ${{ secrets.E2E_SUPERADMIN_PASSWORD }}
+      E2E_OPERATIONS_DIRECTOR_EMAIL: ${{ secrets.E2E_OPERATIONS_DIRECTOR_EMAIL }}
+      E2E_OPERATIONS_DIRECTOR_PASSWORD: ${{ secrets.E2E_OPERATIONS_DIRECTOR_PASSWORD }}
+      E2E_NATIONAL_COORDINATOR_EMAIL: ${{ secrets.E2E_NATIONAL_COORDINATOR_EMAIL }}
+      E2E_NATIONAL_COORDINATOR_PASSWORD: ${{ secrets.E2E_NATIONAL_COORDINATOR_PASSWORD }}
+      E2E_COORDINATOR_EMAIL: ${{ secrets.E2E_COORDINATOR_EMAIL }}
+      E2E_COORDINATOR_PASSWORD: ${{ secrets.E2E_COORDINATOR_PASSWORD }}
+      E2E_NORTH_COORDINATOR_EMAIL: ${{ secrets.E2E_NORTH_COORDINATOR_EMAIL }}
+      E2E_NORTH_COORDINATOR_PASSWORD: ${{ secrets.E2E_NORTH_COORDINATOR_PASSWORD }}
+      E2E_SOUTH_COORDINATOR_EMAIL: ${{ secrets.E2E_SOUTH_COORDINATOR_EMAIL }}
+      E2E_SOUTH_COORDINATOR_PASSWORD: ${{ secrets.E2E_SOUTH_COORDINATOR_PASSWORD }}
+      E2E_MARKETING_DIRECTOR_EMAIL: ${{ secrets.E2E_MARKETING_DIRECTOR_EMAIL }}
+      E2E_MARKETING_DIRECTOR_PASSWORD: ${{ secrets.E2E_MARKETING_DIRECTOR_PASSWORD }}
+      E2E_FINANCIAL_DIRECTOR_EMAIL: ${{ secrets.E2E_FINANCIAL_DIRECTOR_EMAIL }}
+      E2E_FINANCIAL_DIRECTOR_PASSWORD: ${{ secrets.E2E_FINANCIAL_DIRECTOR_PASSWORD }}
+      E2E_ADMIN_COORDINATOR_EMAIL: ${{ secrets.E2E_ADMIN_COORDINATOR_EMAIL }}
+      E2E_ADMIN_COORDINATOR_PASSWORD: ${{ secrets.E2E_ADMIN_COORDINATOR_PASSWORD }}
+      E2E_CREDIT_MANAGER_EMAIL: ${{ secrets.E2E_CREDIT_MANAGER_EMAIL }}
+      E2E_CREDIT_MANAGER_PASSWORD: ${{ secrets.E2E_CREDIT_MANAGER_PASSWORD }}
+      E2E_CREDIT_TEAM_MANAGER_EMAIL: ${{ secrets.E2E_CREDIT_TEAM_MANAGER_EMAIL }}
+      E2E_CREDIT_TEAM_MANAGER_PASSWORD: ${{ secrets.E2E_CREDIT_TEAM_MANAGER_PASSWORD }}
+      E2E_TEAM_DIRECTOR_EMAIL: ${{ secrets.E2E_TEAM_DIRECTOR_EMAIL }}
+      E2E_TEAM_DIRECTOR_PASSWORD: ${{ secrets.E2E_TEAM_DIRECTOR_PASSWORD }}
+      E2E_DISTRICT_DIRECTOR_EMAIL: ${{ secrets.E2E_DISTRICT_DIRECTOR_EMAIL }}
+      E2E_DISTRICT_DIRECTOR_PASSWORD: ${{ secrets.E2E_DISTRICT_DIRECTOR_PASSWORD }}
+      E2E_CONSULTANT_EMAIL: ${{ secrets.E2E_CONSULTANT_EMAIL }}
+      E2E_CONSULTANT_PASSWORD: ${{ secrets.E2E_CONSULTANT_PASSWORD }}
+      E2E_TRAINEE_EMAIL: ${{ secrets.E2E_TRAINEE_EMAIL }}
+      E2E_TRAINEE_PASSWORD: ${{ secrets.E2E_TRAINEE_PASSWORD }}
+      E2E_ACADEMY_DIRECTOR_EMAIL: ${{ secrets.E2E_ACADEMY_DIRECTOR_EMAIL }}
+      E2E_ACADEMY_DIRECTOR_PASSWORD: ${{ secrets.E2E_ACADEMY_DIRECTOR_PASSWORD }}
+      E2E_TRAINER_EMAIL: ${{ secrets.E2E_TRAINER_EMAIL }}
+      E2E_TRAINER_PASSWORD: ${{ secrets.E2E_TRAINER_PASSWORD }}
+      E2E_REAL_ESTATE_AGENT_EMAIL: ${{ secrets.E2E_REAL_ESTATE_AGENT_EMAIL }}
+      E2E_REAL_ESTATE_AGENT_PASSWORD: ${{ secrets.E2E_REAL_ESTATE_AGENT_PASSWORD }}
+      E2E_REAL_ESTATE_MANAGER_EMAIL: ${{ secrets.E2E_REAL_ESTATE_MANAGER_EMAIL }}
+      E2E_REAL_ESTATE_MANAGER_PASSWORD: ${{ secrets.E2E_REAL_ESTATE_MANAGER_PASSWORD }}
+      E2E_INACTIVE_EMAIL: ${{ secrets.E2E_INACTIVE_EMAIL }}
+      E2E_INACTIVE_PASSWORD: ${{ secrets.E2E_INACTIVE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Instalar o Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Auditoria dos testes (construções proibidas)
+        run: npm run e2e:audit
+
+      - name: Suite E2E
+        run: npx playwright test
+
+      - name: Relatório HTML
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.run_id }}
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Resultados JUnit e vestígios das falhas
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ github.run_id }}
+          path: test-results/
+          retention-days: 7
