@@ -16,6 +16,8 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Models\ConsultantContract;
+use Illuminate\Support\Collection;
 use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
@@ -1069,19 +1071,16 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // LF-100291 — os dois blocos de arquivo vêm da biblioteca de contratos
+        // (consultant_contracts, PR #409); só «Emissões na Real Vida» conta
+        // apólices. Antes os três blocos serviam os mesmos três números.
+        $library = ConsultantContract::library();
+
         $resultados = [
-            'porcargo' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
-                ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
-            ],
-            'mediadores' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
-                ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
-            ],
-            'pdeads' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
+            'porcargo' => $this->contractsByRole($library),
+            'mediadores' => $this->contractsByStatus($library->where('role', 'Consultant')),
+            'emissoes' => [
+                ['label' => 'Contratos Finalizados', 'value' => (string) $contratosFinalizados],
                 ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
                 ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
             ],
@@ -1104,6 +1103,47 @@ class DashboardController extends Controller
         ];
 
         return Inertia::render('Dashboard/Index', $props);
+    }
+
+    /**
+     * LF-100291 — «Contratos - Por cargo»: por cargo da biblioteca, quantas
+     * pessoas têm o contrato finalizado em arquivo, sobre quantas há. Um
+     * cartão por cargo, mesmo a zero, para a ausência se ver.
+     */
+    private function contractsByRole(Collection $library): array
+    {
+        return collect(ConsultantContract::HOLDER_ROLES)->map(function ($label, $role) use ($library) {
+            $people = $library->where('role', $role);
+            $done = $people->where('status', ConsultantContract::STATUS_FINALIZADO)->count();
+
+            return [
+                'role' => $role,
+                'label' => $label,
+                'finalizados' => $done,
+                'total' => $people->count(),
+                'value' => $done . ' de ' . $people->count(),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * LF-100291 — «Contratos - Mediadores»: os contratos dos consultores por
+     * estado. Quem não tem linha na biblioteca conta como pendente, como na
+     * página que o cartão abre (ConsultantContract::library).
+     */
+    private function contractsByStatus(Collection $rows): array
+    {
+        $labels = [
+            ConsultantContract::STATUS_FINALIZADO => 'Contratos Finalizados',
+            ConsultantContract::STATUS_PENDENTE => 'Contratos Pendentes',
+            ConsultantContract::STATUS_REJEITADO => 'Contratos Rejeitados',
+        ];
+
+        return collect($labels)->map(fn ($label, $status) => [
+            'status' => $status,
+            'label' => $label,
+            'value' => (string) $rows->where('status', $status)->count(),
+        ])->values()->all();
     }
 
     /**

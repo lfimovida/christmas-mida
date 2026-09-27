@@ -14,20 +14,15 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 /**
  * "Consulta de Contratos" — the CONTRATOS dashboard cards open here.
  *
- * Lists every (active) consultant with the state of their single contract and,
- * per consultant, an upload area for the contract file. Reserved to the roles
+ * Lists every (active) person whose job title keeps a contract here
+ * (ConsultantContract::HOLDER_ROLES — Consultor, DE, DDJ since LF-100291) with
+ * the state of their single contract and an upload area for the file. Reserved to the roles
  * that own the CONTRATOS tab (CEO and Coordenadora Administrativa); the route
  * middleware enforces it, and every action re-derives the consultant set the
- * same way so nothing outside «Consultor» is ever exposed.
+ * same way so nothing outside those job titles is ever exposed.
  */
 class ConsultantContractController extends Controller
 {
-    /** The one role whose people this page manages contracts for. */
-    private const CONSULTANT_ROLE = 'Consultant';
-
-    /** Archived accounts («Inativo(a)») are off the books — never listed. */
-    private const ARCHIVED_ROLE = 'Inactive';
-
     /** Content types we are willing to render inline; everything else downloads. */
     private const INLINE_TYPES = [
         'pdf'  => 'application/pdf',
@@ -49,24 +44,17 @@ class ConsultantContractController extends Controller
     {
         $search = trim((string) $request->query('nome', ''));
         $estado = $this->normaliseStatus($request->query('estado'));
+        $cargo = $this->normaliseRole($request->query('cargo'));
 
-        $consultants = $this->consultantQuery($search)->get(['id', 'name', 'email']);
+        // LF-100291 — a mesma biblioteca que alimenta o dashboard.
+        $rows = ConsultantContract::library($search)
+            ->map(fn (array $row) => $row + ['role_label' => ConsultantContract::HOLDER_ROLES[$row['role']] ?? $row['role']]);
 
-        $contracts = ConsultantContract::whereIn('user_id', $consultants->pluck('id'))
-            ->get()
-            ->keyBy('user_id');
+        if ($cargo) {
+            $rows = $rows->where('role', $cargo)->values();
+        }
 
-        $rows = $consultants->map(function (User $consultant) use ($contracts) {
-            $contract = $contracts->get($consultant->id);
-            return [
-                'id' => $consultant->id,
-                'name' => $consultant->name,
-                'email' => $consultant->email,
-                'status' => $contract->status ?? ConsultantContract::STATUS_PENDENTE,
-                'has_file' => (bool) ($contract?->hasFile()),
-            ];
-        })->values();
-
+        // Contagens por estado DENTRO do cargo escolhido, antes do filtro de estado.
         $counts = [
             'total' => $rows->count(),
             ConsultantContract::STATUS_FINALIZADO => $rows->where('status', ConsultantContract::STATUS_FINALIZADO)->count(),
@@ -79,13 +67,17 @@ class ConsultantContractController extends Controller
         }
 
         return Inertia::render('ConsultantContracts/Index', [
-            'consultants' => $rows,
+            'consultants' => $rows->values(),
             'counts' => $counts,
             'filters' => [
                 'nome' => $search,
                 'estado' => $estado,
+                'cargo' => $cargo,
             ],
             'statuses' => ConsultantContract::STATUSES,
+            'roles' => collect(ConsultantContract::HOLDER_ROLES)
+                ->map(fn ($label, $role) => ['value' => $role, 'label' => $label])
+                ->values(),
         ]);
     }
 
@@ -230,26 +222,16 @@ class ConsultantContractController extends Controller
         ]);
     }
 
-    /** All active consultants, optionally name-filtered, ordered by name. */
-    private function consultantQuery(string $search = '')
-    {
-        $query = User::role(self::CONSULTANT_ROLE)
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', self::ARCHIVED_ROLE))
-            ->orderBy('name');
-
-        if ($search !== '') {
-            $query->where('name', 'like', '%' . $search . '%');
-        }
-
-        return $query;
-    }
-
-    /** A single consultant by id, or 404 if the account is not an active consultant. */
+    /** Uma pessoa da biblioteca por id, ou 404 se não tiver um cargo da biblioteca. */
     private function findConsultant(int $userId): User
     {
-        return User::role(self::CONSULTANT_ROLE)
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', self::ARCHIVED_ROLE))
-            ->findOrFail($userId);
+        return ConsultantContract::holdersQuery()->findOrFail($userId);
+    }
+
+    /** Só um cargo da biblioteca; qualquer outra coisa é «sem filtro». */
+    private function normaliseRole($value): ?string
+    {
+        return is_string($value) && array_key_exists($value, ConsultantContract::HOLDER_ROLES) ? $value : null;
     }
 
     /** Accept only a known contract state; anything else means "no filter". */
