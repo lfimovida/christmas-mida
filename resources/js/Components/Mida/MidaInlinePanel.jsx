@@ -4,6 +4,7 @@ import { IoSend } from "react-icons/io5";
 import { usePage } from "@inertiajs/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
+import MidaAvatar from "./Avatar/MidaAvatar";
 
 /**
  * Mida embutida (inline) — versão em painel do chat da Mida para a Área do
@@ -15,7 +16,9 @@ import MidaMessage from "./MidaMessage";
  * a Mida saber onde o formando está — no ecrã só aparece o texto do formando.
  */
 export default function MidaInlinePanel({ context = null }) {
-    const { midaEnabled } = usePage().props;
+    // Mesma porta que o widget flutuante (midaEnabled) e a mesma capacidade de
+    // avatar (midaAvatar): quem não tem o 3D vê o retrato estático.
+    const { midaEnabled, midaAvatar } = usePage().props;
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
@@ -47,7 +50,7 @@ export default function MidaInlinePanel({ context = null }) {
         // Contexto da formação só na primeira mensagem da conversa.
         let payload = text;
         if (context && !sentContextRef.current) {
-            payload = `[Contexto: o formando está na página "${context}" da Academia L&F] ${text}`;
+            payload = `[Contexto: o formando está na Academia L&F — ${context}] ${text}`;
             sentContextRef.current = true;
         }
 
@@ -82,7 +85,13 @@ export default function MidaInlinePanel({ context = null }) {
 
     return (
         <div className="flex flex-col h-96">
-            <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light rounded-t-xl">
+            <div
+                className="rounded-t-xl"
+                style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
+            >
+                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} static={!midaAvatar} />
+            </div>
+            <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light">
                 {messages.length === 0 && (
                     <div className="text-center text-sm text-neutral-500 mt-8 px-4">
                         <FaRobot className="h-8 w-8 mx-auto mb-2 text-neutral-400" />

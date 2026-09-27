@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, usePage } from '@inertiajs/react';
-import { FaChevronDown, FaChevronUp, FaLayerGroup, FaSearch } from 'react-icons/fa';
+import { FaArrowLeft, FaChevronDown, FaChevronUp, FaLayerGroup, FaSearch } from 'react-icons/fa';
 
 /**
  * Área do Formando — "Os meus testes de Avaliação" (XD "Formando - Os Meus
@@ -186,6 +186,13 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
 
             <div className="py-6 sm:py-10">
                 <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-11 — navegação de regresso ao início do formando. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-2">
                         <h1 className="font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
                             Os meus testes de Avaliação

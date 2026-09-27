@@ -2,6 +2,8 @@
 
 namespace App\Services\Insurance;
 
+use App\Exceptions\InsurerHttpException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -298,9 +300,22 @@ class RealVidaHabitacaoSimulator
                 return $parsed;
             }
 
-            throw new \Exception('VH API call failed: ' . $response->body());
+            // O ESTADO HTTP viaja com a excepção: quem chama classifica por
+            // ele (recusa de campo / avaria deles / bug nosso) em vez de
+            // adivinhar pelo texto da mensagem — revisão do #337.
+            throw new InsurerHttpException(
+                $response->status(),
+                $response->body(),
+                'VH API call failed: HTTP ' . $response->status()
+            );
+        } catch (InsurerHttpException $e) {
+            throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: o tipo sobrevive, para quem chama
+            // saber que é transporte e não uma resposta.
+            throw $e;
         } catch (\Exception $e) {
-            throw new \Exception('Error calling VH API: ' . $e->getMessage());
+            throw new \Exception('Error calling VH API: ' . $e->getMessage(), 0, $e);
         }
     }
 

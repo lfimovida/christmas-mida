@@ -25,3 +25,18 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# LF-1422 — user-uploaded files under /storage are served by Apache straight
+# off our own origin, with no PHP in the way to set headers. The upload rules
+# are what actually keep a scriptable type out (see
+# RealEstateProcessController::HOUSE_IMAGE_MIMES); nosniff is the second line,
+# stopping a file whose bytes look like something else from being
+# re-interpreted as that something else.
+#
+# SetEnvIf and not <LocationMatch>: <Location*> is server-config only and
+# Apache refuses it inside .htaccess with a 500. mod_headers is enabled in the
+# image (Dockerfile: a2enmod rewrite headers expires remoteip).
+<IfModule mod_headers.c>
+    SetEnvIf Request_URI "^/storage/" LF_PUBLIC_UPLOAD=1
+    Header always set X-Content-Type-Options "nosniff" env=LF_PUBLIC_UPLOAD
+</IfModule>

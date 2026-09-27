@@ -93,18 +93,39 @@ class DocumentsController extends Controller
         // /admin/imoveis, where Houses/Edit.jsx already links at this route.
         // Until now they reached those files through /storage/; with the public
         // disk gone this branch is the only way in.
-        if ($document->house_id && $user->hasAnyRole([
-            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
-            'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
-        ])) return true;
+        // LF-100348: a gestão vê os de todas as casas; um Agente Imobiliário
+        // só os das SUAS casas (a mesma regra da HousePolicy). Antes qualquer
+        // agente lia a caderneta da casa de outro agente pelo id.
+        if ($document->house_id) {
+            if (\App\Policies\HousePolicy::isManager($user)) return true;
 
-        // A candidate's file (CC, certidão de registo criminal, comprovativo de
-        // IBAN) belongs to whoever manages the academy — the same roles
-        // routes/academy.php gates candidate management to, and Candidates/Show.jsx
-        // links at this route.
-        if ($document->candidate_id && $user->hasAnyRole([
-            'AcademyDirector', 'CEO', 'SuperAdmin',
-        ])) return true;
+            $house = $document->house()->withTrashed()->first();
+            if ($house && \App\Policies\HousePolicy::isOwningAgent($user, $house)) return true;
+        }
+
+        // O contrato de angariação (e, mais tarde, os documentos do imóvel) de
+        // um processo de imobiliário (LF-1166): quem vê o processo vê o
+        // ficheiro — o mesmo scope que serve as listas e o detalhe.
+        if ($document->real_estate_process_id) {
+            return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+                && \App\Models\RealEstateProcess::query()->visibleTo($user)
+                    ->whereKey($document->real_estate_process_id)
+                    ->exists();
+        }
+
+        // Documents attached to an academy candidate (CC, certidão de registo
+        // criminal, IBAN…). These moved to the private disk (LF-100089 / Package
+        // U), so this endpoint is now the only way to read them. Gated on the
+        // SCOPED `viewDocuments` ability — NOT the all-candidates list `view` —
+        // so a director-tier user can only read the documents of a candidate they
+        // actually have a relationship to (manager, owner, or scoped director),
+        // never anyone's certidão de registo criminal by enumerating ids. The
+        // ability covers AcademyDirector/CEO/SuperAdmin unscoped, so it is a
+        // superset of the role check main used here.
+        if ($document->candidate_id) {
+            $candidate = \App\Models\AcademyCandidate::find($document->candidate_id);
+            if ($candidate && $user->can('viewDocuments', $candidate)) return true;
+        }
 
         // Documents attached to a Proposal (insurance or funding) — anyone who
         // can see the proposal can see its docs.
@@ -192,9 +213,12 @@ class DocumentsController extends Controller
      */
     public function view($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -249,9 +273,12 @@ class DocumentsController extends Controller
      */
     public function download($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');

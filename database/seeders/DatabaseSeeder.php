@@ -40,6 +40,7 @@ class DatabaseSeeder extends Seeder
             BankSeeder::class,
             EmailNotificationTypesSeeder::class,
             FundingRequiredDocumentsSeeder::class,
+            PropertyRequiredDocumentsSeeder::class,
             NewsCategoriesSeeder::class,
             ManualArticlesSeeder::class,
             ManualArticlesContentSeeder::class,

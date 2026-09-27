@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Diário da República — 1.ª série</title>
+    <item>
+      <title>Decreto-Lei n.º 188/2026 - Diário da República n.º 183/2026, Série I de 2026-09-21</title>
+      <description>Presidência do Conselho de Ministros Altera regras relativas à promoção de energia de fontes renováveis.</description>
+      <link>https://files.diariodarepublica.pt/1s/2026/09/18300/0000200016.pdf</link>
+    </item>
+    <item>
+      <title>Imagem do mesmo ato, Série I de 2026-09-21</title>
+      <description>Página em imagem.</description>
+      <link>https://files.diariodarepublica.pt/1s/2026/09/18300/0000200016.jpg</link>
+    </item>
+    <item>
+      <title>Lei n.º 99/2026 - Diário da República, Série I de 2026-09-20</title>
+      <description>Assembleia da República Reforça a proteção do consumidor nos contratos de crédito à habitação e na intermediação de crédito.</description>
+      <link>https://FILES.DIARIODAREPUBLICA.PT/1s/2026/09/18200/0000100004.PDF</link>
+    </item>
+    <item>
+      <title>Origem insegura, Série I de 2026-09-21</title>
+      <description>Não deve ser aceite.</description>
+      <link>https://example.test/1s/2026/09/18300/malicioso.pdf</link>
+    </item>
+    <item>
+      <title>Lei n.º 99/2026 - Diário da República, Série I de 2026-09-20</title>
+      <description>Assembleia da República Reforça a proteção do consumidor nos contratos de crédito à habitação e na intermediação de crédito.</description>
+      <link>https://files.diariodarepublica.pt/1s/2026/09/18200/0000100004.PDF</link>
+    </item>
+    <item>
+      <title>Decreto-Lei n.º 187/2026 - Diário da República, Série I de 2026-09-19</title>
+      <description>Presidência do Conselho de Ministros Regula a atividade seguradora, a distribuição de seguros e os fundos de pensões.</description>
+      <link>https://files.diariodarepublica.pt/1s/2026/09/18100/0000100010.pdf</link>
+    </item>
+  </channel>
+</rss>
