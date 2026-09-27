@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -196,7 +197,7 @@ class MidaController extends Controller
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
             ->orderByDesc('updated_at')
-            ->limit(50)
+            ->orderByDesc('id')
             ->get(['id', 'title', 'updated_at']);
 
         return response()->json(['conversations' => $conversations]);
@@ -360,7 +361,11 @@ class MidaController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        $this->ownedConversation($id)->delete();
+        $conversation = $this->ownedConversation($id);
+        // As mensagens saem com a conversa (MidaConversation::booted). A
+        // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
+        // (mensagens primeiro) é o que evita texto órfão.
+        DB::transaction(fn () => $conversation->delete());
 
         return response()->json(['deleted' => true]);
     }
