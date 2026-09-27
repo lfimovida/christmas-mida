@@ -134,10 +134,10 @@ class HouseOwnershipTest extends TestCase
 
         // Controlo: a gestão apaga.
         $this->actingAs($this->manager)->delete(route('admin.houses.destroy', $houseOther->id))->assertRedirect();
-        $this->assertDatabaseMissing('houses', ['id' => $houseOther->id]);
+        $this->assertSoftDeleted('houses', ['id' => $houseOther->id]); // House usa SoftDeletes
 
         $this->actingAs($this->agentA)->delete(route('admin.houses.destroy', $houseB->id))->assertForbidden();
-        $this->assertDatabaseHas('houses', ['id' => $houseB->id]);
+        $this->assertNotSoftDeleted('houses', ['id' => $houseB->id]);
     }
 
     public function test_another_agent_cannot_toggle_a_house(): void
@@ -158,7 +158,7 @@ class HouseOwnershipTest extends TestCase
         $houseB = $this->houseOf($this->agentB);
         $docB = $this->documentOf($houseB);
 
-        // Controlo: o dono carrega e apaga.
+        // Controlo: o dono carrega (o apagar tem o controlo no fim).
         $this->actingAs($this->agentB)
             ->post(route('admin.houses.documents.upload', $houseB->id), [
                 'file' => UploadedFile::fake()->create('planta.pdf', 10, 'application/pdf'),
@@ -175,6 +175,12 @@ class HouseOwnershipTest extends TestCase
 
         $this->assertSame(2, Document::where('house_id', $houseB->id)->count());
         $this->assertDatabaseHas('documents', ['id' => $docB->id]);
+
+        // Controlo do apagar: o dono apaga o mesmo documento.
+        $this->actingAs($this->agentB)
+            ->delete(route('admin.houses.documents.delete', [$houseB->id, $docB->id]))
+            ->assertOk();
+        $this->assertDatabaseMissing('documents', ['id' => $docB->id]);
     }
 
     // ------------------------------------------------- activar é da gestão
@@ -244,7 +250,7 @@ class HouseOwnershipTest extends TestCase
         $house = $this->houseOf($this->agentA);
 
         $this->actingAs($this->agentA)->delete(route('admin.houses.destroy', $house->id))->assertForbidden();
-        $this->assertDatabaseHas('houses', ['id' => $house->id]);
+        $this->assertNotSoftDeleted('houses', ['id' => $house->id]);
     }
 
     public function test_the_manager_edits_any_agents_house(): void
