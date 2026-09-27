@@ -22,6 +22,7 @@ import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenc
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -96,7 +97,7 @@ export default function SimulatorVP({
     // the heading stays at the same pixel across the swap (123 → 128 before).
     const resultsSlotProps = {
         align: "left",
-        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        wrapperClassName: "mt-8 mb-12 pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br",
     };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
@@ -153,6 +154,14 @@ export default function SimulatorVP({
         setFieldErrors(validation.errors);
         if (!validation.isValid) {
             handleToast({ type: 'warning', ...validation.toast });
+            // LF-100369 D15 — o foco ficava no «Simular»; vai para o primeiro
+            // campo assinalado (os campos base marcam-se com aria-invalid).
+            const form = e.currentTarget;
+            setTimeout(() => {
+                const el = form?.querySelector?.('[aria-invalid="true"]');
+                el?.focus();
+                el?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+            }, 0);
             return;
         }
 
@@ -582,13 +591,7 @@ export default function SimulatorVP({
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Vida Pleno">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR VIDA PLENO
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
@@ -641,7 +644,7 @@ export default function SimulatorVP({
                                         Capital Seguro
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                             €
                                         </span>
                                         <NumberInput
@@ -826,7 +829,7 @@ export default function SimulatorVP({
                                 <div className="text-primary pb-2 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Subsídio Diário por Hospitalização por Acidente" />
                                     <div className="relative w-full md:w-1/3 flex items-center">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                             €
                                         </span>
                                         <NumberInput
@@ -931,7 +934,7 @@ export default function SimulatorVP({
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"
-                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 Simular
                             </Button>
@@ -940,7 +943,9 @@ export default function SimulatorVP({
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {/* LF-100369 D14 — a razão do servidor (ex.: recusa da seguradora)
+                    no painel, como no Vida Habitação; antes era a genérica. */}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} {...resultsSlotProps} message={simulationError?.message || undefined} />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mx-4 md:mx-8 lg:mx-40 mb-4" />

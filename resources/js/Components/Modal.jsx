@@ -1,9 +1,13 @@
 import { Dialog, DialogPanel, Transition, TransitionChild } from '@headlessui/react';
 
-export default function Modal({ children, show = false, maxWidth = '2xl', closeable = true, onClose = () => {} }) {
+// LF-100369 D12 — `labelledBy`: id do título, para o diálogo ter nome
+// (aria-labelledby); `onEscape`: o que o Esc faz num modal não fechável.
+export default function Modal({ children, show = false, maxWidth = '2xl', closeable = true, onClose = () => {}, labelledBy, onEscape }) {
     const close = () => {
         if (closeable) {
             onClose();
+        } else if (onEscape) {
+            onEscape();
         }
     };
 
@@ -20,6 +24,7 @@ export default function Modal({ children, show = false, maxWidth = '2xl', closea
             <Dialog
                 as="div"
                 id="modal"
+                aria-labelledby={labelledBy}
                 className="fixed inset-0 flex overflow-y-auto px-4 py-6 sm:px-0 items-center z-50 transform transition-all"
                 onClose={close}
             >

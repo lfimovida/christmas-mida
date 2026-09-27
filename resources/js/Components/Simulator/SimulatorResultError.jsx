@@ -16,7 +16,8 @@ import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
  */
 export default function SimulatorResultError({
     message = "Não foi possível obter os dados da simulação. Por favor, tente novamente.",
+    contact = null,
     ...skeletonProps
 }) {
-    return <SimulatorResultSkeleton {...skeletonProps} error={message} />;
+    return <SimulatorResultSkeleton {...skeletonProps} error={message} contact={contact} />;
 }

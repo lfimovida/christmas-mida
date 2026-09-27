@@ -249,7 +249,7 @@ test("InsuredPeople: a data de cada pessoa segura mostra o seu erro", async () =
     assert.equal(count(h, REQUIRED), 2);
     const only1 = text(html(InsuredPeople, { formData, onChange() {}, errors: { birthDay1Insurance: REQUIRED } }));
     assert.equal(count(only1, REQUIRED), 1);
-    assert.ok(only1.indexOf("1º Pessoa Segura") < only1.indexOf(REQUIRED) && only1.indexOf(REQUIRED) < only1.indexOf("2º Pessoa Segura"), "o erro fica no bloco da 1.ª pessoa");
+    assert.ok(only1.indexOf("1.ª Pessoa Segura") < only1.indexOf(REQUIRED) && only1.indexOf(REQUIRED) < only1.indexOf("2.ª Pessoa Segura"), "o erro fica no bloco da 1.ª pessoa");
     assert.equal(count(text(html(InsuredPeople, { formData, onChange() {} })), REQUIRED), 0, "sem `errors` fica como estava");
 });
 
@@ -271,7 +271,7 @@ const submit = src.slice(src.indexOf("const handleSubmit = async (e) => {"), src
 test("SimulatorVP: um único return de validação no handleSubmit, e guarda os erros por campo antes de sair", () => {
     assert.ok(submit.length > 0, "handleSubmit encontrado");
     assert.equal((submit.match(/\breturn;/g) || []).length, 1, "exactamente um `return;` antes de setLoading(true)");
-    assert.match(submit, /const validation = validateVpForm\(formData, \{ validRisk52Codes: getValidRisk52Codes\(\) \}\);\s*setFieldErrors\(validation\.errors\);\s*if \(!validation\.isValid\) \{\s*handleToast\(\{ type: 'warning', \.\.\.validation\.toast \}\);\s*return;\s*\}/);
+    assert.match(submit, /const validation = validateVpForm\(formData, \{ validRisk52Codes: getValidRisk52Codes\(\) \}\);\s*setFieldErrors\(validation\.errors\);\s*if \(!validation\.isValid\) \{\s*handleToast\(\{ type: 'warning', \.\.\.validation\.toast \}\);[\s\S]*?querySelector\?\.\('\[aria-invalid="true"\]'\)[\s\S]*?return;\s*\}/);
     assert.equal(count(submit, "Campo obrigatório"), 0, "os toasts inline de campo obrigatório saíram do componente");
     assert.equal(count(src, "'Campo obrigatório'"), 0);
     // `serverFieldErrors` juntou-se ao import com o LOW-1 da revisão do #337

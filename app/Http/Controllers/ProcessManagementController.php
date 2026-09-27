@@ -12598,7 +12598,7 @@ class ProcessManagementController extends Controller
     /**
      * Show create proposal form
      */
-    public function create(): Response
+    public function create(): Response|\Illuminate\Http\RedirectResponse
     {
         $this->checkAccess();
 
@@ -12607,6 +12607,17 @@ class ProcessManagementController extends Controller
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+
+        // LF-100369 D18 — o formulário só se oferece a quem o pode gravar: o
+        // store() recusa (403) os outros cargos, e o Consultor abria o
+        // formulário, preenchia-o e levava um 403 sem mensagem. O caminho dele
+        // é a emissão de propostas. Não alarga permissões: é a mesma lista.
+        if (! $canCreateProcesso) {
+            return redirect()->route('processes')->with(
+                'error',
+                'O seu cargo não cria processos de crédito por aqui. Um processo nasce quando envia uma proposta de crédito.'
+            );
+        }
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];

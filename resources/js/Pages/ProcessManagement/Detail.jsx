@@ -1322,6 +1322,18 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
                 Em que etapa se encontra o processo?
             </h3>
+            {/* LF-100369 D9 — as razões estavam só no `title` (rato): quem não
+                pode mudar a etapa via as caixas desativadas sem explicação. */}
+            {!canEdit && (
+                <p className="-mt-4 mb-4 text-sm text-neutral-700">
+                    A etapa é mudada pela gestão de crédito; aqui vês em que ponto está o processo.
+                </p>
+            )}
+            {canEdit && !isLegacyProcess && (
+                <p className="-mt-4 mb-4 text-sm text-neutral-700">
+                    As etapas com 🔒 mudam sozinhas: com o RGPD aceite, os documentos do cliente, o envio aos bancos e a escolha do banco.
+                </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
                 {allStages.map((stage) => {
                     // LF-100462 — etapas do banco só para a gestão de crédito
@@ -1363,7 +1375,10 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                             <span className="text-sm sm:text-base text-black flex items-center gap-1">
                                 {stage}
                                 {isAutoManaged && (
-                                    <span className="text-xs text-gray-500 font-normal" aria-hidden="true">🔒</span>
+                                    <>
+                                        <span className="text-xs text-gray-500 font-normal" aria-hidden="true">🔒</span>
+                                        <span className="sr-only">({autoManagedStages[stage]})</span>
+                                    </>
                                 )}
                             </span>
                         </label>
@@ -8529,9 +8544,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
                             <div className="hidden lg:flex flex-row flex-wrap justify-between items-start gap-6">
                                 <div className="flex flex-col flex-shrink-0">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                         PROCESSO
-                                    </span>
+                                    </h1>
                                     <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                         N° GC {displayNumber}
                                     </span>

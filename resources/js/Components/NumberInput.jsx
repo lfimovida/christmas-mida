@@ -79,8 +79,8 @@ export default forwardRef(function NumberInput(
             <input
                 {...props}
                 id={fieldId}
-                aria-invalid={errorMessage ? true : undefined}
-                aria-describedby={errorMessage ? errorId : undefined}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 // E3 — teclado numérico no telemóvel; type fica "text" para o filtro.
                 inputMode={props.inputMode ?? "decimal"}
                 type={type}

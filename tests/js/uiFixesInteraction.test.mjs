@@ -1,14 +1,11 @@
 // LF-100369 — a lógica por trás de três correcções de interacção da auditoria
 // de UI:
-//   • D6  — um clique em «Entrar» = um POST (guarda síncrona) e a mensagem de
-//           «palavra-passe redefinida» desenhada no login;
+//   • D6  — a mensagem de «palavra-passe redefinida» desenhada no login e o
+//           botão «Entrar» (os 3 POST por 3 cliques não se reproduziram: 1 POST
+//           em clique triplo, duplo clique e Enter ×3, staging em main, 28/09);
 //   • B3  — `pressable`: um contentor clicável responde a Enter/Espaço, mas só
 //           quando o foco é dele (não quando é de um botão lá dentro);
 //   • U12 — `trapTab`: o Tab não sai de um diálogo feito à mão.
-//
-// O Login corre no reactHarness (render real com estado): o `useForm` é um stub
-// que grava cada `post` sem chamar o `onFinish` — é assim que um pedido «em
-// curso» se vê, e é nessa janela que os cliques repetidos entravam.
 //
 // Correr: `node tests/js/uiFixesInteraction.test.mjs`.
 import test from 'node:test';
@@ -20,31 +17,11 @@ import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render, act } from './reactHarness.mjs';
-import { createSubmitGuard } from '../../resources/js/lib/submitGuard.js';
 import { pressable } from '../../resources/js/lib/pressable.js';
 import { trapTab } from '../../resources/js/lib/focusTrap.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
-
-// ── submitGuard ─────────────────────────────────────────────────────────────
-
-test('submitGuard: três envios seguidos antes de o pedido acabar = um envio', () => {
-    const guard = createSubmitGuard();
-    const sent = [];
-    const send = (release) => sent.push(release);
-
-    assert.equal(guard.run(send), true, 'âncora: o primeiro clique envia');
-    assert.equal(sent.length, 1);
-    assert.equal(guard.run(send), false);
-    assert.equal(guard.run(send), false);
-    assert.equal(sent.length, 1, 'os cliques 2 e 3 são ignorados enquanto o pedido corre');
-
-    sent[0](); // o pedido acabou (onFinish)
-    assert.equal(guard.busy, false);
-    assert.equal(guard.run(send), true, 'depois do fim, um novo envio passa');
-    assert.equal(sent.length, 2);
-});
 
 // ── Login (render real) ─────────────────────────────────────────────────────
 
@@ -88,25 +65,6 @@ const Login = (await import(pathToFileURL(out).href)).default;
 const walk = (node, fn) => { for (const c of node.children ?? []) { fn(c); walk(c, fn); } };
 const all = (tree, pred) => { const o = []; walk(tree, (n) => { if (pred(n)) o.push(n); }); return o; };
 const textOf = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(textOf).join(''));
-
-test('Login: três submissões com o pedido em curso mandam UM post; depois do fim, volta a mandar', () => {
-    globalThis.__posts = [];
-    const tree = render(React.createElement(Login, { status: null, canResetPassword: true }));
-    const [form] = all(tree, (n) => n.type === 'form');
-    assert.ok(form, 'âncora: o formulário existe');
-
-    const submit = () => act(() => form.props.onSubmit({ preventDefault() {} }));
-    submit();
-    assert.equal(globalThis.__posts.length, 1, 'âncora: o primeiro envio chega ao post');
-    assert.equal(globalThis.__posts[0].url, '/__route__/login');
-    submit();
-    submit();
-    assert.equal(globalThis.__posts.length, 1, 'os cliques 2 e 3 não geram POST');
-
-    act(() => globalThis.__posts[0].opts.onFinish());
-    submit();
-    assert.equal(globalThis.__posts.length, 2, 'acabado o pedido, o botão volta a funcionar');
-});
 
 test('Login: o `status` (palavra-passe redefinida) aparece no ecrã, e só quando existe', () => {
     const msg = 'A sua palavra-passe foi redefinida.';

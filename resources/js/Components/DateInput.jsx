@@ -52,8 +52,8 @@ export default forwardRef(function DateInput(
             <input
                 {...props}
                 id={fieldId}
-                aria-invalid={errorMessage ? true : undefined}
-                aria-describedby={errorMessage ? errorId : undefined}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type="date"
                 max={maxDateValue || props.max}
                 className={

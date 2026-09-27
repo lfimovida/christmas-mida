@@ -59,7 +59,13 @@ for (const file of CONVERTED) {
         const skeleton = src.match(/resultsSlot === "loading" && <SimulatorResultSkeleton([^>]*)\/>/);
         const error = src.match(/resultsSlot === "error" && <SimulatorResultError([^>]*)\/>/);
         assert.ok(skeleton && error, 'both slot elements are self-closing JSX tags');
-        assert.equal(error[1].trim(), skeleton[1].trim());
+        // LF-100369 D4/D14 — o painel de erro recebe ALÉM disso a saída para o
+        // contacto (e, no VP, a mensagem do servidor); o resto tem de ser igual.
+        const errorProps = error[1]
+            .replace(/contact=\{simulatorFailureContact\(\{ isPublic, consultor, aboutUrl: route\("about"\) \}\)\}/, '')
+            .replace(/message=\{simulationError\?\.message \|\| undefined\}/, '');
+        assert.match(error[1], /contact=\{simulatorFailureContact\(/, 'o painel de erro leva a saída para o contacto');
+        assert.equal(errorProps.replace(/\s+/g, ' ').trim(), skeleton[1].replace(/\s+/g, ' ').trim());
     });
 
     test(`${file}: every failure branch marks the slot as failed`, () => {
@@ -113,7 +119,8 @@ test('SimulatorVP.jsx: the skeleton wrapper carries the mt-8 / pb-12 spacing and
     const src = readFileSync(join(dir, 'SimulatorVP.jsx'), 'utf8');
     assert.match(src, /resultsSlot === "results" && \(\s*<div className="mt-8 pb-12">/);
     const printable = readFileSync(join(dir, 'PrintableVPResult.jsx'), 'utf8');
-    const outer = printable.match(/className="(pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue)"/);
+    // LF-100369 G2: saíram `from-lf-blue to-lf-light-blue` (classes que não existem).
+    const outer = printable.match(/className="(pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br)"/);
     assert.ok(outer, 'PrintableVPResult outer classes found');
     const props = src.match(/const resultsSlotProps = \{([\s\S]*?)\};/)[1];
     assert.match(props, new RegExp(`wrapperClassName: "mt-8 mb-12 ${outer[1]}"`));
@@ -139,7 +146,7 @@ test('SimulatorPersonalAccidents.jsx: card variant with 4 shapes and the result 
 test('SimulatorResultError renders SimulatorResultSkeleton and owns no box of its own', () => {
     const src = readFileSync(join(dir, 'SimulatorResultError.jsx'), 'utf8');
     assert.match(src, /import SimulatorResultSkeleton from "\.\/SimulatorResultSkeleton"/);
-    assert.match(src, /<SimulatorResultSkeleton \{\.\.\.skeletonProps\} error=\{message\} \/>/);
+    assert.match(src, /<SimulatorResultSkeleton \{\.\.\.skeletonProps\} error=\{message\} contact=\{contact\} \/>/);
     assert.doesNotMatch(src, /min-h-/);
     assert.doesNotMatch(src, /className=/);
 });

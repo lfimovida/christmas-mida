@@ -21,6 +21,8 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
 import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
+import { validateVhForm } from "@/lib/vhFormRules";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
@@ -53,7 +55,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // before). Keep in sync with the "results" block below.
     const resultsSlotProps = {
         align: "left",
-        wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br",
         headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4",
     };
     // Skeleton and error panel get the SAME props (same footprint); the
@@ -95,8 +97,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         marketing_consent: false,
     });
 
+    // LF-100369 D7 — erros por campo (lib/vhFormRules); saem quando se mexe no campo.
+    const [fieldErrors, setFieldErrors] = useState({});
+
     const handleInputChange = (e) => {
         const { name, value } = e.target;
+        setFieldErrors((prev) => (prev[name] ? { ...prev, [name]: undefined } : prev));
         setFormData((prev) => ({
             ...prev,
             [name]: value,
@@ -127,13 +133,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         <>
             <GuestLayout title="Simulador Vida Habitação">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR VIDA HABITAÇÃO
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
                     {isPublic && (
                         // LF-100257 — o contacto (email/telefone + consentimento)
                         // saiu do formulário: aparece só na caixa «contacte-me»
@@ -155,6 +155,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         <section className="inline-flex mb-8">
                             <NifInput
                                 name="policyHolderNIF"
+                                errorMessage={fieldErrors.policyHolderNIF}
                                 title="NIF do Tomador"
                                 className={`bg-white text-primary p-4`}
                                 value={formData.policyHolderNIF}
@@ -169,7 +170,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     <section className="mb-6 md:mb-8">
                         <span className="text-base md:text-xl lg:text-1xl font-bold text-primary flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4">
                             <span>Selecione o número de pessoas seguras</span>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                             <ButtonStyle1
                                 click={(ref) => {
                                     setNumPessoas(ref);
@@ -193,13 +194,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         <div className="w-full md:w-1/2 p-2 md:p-4">
                             <p className="text-center">
                                 <span className="cursor-pointer font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
-                                    1 Pessoa Segura
+                                    1.ª Pessoa Segura
                                 </span>
                             </p>
                             <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl">
                                 <DateInput
                                     name="dataNascimento1"
-                                    title="Data de nascimento da 1º Pessoa Segura"
+                                    title="Data de nascimento da 1.ª Pessoa Segura"
                                     titleColor="text-white"
                                     className={`!bg-white !text-primary p-4 border-2 border-white`}
                                     value={formData.dataNascimento1}
@@ -208,7 +209,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 ></DateInput>
                                 <TextInput
                                     name="nome1"
-                                    title="Nome da 1º Pessoa Segura"
+                                    title="Nome da 1.ª Pessoa Segura"
                                     titleColor="text-white"
                                     className={`!bg-white !text-primary p-4 border-2 border-white`}
                                     value={formData.nome1}
@@ -226,7 +227,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             : "bg-gray-100 text-neutral-600"
                                     } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
                                 >
-                                    2 Pessoas Seguras
+                                    2.ª Pessoa Segura
                                 </span>
                             </p>
                             <div
@@ -238,7 +239,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             >
                                 <DateInput
                                     name="dataNascimento2"
-                                    title="Data de nascimento da 2º Pessoa Segura"
+                                    title="Data de nascimento da 2.ª Pessoa Segura"
                                     titleColor={numPessoas == 2 ? "text-white" : "text-neutral-600"}
                                     className={`!bg-white !text-primary p-4 uppercase border-2 border-white ${
                                         formData.dataNascimento2 !== "" && "font-semibold"
@@ -250,7 +251,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 ></DateInput>
                                 <TextInput
                                     name="nome2"
-                                    title="Nome da 2º Pessoa Segura"
+                                    title="Nome da 2.ª Pessoa Segura"
                                     titleColor={numPessoas == 2 ? "text-white" : "text-neutral-600"}
                                     className={`!bg-white !text-primary p-4 uppercase border-2 border-white font-semibold`}
                                     value={formData.nome2}
@@ -265,7 +266,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         <div className="w-full md:w-1/2 p-2 md:p-4">
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div>Atualização de Capitais</div>
-                                <div className="flex gap-2">
+                                <div className="flex flex-wrap gap-2">
                                     {["Sim", "Não"].map((label, index) => {
                                         const isActive =
                                             (label === "Sim" && capitalAtualizado) ||
@@ -275,7 +276,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                                 key={label}
                                                 styleDefault={`bg-gray-200 ${
                                                     isActive
-                                                        ? "bg-lf-blue text-white"
+                                                        ? "bg-primary text-white"
                                                         : "text-neutral-600"
                                                 }`}
                                                 label={label}
@@ -296,11 +297,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             <div className="w-full mt-4 pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4">Spread</div>
                                 <div className="w-full md:w-3/4 relative">
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                         %
                                     </span>
                                     <NumberInput
                                         name="spread"
+                                        errorMessage={fieldErrors.spread}
+                                        errorPositionBottom
                                         className={`bg-gray-200 text-primary font-semibold p-4 placeholder:text-primary placeholder:font-light`}
                                         placeholder="0"
                                         value={formData.spread}
@@ -315,11 +318,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4">Euribor</div>
                                 <div className="w-full md:w-3/4 relative">
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                         %
                                     </span>
                                     <NumberInput
                                         name="euribor"
+                                        errorMessage={fieldErrors.euribor}
+                                        errorPositionBottom
                                         className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="0"
                                         value={formData.euribor}
@@ -336,7 +341,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     Capital em Dívida
                                 </div>
                                 <div className="w-full md:w-2/4 relative">
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
+                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
                                         €
                                     </span>
                                     <NumberInput
@@ -357,6 +362,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="w-full md:w-3/4">
                                     <DateInput
                                         name="dataInicio"
+                                        errorMessage={fieldErrors.dataInicio}
+                                        errorPositionBottom
                                         className={`text-center bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="Data de início do contrato"
                                         value={formData.dataInicio}
@@ -395,6 +402,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     </span>
                                     <NumberInput
                                         name="prazo"
+                                        errorMessage={fieldErrors.prazo}
+                                        errorPositionBottom
                                         className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
                                         value={formData.prazo}
                                         onChange={handleInputChange}
@@ -419,6 +428,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     </span>
                                     <NumberInput
                                         name="projeccao"
+                                        errorMessage={fieldErrors.projeccao}
+                                        errorPositionBottom
                                         className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
                                         value={formData.projeccao}
                                         onChange={handleInputChange}
@@ -484,74 +495,22 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 // LF-100257 — o quote público corre sem contacto;
                                 // email/telefone/consentimento chegam depois, na
                                 // caixa «contacte-me» (update-contact).
-                                // Validate NIF format if provided - optional field
-                                const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
-                                if (nifError) {
+                                // LF-100369 D7 — todas as regras de uma vez, com o erro
+                                // debaixo de cada campo e o foco no primeiro (antes: um
+                                // toast de cada vez, e o campo podia estar fora do ecrã).
+                                const validation = validateVhForm(formData);
+                                setFieldErrors(validation.errors);
+                                if (!validation.isValid) {
                                     handleToast({
                                         type: 'warning',
-                                        message: 'NIF inválido',
-                                        description: nifError
+                                        message: 'Verifique os campos assinalados',
+                                        description: validation.errors[validation.first],
                                     });
-                                    return;
-                                }
-
-                                // Validate contract start date must be tomorrow or later
-                                if (formData.dataInicio) {
-                                    const selectedDate = new Date(formData.dataInicio);
-                                    const tomorrow = new Date();
-                                    tomorrow.setDate(tomorrow.getDate() + 1);
-                                    tomorrow.setHours(0, 0, 0, 0);
-                                    selectedDate.setHours(0, 0, 0, 0);
-
-                                    if (selectedDate < tomorrow) {
-                                        handleToast({
-                                            type: 'warning',
-                                            message: 'Data inválida',
-                                            description: 'A data de início do contrato deve ser amanhã ou uma data futura.'
-                                        });
-                                        return;
-                                    }
-                                }
-
-                                // Validate spread (0 to 2.5%)
-                                const spreadValue = parseFloat(formData.spread);
-                                if (formData.spread && (isNaN(spreadValue) || spreadValue < 0 || spreadValue > 2.5)) {
-                                    handleToast({
-                                        type: 'warning',
-                                        message: 'Spread inválido',
-                                        description: 'O valor de Spread deve estar entre 0 e 2.5%.'
-                                    });
-                                    return;
-                                }
-
-                                // Validate euribor (0 to 5%)
-                                const euriborValue = parseFloat(formData.euribor);
-                                if (formData.euribor && (isNaN(euriborValue) || euriborValue < 0 || euriborValue > 5)) {
-                                    handleToast({
-                                        type: 'warning',
-                                        message: 'Euribor inválido',
-                                        description: 'O valor da taxa Euribor deve estar entre 0 e 5%.'
-                                    });
-                                    return;
-                                }
-
-                                // Validate prazo (required)
-                                if (!formData.prazo || formData.prazo === "") {
-                                    handleToast({
-                                        type: 'warning',
-                                        message: 'Campo obrigatório',
-                                        description: 'Por favor, preencha o campo Prazo.'
-                                    });
-                                    return;
-                                }
-
-                                // Validate projeccao (required)
-                                if (!formData.projeccao || formData.projeccao === "") {
-                                    handleToast({
-                                        type: 'warning',
-                                        message: 'Campo obrigatório',
-                                        description: 'Por favor, preencha o campo Projeção.'
-                                    });
+                                    setTimeout(() => {
+                                        const el = document.querySelector(`[name="${validation.first}"]`);
+                                        el?.focus();
+                                        el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+                                    }, 0);
                                     return;
                                 }
 
@@ -672,7 +631,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                 setLoading(false);
                             }}
-                            className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             Simular
                         </Button>
@@ -680,7 +639,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} {...slotProps} />}
                 {resultsSlot === "results" && (
                     <PrintableVHResult
                         ref={printRef}

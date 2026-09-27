@@ -64,14 +64,20 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
     const annualPremium = parseFloat((resultData && resultData.premioTotalAnual) || 0);
     // O fracionamento pedido pode ter sido alargado pelo mínimo de 10 € por
     // recibo (lifeAdjustFractionation): mostra-se o que ficou em vigor.
-    const validation = lifeAdjustFractionation(annualPremium, paymentCode, paymentSplittings);
-    const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
-    const displayPremium = validation.adjustedPremium || lifeFractionedPremium(annualPremium, paymentCode);
+    // LF-100369 D17 — sem fracionamento escolhido, o prémio já era calculado
+    // como mensal (factor 12 por omissão) mas o resultado dizia «Não
+    // especificado» e o prémio saía sem período. Diz-se o que se calculou.
+    const defaulted = paymentCode === "" || paymentCode === null || paymentCode === undefined;
+    const requestedCode = defaulted ? "77" : paymentCode;
+    const validation = lifeAdjustFractionation(annualPremium, requestedCode, paymentSplittings);
+    const displayPaymentCode = validation.adjustedPaymentCode || requestedCode;
+    const displayPremium = validation.adjustedPremium || lifeFractionedPremium(annualPremium, requestedCode);
     const periodLabel = lifePeriodLabel(displayPaymentCode);
     const fracionamento = (paymentSplittings || []).find(
         (ps) => String(ps.rv_code) === String(displayPaymentCode)
     );
-    const fracionamentoName = fracionamento ? fracionamento.name : "Não especificado";
+    const fracionamentoBase = fracionamento ? fracionamento.name : "Mensal";
+    const fracionamentoName = defaulted ? `${fracionamentoBase} (por omissão)` : fracionamentoBase;
 
     const risks = Array.isArray(formData.risks) ? formData.risks : [];
     const prazo = parseInt(formData.prazo, 10);
@@ -82,18 +88,18 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
         .slice(0, prazo || 10)
         .map((item) => {
             const yearPremium = parseFloat(item.premioTotal || 0);
-            const rowValidation = lifeAdjustFractionation(yearPremium, paymentCode, paymentSplittings);
+            const rowValidation = lifeAdjustFractionation(yearPremium, requestedCode, paymentSplittings);
             return {
                 ano: item.ano,
                 capital: item.capital,
-                fractioned: rowValidation.adjustedPremium || lifeFractionedPremium(yearPremium, paymentCode),
+                fractioned: rowValidation.adjustedPremium || lifeFractionedPremium(yearPremium, requestedCode),
             };
         });
 
     return (
         <div
             ref={ref}
-            className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue print:bg-none print:bg-white print:pt-4 print:px-4 print:mt-0"
+            className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br print:bg-none print:bg-white print:pt-4 print:px-4 print:mt-0"
         >
             <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mb-4" />
             <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
@@ -114,7 +120,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                 <div className="w-full md:w-1/2 p-2 md:pl-0 print:w-1/2">
                     <div className="p-4 md:p-8 bg-white rounded-3xl text-gray-900 print:border print:border-gray-300">
                         <p className="text-gray-900">
-                            <b>Nome da 1º Pessoa</b>
+                            <b>Nome da 1.ª Pessoa</b>
                         </p>
                         <p className="text-gray-700">
                             <small>{formData.nome1 || "Não fornecido"}</small>
@@ -130,7 +136,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                             <>
                                 <br />
                                 <p className="text-gray-900">
-                                    <b>Nome da 2º Pessoa</b>
+                                    <b>Nome da 2.ª Pessoa</b>
                                 </p>
                                 <p className="text-gray-700">
                                     <small>{formData.nome2 || "Não fornecido"}</small>

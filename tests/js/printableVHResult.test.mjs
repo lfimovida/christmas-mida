@@ -160,9 +160,12 @@ test('o que o ecrã não mostrava continua a não mostrar: só vai para o papel'
 });
 
 test('com uma pessoa só, a segunda não aparece; sem fracionamento válido cai no mínimo de 10 €', () => {
+    // Âncora (LF-100369): com duas pessoas o rótulo existe — sem isto, o
+    // negativo abaixo passava com qualquer texto.
+    assert.ok(plain(render({ numPessoas: 2 })).includes('Nome da 2.ª Pessoa'));
     const one = plain(render({ numPessoas: 1 }));
     assert.ok(!one.includes('Pessoa Segura Dois'));
-    assert.ok(!one.includes('Nome da 2º Pessoa'));
+    assert.ok(!one.includes('Nome da 2.ª Pessoa'));
     // 60 €/ano mensal daria 5 € < 10 €: alarga para Trimestral (15 €).
     const small = plain(render({ resultData: { ...resultData, premioTotalAnual: 60 } }));
     assert.ok(small.includes('Prémio: 15,00 €/trimestral'), 'fracionamento ajustado');

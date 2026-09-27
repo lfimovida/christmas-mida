@@ -25,6 +25,8 @@ export default function SimulatorResultSkeleton({
     wrapperClassName,
     headingClassName,
     error = null,
+    // LF-100369 D4 — { href, label }: saída do painel de erro para o contacto.
+    contact = null,
 }) {
     const c = resultSkeletonClasses({ variant, align, wrapperClassName, headingClassName, error: Boolean(error) });
     const shapes = Array.from({ length: cards });
@@ -37,6 +39,20 @@ export default function SimulatorResultSkeleton({
             <div className="w-full max-w-2xl bg-white rounded-3xl p-8 md:p-12 text-center shadow-lg border border-gray-200">
                 <p className="text-primary text-xl md:text-2xl font-bold mb-4">Dados não disponíveis</p>
                 <p className="text-gray-600 text-base md:text-lg">{error}</p>
+                {contact && (
+                    <div className="mt-6 border-t border-gray-200 pt-6">
+                        <p className="text-primary font-bold mb-3">Falamos consigo?</p>
+                        <p className="text-neutral-700 text-sm md:text-base mb-4">
+                            Deixe o seu contacto e um consultor L&amp;F faz a simulação consigo.
+                        </p>
+                        <a
+                            href={contact.href}
+                            className="inline-flex items-center justify-center rounded-full bg-accent px-6 py-3 font-bold text-accent-foreground hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
+                        >
+                            {contact.label}
+                        </a>
+                    </div>
+                )}
             </div>
         </div>
     ) : null;

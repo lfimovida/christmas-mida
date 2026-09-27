@@ -15,6 +15,7 @@ import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
 import { createCommissionGroup } from "@/services/comissions-group/create-comission-group";
 import { handleToast } from "../toast";
+import { filterMonthlySummaries } from "@/lib/commissionSummarySearch";
 
 
 
@@ -108,7 +109,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     const handleSaveGroup = async () => {
         if (!nameComissionGroup.trim()) {
 
-            handleToast({ message: "Por favor, informe um nome para o agrupamento", type: 'info' });
+            handleToast({ message: "Indique um nome para o agrupamento", type: 'info' });
             return;
         }
 
@@ -128,10 +129,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             setIsGroupDialogOpen(false);
 
             // Mostrar alguma notificação de sucesso aqui
-            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Grupos para ver o agrupamento.' });
+            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Aceda ao separador Meus Grupos para ver o agrupamento.' });
         } catch (error) {
             console.error("Erro ao criar agrupamento:", error?.message, error?.response?.status);
-            // Mostrar notificação de erro
+            // LF-100369 D8 — antes só ia para a consola e o diálogo fechava o
+            // spinner sem dizer que nada tinha sido criado.
+            handleToast({
+                type: 'error',
+                message: 'Não foi possível criar o agrupamento',
+                description: error?.response?.data?.message || 'Tente de novo dentro de momentos.',
+            });
         } finally {
             setIsLoadingComission(false);
         }
@@ -182,13 +189,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     };
 
     // Sort monthly summaries from most recent to oldest
-    const sortedMonthlySummaries = Array.isArray(monthlySummaries)
+    const allMonthlySummaries = Array.isArray(monthlySummaries)
         ? [...monthlySummaries].sort((a, b) => {
             const byYear = (b?.year || 0) - (a?.year || 0);
             if (byYear !== 0) return byYear;
             return (b?.month || 0) - (a?.month || 0);
         })
         : [];
+    // LF-100369 D3 — a pesquisa filtra o que se desenha (os resumos mensais).
+    const sortedMonthlySummaries = filterMonthlySummaries(allMonthlySummaries, searchPolicy);
+    const searchHasNoResults = searchPolicy.trim() !== "" && allMonthlySummaries.length > 0 && sortedMonthlySummaries.length === 0;
 
     return (
         <>
@@ -211,9 +221,10 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             <section className="w-full">
                 <div className="relative w-full">
                     <input
-                        type="text"
-                        className="w-full h-[3.625rem] rounded-full p-4 px-6 border-none text-sm "
-                        placeholder="Procura um título de recibo..."
+                        type="search"
+                        aria-label="Procurar comissões por mês, ano ou estado"
+                        className="w-full h-[3.625rem] rounded-full p-4 px-6 border border-transparent focus:border-primary focus:ring-2 focus:ring-accent text-sm"
+                        placeholder="Procura por mês, ano ou estado (ex.: março 2026, pago)"
                         value={searchPolicy}
                         onChange={(e) => setSearchPolicy(e.target.value)}
                     />
@@ -238,10 +249,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                 </div>
 
                 <div className="mt-14 w-full ">
-                    {/* Keep Tabs context (no visible tabs) so content renders correctly */}
-                    <Tabs defaultValue="my-receipt" className="w-full border-0">
-                        <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={sortedMonthlySummaries} />
-                    </Tabs>
+                    {searchHasNoResults ? (
+                        <p role="status" className="rounded-3xl bg-white px-6 py-10 text-center text-neutral-700">
+                            Nenhum resultado para «{searchPolicy.trim()}».
+                        </p>
+                    ) : (
+                        /* Keep Tabs context (no visible tabs) so content renders correctly */
+                        <Tabs defaultValue="my-receipt" className="w-full border-0">
+                            <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={sortedMonthlySummaries} />
+                        </Tabs>
+                    )}
                 </div>
             </section>
 

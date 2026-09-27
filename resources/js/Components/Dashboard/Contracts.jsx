@@ -62,6 +62,10 @@ export default function ContractsDashboard({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Por cargo</span>
                         <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_cargo', month)} />
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {porcargo.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {porcargo.map((item, index) => (
                             <CardSingle key={index} title={item.label} value={item.value} />
@@ -73,6 +77,10 @@ export default function ContractsDashboard({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Mediadores</span>
                         <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_mediadores', month)} />
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {mediadores.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {mediadores.map((item, index) => (
                             <CardSingle
@@ -93,6 +101,10 @@ export default function ContractsDashboard({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
                         <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_emissões', month)} />
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {pdeads.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {pdeads.map((item, index) => (
                             <CardSingle key={index} title={item.label} value={item.value} />

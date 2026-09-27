@@ -15,6 +15,7 @@ import ContactPreferenceModal, { useContactPreference, ContactRequestButton } fr
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
 // the same bounds the server enforces before calling Real Vida (LF-1153).
@@ -407,13 +408,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
         <>
             <GuestLayout title="Simulador Acidentes Pessoais">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR ACIDENTES PESSOAIS
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
@@ -589,7 +584,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             <Button
                                 type="submit"
                                 disabled={(formData.version !== "29" && !selectedProfession) || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
-                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 Simular
                             </Button>
@@ -598,7 +593,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} {...slotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">

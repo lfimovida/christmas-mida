@@ -18,6 +18,7 @@ import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
+import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
@@ -128,13 +129,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador Saúde">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center">
-                        <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR SAÚDE
-                            </span>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título já é o <h1> do GuestLayout; o repetido saiu. */}
 
                     {isPublic ? (
                         // LF-100257 — o contacto (email/telefone + consentimento)
@@ -213,7 +208,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                 texto chega à caixa sem um segundo handler. */}
                             <label className="flex items-center cursor-pointer">
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
+                                    className="bg-gray-100 p-3 checked:bg-primary flex-shrink-0"
                                     checked={householdSelected}
                                     onChange={toggleHousehold}
                                 ></Checkbox>
@@ -383,7 +378,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     setLoading(false);
                                 }
                             }}
-                            className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             Simular
                         </Button>
@@ -391,7 +386,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
-                {resultsSlot === "error" && <SimulatorResultError />}
+                {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} />}
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {

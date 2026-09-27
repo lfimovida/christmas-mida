@@ -25,7 +25,7 @@ export default forwardRef(function TextInput(
 
     useEffect(() => {
         if (isFocused) {
-            input.current.focus();
+            input.current?.focus?.();
         }
     }, [isFocused]);
 
@@ -46,8 +46,8 @@ export default forwardRef(function TextInput(
             <input
                 {...props}
                 id={fieldId}
-                aria-invalid={errorMessage ? true : undefined}
-                aria-describedby={errorMessage ? errorId : undefined}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type={type}
                 disabled={disabled}
                 className={

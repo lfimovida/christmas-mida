@@ -3,8 +3,6 @@ import LoginLayout from "@/Layouts/LoginLayout";
 import LoginButton from "@/Components/Login/LoginButton";
 import LoginInput from "@/Components/Login/LoginInput";
 import { Head, Link, useForm } from "@inertiajs/react";
-import { useRef } from "react";
-import { createSubmitGuard } from "@/lib/submitGuard";
 
 export default function Login({ status, canResetPassword }) {
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -13,20 +11,12 @@ export default function Login({ status, canResetPassword }) {
         remember: false,
     });
 
-    // LF-100369 D6 — um clique, um POST (ver lib/submitGuard).
-    const guard = useRef(createSubmitGuard()).current;
-
     const submit = (e) => {
         e.preventDefault();
 
-        guard.run((release) =>
-            post(route("login"), {
-                onFinish: () => {
-                    reset("password");
-                    release();
-                },
-            }),
-        );
+        post(route("login"), {
+            onFinish: () => reset("password"),
+        });
     };
 
     return (

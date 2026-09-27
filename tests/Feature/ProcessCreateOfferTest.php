@@ -1,0 +1,53 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100369 D18 — o formulário /processos/criar só se oferece a quem o pode
+ * gravar. O E2E viu o Consultor abrir o formulário (GET 200), preenchê-lo e
+ * levar um 403 sem mensagem no POST. Nada de permissões novas: a lista de
+ * cargos do GET passa a ser, na prática, a mesma do POST.
+ */
+class ProcessCreateOfferTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function user(string $role): User
+    {
+        Role::findOrCreate($role, 'web');
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    public function test_a_role_that_can_create_gets_the_form(): void
+    {
+        $this->actingAs($this->user('CreditManager'))
+            ->get(route('process.create'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->component('ProcessManagement/Create'));
+    }
+
+    public function test_the_consultant_is_sent_back_with_a_visible_reason(): void
+    {
+        $consultant = $this->user('Consultant');
+
+        $this->actingAs($consultant)
+            ->get(route('process.create'))
+            ->assertRedirect(route('processes'))
+            ->assertSessionHas('error', fn ($message) => str_contains($message, 'proposta de crédito'));
+    }
+
+    public function test_the_post_still_refuses_the_consultant(): void
+    {
+        $this->actingAs($this->user('Consultant'))
+            ->post(route('process.store'), [])
+            ->assertForbidden();
+    }
+}

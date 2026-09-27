@@ -108,7 +108,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
     return (
         <>
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
-            <SeoHead title="Consentimento RGPD" />
+            <SeoHead title="Consentimento RGPD" noindex />
 
             {/* Logo dourado a sangrar no canto inferior direito do ecrã, por trás do cartão */}
             <img
@@ -360,11 +360,18 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     <button
                                         type="submit"
                                         disabled={processing || !data.terms_accepted}
+                                        aria-describedby={!data.terms_accepted ? "rgpd-submit-reason" : undefined}
                                         className="rounded-full bg-accent px-9 py-3 text-base font-bold text-black transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {processing ? "A registar…" : "Autorizar e avançar"}
                                     </button>
                                 </div>
+                                {/* LF-100369 D9 — o botão ficava desativado sem dizer porquê. */}
+                                {!data.terms_accepted && (
+                                    <p id="rgpd-submit-reason" className="mt-3 text-sm text-neutral-700">
+                                        Marca a autorização obrigatória acima para continuar.
+                                    </p>
+                                )}
                             </form>
                         </>
                     )}

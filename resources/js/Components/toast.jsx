@@ -3,7 +3,7 @@
 import { Info } from "lucide-react";
 import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi";
 import { toast } from "sonner"
-import { flashToastPayload } from "@/lib/flashToast"
+import { flashToastPayload, toastId } from "@/lib/flashToast"
 
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
@@ -14,11 +14,15 @@ export function dismissToast(id) {
   return toast.dismiss(id);
 }
 
+// LF-100369 D1 — sem `id` explícito, o id é estável (tipo + texto): o toast
+// global do flash e o `handleToast` de uma página com o mesmo texto são UM
+// toast, não dois.
 export function handleToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
+  const toastKey = id ?? (typeof message === 'string' ? toastId({ type, message }) : undefined);
   if (type === 'success') {
     return toast.success(message, {
+      id: toastKey,
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -45,9 +49,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'error') {
     return toast.error(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -75,9 +79,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'info') {
     return toast.info(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -104,9 +108,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'warning') {
     return toast.warning(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,

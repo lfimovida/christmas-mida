@@ -8,6 +8,8 @@ import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 
 export default function Favorites({ houses: initialHouses }) {
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [reloadKey, setReloadKey] = useState(0);
     const [favorites, setFavorites] = useState(initialHouses || []);
     const [currentImageIndex, setCurrentImageIndex] = useState({});
     const [loading, setLoading] = useState(false);
@@ -32,10 +34,12 @@ export default function Favorites({ houses: initialHouses }) {
                     setLoading(false);
                 })
                 .catch(() => {
+                    // LF-100369 D8 — falhar não é «sem favoritos».
+                    setLoadFailed(true);
                     setLoading(false);
                 });
         }
-    }, [initialHouses]);
+    }, [initialHouses, reloadKey]);
 
     const toggleFavorite = (propertyId) => {
         const savedFavorites = localStorage.getItem('realEstateFavorites');
@@ -131,7 +135,16 @@ export default function Favorites({ houses: initialHouses }) {
                             </h1>
                         </div>
 
-                        {favorites.length === 0 ? (
+                        {loadFailed ? (
+                            <div role="alert" className="text-center py-16">
+                                <p className="text-neutral-700 text-lg mb-4">
+                                    Não foi possível carregar os seus favoritos.
+                                </p>
+                                <PrimaryButton type="button" onClick={() => { setLoadFailed(false); setReloadKey((k) => k + 1); }}>
+                                    Tentar de novo
+                                </PrimaryButton>
+                            </div>
+                        ) : favorites.length === 0 ? (
                             <div className="text-center py-16">
                                 <FaHeart className="w-16 h-16 text-neutral-300 mx-auto mb-4" />
                                 <p className="text-neutral-600 text-lg mb-4">

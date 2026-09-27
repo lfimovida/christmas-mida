@@ -43,8 +43,8 @@ export default forwardRef(function TextAreaInput(
             <textarea
                 {...props}
                 id={fieldId}
-                aria-invalid={errorMessage ? true : undefined}
-                aria-describedby={errorMessage ? errorId : undefined}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type={type}
                 className={
                     "rounded-3xl min-h-[6rem] mt-1 block w-full bg-primary-light text-black " +
