@@ -16,6 +16,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Support\ProductionStructure;
 use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
@@ -1192,12 +1193,15 @@ class DashboardController extends Controller
     ];
 
     /**
-     * The people a team dashboard reports on: the viewer's direct subordinates.
+     * The people a team dashboard reports on: the viewer THEMSELVES, then
+     * their direct subordinates.
      *
-     * Direct-only is the definition the business already uses —
-     * TeamDirectorWalletUnlock::teamPolicies() measures the team wallet against
-     * $teamDirector->subordinates(). The same route serves both levels, so a DE
-     * gets consultants here and a DDJ gets the DEs below them.
+     * LF-100342 (reunião de 25/09): a produção de equipa soma TODA a
+     * estrutura, incluindo quem a administra. O próprio entra como o primeiro
+     * cartão do carrossel e conta só por si (o resto da estrutura são os outros
+     * cartões); os diretos vêm de ProductionStructure, a mesma definição que a
+     * Análise de Performance e o Ranking usam. Antes o próprio nunca entrava e
+     * os diretos eram só `users.supervisor_id`.
      *
      * The RAIL is direct reports; the NUMBERS are not. On the Equipa tab each
      * card on the rail stands for that person plus everyone under them (always,
@@ -1208,7 +1212,22 @@ class DashboardController extends Controller
      */
     private function teamMembers(User $user)
     {
-        return $user->subordinates()->with('roles')->orderBy('name')->get();
+        // LF-100342 — o próprio vem primeiro: a produção de equipa inclui quem
+        // administra a estrutura (ver ProductionStructure). Os diretos vêm do
+        // pai efetivo (Supervision ativa, senão supervisor_id), por isso quem
+        // só está ligado pela tabela de supervisões deixa de ficar de fora.
+        $directs = User::whereIn('id', $this->structure()->directReportIds($user->id))
+            ->with('roles')
+            ->orderBy('name')
+            ->get();
+
+        return collect([$user->loadMissing('roles')])->concat($directs)->values();
+    }
+
+    /** A estrutura de produção de hoje, lida uma vez por pedido. */
+    private function structure(): ProductionStructure
+    {
+        return ProductionStructure::forRequest();
     }
 
     /**
@@ -1253,45 +1272,23 @@ class DashboardController extends Controller
      * Distrito Júnior wants his three directors to stand for their teams rather
      * than for their own sales.
      *
-     * One query per level instead of User::getAllSubordinates(), which recurses
-     * with a query per node. The depth cap and the "already seen" filter are
-     * there because supervisor_id can hold cycles — the same guard the bounded
-     * loops in Proposal::responsibleCreditManager() use — and a cycle must not
-     * hang the request.
+     * Delegated to ProductionStructure (LF-100342): two queries for the whole
+     * org chart instead of one per node, one effective parent per person (so
+     * nobody is counted in two branches — LF-100118), and an "already seen"
+     * filter because supervisor_id can hold cycles and a cycle must not hang
+     * the request.
      */
     private function subtreeByRoot(array $rootIds): array
     {
-        $branches = [];
-        $owner = [];
+        $branches = $this->structure()->branches($rootIds);
 
-        foreach ($rootIds as $id) {
-            $branches[$id] = [$id];
-            $owner[$id] = $id;
-        }
-
-        $frontier = $rootIds;
-
-        for ($depth = 0; $depth < 10 && !empty($frontier); $depth++) {
-            $children = User::whereIn('supervisor_id', $frontier)
-                ->whereNotIn('id', array_keys($owner))
-                ->get(['id', 'supervisor_id']);
-
-            if ($children->isEmpty()) {
-                break;
-            }
-
-            $frontier = [];
-
-            foreach ($children as $child) {
-                $root = $owner[$child->supervisor_id] ?? null;
-                if ($root === null) {
-                    continue;
-                }
-
-                $owner[$child->id] = $root;
-                $branches[$root][] = $child->id;
-                $frontier[] = $child->id;
-            }
+        // LF-100342 — no seu próprio separador Equipa o observador é um cartão
+        // como os outros e conta SÓ por si: a estrutura dele já está nos
+        // cartões dos diretos. Sem isto, escolhê-lo no carrossel somava a
+        // equipa inteira debaixo do nome dele.
+        $viewerId = Auth::id();
+        if ($viewerId !== null && isset($branches[$viewerId])) {
+            $branches[$viewerId] = [$viewerId];
         }
 
         return $branches;
@@ -1308,7 +1305,9 @@ class DashboardController extends Controller
      */
     private function subtreeMembers(User $user, string $role)
     {
-        $ids = $user->getAllSubordinates()->pluck('id')->unique();
+        // LF-100342 — a mesma estrutura que o separador Equipa: pai efetivo,
+        // à prova de ciclos, sem recursão por nó.
+        $ids = $this->structure()->descendantIds($user->id);
 
         return User::whereIn('id', $ids)
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
@@ -1451,9 +1450,14 @@ class DashboardController extends Controller
         // the control looks broken. Asked of the data, not of the job title — the
         // org chart has consultants supervising twenty people and directors
         // supervising none.
+        //
+        // LF-100342 — pela estrutura efetiva, e sem contar o próprio
+        // observador: o cartão dele conta só por si, logo não «inclui a
+        // estrutura» nenhuma.
         $scopeAvailable = !$network
-            && !empty($memberIds)
-            && User::whereIn('supervisor_id', $memberIds)->exists();
+            && collect($memberIds)->contains(
+                fn ($id) => $id !== Auth::id() && $this->structure()->directReportIds($id) !== []
+            );
 
         // Whether "Mais >>" can open a SHORTER list than the counter beside it.
         //
@@ -1851,7 +1855,13 @@ class DashboardController extends Controller
                     'id' => $member->id,
                     'name' => $member->name,
                     'photo' => $member->photo,
-                    'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
+                    // LF-100342 — os papéis administrativos também entram na
+                    // estrutura; sem rótulo próprio aqui, usam o nome do papel.
+                    'role' => self::ROLE_LABELS[$member->roles->first()?->name]
+                        ?? ($member->roles->first()?->display_name ?? ''),
+                    // O próprio observador, no seu separador Equipa (o cartão
+                    // diz «Tu»). Nunca nos separadores de ramo/rede.
+                    'is_viewer' => $teamScope && $member->id === Auth::id(),
                     // How many people this card is carrying on the Equipa tab
                     // (null on the branch and network tabs, which count each
                     // person alone), so the «Inclui a estrutura» chip is not

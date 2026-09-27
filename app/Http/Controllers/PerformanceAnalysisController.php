@@ -5,6 +5,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use App\Models\PerformanceAnalysis;
 use App\Models\User;
+use App\Support\ProductionStructure;
 use Inertia\Inertia;
 use App\Services\MockModeService;
 class PerformanceAnalysisController extends Controller
@@ -314,13 +315,9 @@ class PerformanceAnalysisController extends Controller
         $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month, null);
 
         // Find the selected member
-        $selectedMember = collect()
-            ->merge($teamData['districtDirectors'])
-            ->merge($teamData['directors'])
-            ->merge($teamData['consultants'])
-            ->merge($teamData['coordinators'])
-            ->merge($teamData['operationsDirector'])
-            ->firstWhere('id', $memberId);
+        // LF-100342 — teamMembers já junta todos os grupos, incluindo os
+        // papéis sem grupo próprio.
+        $selectedMember = collect($teamData['teamMembers'])->firstWhere('id', $memberId);
 
         if (!$selectedMember) {
             abort(404, 'Member not found in team data');
@@ -380,6 +377,10 @@ class PerformanceAnalysisController extends Controller
         $districtDirectors = collect();
         $directors = collect();
         $consultants = collect();
+        // LF-100342 — papéis sem grupo próprio (Coordenadora Administrativa,
+        // Gestor(a) de Crédito, Formando, …) também são da estrutura: entram
+        // em teamMembers em vez de desaparecerem.
+        $others = collect();
 
         // Get all subordinates recursively based on actual supervisor relationships
         // This supports flexible hierarchies (e.g., Coordinator → Consultant directly)
@@ -389,7 +390,11 @@ class PerformanceAnalysisController extends Controller
         } else {
             // Get all subordinates recursively using actual supervisor relationships
             // Note: roles are already loaded via getDirectSubordinates()->with('roles')
-            $allSubordinates = $user->getAllSubordinates();
+            // LF-100342 — a mesma estrutura dos dashboards (pai efetivo,
+            // Supervision ativa senão supervisor_id; à prova de ciclos).
+            $allSubordinates = User::whereIn('id', $this->structure()->descendantIds($user->id))
+                ->with('roles')
+                ->get();
             
             // Group subordinates by their actual role
             foreach ($allSubordinates as $subordinate) {
@@ -412,6 +417,9 @@ class PerformanceAnalysisController extends Controller
                     case 'Consultant':
                         $consultants->push($subordinate);
                         break;
+                    default:
+                        $others->push($subordinate);
+                        break;
                 }
             }
         }
@@ -419,7 +427,7 @@ class PerformanceAnalysisController extends Controller
         // Process all team members with performance data
         $processedData = $this->processTeamMembersWithPerformance(
             $coordinators, $operationsDirector, $districtDirectors,
-            $directors, $consultants, $year, $month
+            $directors, $consultants, $year, $month, $others
         );
 
         // Get global top performers based on selected member or user role
@@ -439,8 +447,9 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process team members with performance data
      */
-    private function processTeamMembersWithPerformance($coordinators, $operationsDirector, $districtDirectors, $directors, $consultants, $year, $month)
+    private function processTeamMembersWithPerformance($coordinators, $operationsDirector, $districtDirectors, $directors, $consultants, $year, $month, $others = null)
     {
+        $othersWithPerformance = $this->calculateRoleGroupPerformance($others ?? collect(), $year, $month);
         // Process each role group with performance data
         $districtDirectorsWithPerformance = $this->processDistrictDirectors($districtDirectors, $year, $month);
         $directorsWithPerformance = $this->processDirectors($directors, $year, $month);
@@ -455,6 +464,7 @@ class PerformanceAnalysisController extends Controller
             ->merge($districtDirectorsWithPerformance)
             ->merge($directorsWithPerformance)
             ->merge($consultantsWithPerformance)
+            ->merge($othersWithPerformance)
             ->unique('id')
             ->values()
             ->toArray();
@@ -581,48 +591,70 @@ class PerformanceAnalysisController extends Controller
         return $this->getTopPerformersForRole('Consultant', $year, $month);
     }
 
+    /** A estrutura de produção de hoje, lida uma vez por pedido. */
+    private function structure(): ProductionStructure
+    {
+        return ProductionStructure::forRequest();
+    }
+
     /**
-     * Calculate team performance for a user and all their subordinates
+     * [user_id => PerformanceAnalysis] de um mês — uma consulta por mês e por
+     * pedido (nos atributos do request, não na instância do controller, que o
+     * Laravel reutiliza entre pedidos no mesmo processo).
+     */
+    private function monthRows($year, $month): array
+    {
+        $key = self::class . ".rows.{$year}-{$month}";
+        $attributes = request()->attributes;
+
+        if (!$attributes->has($key)) {
+            $attributes->set($key, PerformanceAnalysis::query()
+                ->forMonth($year, $month)
+                ->get()
+                ->keyBy('user_id')
+                ->all());
+        }
+
+        return $attributes->get($key);
+    }
+
+    /**
+     * Produção pessoal e produção de equipa de uma pessoa num mês.
+     *
+     * LF-100342 (reunião de 25/09) — a «Produção de Equipa» soma TODA a
+     * estrutura da pessoa: ela própria (quem administra a estrutura) e toda a
+     * gente abaixo dela, seja qual for o papel (ProductionStructure::memberIds).
+     *
+     * Antes era uma recursão por `users.supervisor_id` que deixava de fora o
+     * próprio e quem só está ligado pela tabela `supervisions`, e que não tinha
+     * guarda contra ciclos. Agora cada pessoa tem um só pai efetivo, por isso
+     * ninguém entra duas vezes (LF-100118).
      */
     private function calculateTeamPerformance(User $user, $year, $month)
     {
-        // Get user's own performance
-        $userPerformance = PerformanceAnalysis::where('user_id', $user->id)
-                        ->forMonth($year, $month)
-                        ->first();
+        $rows = $this->monthRows($year, $month);
+        $userPerformance = $rows[$user->id] ?? null;
 
-        $individualApi = $userPerformance ? (float)$userPerformance->api : 0;
-        $individualCredits = $userPerformance ? (float)$userPerformance->credits : 0;
-        $individualRgpds = $userPerformance ? (int)$userPerformance->rgpds : 0;
-        $individualRecruitment = $userPerformance ? (int)$userPerformance->recruitment : 0;
-
-        // Get all subordinates recursively
-        $subordinates = $user->subordinates()->with(['roles', 'subordinates'])->get();
-
-        // Team production = subordinates' personal production + their team production (recursive)
-        $totalApi = 0;
-        $totalCredits = 0;
-        $totalRgpds = 0;
-        $totalRecruitment = 0;
-
-        foreach ($subordinates as $subordinate) {
-            $subordinatePerformance = $this->calculateTeamPerformance($subordinate, $year, $month);
-            // Add subordinate's personal production + their team production
-            $totalApi += $subordinatePerformance['individualApi'] + $subordinatePerformance['totalApi'];
-            $totalCredits += $subordinatePerformance['individualCredits'] + $subordinatePerformance['totalCredits'];
-            $totalRgpds += $subordinatePerformance['individualRgpds'] + $subordinatePerformance['totalRgpds'];
-            $totalRecruitment += $subordinatePerformance['individualRecruitment'] + $subordinatePerformance['totalRecruitment'];
+        $sum = ['api' => 0.0, 'credits' => 0.0, 'rgpds' => 0, 'recruitment' => 0];
+        foreach ($this->structure()->memberIds($user->id) as $id) {
+            if (!isset($rows[$id])) {
+                continue;
+            }
+            $sum['api'] += (float) $rows[$id]->api;
+            $sum['credits'] += (float) $rows[$id]->credits;
+            $sum['rgpds'] += (int) $rows[$id]->rgpds;
+            $sum['recruitment'] += (int) $rows[$id]->recruitment;
         }
 
         return [
-            'individualApi' => $individualApi,
-            'individualCredits' => $individualCredits,
-            'individualRgpds' => $individualRgpds,
-            'individualRecruitment' => $individualRecruitment,
-            'totalApi' => $totalApi,
-            'totalCredits' => $totalCredits,
-            'totalRgpds' => $totalRgpds,
-            'totalRecruitment' => $totalRecruitment,
+            'individualApi' => $userPerformance ? (float) $userPerformance->api : 0,
+            'individualCredits' => $userPerformance ? (float) $userPerformance->credits : 0,
+            'individualRgpds' => $userPerformance ? (int) $userPerformance->rgpds : 0,
+            'individualRecruitment' => $userPerformance ? (int) $userPerformance->recruitment : 0,
+            'totalApi' => $sum['api'],
+            'totalCredits' => $sum['credits'],
+            'totalRgpds' => $sum['rgpds'],
+            'totalRecruitment' => $sum['recruitment'],
             'hasSubmitted' => $userPerformance !== null,
             'performance' => $userPerformance
         ];
@@ -645,7 +677,11 @@ class PerformanceAnalysisController extends Controller
                 'role' => $user->roles->first()?->display_name ?? 'N/A',
                 'role_name' => $user->roles->first()?->name ?? null,
                 'role_display_name' => $user->roles->first()?->display_name ?? null,
-                'supervisor_id' => $user->supervisor_id,
+                // LF-100342 — o pai EFETIVO (Supervision ativa, senão
+                // supervisor_id): é por este campo que o TeamAnalysis.jsx
+                // navega a árvore, por isso quem só está ligado pela tabela de
+                // supervisões fica debaixo de quem de facto o supervisiona.
+                'supervisor_id' => $this->structure()->parentOf($user->id),
                 'photo' => null,
                 'current_performance' => $performance['performance'],
                 'api_goal' => $performance['totalApi'],
@@ -668,19 +704,18 @@ class PerformanceAnalysisController extends Controller
     {
         $allUsers = User::whereHas('roles', function($query) use ($roleName) {
             $query->where('name', $roleName);
-                })->with(['roles', 'subordinates'])->get();
+                })->with(['roles'])->get();
 
         $performers = collect();
 
         foreach ($allUsers as $user) {
             $performance = $this->calculateTeamPerformance($user, $year, $month);
 
-            // For consultants, use individual API since they don't have subordinates
-            // For other roles, use total API (individual + team production)
-            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : ($performance['individualApi'] + $performance['totalApi']);
-
-            // Apply same logic for credits
-            $creditsValue = $roleName === 'Consultant' ? $performance['individualCredits'] : ($performance['individualCredits'] + $performance['totalCredits']);
+            // Consultores: a produção pessoal. Restantes papéis: a produção de
+            // equipa, que desde a LF-100342 já inclui a pessoal — somá-las de
+            // novo contaria o próprio duas vezes.
+            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : $performance['totalApi'];
+            $creditsValue = $roleName === 'Consultant' ? $performance['individualCredits'] : $performance['totalCredits'];
 
             $performers->push([
                 'id' => $user->id,
