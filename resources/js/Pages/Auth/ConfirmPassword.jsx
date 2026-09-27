@@ -20,7 +20,7 @@ export default function ConfirmPassword() {
 
     return (
         <GuestLayout>
-            <Head title="Confirmar Password" />
+            <Head title="Confirmar palavra-passe" />
 
             <div className="mb-4 text-sm text-gray-600">
                 Esta é uma área segura da aplicação. Por favor, confirme a sua password antes de continuar.
@@ -28,7 +28,7 @@ export default function ConfirmPassword() {
 
             <form onSubmit={submit}>
                 <div className="mt-4">
-                    <InputLabel htmlFor="password" value="Password" />
+                    <InputLabel htmlFor="password" value="Palavra-passe" />
 
                     <TextInput
                         id="password"

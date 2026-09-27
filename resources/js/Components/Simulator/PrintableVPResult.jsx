@@ -87,7 +87,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
     return (
         <div
             ref={ref}
-            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
+            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br"
         >
             <section className="flex justify-center mb-8">
                 <div className="w-full flex justify-between items-center">
@@ -107,7 +107,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <div className="w-full md:w-1/2 p-2 md:pl-0">
                     <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
                         <p>
-                            <b>1º Pessoa</b>
+                            <b>1.ª Pessoa</b>
                         </p>
                         <p>
                             <small>
@@ -125,7 +125,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             <>
                                 <br />
                                 <p>
-                                    <b>2º Pessoa</b>
+                                    <b>2.ª Pessoa</b>
                                 </p>
                                 <p>
                                     <small>

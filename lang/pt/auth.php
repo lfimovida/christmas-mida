@@ -13,8 +13,8 @@ return [
     |
     */
 
-    'failed' => 'Utilizador ou password errados.',
-    'password' => 'Password inválida.',
+    'failed' => 'Email ou palavra-passe errados.',
+    'password' => 'Palavra-passe inválida.',
     'throttle' => 'Muitas tentativas falhadas. Tente novamente daqui a :seconds segundos.',
 
 ];

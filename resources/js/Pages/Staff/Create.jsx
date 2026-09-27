@@ -211,7 +211,7 @@ export default function Create({
                                 <PhoneNumberInput
                                     id="phone_number"
                                     name="phone_number"
-                                    title="Contato Telefónico"
+                                    title="Contacto telefónico"
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
                                     }

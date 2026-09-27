@@ -39,7 +39,7 @@ export default function Register({ roles }) {
 
     return (
         <GuestLayout>
-            <Head title="Register" />
+            <Head title="Registar" />
 
             <form
                 className="flex flex-col items-center justify-center"
@@ -79,7 +79,7 @@ export default function Register({ roles }) {
                 </div>
 
                 <div className="mt-4">
-                    <GenericInputLabel htmlFor="password" value="Password" />
+                    <GenericInputLabel htmlFor="password" value="Palavra-passe" />
 
                     <TextInput
                         id="password"
@@ -98,7 +98,7 @@ export default function Register({ roles }) {
                 <div className="mt-4">
                     <GenericInputLabel
                         htmlFor="password_confirmation"
-                        value="Confirm Password"
+                        value="Confirmar palavra-passe"
                     />
 
                     <TextInput
