@@ -66,9 +66,9 @@ export default function PublicSimulationsIndex() {
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center mb-8">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
+                            <h1 className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 CONSULTAR SIMULAÇÕES
-                            </span>
+                            </h1>
                         </div>
                     </section>
 
@@ -101,7 +101,7 @@ export default function PublicSimulationsIndex() {
                                 <Button
                                     type="submit"
                                     disabled={loading}
-                                    className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
+                                    className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
                                 >
                                     {loading ? "A PROCURAR..." : "PROCURAR"}
                                 </Button>
@@ -121,7 +121,7 @@ export default function PublicSimulationsIndex() {
                                     {simulations.map((simulation) => (
                                         <div
                                             key={simulation.id}
-                                            className="border-2 border-gray-200 rounded-lg p-4 hover:border-lf-blue transition-colors"
+                                            className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
                                         >
                                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                 <div>
@@ -146,7 +146,7 @@ export default function PublicSimulationsIndex() {
                                                     consulta. */}
                                                 <Link
                                                     href={route("simulations.public.lookup-view", simulation.id)}
-                                                    className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors"
+                                                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors"
                                                 >
                                                     VER DETALHES
                                                 </Link>

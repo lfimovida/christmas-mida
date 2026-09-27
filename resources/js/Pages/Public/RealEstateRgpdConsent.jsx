@@ -64,7 +64,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
 
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
-            <SeoHead title="Consentimento RGPD — Imobiliário" />
+            <SeoHead title="Consentimento RGPD — Imobiliário" noindex />
             {askDialog}
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 

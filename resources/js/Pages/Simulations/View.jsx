@@ -56,7 +56,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                         <div className="mb-6">
                             <Link
                                 href={route("simulations.index")}
-                                className="text-lf-blue hover:text-lf-orange font-bold"
+                                className="text-primary hover:text-accent-ink font-bold"
                             >
                                 ← Voltar à lista
                             </Link>
@@ -108,7 +108,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                             {simulation.premium_total && (
                                                 <div>
                                                     <p className="text-sm text-gray-600 mb-1">Prémio Total Anual</p>
-                                                    <p className="text-xl font-bold text-lf-blue">
+                                                    <p className="text-xl font-bold text-primary">
                                                         {formatCurrency(simulation.premium_total)}
                                                     </p>
                                                 </div>
@@ -116,7 +116,7 @@ export default function SimulationView({ auth, simulation, micrositeConsultorNam
                                             {simulation.premium_fractioned && (
                                                 <div>
                                                     <p className="text-sm text-gray-600 mb-1">Prémio Fracionado</p>
-                                                    <p className="text-xl font-bold text-lf-blue">
+                                                    <p className="text-xl font-bold text-primary">
                                                         {formatCurrency(simulation.premium_fractioned)}
                                                     </p>
                                                 </div>

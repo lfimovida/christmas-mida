@@ -30,7 +30,7 @@ export default function SimularCreditoResultados({
 }) {
     return (
         <>
-            <SeoHead title="A sua simulação de crédito" canonical="/simular-credito" ogImage="/img/logo.png" />
+            <SeoHead title="A sua simulação de crédito" canonical="/simular-credito" />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}
@@ -47,7 +47,7 @@ export default function SimularCreditoResultados({
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
-                        <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl font-black text-white text-center">
+                        <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl font-black text-white text-center break-words hyphens-auto" lang="pt-PT">
                             A sua simulação
                         </h1>
                     </div>

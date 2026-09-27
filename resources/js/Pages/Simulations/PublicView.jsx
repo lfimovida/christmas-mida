@@ -42,13 +42,16 @@ export default function PublicSimulationView({ simulation }) {
 
     return (
         <>
-            <Head title={`Simulação - ${getSimulationTypeName(simulation.simulation_type)}`} />
+            <Head title={`Simulação - ${getSimulationTypeName(simulation.simulation_type)}`}>
+                {/* LF-100369 G5 — URL com token: fora dos índices. */}
+                <meta name="robots" content="noindex, nofollow" />
+            </Head>
             <GuestLayout title="Detalhes da Simulação">
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <div className="mb-6">
                         <Link
                             href={route("simulations.public")}
-                            className="text-lf-blue hover:text-lf-orange font-bold"
+                            className="text-primary hover:text-accent-ink font-bold"
                         >
                             ← Voltar à pesquisa
                         </Link>
@@ -56,9 +59,9 @@ export default function PublicSimulationView({ simulation }) {
 
                     <section className="flex justify-center mb-8">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
+                            <h1 className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 DETALHES DA SIMULAÇÃO
-                            </span>
+                            </h1>
                         </div>
                     </section>
 
@@ -95,7 +98,7 @@ export default function PublicSimulationView({ simulation }) {
                                     {simulation.premium_total && (
                                         <div>
                                             <p className="text-sm text-gray-600 mb-1">Prémio Total Anual</p>
-                                            <p className="text-xl font-bold text-lf-blue">
+                                            <p className="text-xl font-bold text-primary">
                                                 {formatCurrency(simulation.premium_total)}
                                             </p>
                                         </div>
@@ -103,7 +106,7 @@ export default function PublicSimulationView({ simulation }) {
                                     {simulation.premium_fractioned && (
                                         <div>
                                             <p className="text-sm text-gray-600 mb-1">Prémio Fracionado</p>
-                                            <p className="text-xl font-bold text-lf-blue">
+                                            <p className="text-xl font-bold text-primary">
                                                 {formatCurrency(simulation.premium_fractioned)}
                                             </p>
                                         </div>

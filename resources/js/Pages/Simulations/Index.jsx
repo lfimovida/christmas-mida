@@ -63,7 +63,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
     const renderSimulationCard = (simulation) => (
         <div
             key={simulation.id}
-            className="border-2 border-gray-200 rounded-lg p-4 hover:border-lf-blue transition-colors"
+            className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
         >
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div className="flex-1">
@@ -141,7 +141,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         ? route("simulation.view.public", simulation.public_token)
                         : route("simulation.view", simulation.id)
                     }
-                    className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
+                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
                 >
                     VER DETALHES
                 </Link>
@@ -190,7 +190,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                             onClick={() => handleTabChange('my')}
                                             className={`py-4 px-1 border-b-2 font-medium text-sm ${
                                                 currentTab === 'my'
-                                                    ? 'border-lf-blue text-lf-blue'
+                                                    ? 'border-primary text-primary'
                                                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                                             }`}
                                         >
@@ -200,7 +200,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                             onClick={() => handleTabChange('public')}
                                             className={`py-4 px-1 border-b-2 font-medium text-sm ${
                                                 currentTab === 'public'
-                                                    ? 'border-lf-blue text-lf-blue'
+                                                    ? 'border-primary text-primary'
                                                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                                             }`}
                                         >
@@ -221,7 +221,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                         {currentTab === 'my' && (
                                             <Link
                                                 href={route("simulate")}
-                                                className="inline-flex items-center rounded-full text-white text-sm font-bold bg-lf-blue uppercase px-6 py-3 hover:bg-lf-orange transition-colors"
+                                                className="inline-flex items-center rounded-full text-white text-sm font-bold bg-primary uppercase px-6 py-3 hover:bg-primary-hover transition-colors"
                                             >
                                                 Criar Simulação
                                             </Link>
@@ -242,7 +242,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                                                 href={url || "#"}
                                                                 className={`px-4 py-2 rounded ${
                                                                     link.active
-                                                                        ? "bg-lf-blue text-white"
+                                                                        ? "bg-primary text-white"
                                                                         : "bg-gray-200 text-gray-700 hover:bg-gray-300"
                                                                 } ${!url ? "opacity-50 cursor-not-allowed" : ""}`}
                                                                 dangerouslySetInnerHTML={{ __html: link.label }}

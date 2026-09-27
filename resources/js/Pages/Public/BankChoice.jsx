@@ -189,7 +189,7 @@ export default function BankChoice({
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
-            <SeoHead title="Simulações e Comparações — Grupo L&F" />
+            <SeoHead title="Simulações e comparações" noindex />
 
             <div className="flex-1 w-full px-4 py-8 sm:py-12">
                 <div className="mx-auto w-full max-w-6xl rounded-[20px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">

@@ -503,7 +503,7 @@ export default function DocumentsRequest({
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
-            <SeoHead title="Documentos necessários — Grupo L&F" />
+            <SeoHead title="Documentos necessários" noindex />
 
             <div className="flex-1 w-full px-4 py-8 sm:py-12">
                 <div className="mx-auto w-full max-w-4xl rounded-[20px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-6 sm:px-12 py-10 sm:py-12">

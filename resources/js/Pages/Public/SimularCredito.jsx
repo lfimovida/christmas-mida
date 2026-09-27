@@ -38,7 +38,6 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                 title="Simulador de Crédito"
                 description="Simule o seu crédito habitação com a L&F: prestação, impostos de escritura e seguro de vida, em cenários de taxa variável, mista e fixa."
                 canonical="/simular-credito"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -56,7 +55,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
-                        <h1 className="uppercase text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-white text-center">
+                        <h1 className="uppercase text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-white text-center break-words hyphens-auto" lang="pt-PT">
                             Simulador de Crédito
                         </h1>
                     </div>

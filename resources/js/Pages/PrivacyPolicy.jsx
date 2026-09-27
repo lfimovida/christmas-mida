@@ -4,6 +4,11 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
+// LF-100369 G4 — data FIXA da última alteração ao texto (era `new Date()`:
+// a página dizia que as condições mudavam todos os dias). Atualizar à mão
+// sempre que o texto desta página mudar.
+const LAST_UPDATED = "21 de maio de 2026";
+
 export default function PrivacyPolicyPage() {
     return (
         <>
@@ -11,7 +16,6 @@ export default function PrivacyPolicyPage() {
                 title="Política de Privacidade"
                 description="Política de privacidade do Grupo Liberdade Financeira Unipessoal Lda. Saiba como protegemos e tratamos os seus dados pessoais em conformidade com o RGPD e a legislação portuguesa."
                 canonical="/politica-privacidade"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -44,7 +48,7 @@ export default function PrivacyPolicyPage() {
 
                         <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
                             <p className="text-sm text-gray-600 mb-6">
-                                <strong>Última atualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                <strong>Última atualização:</strong> {LAST_UPDATED}
                             </p>
 
                             <section className="mb-8">

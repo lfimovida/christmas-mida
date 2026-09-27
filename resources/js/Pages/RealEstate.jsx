@@ -406,9 +406,8 @@ export default function RealEstate({ settings, statistics, houses }) {
         <>
             <SeoHead
                 title="Imobiliário"
-                description="Explore propriedades para compra e arrendamento através da LF Seguros. Encontre a casa dos seus sonhos com a ajuda dos nossos consultores imobiliários especializados."
+                description="Explore propriedades para compra e arrendamento através da Grupo L&F. Encontre a casa dos seus sonhos com a ajuda dos nossos consultores imobiliários especializados."
                 canonical="/imobiliario"
-                ogImage="/img/logo.png"
             />
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Hero Section */}

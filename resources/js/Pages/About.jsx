@@ -136,9 +136,8 @@ export default function AboutUsPage() {
         <>
             <SeoHead
                 title="Sobre Nós"
-                description="Conheça a LF Seguros - uma equipa experiente dedicada a cuidar do que é mais importante: a sua vida e a segurança dos seus entes queridos. Oferecemos soluções personalizadas de seguros."
+                description="Conheça a Grupo L&F - uma equipa experiente dedicada a cuidar do que é mais importante: a sua vida e a segurança dos seus entes queridos. Oferecemos soluções personalizadas de seguros."
                 canonical="/sobre"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col">
@@ -216,7 +215,9 @@ export default function AboutUsPage() {
                         </div>
                     </div>
                     <div className="flex justify-center mt-6 sm:mt-8 md:mt-10">
-                        <Link href={`${route("coming-soon")}?feature=${encodeURIComponent("Candidatura")}`} className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-6 sm:px-8 md:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-10 md:hover:px-[40px] transition-all duration-500 ease-in-out">
+                        {/* LF-100369 G2 — era invisível (bg-lf-blue não existe) e levava a
+                            «/em-breve», uma rota com login. O recrutamento público é /recrutamento. */}
+                        <Link href={route("recrutamento")} className="inline-flex items-center rounded-full text-white font-bold bg-primary hover:bg-primary-hover px-6 sm:px-8 md:px-[30px] py-3 text-sm sm:text-base uppercase transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2">
                             Candidata-te
                         </Link>
                     </div>

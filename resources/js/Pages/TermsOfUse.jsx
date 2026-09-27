@@ -4,14 +4,18 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
+// LF-100369 G4 — data FIXA da última alteração ao texto (era `new Date()`:
+// a página dizia que as condições mudavam todos os dias). Atualizar à mão
+// sempre que o texto desta página mudar.
+const LAST_UPDATED = "22 de maio de 2026";
+
 export default function TermsOfUsePage() {
     return (
         <>
             <SeoHead
                 title="Condições Gerais de Utilização"
-                description="Consulte as condições gerais de utilização do site da LF Seguros. Informações sobre termos de uso, responsabilidades e direitos dos utilizadores."
+                description="Consulte as condições gerais de utilização do site da Grupo L&F. Informações sobre termos de uso, responsabilidades e direitos dos utilizadores."
                 canonical="/condicoes-gerais"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -44,7 +48,7 @@ export default function TermsOfUsePage() {
 
                         <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
                             <p className="text-sm text-gray-600 mb-6">
-                                <strong>Última actualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                <strong>Última atualização:</strong> {LAST_UPDATED}
                             </p>
 
                             <section className="mb-8">
@@ -53,7 +57,7 @@ export default function TermsOfUsePage() {
                                     Ao aceder e utilizar este site, aceita ficar vinculado às presentes Condições Gerais de Utilização. Se não concordar com alguma parte destas condições, não deve utilizar o nosso site.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed mb-4">
-                                    O Grupo Liberdade Financeira Unipessoal, Lda. reserva-se o direito de actualizar estas condições a qualquer momento. A utilização continuada do site após tais alterações constitui aceitação das novas condições.
+                                    O Grupo Liberdade Financeira Unipessoal, Lda. reserva-se o direito de atualizar estas condições a qualquer momento. A utilização continuada do site após tais alterações constitui aceitação das novas condições.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
                                     Recomendamos a consulta periódica destas Condições Gerais de Utilização.
@@ -122,7 +126,7 @@ export default function TermsOfUsePage() {
                                     <li>Manter a confidencialidade das suas credenciais de acesso</li>
                                     <li>Ser responsável por todas as actividades realizadas com a sua conta</li>
                                     <li>Notificar-nos imediatamente sobre qualquer uso não autorizado</li>
-                                    <li>Manter os dados da sua conta actualizados e precisos</li>
+                                    <li>Manter os dados da sua conta atualizados e precisos</li>
                                 </ul>
                                 <p className="text-gray-700 leading-relaxed">
                                     Reservamo-nos o direito de suspender ou remover contas que violem estas Condições Gerais de Utilização ou a legislação aplicável.
@@ -206,7 +210,7 @@ export default function TermsOfUsePage() {
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">11. Modificações do Site</h2>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Reservamo-nos o direito de modificar, suspender ou descontinuar qualquer aspecto do site a qualquer momento, sem aviso prévio. Não seremos responsáveis perante si ou qualquer terceiro por qualquer modificação, suspensão ou descontinuação do site. Poderemos actualizar conteúdos, funcionalidades, produtos ou serviços sem obrigação de aviso prévio.
+                                    Reservamo-nos o direito de modificar, suspender ou descontinuar qualquer aspeto do site a qualquer momento, sem aviso prévio. Não seremos responsáveis perante si ou qualquer terceiro por qualquer modificação, suspensão ou descontinuação do site. Poderemos atualizar conteúdos, funcionalidades, produtos ou serviços sem obrigação de aviso prévio.
                                 </p>
                             </section>
 

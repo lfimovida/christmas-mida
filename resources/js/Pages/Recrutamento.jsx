@@ -135,9 +135,8 @@ export default function RecrutamentoPage() {
         <>
             <SeoHead
                 title="Recrutamento"
-                description="Quer fazer parte da equipa LF Seguros? Candidate-se como consultor de seguros e desenvolva a sua carreira numa empresa em crescimento. Preencha o formulário de candidatura."
+                description="Quer fazer parte da equipa Grupo L&F? Candidate-se como consultor de seguros e desenvolva a sua carreira numa empresa em crescimento. Preencha o formulário de candidatura."
                 canonical="/recrutamento"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">

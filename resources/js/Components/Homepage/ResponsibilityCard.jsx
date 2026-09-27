@@ -1,6 +1,21 @@
 import { Link } from "@inertiajs/react";
 
+// LF-100369 G7 — um cartão que só leva à página «Em breve» não se desenha:
+// no menu é uma promessa que abre uma página vazia (Produção do DE, cinco
+// cartões do SuperAdmin, …). Quando a funcionalidade existir, o cartão passa
+// a apontar para a rota verdadeira e volta a aparecer sozinho.
+export function isComingSoonHref(href) {
+    if (typeof href !== "string") return false;
+    const target = typeof route === "function" ? route("coming-soon") : "/em-breve";
+    const path = (u) => {
+        try { return new URL(u, "http://x").pathname; } catch { return u; }
+    };
+    return path(href) === path(target);
+}
+
 export default function ResponsibilityCard({ title, Icon, onClick, invertColors }) {
+    if (isComingSoonHref(onClick)) return null;
+
     const cardColor = invertColors ? 'bg-white' : "bg-primary";
     const iconColor = invertColors ? 'text-accent-ink' : "text-white";
     const textColor = invertColors ? 'text-black' : "text-primary";

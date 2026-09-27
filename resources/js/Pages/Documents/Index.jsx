@@ -5,7 +5,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import Modal from "@/Components/Modal";
 
-export default function DocumentsIndex({ auth, documents, users }) {
+export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
 
     const isPreviewable = (doc) => {
@@ -44,14 +44,26 @@ export default function DocumentsIndex({ auth, documents, users }) {
         }
     };
 
-    const [filterUserId, setFilterUserId] = React.useState("");
+    const [filterUserId, setFilterUserId] = React.useState(filters.user_id ?? "");
+    // LF-100369 G8 — pesquisa por nome (no servidor, paginada a 25).
+    const [search, setSearch] = React.useState(filters.q ?? "");
+
+    const reload = (params) => {
+        router.get(route("documents.manage"), params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
 
     const handleFilterChange = (userId) => {
         setFilterUserId(userId);
-        router.get(route("documents.manage"), { user_id: userId || null }, {
-            preserveState: true,
-            preserveScroll: true,
-        });
+        reload({ user_id: userId || null, q: search || null });
+    };
+
+    const submitSearch = (e) => {
+        e.preventDefault();
+        reload({ user_id: filterUserId || null, q: search.trim() || null });
     };
 
     const userOptions = [
@@ -74,7 +86,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                 <div className="py-12">
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 px-4">
                         <div className="mb-6 flex flex-col gap-4">
-                            <span className="uppercase font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Documentos</span>
+                            <h1 className="uppercase font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Documentos</h1>
                             <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
                                 <div className="w-full sm:w-64 flex-shrink-0">
                                     <SearchableUserSelect
@@ -86,6 +98,20 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                         optional
                                     />
                                 </div>
+                                <form onSubmit={submitSearch} role="search" className="flex w-full sm:w-80 gap-2">
+                                    <label htmlFor="documents-search" className="sr-only">Procurar documentos por nome</label>
+                                    <input
+                                        id="documents-search"
+                                        type="search"
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        placeholder="Procurar por nome…"
+                                        className="flex-1 min-w-0 rounded-3xl bg-white border border-transparent focus:border-primary focus:ring-2 focus:ring-accent px-4 py-2"
+                                    />
+                                    <button type="submit" className="rounded-3xl bg-primary text-white px-4 py-2 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                                        Procurar
+                                    </button>
+                                </form>
                                 <Link href={route("documents.create")} className="w-full sm:w-auto">
                                     <PrimaryButton className="w-full sm:w-auto">Criar Novo Documento</PrimaryButton>
                                 </Link>
@@ -166,7 +192,24 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                 </div>
                                             </div>
                                         ))}
+                                        {pagination && pagination.last_page > 1 && (
+                                            <nav aria-label="Páginas de documentos" className="flex items-center justify-between gap-4 pt-4">
+                                                {pagination.prev_url ? (
+                                                    <Link href={pagination.prev_url} preserveScroll className="rounded-3xl border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Anterior</Link>
+                                                ) : <span />}
+                                                <span className="text-sm text-neutral-700">
+                                                    Página {pagination.current_page} de {pagination.last_page} · {pagination.total} documentos
+                                                </span>
+                                                {pagination.next_url ? (
+                                                    <Link href={pagination.next_url} preserveScroll className="rounded-3xl border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Seguinte</Link>
+                                                ) : <span />}
+                                            </nav>
+                                        )}
                                     </div>
+                                ) : filters.q ? (
+                                    <p role="status" className="text-center py-12 text-neutral-700 text-lg">
+                                        Nenhum documento com «{filters.q}» no nome.
+                                    </p>
                                 ) : (
                                     <div className="text-center py-12">
                                         <p className="text-gray-500 text-lg">

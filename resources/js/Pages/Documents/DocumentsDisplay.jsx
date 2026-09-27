@@ -33,7 +33,7 @@ const getFileNameWithoutExtension = (filePath) => {
 
 const formatDate = (carbonDate) => {
     const date = new Date(carbonDate); // Convert the Carbon value to a JS Date object
-    return date.toLocaleDateString(); // Return only the date part
+    return date.toLocaleDateString('pt-PT'); // LF-100369 G12 — sempre pt-PT, qualquer que seja o browser
 };
 
 // Helper function to build a file tree from file paths

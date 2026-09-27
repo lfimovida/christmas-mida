@@ -75,9 +75,8 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
         <>
             <SeoHead
                 title="Financiamento"
-                description="Solicite um financiamento personalizado através da LF Seguros. Preencha o formulário e receba uma proposta adaptada às suas necessidades."
+                description="Solicite um financiamento personalizado através da Grupo L&F. Preencha o formulário e receba uma proposta adaptada às suas necessidades."
                 canonical="/financiamento"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">

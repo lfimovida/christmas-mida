@@ -39,10 +39,9 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
             return (
                 <>
                     <SeoHead
-                        title="Simuladores de Seguros"
+                        title="Simuladores"
                         description="Simule o seu seguro personalizado. Escolha entre Seguro de Vida Habitação, Vida Pleno, Seguro de Saúde ou Acidentes Pessoais. Obtenha uma cotação rápida e sem compromisso."
                         canonical="/simular"
-                        ogImage="/img/logo.png"
                     />
                     <div className="relative min-h-screen flex flex-col bg-white">
                         {/* Header */}
@@ -64,7 +63,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                                 </div>
                             </div>
                             <div className="flex-1 flex items-center justify-center">
-                                <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white text-center px-4">
+                                <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white text-center px-4 break-words hyphens-auto" lang="pt-PT">
                                     Faz a tua simulação gratuita
                                 </h1>
                             </div>
@@ -317,7 +316,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
             default:
                 return {
                     title: title ?? 'Simular Seguro',
-                    description: 'Simule o seu seguro personalizado com a LF Seguros. Obtenha uma cotação rápida e sem compromisso.',
+                    description: 'Simule o seu seguro personalizado com a Grupo L&F. Obtenha uma cotação rápida e sem compromisso.',
                     canonical: typeof window !== 'undefined' ? window.location.pathname : '/simular',
                 };
         }
@@ -354,7 +353,6 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                     title={seoData.title}
                     description={seoData.description}
                     canonical={seoData.canonical}
-                    ogImage="/img/logo.png"
                 />
                 <div className="relative min-h-screen flex flex-col">
                     {/* LF-100313 — veio do microsite de um consultor: a

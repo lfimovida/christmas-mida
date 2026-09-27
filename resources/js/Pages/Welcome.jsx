@@ -55,7 +55,6 @@ export default function WelcomePage() {
                 title="Seguros, Intermediação de crédito e Imobiliária"
                 description="Intermediação de seguros, crédito habitação e Imobiliária. Soluções personalizadas, com acompanhamento online em todo o país. Contacta-nos."
                 canonical="/inicio"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col overflow-x-hidden">
@@ -101,10 +100,15 @@ export default function WelcomePage() {
                         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 md:px-8">
                             <ApplicationLogo
                                 src="img/logo.png"
-                                className="w-auto h-48 sm:h-56 md:h-64 lg:h-72 xl:h-80 2xl:h-96"
+                                className="w-auto h-32 sm:h-56 md:h-64 lg:h-72 xl:h-80 2xl:h-96"
                             />
                         </div>
                         <div className="flex flex-col items-center gap-y-3 sm:gap-y-4 md:gap-y-5 lg:gap-y-6 px-4 sm:px-6 md:px-0 pb-4 sm:pb-6 md:pb-8 lg:pb-10 xl:pb-12">
+                            {/* LF-100369 G1 — a página inicial não dizia o que a L&F
+                                faz (logótipo, assinatura e um botão; nenhum h1). */}
+                            <h1 className="max-w-3xl text-center text-white font-bold text-lg sm:text-2xl md:text-3xl leading-snug text-balance">
+                                Seguros de vida, saúde e acidentes pessoais, crédito habitação e imobiliário: simula, compara e fala com um consultor L&F.
+                            </h1>
                             <div className="flex flex-wrap items-center justify-center gap-x-1.5 sm:gap-x-2 md:gap-x-3 lg:gap-x-4 text-white text-xs sm:text-sm md:text-base lg:text-lg font-medium uppercase">
                                 <span className="whitespace-nowrap">FELICIDADE</span>
                                 <span className="text-white">|</span>

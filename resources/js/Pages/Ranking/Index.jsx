@@ -364,7 +364,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                                                 <div className="flex-1 min-w-0">
                                                                     <div className="text-primary text-xs font-bold truncate">{item.name}</div>
                                                                     {item.email && (
-                                                                        <div className="text-lf-light-blue text-xs truncate">{item.email}</div>
+                                                                        <div className="text-neutral-600 text-xs truncate">{item.email}</div>
                                                                     )}
                                                                 </div>
                                                                 {!hideValues && (

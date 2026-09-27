@@ -50,7 +50,7 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
 // (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
 // são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
-const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent-ink focus:ring-lf-orange";
+const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-primary text-accent-ink focus:ring-accent";
 
 const CoverageLineText = ({ linha, i }) => (
     <>
@@ -133,7 +133,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
     return (
         <div className="p-2">
-            <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-lf-orange ring-offset-2' : ''}`}>
+            <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-accent ring-offset-2' : ''}`}>
                 {/* LF-100328 — a 320 px o cabeçalho tem ~250 px: o nome do plano,
                     o «Recomendado» e um prémio de 7 dígitos («1.028.806,58 €») não
                     cabem lado a lado. Com `flex-wrap` o prémio desce para a linha
@@ -147,7 +147,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                     <b>{name}</b>
                                 </p>
                                 {melhorOpcao && (
-                                    <span className="bg-lf-orange text-white text-xs px-2 py-1 rounded-full font-bold">
+                                    <span className="bg-accent text-accent-foreground text-xs px-2 py-1 rounded-full font-bold">
                                         Recomendado
                                     </span>
                                 )}
@@ -207,7 +207,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                     {(optional.length > 0 || optional2.length > 0) && (
                         <>
                             <div className="w-full pb-4 mt-4">
-                                <div className="bg-lf-blue text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
+                                <div className="bg-primary text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
                                     Opcionais
                                 </div>
                             </div>
@@ -436,7 +436,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
     // If no valid data from API, show error message instead of dummy data
     if (!hasValidData || !hasAnyPlan) {
         return (
-            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br">
                 <section className="flex justify-center">
                     <div className="w-full text-center mb-8">
                         <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
@@ -458,7 +458,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
 
     return (
         <>
-            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br">
                 <section className="flex justify-center mb-8">
                     <div className="w-full text-center">
                         <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">

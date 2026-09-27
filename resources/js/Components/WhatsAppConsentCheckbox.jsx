@@ -42,7 +42,7 @@ export default function WhatsAppConsentCheckbox({
             note: "text-neutral-600",
         },
         dark: {
-            input: "border-white/30 bg-transparent text-accent-ink focus:ring-accent",
+            input: "border-white/30 bg-transparent text-accent focus:ring-accent",
             label: "text-white/80",
             note: "text-white/50",
         },

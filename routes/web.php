@@ -125,6 +125,15 @@ Route::post('/simular-credito/contacto', [\App\Http\Controllers\CreditSimulatorC
     ->middleware('throttle:credit-simulator-store')
     ->name('credit-simulator.public.contact');
 
+// LF-100369 G5 — sitemap das páginas públicas indexáveis (App\Support\PageMeta).
+Route::get('/sitemap.xml', function () {
+    $urls = array_map(fn ($name) => route($name), \App\Support\PageMeta::sitemapRoutes());
+
+    return response()
+        ->view('sitemap', ['urls' => $urls])
+        ->header('Content-Type', 'application/xml; charset=UTF-8');
+})->name('sitemap');
+
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');

@@ -22,7 +22,6 @@ export default function SimuladorIndisponivel({ creditDisclosure = {} }) {
                 title="Simulador de crédito temporariamente indisponível"
                 description="O simulador de crédito da Liberdade Financeira está temporariamente indisponível. Fale connosco para uma simulação personalizada."
                 canonical="/simular-credito"
-                ogImage="/img/logo.png"
                 noindex
             />
 

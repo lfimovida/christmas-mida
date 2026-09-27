@@ -4,14 +4,18 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
+// LF-100369 G4 — data FIXA da última alteração ao texto (era `new Date()`:
+// a página dizia que as condições mudavam todos os dias). Atualizar à mão
+// sempre que o texto desta página mudar.
+const LAST_UPDATED = "22 de maio de 2026";
+
 export default function CookiesPage() {
     return (
         <>
             <SeoHead
                 title="Política de Cookies"
-                description="Política de cookies da LF Seguros. Saiba como utilizamos cookies e tecnologias similares no nosso website e como pode gerir as suas preferências."
+                description="Política de cookies da Grupo L&F. Saiba como utilizamos cookies e tecnologias similares no nosso website e como pode gerir as suas preferências."
                 canonical="/cookies"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -44,7 +48,7 @@ export default function CookiesPage() {
 
                         <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
                             <p className="text-sm text-gray-600 mb-6">
-                                <strong>Última actualização: </strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                <strong>Última atualização:</strong> {LAST_UPDATED}
                             </p>
 
                             <section className="mb-8">
@@ -200,7 +204,7 @@ export default function CookiesPage() {
                                 </div>
 
                                 <p className="text-gray-700 leading-relaxed">
-                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores. O utilizador poderá igualmente gerir as suas preferências através do banner de cookies disponibilizado no website.
+                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline break-all">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores. O utilizador poderá igualmente gerir as suas preferências através do banner de cookies disponibilizado no website.
                                 </p>
                             </section>
 
@@ -223,7 +227,7 @@ export default function CookiesPage() {
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">8. Actualizações desta Política</h2>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Podemos actualizar esta Política de Cookies periodicamente para reflectir alterações nos cookies que utilizamos ou por outras razões operacionais, legais ou regulamentares. A data da última actualização está indicada no topo desta página. Recomendamos a consulta periódica desta Política de Cookies para se manter informado sobre eventuais alterações.
+                                    Podemos atualizar esta Política de Cookies periodicamente para refletir alterações nos cookies que utilizamos ou por outras razões operacionais, legais ou regulamentares. A data da última atualização está indicada no topo desta página. Recomendamos a consulta periódica desta Política de Cookies para se manter informado sobre eventuais alterações.
                                 </p>
                             </section>
 
@@ -233,8 +237,8 @@ export default function CookiesPage() {
                                     Para mais informações sobre cookies e como são utilizados, pode visitar:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.allaboutcookies.org</a></li>
-                                    <li><a href="https://www.youronlinechoices.eu" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.youronlinechoices.eu</a></li>
+                                    <li><a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline break-all">www.allaboutcookies.org</a></li>
+                                    <li><a href="https://www.youronlinechoices.eu" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline break-all">www.youronlinechoices.eu</a></li>
                                 </ul>
                             </section>
 

@@ -37,7 +37,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
             <div className="flex flex-col items-center justify-center min-h-[60vh] py-12">
                 <div className="bg-white rounded-2xl p-8 sm:p-12 max-w-2xl w-full text-center shadow-lg">
                     <div className="mb-6">
-                        <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-lf-orange/10 mb-6">
+                        <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-accent/10 mb-6">
                             <svg 
                                 className="w-12 h-12 text-accent-ink" 
                                 fill="none" 
@@ -79,7 +79,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                         <span>API: {apiObjective.toLocaleString("de-DE")} €</span>
                     </div>
                     <div 
-                        className="p-5 flex flex-col gap-y-2 bg-lf-blue text-lg rounded-xl cursor-pointer hover:bg-lf-orange transition-colors"
+                        className="p-5 flex flex-col gap-y-2 bg-primary text-lg rounded-xl cursor-pointer hover:bg-primary-hover transition-colors"
                         onClick={() => {
                             // Link to coming-soon page for now
                             window.location.href = `${route("coming-soon")}?feature=${encodeURIComponent("Adicionar Nota no Calendário")}`;

@@ -82,7 +82,7 @@ export default function ProfessionAutocomplete({
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
                     disabled={loading}
-                    className="w-full rounded-3xl bg-white text-primary border-2 border-gray-200 focus:border-lf-orange focus:ring-0 px-4 py-3 text-left flex items-center justify-between transition-all hover:border-lf-blue disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-3xl bg-white text-primary border-2 border-gray-200 focus:border-accent focus:ring-0 px-4 py-3 text-left flex items-center justify-between transition-all hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     <span className={selectedProfession ? "text-primary font-semibold" : "text-gray-500"}>
                         {loading 
@@ -108,7 +108,7 @@ export default function ProfessionAutocomplete({
                                 placeholder="Digite para pesquisar profissão..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-orange"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                                 onClick={(e) => e.stopPropagation()}
                             />
                         </div>
@@ -132,9 +132,9 @@ export default function ProfessionAutocomplete({
                                             key={professionCode}
                                             type="button"
                                             onClick={() => handleSelect(profession)}
-                                            className={`w-full text-left px-4 py-3 hover:bg-lf-orange hover:bg-opacity-10 transition-colors border-b border-gray-100 ${
+                                            className={`w-full text-left px-4 py-3 hover:bg-accent hover:bg-opacity-10 transition-colors border-b border-gray-100 ${
                                                 isSelected
-                                                    ? "bg-lf-orange bg-opacity-10 border-lf-orange border-l-4"
+                                                    ? "bg-accent bg-opacity-10 border-accent border-l-4"
                                                     : ""
                                             }`}
                                         >
