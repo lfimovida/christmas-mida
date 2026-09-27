@@ -319,7 +319,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     if (viaWhatsApp) {
         return (
             <span
-                className="text-[11px] leading-tight text-gray-400 inline-block"
+                className="text-xs leading-tight text-gray-400 inline-block"
                 title={`Recebido do cliente por WhatsApp e guardado por ${name || 'alguém da equipa'}${role ? ` (${role})` : ''}`}
             >
                 Recebido por WhatsApp
@@ -334,7 +334,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     // Two stacked lines (name, then role) so it fits the fixed "Estado" column
     // instead of overflowing into the file name.
     return (
-        <span className="text-[11px] leading-tight text-neutral-600 inline-block" title={full}>
+        <span className="text-xs leading-tight text-neutral-600 inline-block" title={full}>
             {first ? `Carregado por ${first}` : 'Carregado pela equipa'}
             {first && role ? <><br />{role}</> : null}
         </span>

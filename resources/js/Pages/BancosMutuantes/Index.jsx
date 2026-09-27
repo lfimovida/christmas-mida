@@ -119,7 +119,7 @@ export function BankLogoBox({ src, name }) {
                             {brand.short}
                         </span>
                         {brand.sub && (
-                            <span style={{ color: brand.fg }} className="text-[10px] font-semibold mt-0.5 text-center">
+                            <span style={{ color: brand.fg }} className="text-xs font-semibold mt-0.5 text-center">
                                 {brand.sub}
                             </span>
                         )}

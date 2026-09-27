@@ -217,7 +217,7 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
                 className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
                 title="Recuar 10 segundos"
             >
-                <FaBackward className="text-[10px]" /> 10 s
+                <FaBackward className="text-xs" /> 10 s
             </button>
             <button
                 type="button"
@@ -225,7 +225,7 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
                 className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
                 title={alreadyDoneRef.current || completed ? 'Avançar 10 segundos' : 'Avançar 10 segundos (só até ao ponto que já viste)'}
             >
-                10 s <FaForward className="text-[10px]" />
+                10 s <FaForward className="text-xs" />
             </button>
         </div>
         </div>
@@ -670,7 +670,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                                                     {v.numero}. {v.titulo}
                                                                                 </span>
                                                                                 {isCurrent && (
-                                                                                    <span className="text-[11px] text-accent-ink font-bold inline-flex items-center gap-1">
+                                                                                    <span className="text-xs text-accent-ink font-bold inline-flex items-center gap-1">
                                                                                         <FaPlay className="h-2.5 w-2.5" /> A ver agora
                                                                                     </span>
                                                                                 )}

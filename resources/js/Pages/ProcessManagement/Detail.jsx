@@ -200,7 +200,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
                         um diálogo numa ação de rotina é atrito que se aprende a
                         despachar sem ler. */}
                     {deliveryNote(delivery, true) && (
-                        <span className="text-[11px] font-normal opacity-80 whitespace-nowrap">
+                        <span className="text-xs font-normal opacity-80 whitespace-nowrap">
                             {deliveryNote(delivery, true)}
                         </span>
                     )}
@@ -270,7 +270,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
             <p className="text-xs">
                 Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
             </p>
-            <p className="mt-1 text-[10px] text-neutral-600 break-all">
+            <p className="mt-1 text-xs text-neutral-600 break-all">
                 {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · {section}
             </p>
         </div>
@@ -910,7 +910,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         creator, and a website submission names the
                                         origin, both already on the adjacent cards. The
                                         full sentence stays on the status-history record. */}
-                                    <p className="text-[11px] text-neutral-600 leading-tight break-words">
+                                    <p className="text-xs text-neutral-600 leading-tight break-words">
                                         {h.at_formatted}
                                         {!h.automatic && h.by_name ? ` · ${h.by_name}` : ''}
                                     </p>
@@ -924,7 +924,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         Same green pill the pending-side card uses, so
                                         "Automático" looks the same wherever it appears. */}
                                     {h.automatic && (
-                                        <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800">
+                                        <span className="inline-block mt-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800">
                                             Automático
                                         </span>
                                     )}
@@ -1178,7 +1178,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     De que lado estão as pendências?
                 </h3>
-                <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
+                <span className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
                     {isManual ? 'Manual' : 'Automático'}
                 </span>
             </div>
@@ -1237,13 +1237,13 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                 )}
 
                 {/* Legend so new gestores don't have to hover to decode GC / C. */}
-                <p className="mt-6 text-[11px] sm:text-xs text-gray-500 text-center leading-relaxed">
+                <p className="mt-6 text-xs text-gray-500 text-center leading-relaxed">
                     <span className="font-semibold text-gray-700">GC</span> = Gestão de Crédito
                     {' · '}
                     <span className="font-semibold text-gray-700">C</span> = Consultor
                 </p>
                 {canEdit && !isManual && (
-                    <p className="mt-2 text-[11px] text-neutral-600 text-center">
+                    <p className="mt-2 text-xs text-neutral-600 text-center">
                         Clique num lado para o definir manualmente.
                     </p>
                 )}
@@ -1363,7 +1363,7 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                             <span className="text-sm sm:text-base text-black flex items-center gap-1">
                                 {stage}
                                 {isAutoManaged && (
-                                    <span className="text-[10px] text-gray-500 font-normal" aria-hidden="true">🔒</span>
+                                    <span className="text-xs text-gray-500 font-normal" aria-hidden="true">🔒</span>
                                 )}
                             </span>
                         </label>
@@ -2135,7 +2135,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                         {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
                                     </button>
                                     {deliveryNote(docsResendDelivery) && (
-                                        <span className="text-[11px] text-gray-500 whitespace-nowrap">
+                                        <span className="text-xs text-gray-500 whitespace-nowrap">
                                             {deliveryNote(docsResendDelivery)}
                                         </span>
                                     )}
@@ -2724,7 +2724,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
-                                        <div className="ml-14 mt-1 text-[11px] text-neutral-600">
+                                        <div className="ml-14 mt-1 text-xs text-neutral-600">
                                             {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
                                             {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
@@ -2800,13 +2800,13 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                                     buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
                                                 />
                                                 {attachment && !attachmentProblem && (
-                                                    <p className="text-[11px] text-gray-500">
+                                                    <p className="text-xs text-gray-500">
                                                         Segue por WhatsApp a seguir ao texto da nota.{" "}
                                                         <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
                                                     </p>
                                                 )}
                                                 {attachmentProblem && (
-                                                    <p className="text-[11px] font-semibold text-red-600">{attachmentProblem}</p>
+                                                    <p className="text-xs font-semibold text-red-600">{attachmentProblem}</p>
                                                 )}
                                             </div>
                                         )}
@@ -3022,10 +3022,10 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     const offerName = fineOfferColumnName(bankName, offerLabel);
     return (
         <fieldset className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-testid="fine-conflict-choice">
-            <legend className="px-1 text-[11px] sm:text-xs font-semibold text-amber-800">
+            <legend className="px-1 text-xs font-semibold text-amber-800">
                 Este banco já tem {conflicts.length === 1 ? 'uma FINE' : `${conflicts.length} FINEs`} neste cenário
             </legend>
-            <p className="text-[10px] sm:text-[11px] text-amber-800 mb-2">
+            <p className="text-xs text-amber-800 mb-2">
                 {conflicts.map(f => `«${fineConflictLabel(f, bankName)}»`).join(', ')}.
                 {' '}O que é esta FINE?
             </p>
@@ -3041,7 +3041,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Submeter como a FINE principal do banco</strong>
-                        <span className="block text-[10px] sm:text-[11px] text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
+                        <span className="block text-xs text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
                     </span>
                 </label>
             )}
@@ -3056,7 +3056,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Substituir a FINE existente</strong>
-                    <span className="block text-[10px] sm:text-[11px] text-gray-600">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
+                    <span className="block text-xs text-gray-600">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
                 </span>
             </label>
             {choice === 'replace' && conflicts.length > 1 && (
@@ -3083,12 +3083,12 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Nova coluna neste cenário</strong>
-                    <span className="block text-[10px] sm:text-[11px] text-gray-600">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
+                    <span className="block text-xs text-gray-600">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
                 </span>
             </label>
             {choice === 'new_offer' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor={inputId}>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor={inputId}>
                         Nome da nova coluna (cabeçalho)
                     </label>
                     <input
@@ -3099,7 +3099,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         onChange={(e) => onChange({ offerLabel: e.target.value })}
                         className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                    <p className="text-xs text-gray-600 mt-1">
                         {offerName
                             ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
                             : <>Escreva o que distingue esta oferta (ex.: «{bankName} – Aquisição + obras»).</>}
@@ -3118,13 +3118,13 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Novo cenário</strong>
-                        <span className="block text-[10px] sm:text-[11px] text-gray-600">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
+                        <span className="block text-xs text-gray-600">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
                     </span>
                 </label>
             )}
             {allowNewScenario && choice === 'new_scenario' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor={scenarioInputId}>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor={scenarioInputId}>
                         Nome do novo cenário (nome do separador)
                     </label>
                     <input
@@ -3135,7 +3135,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         onChange={(e) => onChange({ scenarioName: e.target.value })}
                         className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                    <p className="text-xs text-gray-600 mt-1">
                         Pode mudar o nome mais tarde, no próprio separador.
                     </p>
                 </div>
@@ -3262,7 +3262,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         const text = simDpaPartsToText(parts);
         return (
             <span
-                className="text-[9px] sm:text-[10px] text-gray-500 leading-tight text-center"
+                className="text-xs text-gray-500 leading-tight text-center"
                 title={`O DPA deste banco é a soma de: ${text}. Composição definida pela L&F nas definições do simulador.`}
             >
                 {text}
@@ -4488,7 +4488,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         return (
             <span className="flex flex-col items-center leading-tight" title={`Falta: ${missing.join(', ')}`}>
                 <span>—</span>
-                <span className="text-[9px] font-normal opacity-80">falta {missing.join(', ')}</span>
+                <span className="text-xs font-normal opacity-80">falta {missing.join(', ')}</span>
             </span>
         );
     };
@@ -4531,7 +4531,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     >
                         <span>{scenarioLabels[idx]}</span>
                         {!simScenarioIsFilled(sc) && (
-                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-neutral-600'}`}>vazio</span>
+                            <span className={`text-xs uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-neutral-600'}`}>vazio</span>
                         )}
                         {canEdit && scenarios.length > 1 && (
                             <button
@@ -4605,7 +4605,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         <button
                             key={v.key}
                             onClick={() => setView(v.key)}
-                            className={`rounded-md px-3 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+                            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                                 view === v.key ? 'bg-primary text-white' : 'text-gray-600 hover:text-gray-900'
                             }`}
                         >
@@ -4615,7 +4615,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </div>
             </div>
             {view !== 'mensal' && (
-                <p className="text-[10px] sm:text-xs text-neutral-600 mb-3 -mt-3">
+                <p className="text-xs text-neutral-600 mb-3 -mt-3">
                     Valores calculados automaticamente a partir da vista Mensal. Para editar, muda para “Mensal”.
                 </p>
             )}
@@ -4630,7 +4630,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 valor no pedido (ou aplicar uma FINE que leu outro) deixa o mapa
                 com um valor que já não é o do pedido, e ninguém dava por isso. */}
             {acquisitionDrift.length > 0 && (
-                <div className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                <div className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 sm:text-xs">
                     <strong>O Valor de Aquisição do mapa está desatualizado.</strong> O pedido tem{' '}
                     {simFmtMoney(simParseNum(defaultAcquisition))}, mas {acquisitionDrift.length === 1 ? 'uma coluna tem' : `${acquisitionDrift.length} colunas têm`} outro
                     valor{acquisitionDrift.length === 1 && acquisitionDrift[0].bank ? ` («${acquisitionDrift[0].bank}»: ${acquisitionDrift[0].value})` : ''}.
@@ -4647,7 +4647,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             )}
 
             {isTransfer && !simBankIsCurrentLoan(scenarios[activeIdx]?.banks?.[0] || '') && (
-                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 sm:text-xs">
                     <strong>A 1.ª coluna é o empréstimo que o cliente tem hoje</strong>, não uma proposta.
                     Mantém a palavra <strong>ATUAL</strong> no nome dela (por exemplo «BCP ATUAL») — é assim
                     que o PDF a separa das opções de transferência, em vez de a imprimir como mais uma oferta.
@@ -4675,7 +4675,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 value={bank}
                                                 title={bank || undefined}
                                                 onChange={(e) => handleBankNameChange(index, e.target.value)}
-                                                className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
+                                                className="rounded-lg px-2 py-1 text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
                                                 placeholder="Banco"
                                             />
                                             {banks.length > 1 && (
@@ -4690,16 +4690,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         </div>
                                         {/* LF-100380: two columns of one bank — say which offer this is. */}
                                         {fineColumnOfferCaption(banks, index) && (
-                                            <span className="text-[10px] font-semibold text-primary text-center truncate" title={bank} data-testid="bank-offer-caption">
+                                            <span className="text-xs font-semibold text-primary text-center truncate" title={bank} data-testid="bank-offer-caption">
                                                 {fineColumnOfferCaption(banks, index)}
                                             </span>
                                         )}
                                     </div>
                                 ) : (
-                                    <span className="flex flex-col items-center text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center" title={bank || undefined}>
+                                    <span className="flex flex-col items-center text-xs md:text-sm font-medium text-gray-700 text-center" title={bank || undefined}>
                                         {bank}
                                         {fineColumnOfferCaption(banks, index) && (
-                                            <span className="text-[10px] font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
+                                            <span className="text-xs font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
                                         )}
                                     </span>
                                 )}
@@ -4710,14 +4710,14 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     {/* Expense Rows */}
                     {visibleExpenseRows.map((expense) => (
                         <div key={expense.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                            <div className="text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                 {expense.label}
                                 {view === "final" && expense.kind === "onetime" && (
-                                    <span className="text-[9px] sm:text-[10px] text-neutral-600 ml-1">(uma vez, na escritura)</span>
+                                    <span className="text-xs text-neutral-600 ml-1">(uma vez, na escritura)</span>
                                 )}
                                 {expense.key === "seguroVida" && (
                                     <span
-                                        className="text-[9px] sm:text-[10px] text-neutral-600 ml-1"
+                                        className="text-xs text-neutral-600 ml-1"
                                         title="O seguro de vida da FINE do banco não é usado — o seguro aplicado é o nosso (Real Vida)."
                                     >
                                         (o nosso)
@@ -4743,7 +4743,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             const formatted = simFmtMoney(simParseNum(v));
                                             s.expenses[expense.key][bankIndex] = formatted;
                                         })}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
                                     {/* Impostos de escritura: de cada banco (08/09 — o Selo
                                         sobre o crédito muda com o montante aprovado por cada
@@ -4756,7 +4756,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             type="button"
                                             onClick={() => setActive(s => simTaxCopyToOthers(s, bankIndex))}
                                             title="Copiar este valor de IMT + Imposto do Selo para as outras colunas do cenário. Cada coluna continua editável depois."
-                                            className="self-center text-[9px] sm:text-[10px] text-neutral-600 hover:text-primary underline underline-offset-2"
+                                            className="self-center text-xs text-neutral-600 hover:text-primary underline underline-offset-2"
                                         >
                                             copiar para as outras colunas
                                         </button>
@@ -4771,7 +4771,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     {expense.key === 'seguroVida' && proposalId && (
                                         activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
                                             <span
-                                                className="text-[9px] sm:text-[10px] text-green-700 bg-green-50 rounded px-1.5 py-0.5 text-center"
+                                                className="text-xs text-green-700 bg-green-50 rounded px-1.5 py-0.5 text-center"
                                                 title={`Valor ESTIMADO: prémio mensal do 1.º ano calculado pelo nosso simulador (Real Vida) com a data de nascimento dos titulares, o montante e o prazo desta coluna.${lifeQuoteCoverages ? ` Coberturas: ${lifeQuoteCoverages}.` : ''} A Real Vida recalcula o prémio todos os anos com a idade e o capital em dívida.`}
                                             >
                                                 estimado pelo nosso simulador
@@ -4782,7 +4782,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 onClick={() => quoteLifeInsurance(bankIndex)}
                                                 disabled={lifeQuoteBank != null}
                                                 title="Recalcular o nosso seguro de vida (Real Vida) com os dados do processo e desta coluna"
-                                                className="self-center text-[9px] sm:text-[10px] text-neutral-600 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                                className="self-center text-xs text-neutral-600 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
                                             >
                                                 {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> a simular…</>) : 'recalcular'}
                                             </button>
@@ -4792,7 +4792,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ) : (
                                     <div key={bankIndex} className="flex flex-col gap-1">
                                     <div
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
                                         {expense.kind === 'duration'
                                             ? (activeScenario.expenses.duracao[bankIndex] || '—')
@@ -4814,17 +4814,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     {view === "final" ? (
                         <>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                <div className="text-xs md:text-sm font-semibold text-gray-600 flex items-center">
                                     Despesas recorrentes (período completo)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
                                         {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                <div className="text-xs md:text-sm font-semibold text-gray-600 flex items-center">
                                     {/* "impostos incluídos" é literal: inclui IMT + Selo,
                                         ao contrário do "Valor aproximado a pagar de
                                         Escritura" do relatório por email, que só soma
@@ -4832,17 +4832,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
                                         {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                                <div className="text-xs md:text-sm font-bold text-gray-700 flex items-center">
                                     Custo total da operação
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
                                         {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -4850,13 +4850,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         </>
                     ) : (
                         <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                            <div className="text-xs md:text-sm font-bold text-gray-700 flex items-center">
                                 Despesas Totais
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 <div
                                     key={bankIndex}
-                                    className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
+                                    className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
                                 >
                                     {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
@@ -4868,11 +4868,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     <div className="mt-6">
                         {SIM_RATE_ROWS.map((rate) => (
                             <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                                <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
+                                <div className="text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
                                         <span
-                                            className="text-[9px] sm:text-[10px] text-neutral-600 ml-1"
+                                            className="text-xs text-neutral-600 ml-1"
                                             title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
                                         >
                                             (em vez de prestações futuras)
@@ -4902,12 +4902,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 delete e.currentTarget.dataset.focusValue;
                                             }}
                                             placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                         />
                                     ) : (
                                         <div
                                             key={bankIndex}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                         >
                                             {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                         </div>
@@ -4926,7 +4926,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 Suprimir a vista para cenários variáveis é decisão de produto.
                 (Fora da região de scroll: texto corrido a largura total.) */}
             {view === "final" && (
-                <p className="text-[10px] sm:text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
+                <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
                     Os totais até ao fim do empréstimo assumem que a mensalidade do período
                     inicial se mantém durante todo o prazo. Em taxa variável ou mista a
                     prestação muda quando o período inicial termina, conforme a Euribor em
@@ -5041,7 +5041,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
                             corrigir. Sem sugestão com confiança, fica por escolher. */}
                         <div className="mb-3">
-                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                            <label className="block text-xs font-semibold text-gray-700 mb-1">
                                 Banco desta FINE
                             </label>
                             <select
@@ -5055,11 +5055,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </select>
                             {fineReview.suggestedBank ? (
-                                <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                                <p className="text-xs text-gray-500 mt-1">
                                     Banco detetado na FINE: <strong>{fineReview.fineBankName || fineReview.suggestedBank}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.
                                 </p>
                             ) : (
-                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
                                     {fineReview.fineBankName
                                         ? <>A FINE identifica o mutuante <strong>«{fineReview.fineBankName}»</strong>, que não corresponde com confiança a nenhuma coluna do mapa — confirme a escolha do banco.</>
                                         : <>Não foi possível identificar o banco desta FINE com confiança — escolha o banco manualmente.</>}
@@ -5069,7 +5069,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 mutuante da FINE — a troca é por vezes intencional. */}
                             {fineReview.bankName && fineReview.fineBankName
                                 && !simBankMatches(fineReview.fineBankName, fineReview.bankName) && (
-                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
                                     Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas vai ser
                                     aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
                                 </p>
@@ -5079,7 +5079,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             três cenários manda TRÊS FINEs, e é este campo que as
                             distingue: sem ele, a segunda substituía a primeira. */}
                         <div className="mb-3">
-                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                            <label className="block text-xs font-semibold text-gray-700 mb-1">
                                 Cenário desta FINE
                             </label>
                             <select
@@ -5099,7 +5099,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     <option key={o.value || 'none'} value={o.value}>{o.label}</option>
                                 ))}
                             </select>
-                            <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                            <p className="text-xs text-gray-500 mt-1">
                                 {fineReview.scenarioDetected
                                     ? <>Cenário detetado na FINE: <strong>{simFineScenarioLabel(fineReview.scenarioDetected)}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.</>
                                     : <>A extração não identificou o cenário desta FINE — escolha-o para o cliente a ver na coluna certa.</>}
@@ -5108,7 +5108,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         {/* LF-1467 — dois ou mais cenários do mesmo tipo: em qual entra esta FINE. */}
                         {fineReview.scenarioType && fineTargetScenarioOptions(scenarios, fineReview.scenarioType).length > 1 && (
                             <div className="mb-3">
-                                <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1" htmlFor="fine-target-scenario">
+                                <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="fine-target-scenario">
                                     Separador onde esta FINE entra
                                 </label>
                                 <select
@@ -5141,7 +5141,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 scenarioName={fineReview.scenarioName}
                             />
                         )}
-                        <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
+                        <p className="text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
                                 Reveja, assinale os que quer aplicar (os campos com baixa confiança estão
@@ -5154,7 +5154,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             disponível ao cliente; os valores assinalados são copiados para o mapa e guardados
                             automaticamente.
                         </p>
-                        <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
+                        <p className="text-xs text-gray-500 mb-4">
                             Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
                             2-3 anos é desconhecida, por isso comunica-se o <strong>spread</strong> e a
                             <strong> estrutura da taxa</strong>. O <strong>seguro de vida</strong> da FINE
@@ -5167,7 +5167,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 <div className="flex items-center gap-2 mb-2">
                                     <span className="text-xs sm:text-sm font-bold text-gray-800">{group.extra && String(fineReview.scenarioName || '').trim() ? fineReview.scenarioName.trim() : group.label}</span>
                                     {group.isNew && (
-                                        <span className="text-[9px] sm:text-[10px] font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
+                                        <span className="text-xs font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
                                             novo cenário
                                         </span>
                                     )}
@@ -5190,23 +5190,23 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <span className="text-xs sm:text-sm font-semibold text-gray-800">{f.label}</span>
                                             {f.low ? (
-                                                <span className="text-[9px] sm:text-[10px] font-bold text-amber-700 bg-amber-200 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-amber-700 bg-amber-200 rounded px-1.5 py-0.5">
                                                     Rever{f.confidence != null ? ` · ${Math.round(f.confidence * 100)}%` : ''}
                                                 </span>
                                             ) : (
-                                                <span className="text-[9px] sm:text-[10px] font-bold text-green-700 bg-green-100 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-green-700 bg-green-100 rounded px-1.5 py-0.5">
                                                     {f.confidence != null ? `${Math.round(f.confidence * 100)}%` : 'OK'}
                                                 </span>
                                             )}
                                         </div>
-                                        <div className="text-[11px] sm:text-xs text-gray-600 mt-1">
+                                        <div className="text-xs text-gray-600 mt-1">
                                             <span className="text-primary font-medium">{f.proposed}</span>
                                             {f.current ? (
                                                 <span className="text-neutral-600"> (atual: {f.current})</span>
                                             ) : null}
                                         </div>
                                         {f.conflict && (
-                                            <p className="mt-1 text-[11px] sm:text-xs text-amber-700">
+                                            <p className="mt-1 text-xs text-amber-700">
                                                 A FINE indica {f.conflict.fine}; o pedido tem {f.conflict.process} — fica o do pedido.
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
@@ -5715,7 +5715,7 @@ function EmailLogCard({ logs = [] }) {
                                         caracteres com parágrafos, e um line-clamp-2
                                         só os mostrava no tooltip do rato. */}
                                     <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
-                                    <p className="text-[11px] text-neutral-600 truncate">
+                                    <p className="text-xs text-neutral-600 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                     {/* Porque é que NÃO saiu — mensagem do relay,
@@ -5725,7 +5725,7 @@ function EmailLogCard({ logs = [] }) {
                                         sabe se corrige o email do titular, se liga
                                         ao cliente, ou se é configuração. */}
                                     {log.failed && log.error && (
-                                        <p className="text-[11px] font-medium text-red-700 break-words" title={log.error}>
+                                        <p className="text-xs font-medium text-red-700 break-words" title={log.error}>
                                             Não foi enviado: {log.error}
                                             {log.attempts > 1 ? ` (${log.attempts} tentativas)` : ''}
                                         </p>
@@ -5736,7 +5736,7 @@ function EmailLogCard({ logs = [] }) {
                                         partir do mapa. Sem isto dois envios do
                                         mesmo processo liam-se igual. */}
                                     {log.insurance_attachment && log.insurance_attachment !== 'none' && (
-                                        <p className="text-[11px] text-gray-500 truncate"
+                                        <p className="text-xs text-gray-500 truncate"
                                             title={log.insurance_attachment_name || undefined}>
                                             Simulação de seguro: {log.insurance_attachment === 'uploaded'
                                                 ? `ficheiro carregado pela Gestora de Crédito${log.insurance_attachment_name ? ` (${log.insurance_attachment_name})` : ''}`
@@ -5744,20 +5744,20 @@ function EmailLogCard({ logs = [] }) {
                                         </p>
                                     )}
                                     {log.insurance_attachment === 'none' && (
-                                        <p className="text-[11px] text-neutral-600 truncate">Sem simulação de seguro em anexo.</p>
+                                        <p className="text-xs text-neutral-600 truncate">Sem simulação de seguro em anexo.</p>
                                     )}
                                 </div>
                                 {/* Um envio que não saiu (LF-1118) não pode
                                     ler-se como mais um email enviado. */}
                                 {log.failed && (
-                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                    <span className="text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
                                         Falhou
                                     </span>
                                 )}
                                 {/* Um lembrete disparado pela equipa não tem
                                     calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
-                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
+                                    <span className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap ${
                                         log.is_manual ? 'bg-blue-100 text-blue-700'
                                             : log.is_final_day ? 'bg-red-100 text-red-700'
                                             : 'bg-amber-100 text-amber-700'
@@ -5917,7 +5917,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                             return (
                                 <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
                                     <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-gray-100' : 'bg-emerald-50'}`}>
-                                        <p className="text-[11px] font-bold text-gray-500 mb-0.5">
+                                        <p className="text-xs font-bold text-gray-500 mb-0.5">
                                             {heading}
                                             {!isInbound && who && <span className="font-normal"> (para {who})</span>}
                                             <span className="font-normal"> · {log.phone}</span>
@@ -5935,7 +5935,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                                             categoryOptions={saveCategoryOptions}
                                             holderOptions={holderOptions}
                                         />
-                                        <p className="text-[11px] text-gray-500 mt-1 flex items-center gap-2 justify-end">
+                                        <p className="text-xs text-gray-500 mt-1 flex items-center gap-2 justify-end">
                                             <span>{log.sent_at_formatted}</span>
                                             {!isInbound && (
                                                 <span className={`font-bold px-1.5 py-0.5 rounded-full ${status.className}`}>
@@ -6049,7 +6049,7 @@ function DevReminderDebugCard({ proposalId }) {
                 </button>
             </div>
             {output && (
-                <pre className="mt-4 text-[11px] leading-relaxed bg-amber-100 text-amber-900 rounded-lg p-3 whitespace-pre-wrap">{output}</pre>
+                <pre className="mt-4 text-xs leading-relaxed bg-amber-100 text-amber-900 rounded-lg p-3 whitespace-pre-wrap">{output}</pre>
             )}
         </div>
     );
@@ -6084,14 +6084,14 @@ const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NO
 function GestorOverrideMark({ onReset = null }) {
     const label = "definido neste processo";
     if (!onReset) {
-        return <div className="mt-1 text-[10px] text-accent-ink/70 text-center truncate" title={label}>{label}</div>;
+        return <div className="mt-1 text-xs text-accent-ink/70 text-center truncate" title={label}>{label}</div>;
     }
     return (
         <button
             type="button"
             onClick={onReset}
             title="Repor o valor do cadastro global do banco"
-            className="mt-1 w-full text-[10px] text-accent-ink/70 hover:text-accent-ink text-center truncate"
+            className="mt-1 w-full text-xs text-accent-ink/70 hover:text-accent-ink text-center truncate"
         >
             {label} ✕
         </button>
@@ -6589,16 +6589,16 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     <FaFile className="text-accent-ink w-9 h-9" />
                                 </div>
                                 <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
-                                <div className="text-center text-[10px] text-neutral-600 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
+                                <div className="text-center text-xs text-neutral-600 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
                                 {/* LF-100181 — duas FINEs do mesmo banco só se
                                     distinguem pelo cenário; a lista tem de o dizer. */}
-                                <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
+                                <div className="text-center text-xs text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
                                     {f.scenario_label || 'Sem cenário'}{f.scenario_name ? ` · ${f.scenario_name}` : ''}
                                 </div>
                                 {/* LF-100380 — uma oferta a mais do mesmo banco no
                                     mesmo cenário: o nome da coluna dela no mapa. */}
                                 {f.offer_label && (
-                                    <div className="text-center text-[10px] font-semibold text-primary truncate" title={f.offer_label}>
+                                    <div className="text-center text-xs font-semibold text-primary truncate" title={f.offer_label}>
                                         {f.offer_label}
                                     </div>
                                 )}
@@ -6608,7 +6608,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     value={f.scenario_type || ''}
                                     onChange={(e) => assignFineScenario(f.id, e.target.value)}
                                     title="Corrigir o cenário desta FINE"
-                                    className="mt-1 w-full rounded-lg px-1 py-1 text-[10px] bg-gray-100 text-gray-700 border-0 focus:ring-2 focus:ring-accent"
+                                    className="mt-1 w-full rounded-lg px-1 py-1 text-xs bg-gray-100 text-gray-700 border-0 focus:ring-2 focus:ring-accent"
                                 >
                                     {simFineScenarioOptions().map((o) => (
                                         <option key={o.value || 'none'} value={o.value}>{o.label}</option>
@@ -6642,7 +6642,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     ? (fineSlow ? <>A aguardar<br />o serviço de IA…</> : <>A analisar<br />a FINE…</>)
                                     : <>Adiciona<br />mais FINES</>}
                             </div>
-                            <div className="text-center text-[10px] text-accent-ink/60">Pdf</div>
+                            <div className="text-center text-xs text-accent-ink/60">Pdf</div>
                         </button>
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
@@ -6858,7 +6858,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                         {aiBusy ? (<><FaSpinner className="animate-spin" /> {aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
                                     </button>
                                 </div>
-                                <p className="text-[11px] text-gray-500 mb-2">
+                                <p className="text-xs text-gray-500 mb-2">
                                     Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE), seguindo a
                                     estrutura dos relatórios das Gestoras de Crédito. <strong>Não contém recomendação de
                                     banco</strong> — a escolha é do cliente. Revê e edita antes de usar.
@@ -6912,7 +6912,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     </button>
                                 )}
                             </div>
-                            <p className="text-[11px] text-gray-500">
+                            <p className="text-xs text-gray-500">
                                 Carrega aqui a simulação emitida pela <strong>Real Vida</strong> para seguir no email em vez da que o
                                 sistema gera a partir do mapa. Sem ficheiro, segue a gerada — como até aqui. PDF, máx. 20MB.
                             </p>
@@ -6929,7 +6929,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                         {uploadedInsurance.name || 'Simulação de seguro.pdf'}
                                     </a>
                                     {uploadedInsurance.uploaded_at && (
-                                        <span className="text-[11px] text-green-700">carregada em {uploadedInsurance.uploaded_at}</span>
+                                        <span className="text-xs text-green-700">carregada em {uploadedInsurance.uploaded_at}</span>
                                     )}
                                     <div className="ml-auto flex items-center gap-2">
                                         <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
@@ -6943,7 +6943,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     </div>
                                 </div>
                             ) : (
-                                <p className="mt-2 text-[11px] text-neutral-600">
+                                <p className="mt-2 text-xs text-neutral-600">
                                     Nenhum ficheiro carregado — segue a simulação gerada pelo sistema.
                                 </p>
                             )}

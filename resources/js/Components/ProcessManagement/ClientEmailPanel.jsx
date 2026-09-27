@@ -234,7 +234,7 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                         </div>
                     )}
                     {!state.can_attach_documents && (
-                        <p className="mt-2 text-[11px] text-gray-500">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
+                        <p className="mt-2 text-xs text-gray-500">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
                     )}
                     {copyWarning && (
                         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">{copyWarning}</p>
@@ -365,7 +365,7 @@ export default function ClientEmailPanel({ proposalId }) {
                                                 return (
                                                     <li key={d.id} className="flex flex-wrap items-center gap-2">
                                                         <span className="truncate max-w-[60%]" title={d.name}>{d.name}</span>
-                                                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
+                                                        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${badge.cls}`}>{badge.text}</span>
                                                         {d.view_url && (
                                                             <a href={d.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
                                                         )}

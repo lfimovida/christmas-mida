@@ -113,7 +113,7 @@ function CreditSimulationCard({ lead }) {
                     <Row label="Política de privacidade" value={sim.privacy_consent ? "Aceite" : "Não"} />
                     <Row label="Comunicações comerciais" value={lead.marketing_state_label || (sim.marketing_consent ? "Pendente de confirmação" : "Não")} />
                 </dl>
-                <p className="mt-3 text-[11px] text-neutral-600">
+                <p className="mt-3 text-xs text-neutral-600">
                     Evidência: o tratamento de dados e a política de privacidade foram aceites na submissão do
                     formulário público, em {formatDateTime(sim.created_at)}. As comunicações comerciais seguem o
                     registo de marketing (confirmação por email e eventual retirada).
@@ -143,11 +143,11 @@ function PersonCard({ person }) {
                 <Row label="Telefone" value={person.phone ? `${person.phone}${person.phone_from ? ` (via ${person.phone_from})` : ""}` : "—"} />
             </dl>
             {person.hidden_contacts > 0 && (
-                <p className="mt-2 text-[11px] text-neutral-600">
+                <p className="mt-2 text-xs text-neutral-600">
                     {person.hidden_contacts === 1 ? "1 contacto" : `${person.hidden_contacts} contactos`} noutra lead fora do seu âmbito (não mostrado).
                 </p>
             )}
-            <p className="mt-3 text-[11px] text-neutral-600">
+            <p className="mt-3 text-xs text-neutral-600">
                 A pessoa junta os contactos de todas as leads dela (encontrada por email ou telefone); cada lead guarda os
                 contactos que foram indicados nessa lead.
             </p>
@@ -175,14 +175,14 @@ function PersonLeadsCard({ person, leads, total }) {
                             <Link href={route("leads.show", other.id)} className="font-semibold text-primary hover:underline">
                                 {other.reference}
                             </Link>
-                            <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${STATUS_COLORS[other.status] || "bg-gray-100 text-gray-700"}`}>
+                            <span className={`text-xs font-semibold rounded-full px-2 py-0.5 ${STATUS_COLORS[other.status] || "bg-gray-100 text-gray-700"}`}>
                                 {other.status_label}
                             </span>
                         </div>
                         <div className="mt-0.5 text-xs text-gray-500">
                             {other.origin_label} · {other.assigned_consultant?.name ? `responsável ${other.assigned_consultant.name}` : "sem responsável"}
                         </div>
-                        <div className="text-[11px] text-neutral-600">
+                        <div className="text-xs text-neutral-600">
                             Criada {formatDate(other.created_at)}
                             {other.is_closed ? ` · fechada ${formatDate(other.closed_at)}` : ""}
                         </div>
@@ -190,7 +190,7 @@ function PersonLeadsCard({ person, leads, total }) {
                 ))}
             </ul>
             {hidden > 0 && (
-                <p className="mt-2 text-[11px] text-neutral-600">
+                <p className="mt-2 text-xs text-neutral-600">
                     {hidden === 1 ? "1 lead fora do seu âmbito" : `${hidden} leads fora do seu âmbito`} (sem acesso ao detalhe).
                 </p>
             )}
@@ -314,7 +314,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                             {lead.priority_flag && <PriorityFlag />}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-[11px] font-mono text-neutral-600">Nº {lead.reference}</span>
+                            <span className="text-xs font-mono text-neutral-600">Nº {lead.reference}</span>
                             <span className={`text-xs font-semibold rounded-full px-3 py-1 ${STATUS_COLORS[lead.status]}`}>
                                 {lead.status_label}
                             </span>
@@ -452,7 +452,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 <span className="text-gray-600">Capital: {simulation.capital}</span>
                                             )}
                                             {simulation.wants_contact && <span className="text-gray-600">Pediu para ser contactado</span>}
-                                            <span className="text-[11px] text-neutral-600">{formatDateTime(simulation.created_at)}</span>
+                                            <span className="text-xs text-neutral-600">{formatDateTime(simulation.created_at)}</span>
                                         </li>
                                     ))}
                                 </ul>
@@ -534,7 +534,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         />
                                         <PrimaryButton disabled={attemptForm.processing}>Registar tentativa</PrimaryButton>
                                     </div>
-                                    <p className="text-[11px] text-neutral-600">
+                                    <p className="text-xs text-neutral-600">
                                         Após {lead.attempt_count >= 0 ? "3" : ""} tentativas sem resposta ("não atendeu"), a lead é resgatada e volta ao centro.
                                     </p>
                                 </form>
@@ -578,7 +578,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                             <span className="text-sm font-semibold text-gray-800">
                                                 {EVENT_LABEL[entry.event] || entry.event}
                                             </span>
-                                            <span className="text-[11px] text-neutral-600">{formatDateTime(entry.created_at)}</span>
+                                            <span className="text-xs text-neutral-600">{formatDateTime(entry.created_at)}</span>
                                         </div>
                                         {entry.event === "status_changed" && entry.meta && (
                                             <p className="text-xs text-gray-600">
@@ -609,7 +609,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         {entry.event === "simulation" && entry.meta && (
                                             <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-gray-600">
                                                 {entry.meta.submission && (
-                                                    <div className="col-span-2 text-[11px] uppercase tracking-wide text-neutral-600">
+                                                    <div className="col-span-2 text-xs uppercase tracking-wide text-neutral-600">
                                                         {entry.meta.submission}ª simulação
                                                     </div>
                                                 )}
@@ -644,7 +644,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                             </dl>
                                         )}
                                         {entry.event === "simulation" ? null : entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
-                                        {entry.author && <p className="text-[11px] text-neutral-600 mt-0.5">por {entry.author}</p>}
+                                        {entry.author && <p className="text-xs text-neutral-600 mt-0.5">por {entry.author}</p>}
                                     </li>
                                 ))}
                                 {lead.timeline.length === 0 && (

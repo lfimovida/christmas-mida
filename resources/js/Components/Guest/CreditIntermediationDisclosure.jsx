@@ -157,7 +157,7 @@ export default function CreditIntermediationDisclosure({
                         href="https://clientebancario.bportugal.pt/"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-accent-ink hover:underline font-medium"
+                        className="text-accent-ink hover:underline font-medium break-all"
                     >
                         https://clientebancario.bportugal.pt/
                     </a>

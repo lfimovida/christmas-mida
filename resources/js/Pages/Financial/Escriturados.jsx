@@ -208,7 +208,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                 </p>
                                             </div>
                                             <div className="flex flex-col items-end gap-1">
-                                                <label className="text-[11px] uppercase font-bold text-gray-500">
+                                                <label className="text-xs uppercase font-bold text-gray-500">
                                                     Produção para
                                                 </label>
                                                 <select

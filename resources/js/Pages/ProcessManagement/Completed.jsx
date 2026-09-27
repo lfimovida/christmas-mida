@@ -376,7 +376,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     <span className="font-bold">N°</span> GC {consultant.gcNumber}
                 </p>
                 {consultant.gcTeam && (
-                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
+                    <span className="inline-block self-start text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
                         GC: {consultant.gcTeam}
                     </span>
                 )}
@@ -384,7 +384,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     "needs a gestora" in the banner and side menu. Without it, a card
                     with no badge reads as missing data rather than pending work. */}
                 {consultant.gcUnassigned && (
-                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                    <span className="inline-block self-start text-xs font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
                         Sem gestora
                     </span>
                 )}

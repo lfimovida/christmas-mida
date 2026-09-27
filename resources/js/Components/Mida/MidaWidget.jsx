@@ -902,7 +902,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 tinha onde aparecer, que é metade do bug. Aqui aparece onde a pessoa
                                 está mesmo a olhar. */}
                             {voiceTier.error && (
-                                <p role="status" className="text-[11px] text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
+                                <p role="status" className="text-xs text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
                                     {voiceTier.error}
                                 </p>
                             )}
@@ -1023,7 +1023,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                             <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
-                                <p role="status" className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
                                     {voiceTier.error}
                                 </p>
                             )}

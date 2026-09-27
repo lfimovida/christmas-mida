@@ -99,7 +99,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                     {hint}
                 </InfoTip>
                 {chip && (
-                    <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
+                    <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary shrink-0">
                         <IoPeople size={10} className="text-accent-ink" />
                         {chip}
                     </span>
@@ -130,7 +130,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                                     photo={row.avatar}
                                     name={row.name}
                                     size="w-8 h-8 shrink-0"
-                                    textClass="text-[11px]"
+                                    textClass="text-xs"
                                 />
                                 {/* min-w-0 lets the name truncate instead of
                                     pushing the value out of the column: at lg

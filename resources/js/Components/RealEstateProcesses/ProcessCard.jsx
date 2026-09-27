@@ -100,7 +100,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                 <p className="text-gray-700 text-base mb-2">N° {process.number}</p>
                 {/* De que lado está a pendência — o cartão do crédito também o diz. */}
                 {process.pendingSide && (
-                    <span className={`inline-block self-start text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full mb-2 ${process.pendingSide === "Proprietário" ? "bg-yellow-100 text-yellow-800" : process.pendingSide === "C" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
+                    <span className={`inline-block self-start text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full mb-2 ${process.pendingSide === "Proprietário" ? "bg-yellow-100 text-yellow-800" : process.pendingSide === "C" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
                         Pendência: {PENDING_SIDE_LABELS[process.pendingSide] || process.pendingSide}
                     </span>
                 )}
@@ -109,7 +109,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                     <span className="inline-flex items-center gap-1"><FaCalendarAlt className="w-3 h-3 text-accent-ink" />{formatShortDate(process.issuedAt || process.createdAt)}</span>
                 </div>
                 {process.contractType && (
-                    <span className={`absolute bottom-3 right-4 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${process.contractType === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`} title="Contrato de angariação">
+                    <span className={`absolute bottom-3 right-4 text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${process.contractType === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`} title="Contrato de angariação">
                         {process.contractType === "exclusivo" ? "Exclusivo" : "Aberto"}
                     </span>
                 )}
@@ -123,7 +123,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                         <p className="text-sm text-gray-200 truncate">{house.location}{house.city && !String(house.location || "").includes(house.city) ? `, ${house.city}` : ""}</p>
                         <div className="flex items-center justify-between gap-2 mt-1">
                             <span className="font-bold text-sm truncate">{house.propertyType}</span>
-                            <span className="flex items-center gap-3 text-[11px] text-gray-200 flex-shrink-0">
+                            <span className="flex items-center gap-3 text-xs text-gray-200 flex-shrink-0">
                                 <span className="inline-flex items-center gap-1"><HouseIcon className="w-3 h-3" />{formatArea(house.area)}</span>
                                 <span className="inline-flex items-center gap-1"><BedIcon className="w-3 h-3" />{formatRoomCount(house.bedrooms)}</span>
                                 <span className="inline-flex items-center gap-1"><ShowerIcon className="w-3 h-3" />{formatRoomCount(house.bathrooms)}</span>

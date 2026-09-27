@@ -123,7 +123,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                                 )}
                                             </div>
                                             {item.email && (
-                                                <div className="text-lf-light-blue text-[11px] sm:text-xs truncate">
+                                                <div className="text-lf-light-blue text-xs truncate">
                                                     {item.email}
                                                 </div>
                                             )}

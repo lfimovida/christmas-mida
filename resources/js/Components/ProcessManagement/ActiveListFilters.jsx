@@ -77,7 +77,7 @@ export default function ActiveListFilters({ filters = {} }) {
                     type="button"
                     onClick={() => clear(chip.key)}
                     title={chip.title ? `${chip.title} — clique para remover` : "Remover este filtro"}
-                    className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-[11px] font-bold px-3 py-1 hover:bg-accent-hover transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-xs font-bold px-3 py-1 hover:bg-accent-hover transition-colors whitespace-nowrap"
                 >
                     {chip.label}
                     <IoClose className="size-3" aria-hidden="true" />

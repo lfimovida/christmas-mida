@@ -88,7 +88,7 @@ function MbBox({ amount, entity, reference }) {
 
     const Row = ({ label, value }) => (
         <div className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-[11px] font-semibold text-gray-500 text-left">{label}</span>
+            <span className="w-20 shrink-0 text-xs font-semibold text-gray-500 text-left">{label}</span>
             <span className="flex-1 rounded-md bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700 text-left">{value || ' '}</span>
         </div>
     );

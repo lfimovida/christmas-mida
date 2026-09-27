@@ -530,7 +530,7 @@ function ProcessManagementSideMenu({
                                     <span className="text-black text-sm text-left">
                                         {gc.name}{gc.isMe && <span className="text-gray-500"> (eu)</span>}
                                         {gc.isSuper && (
-                                            <span className="block text-gray-500 text-[11px]">Super Gestor(a) de Crédito</span>
+                                            <span className="block text-gray-500 text-xs">Super Gestor(a) de Crédito</span>
                                         )}
                                     </span>
                                 </button>

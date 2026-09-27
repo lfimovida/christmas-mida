@@ -240,7 +240,7 @@ export default function Index({
 
                 {/* Origem da Lead — sub-nav */}
                 <div className="mt-6">
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-accent-ink">
+                    <span className="text-xs font-bold uppercase tracking-wide text-accent-ink">
                         Origem da Lead
                     </span>
                     <div className="mt-2 flex flex-wrap gap-2">
@@ -256,7 +256,7 @@ export default function Index({
                             >
                                 {o.name}
                                 <span
-                                    className={`text-[10px] rounded-full px-1.5 py-0.5 ${
+                                    className={`text-xs rounded-full px-1.5 py-0.5 ${
                                         activeOrigin === o.id ? "bg-white/25 text-white" : "bg-gray-100 text-gray-600"
                                     }`}
                                 >
@@ -366,24 +366,24 @@ export default function Index({
                                                 </div>
                                                 <div className="mt-1.5 flex items-center justify-between">
                                                     <StarRating value={lead.rating} />
-                                                    <span className="text-[10px] text-neutral-600">{lead.reference}</span>
+                                                    <span className="text-xs text-neutral-600">{lead.reference}</span>
                                                 </div>
                                                 <div className="mt-2 flex flex-wrap gap-1">
-                                                    <span className="text-[10px] uppercase font-bold bg-primary-light text-primary rounded-full px-2 py-0.5">
+                                                    <span className="text-xs uppercase font-bold bg-primary-light text-primary rounded-full px-2 py-0.5">
                                                         {lead.interest_label}
                                                     </span>
                                                     {lead.is_resgatada && (
-                                                        <span className="text-[10px] uppercase font-bold bg-yellow-100 text-yellow-800 rounded-full px-2 py-0.5">
+                                                        <span className="text-xs uppercase font-bold bg-yellow-100 text-yellow-800 rounded-full px-2 py-0.5">
                                                             Resgatada
                                                         </span>
                                                     )}
                                                     {lead.in_pool ? (
-                                                        <span className="text-[10px] bg-gray-100 text-gray-600 rounded-full px-2 py-0.5">
+                                                        <span className="text-xs bg-gray-100 text-gray-600 rounded-full px-2 py-0.5">
                                                             No centro
                                                         </span>
                                                     ) : (
                                                         lead.assigned_consultant && (
-                                                            <span className="text-[10px] bg-gray-100 text-gray-600 rounded-full px-2 py-0.5 truncate max-w-[8rem]">
+                                                            <span className="text-xs bg-gray-100 text-gray-600 rounded-full px-2 py-0.5 truncate max-w-[8rem]">
                                                                 {lead.assigned_consultant.name}
                                                             </span>
                                                         )
@@ -394,7 +394,7 @@ export default function Index({
                                                 <button
                                                     onClick={() => apanhar(lead.id)}
                                                     disabled={pool?.at_max}
-                                                    className="mt-2 w-full text-[11px] font-semibold rounded-lg bg-accent text-accent-foreground py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    className="mt-2 w-full text-xs font-semibold rounded-lg bg-accent text-accent-foreground py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     title={pool?.at_max ? "Máximo de leads atingido" : "Apanhar esta lead"}
                                                 >
                                                     Apanhar
@@ -403,7 +403,7 @@ export default function Index({
                                                 <select
                                                     value={lead.status}
                                                     onChange={(e) => moveLead(lead.id, e.target.value)}
-                                                    className="mt-2 w-full text-[11px] rounded-lg border-gray-200 bg-gray-50 py-1"
+                                                    className="mt-2 w-full text-xs rounded-lg border-gray-200 bg-gray-50 py-1"
                                                 >
                                                     {statuses.map((s) => (
                                                         <option key={s.id} value={s.id}>

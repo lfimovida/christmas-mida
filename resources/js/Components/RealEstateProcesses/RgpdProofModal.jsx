@@ -115,7 +115,7 @@ export default function RgpdProofModal({ rgpd, onClose }) {
 
                 <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl">
                     <p>Este registo serve como prova do consentimento dado pelo proprietário ao abrigo do RGPD</p>
-                    {processUrl && <p className="mt-1 text-[10px] text-neutral-600 break-all">{processUrl}</p>}
+                    {processUrl && <p className="mt-1 text-xs text-neutral-600 break-all">{processUrl}</p>}
                 </div>
             </div>
         </div>,

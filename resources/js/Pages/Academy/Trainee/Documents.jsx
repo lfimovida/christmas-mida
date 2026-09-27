@@ -178,7 +178,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                                     <p className="text-sm font-bold text-gray-800 line-clamp-2 break-words w-full mb-0.5">
                                                         {doc.name}
                                                     </p>
-                                                    <p className="text-[11px] text-neutral-600 mb-3">{fileKind(doc)}</p>
+                                                    <p className="text-xs text-neutral-600 mb-3">{fileKind(doc)}</p>
                                                     <div className="mt-auto flex items-center gap-2">
                                                         <a
                                                             href={viewHref}

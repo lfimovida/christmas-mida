@@ -87,7 +87,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                                         <div key={key} className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
                                             <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
-                                                {missing && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-foreground">Em falta</span>}
+                                                {missing && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-accent-foreground">Em falta</span>}
                                             </label>
                                             <input id={key} aria-label={label} value={data[key]} onChange={(e) => setData(key, field.digitsOnly ? e.target.value.replace(/\D/g, "") : e.target.value)} type={field.type} inputMode={field.inputMode} maxLength={field.maxLength} placeholder={field.placeholder}
                                                 className={missing ? "w-3/5 rounded-md border border-accent bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent" : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-accent focus:text-black focus:outline-none focus:ring-0"} />

@@ -461,3 +461,28 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
         );
     }
 }
+
+/* LF-100369 E3 — em ecrãs de toque, campos abaixo de 16 px fazem o iOS dar
+   zoom ao focar (o backoffice tem inputs a 14 px e um select a 11 px). Só em
+   `pointer: coarse`: no rato mantém-se o tamanho compacto do backoffice. */
+@media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+        font-size: max(16px, 1em);
+    }
+}
+
+/* LF-100369 D11 — quem pede menos movimento no sistema deixa de ter os
+   deslizes da Sheet, os zooms dos diálogos, o `hover:scale` dos botões e o
+   carrossel de novidades a animar. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

@@ -185,7 +185,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                             <div className="flex items-baseline justify-between gap-2">
                                 <p className="font-semibold text-gray-800 text-sm">
                                     {slot.title}
-                                    {!slot.is_required && <span className="ml-2 text-[11px] font-normal text-gray-400">opcional</span>}
+                                    {!slot.is_required && <span className="ml-2 text-xs font-normal text-gray-400">opcional</span>}
                                 </p>
                                 <span className="flex items-center gap-3 flex-shrink-0">
                                     {(slot.files || []).length === 0 && (

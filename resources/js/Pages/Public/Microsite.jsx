@@ -82,10 +82,9 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
     return (
         <>
             <SeoHead
-                title={`${agent.name} | Consultor Exclusivo Grupo L&F`}
+                title={`Consultor(a) ${agent.name}`}
                 description={`Fale com ${agent.name}, consultor exclusivo do Grupo L&F: seguros de vida, saúde, acidentes pessoais e intermediação de crédito habitação.`}
                 canonical={`/consultor/${agent.slug}`}
-                ogImage="/img/logo.png"
             />
 
             <div className="min-h-screen flex flex-col bg-white overflow-x-hidden">
@@ -94,7 +93,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                     <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                         <ApplicationLogo className="h-10 sm:h-14 w-auto flex-shrink-0" />
                         <div className="min-w-0">
-                            <p className="text-neutral-700 text-xs sm:text-sm uppercase tracking-wide truncate">
+                            <p className="text-neutral-700 text-xs sm:text-sm uppercase tracking-wide break-words">
                                 {agent.name}
                             </p>
                             <p className="font-black text-neutral-900 uppercase text-sm sm:text-lg leading-tight">
@@ -102,7 +101,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                             </p>
                         </div>
                     </div>
-                    <nav className="flex items-center gap-4 sm:gap-6 text-[11px] sm:text-sm font-semibold uppercase tracking-wide text-neutral-800 flex-shrink-0">
+                    <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold uppercase tracking-wide text-neutral-800 flex-shrink-0">
                         <a
                             href="/inicio"
                             className="hover:text-accent-ink transition-colors hidden sm:inline"
@@ -112,7 +111,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                         <button
                             type="button"
                             onClick={scrollToForm}
-                            className="hover:text-accent-ink transition-colors uppercase font-semibold"
+                            className="hover:text-accent-ink transition-colors uppercase font-semibold py-3"
                         >
                             Contacte-me
                         </button>
@@ -177,7 +176,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                             href={`https://wa.me/${agent.whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[85%] hover:shadow-xl transition-shadow"
+                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[calc(100%-1rem)] sm:max-w-[85%] hover:shadow-xl transition-shadow"
                         >
                             <span className="bg-[#25D366] rounded-full p-2.5 sm:p-3 flex-shrink-0">
                                 <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
@@ -186,7 +185,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 <span className="block font-black text-neutral-900 text-xs sm:text-sm uppercase">
                                     Descomplique!
                                 </span>
-                                <span className="block text-neutral-600 text-[11px] sm:text-xs">
+                                <span className="block text-neutral-600 text-xs">
                                     Basta uma chamada para encontrar a solução
                                     que procura
                                 </span>
@@ -278,6 +277,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.name}
                                 autoComplete="name"
+                                required
                             />
                             <TextInput
                                 title="Telefone"
@@ -289,6 +289,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.phone}
                                 autoComplete="tel"
+                                required
                             />
                             <TextInput
                                 title="Email"
@@ -300,6 +301,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                 }
                                 errorMessage={form.errors.email}
                                 autoComplete="email"
+                                required
                                 className="sm:col-span-1"
                             />
                             <SelectInput
@@ -315,6 +317,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                     name: label,
                                 }))}
                                 placeholder="Selecione o produto..."
+                                required
                             />
                             <div className="sm:col-span-2">
                                 <TextAreaInput

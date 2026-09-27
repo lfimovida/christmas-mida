@@ -176,8 +176,8 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
                                     {e.unread && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
                                     {e.direction === "out" ? "Tu" : e.from}
                                 </span>
-                                {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{e.bank_name}</span>}
-                                {e.attachments_count > 0 && <span className="text-[11px] text-gray-500">📎 {e.attachments_count}</span>}
+                                {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">{e.bank_name}</span>}
+                                {e.attachments_count > 0 && <span className="text-xs text-gray-500">📎 {e.attachments_count}</span>}
                             </div>
                             <p className="text-gray-800 break-words">{e.subject}</p>
                             {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}

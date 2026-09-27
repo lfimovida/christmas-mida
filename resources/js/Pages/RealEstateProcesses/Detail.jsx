@@ -132,7 +132,7 @@ function PendingSideCard({ pendingSide, isManual, canEdit, onSelect, onAuto }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
             <div className="flex items-start justify-between gap-2 mb-2">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">De que lado estão as pendências?</h3>
-                <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full ${isManual ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{isManual ? "Manual" : "Automático"}</span>
+                <span className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${isManual ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{isManual ? "Manual" : "Automático"}</span>
             </div>
             <p className="text-gray-500 text-xs sm:text-sm mb-4 text-center">{isManual ? "Definida manualmente — não muda automaticamente com a etapa." : "Atualizada automaticamente conforme a etapa do processo."}</p>
             <div className="flex flex-col items-center flex-1">
@@ -148,7 +148,7 @@ function PendingSideCard({ pendingSide, isManual, canEdit, onSelect, onAuto }) {
                     })}
                 </div>
                 {canEdit && isManual && <button type="button" onClick={onAuto} className="mt-5 text-xs font-semibold text-primary hover:underline">Voltar a automático</button>}
-                {canEdit && !isManual && <p className="mt-4 text-[11px] text-neutral-600 text-center">Clica num lado para o definir manualmente.</p>}
+                {canEdit && !isManual && <p className="mt-4 text-xs text-neutral-600 text-center">Clica num lado para o definir manualmente.</p>}
             </div>
         </div>
     );
@@ -375,13 +375,13 @@ function OwnerCard({ process, permissions, constants }) {
                         <p className="text-sm font-bold text-black mb-2">RGPD</p>
                         <StatusBar ok={rgpd.status === "signed"} text={rgpdText} {...rgpdAction} />
                         {rgpd.status === "pending" && rgpd.public_url && (
-                            <p className="mt-1 ml-10 text-[11px] text-gray-500 break-all">Link enviado ao proprietário: <a href={rgpd.public_url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{rgpd.public_url}</a></p>
+                            <p className="mt-1 ml-10 text-xs text-gray-500 break-all">Link enviado ao proprietário: <a href={rgpd.public_url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{rgpd.public_url}</a></p>
                         )}
                     </div>
 
                     <div id="owner-section-contract" className={`mt-5 scroll-mt-24 ${highlightClass("contract")}`}>
                         <div className="flex items-center justify-between gap-2 mb-2">
-                            <p className="text-sm font-bold text-black">Contrato de Angariação{contract.complete && contract.type_label && <span className={`ml-2 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${contract.type === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`}>{contract.type_label}</span>}</p>
+                            <p className="text-sm font-bold text-black">Contrato de Angariação{contract.complete && contract.type_label && <span className={`ml-2 text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${contract.type === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`}>{contract.type_label}</span>}</p>
                             {permissions.canManageContract && <button type="button" onClick={() => setContractOpen((v) => !v)} className="text-xs font-bold text-accent-ink hover:underline">{contractOpen ? "Fechar" : contract.complete ? "Alterar" : "Registar contrato"}</button>}
                         </div>
                         <StatusBar
@@ -399,21 +399,21 @@ function OwnerCard({ process, permissions, constants }) {
                             href={contract.document?.url}
                         />
                         {contract.document && (
-                            <p className="mt-1 ml-10 text-[11px] text-gray-500">
+                            <p className="mt-1 ml-10 text-xs text-gray-500">
                                 {contract.document.from_owner
                                     ? `${contract.document.name} · enviado pelo proprietário em ${contract.document.uploaded_at_formatted} · validado por ${contract.registered_by || "—"} em ${contract.registered_at_formatted}`
                                     : `${contract.document.name} · carregado por ${contract.document.uploaded_by || "—"} em ${contract.document.uploaded_at_formatted}`}
                             </p>
                         )}
                         {contract.draft && !contract.complete && (
-                            <p className="mt-1 ml-10 text-[11px] text-gray-500">Contrato preparado para o proprietário: <a href={contract.draft.url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{contract.draft.name}</a></p>
+                            <p className="mt-1 ml-10 text-xs text-gray-500">Contrato preparado para o proprietário: <a href={contract.draft.url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{contract.draft.name}</a></p>
                         )}
                         {/* What is still missing for the link request to go out.
                             Only after the RGPD is signed — before that the
                             contract is not pending yet, and saying so was the
                             bug this section was rewritten for. */}
                         {contract.request_block_reason && (
-                            <p className="mt-2 ml-10 text-[11px] font-semibold text-amber-800">Para o pedido do contrato sair: {contract.request_block_reason}</p>
+                            <p className="mt-2 ml-10 text-xs font-semibold text-amber-800">Para o pedido do contrato sair: {contract.request_block_reason}</p>
                         )}
 
                         {/* O pedido por link. Duas faixas distintas de propósito:
@@ -431,7 +431,7 @@ function OwnerCard({ process, permissions, constants }) {
                             </div>
                         )}
                         {contract.request && !contract.request.awaiting && !contract.complete && (
-                            <p className="mt-2 ml-10 text-[11px] text-gray-500">
+                            <p className="mt-2 ml-10 text-xs text-gray-500">
                                 {contract.request.email_failed
                                     ? "O pedido do contrato não chegou a sair — confirma o email do proprietário e pede outra vez."
                                     : `Pedido enviado ao proprietário em ${contract.request.sent_at_formatted} — à espera do contrato assinado.`}
@@ -440,7 +440,7 @@ function OwnerCard({ process, permissions, constants }) {
 
                         {contractOpen && permissions.canManageContract && (
                             <form onSubmit={saveContract} className="mt-4 bg-gray-50 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <p className="md:col-span-2 text-[11px] text-gray-500">Os campos com * são obrigatórios para pedir o contrato ao proprietário ou registar o contrato assinado. Até lá podes guardar só o que já está acordado.</p>
+                                <p className="md:col-span-2 text-xs text-gray-500">Os campos com * são obrigatórios para pedir o contrato ao proprietário ou registar o contrato assinado. Até lá podes guardar só o que já está acordado.</p>
                                 <div>
                                     <label className="block text-sm font-bold text-black mb-1">Tipo de contrato *</label>
                                     <div className="flex gap-4">
@@ -473,10 +473,10 @@ function OwnerCard({ process, permissions, constants }) {
                                 {signMode === "link" ? (
                                     <div className="md:col-span-2">
                                         <label className="block text-sm font-bold text-black mb-1">Contrato preparado {contract.draft ? "(opcional — substitui o atual)" : ""}</label>
-                                        <p className="text-[11px] text-gray-500 mb-2">É o documento que o proprietário vai descarregar, assinar e devolver pelo link. Tu validas antes de contar.</p>
+                                        <p className="text-xs text-gray-500 mb-2">É o documento que o proprietário vai descarregar, assinar e devolver pelo link. Tu validas antes de contar.</p>
                                         <FileInput ref={draftRef} accept="application/pdf" file={draftFile} onChange={(e) => setDraftFile(e.target.files?.[0] || null)} />
                                         {contractErrors.draft && <p className="text-xs text-red-600 mt-1">{contractErrors.draft}</p>}
-                                        {!rgpdSigned && <p className="mt-2 text-[11px] text-gray-500">O pedido sai sozinho quando o proprietário assinar o RGPD, se as condições e o contrato preparado já estiverem guardados.</p>}
+                                        {!rgpdSigned && <p className="mt-2 text-xs text-gray-500">O pedido sai sozinho quando o proprietário assinar o RGPD, se as condições e o contrato preparado já estiverem guardados.</p>}
                                     </div>
                                 ) : (
                                     <div className="md:col-span-2">
@@ -767,7 +767,7 @@ function StageHistoryCard({ history }) {
                             <span className="text-gray-500 whitespace-nowrap">{h.at_formatted}</span>
                             <span className="font-bold text-black">{h.from && h.from !== h.to ? `${h.from} → ${h.to}` : h.to}</span>
                             {/* LF-100242: o histórico diz se foi pessoa ou automatismo. */}
-                            <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full self-center ${h.automatic ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-600"}`}>{h.automatic ? "Automático" : "Manual"}</span>
+                            <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full self-center ${h.automatic ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-600"}`}>{h.automatic ? "Automático" : "Manual"}</span>
                             <span className="text-gray-600">{h.user || "—"}{h.description ? ` · ${h.description}` : ""}</span>
                         </li>
                     ))}

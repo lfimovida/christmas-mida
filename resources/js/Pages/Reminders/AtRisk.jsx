@@ -387,7 +387,7 @@ export default function AtRisk({
                                     left out of the last upload would otherwise look
                                     fresh — and the figures can now come either from a
                                     sync or from the monthly commission close. */}
-                                <p className="text-[10px] text-neutral-600 mb-2 leading-tight">
+                                <p className="text-xs text-neutral-600 mb-2 leading-tight">
                                     {card.synced_at ? (
                                         <>
                                             Atualizado a {fmtDateTime(card.synced_at)}

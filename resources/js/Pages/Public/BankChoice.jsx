@@ -400,7 +400,7 @@ export default function BankChoice({
                                                         {val || (
                                                             <span className="inline-flex flex-col items-center leading-tight">
                                                                 <span>—</span>
-                                                                <span className="text-[10px] font-normal">
+                                                                <span className="text-xs font-normal">
                                                                     total incompleto
                                                                 </span>
                                                             </span>
@@ -480,13 +480,13 @@ export default function BankChoice({
                                 Seguro de Vida (que fica em branco de propósito
                                 quando a cotação automática falha). */}
                             {table.incompleteNote && (
-                                <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
+                                <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
                                     {table.incompleteNote}
                                 </p>
                             )}
 
                             {table.caveat && (
-                                <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
+                                <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
                                     {table.caveat}
                                 </p>
                             )}
@@ -510,7 +510,7 @@ export default function BankChoice({
                     )}
 
                     {/* Disclaimer (XD) */}
-                    <p className="text-[11px] text-gray-500 mt-8">
+                    <p className="text-xs text-gray-500 mt-8">
                         O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.
                     </p>
                 </div>

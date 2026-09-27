@@ -373,8 +373,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                   <div className="flex flex-col">
                                     <span className={`text-sm font-bold uppercase text-primary ${isExcluded ? 'line-through' : ''}`}>
                                       {policy.policy_number}
-                                      {isCancelledLine && <span className="ml-2 text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded">CANCELADA</span>}
-                                      {isExcluded && <span className="ml-2 text-[10px] bg-gray-200 text-gray-700 px-2 py-0.5 rounded">EXCLUÍDA</span>}
+                                      {isCancelledLine && <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">CANCELADA</span>}
+                                      {isExcluded && <span className="ml-2 text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded">EXCLUÍDA</span>}
                                     </span>
                                     <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-slate-500'} ${isExcluded ? 'line-through' : ''}`}>
                                       {isCancelledLine ? '-' : ''}{formatarCurrency(policy.total_commission)}

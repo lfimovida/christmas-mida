@@ -47,7 +47,7 @@ function TestCard({ item }) {
         <div className="bg-white rounded-2xl border border-neutral-100 shadow-sm p-4 flex flex-col">
             <div className="flex items-start justify-between gap-2 mb-1">
                 <h4 className="font-extrabold text-gray-800 truncate">{quiz.titulo}</h4>
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${state.color}`}>
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold shrink-0 ${state.color}`}>
                     {state.label}
                 </span>
             </div>
@@ -271,7 +271,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                             <div className="flex items-center gap-4 p-4">
                                                 <div className="hidden sm:flex flex-col items-center justify-center h-14 w-14 rounded-xl bg-accent text-accent-foreground shrink-0">
                                                     <FaLayerGroup className="h-4 w-4 mb-0.5" />
-                                                    <span className="text-[9px] font-bold leading-tight text-center">
+                                                    <span className="text-xs font-bold leading-tight text-center">
                                                         Grupo de {g.tests.length} {g.tests.length === 1 ? 'Teste' : 'Testes'}
                                                     </span>
                                                 </div>
@@ -283,7 +283,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                                 </div>
                                                 <div className="flex flex-col items-end gap-2 shrink-0">
                                                     <span
-                                                        className={`px-3 py-0.5 rounded-full text-[11px] font-semibold ${
+                                                        className={`px-3 py-0.5 rounded-full text-xs font-semibold ${
                                                             g.estado === 'Concluído'
                                                                 ? 'bg-green-100 text-green-800'
                                                                 : 'bg-accent-light text-yellow-800'

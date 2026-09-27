@@ -30,7 +30,7 @@ export default function FilterBadge({ startDate, endDate, onClear }) {
             type="button"
             onClick={onClear}
             title={`A mostrar ${period}. Clica para voltar ao mês atual.`}
-            className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-[10px] sm:text-[11px] font-bold px-2 py-0.5 hover:bg-accent-hover transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-xs font-bold px-2 py-0.5 hover:bg-accent-hover transition-colors whitespace-nowrap"
         >
             Filtrado
             <IoClose className="size-3" aria-hidden="true" />

@@ -274,7 +274,7 @@ export default function SendToBanksModal({
                                 <span className="min-w-0">
                                     <span className="block font-bold text-sm text-gray-800 truncate">{b.label}</span>
                                     {previousSends[b.bank_name] && (
-                                        <span className="block text-[11px] text-neutral-600 truncate" title={`Último envio: ${previousSends[b.bank_name]}`}>
+                                        <span className="block text-xs text-neutral-600 truncate" title={`Último envio: ${previousSends[b.bank_name]}`}>
                                             enviado {previousSends[b.bank_name]}
                                         </span>
                                     )}

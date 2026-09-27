@@ -95,7 +95,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
         return (
             <div className="flex justify-end">
                 <div className="max-w-[92%] sm:max-w-[80%] rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2">
-                    <p className="text-[11px] font-bold text-gray-500">
+                    <p className="text-xs font-bold text-gray-500">
                         {item.client_email
                             ? `Email ao cliente enviado do processo${item.recipient_label ? ` a ${item.recipient_label}` : ""}${item.attachments_count ? ` · ${item.attachments_count} ${item.attachments_count === 1 ? "anexo" : "anexos"}` : ""}`
                             : item.note
@@ -116,15 +116,15 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
     return (
         <div id={`email-${item.id}`} className={`flex scroll-mt-24 ${inbound ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-3 py-2 transition-shadow duration-500 ${inbound ? "bg-gray-100" : "bg-blue-50"} ${highlighted ? "ring-2 ring-accent shadow-lg" : ""}`}>
-                <p className="text-[11px] font-bold text-gray-500 break-words">
+                <p className="text-xs font-bold text-gray-500 break-words">
                     {who}
                     {item.bank_name && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-amber-800">{item.bank_name}</span>}
                     <span className="font-normal"> · {item.sent_at}</span>
                 </p>
                 {!inbound && item.to?.length > 0 && (
-                    <p className="text-[11px] text-gray-500 break-words">Para: {item.to.join(", ")}{item.cc?.length ? ` · Cc: ${item.cc.join(", ")}` : ""}</p>
+                    <p className="text-xs text-gray-500 break-words">Para: {item.to.join(", ")}{item.cc?.length ? ` · Cc: ${item.cc.join(", ")}` : ""}</p>
                 )}
-                {item.mailbox_of && <p className="text-[11px] text-gray-400">Na caixa de {item.mailbox_of}</p>}
+                {item.mailbox_of && <p className="text-xs text-gray-400">Na caixa de {item.mailbox_of}</p>}
                 {item.subject && <p className="text-sm font-semibold text-gray-800 break-words">{item.subject}</p>}
                 {item.purged ? (
                     <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>
@@ -141,7 +141,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                     </div>
                 )}
                 <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-gray-400">
+                    <span className="text-xs text-gray-400">
                         {item.matched_by === "reply" ? "Ligado por ser resposta a um email do processo" : item.matched_by === "token" ? "Ligado pelo token no assunto" : ""}
                     </span>
                     {canReply && item.can_reply && (
@@ -209,7 +209,7 @@ function Composer({ data, replyTo, initialTo = "", onCancel, onSent, proposalId 
             {!replyTo && data?.suggested_recipients?.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
                     {data.suggested_recipients.map((r) => (
-                        <button key={r.email} type="button" onClick={() => addSuggestion(r.email)} className="rounded-full border border-gray-300 bg-white px-2 py-0.5 text-[11px] text-gray-600 hover:bg-gray-100" title={r.email}>
+                        <button key={r.email} type="button" onClick={() => addSuggestion(r.email)} className="rounded-full border border-gray-300 bg-white px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-100" title={r.email}>
                             + {r.label}
                         </button>
                     ))}
@@ -497,7 +497,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                     <div className="space-y-4">
                                         {groups.map((g) => (
                                             <div key={g.day} className="space-y-2">
-                                                <p className="text-center text-[11px] font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
+                                                <p className="text-center text-xs font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
                                                 {!activeParty && <DaySummary
                                                     day={g.day}
                                                     summary={data.summaries?.[g.day]}

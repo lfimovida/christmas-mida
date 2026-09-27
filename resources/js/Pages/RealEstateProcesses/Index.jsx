@@ -15,7 +15,7 @@ function SquareCard({ onClick, label, children, sub = null }) {
                 {children}
             </button>
             <span className="mt-3 text-black text-center text-xs sm:text-sm max-w-[176px]">{label}</span>
-            {sub && <span className="text-gray-500 text-[11px]">{sub}</span>}
+            {sub && <span className="text-gray-500 text-xs">{sub}</span>}
         </div>
     );
 }

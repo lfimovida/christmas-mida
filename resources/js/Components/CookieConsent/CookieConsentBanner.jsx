@@ -228,7 +228,7 @@ export default function CookieConsentBanner() {
                 <div>
                     <p
                         id="cookie-consent-title"
-                        className="text-accent text-[10px] font-semibold uppercase tracking-wider sm:text-xs"
+                        className="text-accent text-xs font-semibold uppercase tracking-wider sm:text-xs"
                     >
                         Cookies
                     </p>

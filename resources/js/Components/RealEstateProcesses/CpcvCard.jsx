@@ -268,7 +268,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
                             {(cpcv.generated || []).map((section) => (
                                 <div key={section.key} className="rounded-2xl bg-gray-50 px-4 py-3 min-w-0">
-                                    <p className="text-[11px] font-black uppercase tracking-wide text-accent">{section.title}</p>
+                                    <p className="text-xs font-black uppercase tracking-wide text-accent">{section.title}</p>
                                     <dl className="mt-2 space-y-1.5">
                                         {section.lines.map((line) => (canManage && line.field ? (
                                             <div key={line.label} className="text-sm min-w-0 pt-1">

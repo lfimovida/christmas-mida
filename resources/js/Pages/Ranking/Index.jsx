@@ -360,11 +360,11 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                                                 <div className={`flex-shrink-0 flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${RANK_BADGE[item.rank] || "bg-primary text-white"}`}>
                                                                     {item.rank}
                                                                 </div>
-                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-10 h-10" textClass="text-[11px]" />
+                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-10 h-10" textClass="text-xs" />
                                                                 <div className="flex-1 min-w-0">
                                                                     <div className="text-primary text-xs font-bold truncate">{item.name}</div>
                                                                     {item.email && (
-                                                                        <div className="text-lf-light-blue text-[10px] truncate">{item.email}</div>
+                                                                        <div className="text-lf-light-blue text-xs truncate">{item.email}</div>
                                                                     )}
                                                                 </div>
                                                                 {!hideValues && (

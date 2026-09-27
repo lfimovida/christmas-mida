@@ -179,7 +179,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
                                                 {missing && (
-                                                    <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-foreground">
+                                                    <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-accent-foreground">
                                                         Em falta
                                                     </span>
                                                 )}

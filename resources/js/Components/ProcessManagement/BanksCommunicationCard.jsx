@@ -633,10 +633,10 @@ export default function BanksCommunicationCard({
                                 <div className="flex flex-wrap items-center gap-2">
                                     <p className="text-sm font-semibold text-gray-800 truncate">{SHORT[log.bank_name] || log.bank_name}</p>
                                     {log.is_reminder && (
-                                        <span className="text-[11px] font-bold text-gray-500 bg-gray-200 rounded-full px-2 py-0.5">lembrete</span>
+                                        <span className="text-xs font-bold text-gray-500 bg-gray-200 rounded-full px-2 py-0.5">lembrete</span>
                                     )}
                                     {log.failed && (
-                                        <span className="text-[11px] font-bold text-red-700 bg-red-100 rounded-full px-2 py-0.5">falhou — não enviado</span>
+                                        <span className="text-xs font-bold text-red-700 bg-red-100 rounded-full px-2 py-0.5">falhou — não enviado</span>
                                     )}
                                 </div>
                                 {/* Porque é que este email NÃO saiu (LF-1118): um
@@ -676,11 +676,11 @@ export default function BanksCommunicationCard({
 
                                     return (
                                         <div className="mt-1 mb-0.5" title={docsTitle(groups)}>
-                                            <p className="text-[11px] font-semibold text-gray-500">
+                                            <p className="text-xs font-semibold text-gray-500">
                                                 {total} documento{total === 1 ? '' : 's'} enviado{total === 1 ? '' : 's'}
                                             </p>
                                             {groups.map((g, gi) => (
-                                                <p key={gi} className="text-[11px] text-gray-500 line-clamp-2">
+                                                <p key={gi} className="text-xs text-gray-500 line-clamp-2">
                                                     {g.holder && (
                                                         <span className="font-semibold text-gray-600">{g.holder}: </span>
                                                     )}
@@ -690,7 +690,7 @@ export default function BanksCommunicationCard({
                                         </div>
                                     );
                                 })()}
-                                <p className="text-[11px] text-neutral-600 truncate">
+                                <p className="text-xs text-neutral-600 truncate">
                                     {log.recipient_email}
                                     {log.has_documents && !docsGroups(log).length ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
@@ -812,7 +812,7 @@ export default function BanksCommunicationCard({
                                         onClick={() => toggleBankMuted(b.bank_name, false)}
                                         disabled={!canManage || busy}
                                         title={`Fora dos lembretes desde ${responses[b.bank_name].reminders_muted_at}. Clica para o repor.`}
-                                        className="text-[11px] font-semibold text-amber-700 underline disabled:opacity-60 whitespace-nowrap"
+                                        className="text-xs font-semibold text-amber-700 underline disabled:opacity-60 whitespace-nowrap"
                                     >
                                         Fora dos lembretes · repor
                                     </button>
@@ -822,14 +822,14 @@ export default function BanksCommunicationCard({
                                         onClick={() => toggleBankMuted(b.bank_name, true)}
                                         disabled={!canManage || busy}
                                         title={`Tira ${b.label} dos lembretes automáticos sem registar uma resposta que não houve.`}
-                                        className="text-[11px] text-neutral-600 hover:text-gray-600 underline disabled:opacity-60 whitespace-nowrap"
+                                        className="text-xs text-neutral-600 hover:text-gray-600 underline disabled:opacity-60 whitespace-nowrap"
                                     >
                                         Retirar dos lembretes
                                     </button>
                                 ) : null
                             )}
                             {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && reminderCounts[b.bank_name] > 0 && (
-                                <span className="text-[11px] text-neutral-600 whitespace-nowrap">
+                                <span className="text-xs text-neutral-600 whitespace-nowrap">
                                     {reminderCounts[b.bank_name]} lembrete{reminderCounts[b.bank_name] === 1 ? '' : 's'} enviado{reminderCounts[b.bank_name] === 1 ? '' : 's'}
                                 </span>
                             )}
@@ -875,7 +875,7 @@ export default function BanksCommunicationCard({
                     {documentGroups.map((group) => (
                         <div key={group.key} className="mb-3 last:mb-0">
                             {group.label && (
-                                <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
+                                <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">
                                     {group.label}
                                 </p>
                             )}
@@ -1161,7 +1161,7 @@ export default function BanksCommunicationCard({
                                 const stopped = String(s.error || '').startsWith('Cancelado');
                                 return (
                                 <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-xl px-4 py-3 mb-4 border ${stopped ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-200 text-red-800'}`}>
-                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
+                                    <span className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
                                         {stopped
                                             ? 'Cancelado'
                                             : String(s.error || '').startsWith('Envio bloqueado')

@@ -333,7 +333,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                         <li key={type.id} className="flex items-start justify-between gap-3 px-3 py-2">
                                             <span className="text-sm text-gray-700 leading-snug">{type.name}</span>
                                             <span
-                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${
                                                     viaWhatsApp
                                                         ? "bg-green-100 text-green-700"
                                                         : "bg-gray-100 text-gray-500"

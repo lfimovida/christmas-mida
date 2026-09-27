@@ -263,7 +263,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             <p className="text-xs text-gray-500 mt-0.5">{c.channel_label}</p>
                                         </div>
                                         <div className="flex items-center gap-2 flex-shrink-0">
-                                            <span className={`text-[10px] font-bold uppercase tracking-wide px-2.5 py-1 rounded-full ${STATUS_STYLE[c.status] || "bg-gray-100 text-gray-700"}`}>
+                                            <span className={`text-xs font-bold uppercase tracking-wide px-2.5 py-1 rounded-full ${STATUS_STYLE[c.status] || "bg-gray-100 text-gray-700"}`}>
                                                 {c.status_label}
                                             </span>
                                             {canWrite && (
@@ -281,19 +281,19 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
 
                                     <dl className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2 text-sm">
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Investimento</dt>
+                                            <dt className="text-xs uppercase tracking-wide text-neutral-600">Investimento</dt>
                                             <dd className="font-bold text-black">{c.investment_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Início</dt>
+                                            <dt className="text-xs uppercase tracking-wide text-neutral-600">Início</dt>
                                             <dd className="text-gray-700">{c.starts_at_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Fim</dt>
+                                            <dt className="text-xs uppercase tracking-wide text-neutral-600">Fim</dt>
                                             <dd className="text-gray-700">{c.ends_at_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Leads</dt>
+                                            <dt className="text-xs uppercase tracking-wide text-neutral-600">Leads</dt>
                                             <dd className="font-bold text-black">{c.leads_count}</dd>
                                         </div>
                                     </dl>
@@ -309,7 +309,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 {c.leads.map((l) => (
                                                     <li key={l.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                                                         <span className="font-bold text-black break-words">{l.name}</span>
-                                                        <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">{l.status_label}</span>
+                                                        <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">{l.status_label}</span>
                                                         <span className="text-xs text-neutral-600">{l.created_at_formatted}</span>
                                                     </li>
                                                 ))}

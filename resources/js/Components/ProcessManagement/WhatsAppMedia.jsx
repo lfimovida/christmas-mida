@@ -99,7 +99,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
             <button
                 type="button"
                 onClick={() => setOpen(true)}
-                className="text-[11px] font-bold text-primary underline underline-offset-2 hover:text-accent"
+                className="text-xs font-bold text-primary underline underline-offset-2 hover:text-accent"
             >
                 Guardar como documento
             </button>
@@ -135,7 +135,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                     </select>
                 </label>
             )}
-            <p className="text-[11px] text-gray-500">
+            <p className="text-xs text-gray-500">
                 Entra nos documentos do processo como carregado pela equipa, já validado. O Cartão de Cidadão não está na lista:
                 descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.
             </p>
@@ -229,7 +229,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                 )}
             </p>
             {media.saved_document_id ? (
-                <p className="text-[11px] font-semibold text-emerald-700">
+                <p className="text-xs font-semibold text-emerald-700">
                     {media.saved_document_label
                         ? `Guardado em «${media.saved_document_label}» nos documentos do processo.`
                         : 'Guardado nos documentos do processo.'}

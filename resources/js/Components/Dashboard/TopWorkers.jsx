@@ -90,7 +90,7 @@ export default function TopWorkers({ type, resultados }) {
                             </InfoTip>
                         )}
                     </span>
-                    <span className="block text-[11px] font-medium text-neutral-600">
+                    <span className="block text-xs font-medium text-neutral-600">
                         {[
                             scopeLabel,
                             basisMatters ? "produção individual" : null,

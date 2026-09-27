@@ -44,7 +44,7 @@ function NewsCard({ news, index = 0 }) {
         <div className="relative">
             {isNew && (
                 <span
-                    className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md z-10"
+                    className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full shadow-md z-10"
                     aria-label="Novo"
                     role="status"
                 >
@@ -61,7 +61,7 @@ function NewsCard({ news, index = 0 }) {
                 className={`inline-flex items-center space-x-1 text-${textColor}`}
             >
                 <CiClock1 className="w-3 h-3 sm:w-4 sm:h-4" />
-                <span className={`font-medium text-[10px] sm:text-xs opacity-50`}>
+                <span className={`font-medium text-xs opacity-50`}>
                     há {news.time_elapsed}
                 </span>
             </div>
@@ -79,7 +79,7 @@ function NewsCard({ news, index = 0 }) {
             </span>
 
             <span
-                className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-[10px] sm:text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
+                className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
             >
                 Novidades
             </span>

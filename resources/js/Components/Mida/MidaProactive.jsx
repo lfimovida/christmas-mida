@@ -138,7 +138,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
                 onClick={() => setBubbleOpen((aberta) => !aberta)}
                 aria-expanded={bubbleOpen}
                 aria-label={`${bubbleOpen ? "Esconder" : "Ver"} ${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
-                className="absolute -top-1.5 -right-1.5 z-10 min-w-[1.5rem] h-6 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[11px] font-semibold shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
+                className="absolute -top-1.5 -right-1.5 z-10 min-w-[1.5rem] h-6 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-xs font-semibold shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
                 title={`${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
             >
                 {visible.length}

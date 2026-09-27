@@ -122,7 +122,7 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
                 {name}{isMe && <span className="text-gray-500"> (eu)</span>}
             </span>
             {isSuper && (
-                <span className="mt-1 text-gray-500 text-[11px] sm:text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
+                <span className="mt-1 text-gray-500 text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
             )}
         </div>
     );

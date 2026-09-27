@@ -84,7 +84,7 @@ export function MessagePreview({ text, className = '', clampClass = 'line-clamp-
                 <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
-                    className="mt-0.5 text-[11px] font-bold text-accent hover:underline"
+                    className="mt-0.5 text-xs font-bold text-accent hover:underline"
                 >
                     {open ? 'Ver menos' : 'Ver tudo'}
                 </button>

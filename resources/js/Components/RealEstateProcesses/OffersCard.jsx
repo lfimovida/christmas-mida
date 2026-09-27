@@ -339,11 +339,11 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="text-lg sm:text-xl font-black text-black">{offer.amount_formatted}</span>
-                        <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${STATUS_STYLE[offer.status] || "bg-gray-100 text-gray-600"}`}>{offer.status_label}</span>
-                        {chosenLive && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-green-600 text-white">Escolhida pelo proprietário</span>}
+                        <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${STATUS_STYLE[offer.status] || "bg-gray-100 text-gray-600"}`}>{offer.status_label}</span>
+                        {chosenLive && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-green-600 text-white">Escolhida pelo proprietário</span>}
                         {/* Chosen, then rejected or withdrawn: say it, without the green that reads as "this is the deal". */}
-                        {offer.chosen_by_owner && !chosenLive && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">Escolhida pelo proprietário — já não em vigor</span>}
-                        {offer.sent_to_owner && !offer.chosen_by_owner && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Enviada</span>}
+                        {offer.chosen_by_owner && !chosenLive && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">Escolhida pelo proprietário — já não em vigor</span>}
+                        {offer.sent_to_owner && !offer.chosen_by_owner && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Enviada</span>}
                     </div>
 
                     {offer.difference_formatted && (

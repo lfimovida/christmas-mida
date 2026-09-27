@@ -76,16 +76,16 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
                     <p className="text-xs text-black break-all">
                         <a href={file.url} target="_blank" rel="noopener noreferrer" className="font-bold hover:underline">{file.name}</a>
                     </p>
-                    <p className="text-[11px] text-gray-500 mt-0.5">
+                    <p className="text-xs text-gray-500 mt-0.5">
                         {file.staff_upload ? `Equipa${file.uploaded_by ? ` · ${file.uploaded_by}` : ""}` : "Proprietário"} · {file.uploaded_at_formatted}
                     </p>
-                    {file.status === "rejected" && file.note && <p className="text-[11px] text-red-700 mt-0.5">Motivo: {file.note}</p>}
+                    {file.status === "rejected" && file.note && <p className="text-xs text-red-700 mt-0.5">Motivo: {file.note}</p>}
                 </div>
             </div>
             <div className="flex items-center gap-2 pl-6 sm:pl-0 flex-shrink-0">
-                <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${status.cls}`}>{status.label}</span>
+                <span className={`text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${status.cls}`}>{status.label}</span>
                 {canManage && onInvalidate && (
-                    <button type="button" onClick={onInvalidate} disabled={busy} className="text-[11px] font-bold text-red-700 px-3 py-1 rounded-full bg-red-50 hover:bg-red-100 disabled:opacity-50 inline-flex items-center gap-1">
+                    <button type="button" onClick={onInvalidate} disabled={busy} className="text-xs font-bold text-red-700 px-3 py-1 rounded-full bg-red-50 hover:bg-red-100 disabled:opacity-50 inline-flex items-center gap-1">
                         <FaUndo className="w-2.5 h-2.5" />Invalidar
                     </button>
                 )}
@@ -416,14 +416,14 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             <p className="text-xs text-red-800 mt-1">O proprietário lê estes motivos no email da devolução.</p>
                             {pickedFiles.length > 1 && (
                                 <>
-                                    <label htmlFor="rejeitar-todos" className="block text-[11px] font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
+                                    <label htmlFor="rejeitar-todos" className="block text-xs font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
                                     <input id="rejeitar-todos" type="text" value={allNote} onChange={(e) => setAllNote(e.target.value)} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" placeholder="Ex.: a fotografia está desfocada, não se lê." />
                                 </>
                             )}
                             <ul className="mt-3 space-y-2">
                                 {pickedFiles.map((f) => (
                                     <li key={f.id}>
-                                        <label htmlFor={`rejeitar-${f.id}`} className="block text-[11px] font-bold text-red-900 mb-1 break-all">{f.rowTitle} — {f.name}</label>
+                                        <label htmlFor={`rejeitar-${f.id}`} className="block text-xs font-bold text-red-900 mb-1 break-all">{f.rowTitle} — {f.name}</label>
                                         <textarea id={`rejeitar-${f.id}`} rows={2} value={notes[f.id] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [f.id]: e.target.value }))} placeholder={allNote || "Ex.: a fotografia está desfocada, não se lê."} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                                     </li>
                                 ))}
@@ -463,7 +463,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                                     ? <FaCheck className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />
                                                     : <FaFileAlt className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />}
                                                 {item.title}
-                                                {!item.is_required && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">Opcional</span>}
+                                                {!item.is_required && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">Opcional</span>}
                                             </p>
                                             {item.subtitle && <p className="text-xs text-gray-500 mt-0.5 ml-5">{item.subtitle}</p>}
                                         </div>
@@ -530,13 +530,13 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                         <li key={`entregue-${item.id}-${file?.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 rounded-xl px-4 py-2.5">
                                             <div className="min-w-0">
                                                 <p className="text-sm font-bold text-gray-700 break-words">{item.title}</p>
-                                                <p className="text-[11px] text-gray-500 break-all">
+                                                <p className="text-xs text-gray-500 break-all">
                                                     {file?.name} · {file?.uploaded_by ? `carregado por ${file.uploaded_by}` : "enviado pelo proprietário"} em {file?.uploaded_at_formatted}
                                                 </p>
                                                 {/* Títulos que só diferem em acentos não são cruzados de
                                                     propósito — mas quem olha tem de ver a parecença. */}
                                                 {item.near_match_title && (
-                                                    <p className="text-[11px] text-amber-700 mt-1 flex items-start gap-1.5">
+                                                    <p className="text-xs text-amber-700 mt-1 flex items-start gap-1.5">
                                                         <FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
                                                         <span>
                                                             Parecido com «{item.near_match_title}», que continua por aprovar.
@@ -556,7 +556,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         </div>
                     )}
 
-                    <p className="text-[11px] text-neutral-600 mt-4">
+                    <p className="text-xs text-neutral-600 mt-4">
                         Esta lista é gerida em Administração &rsaquo; Documentos Exigidos.
                         {process.property_documents_initial_list ? " Lista inicial, a confirmar pela L&F." : ""}
                     </p>
