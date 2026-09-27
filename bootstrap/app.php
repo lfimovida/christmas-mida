@@ -117,6 +117,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
+            'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
