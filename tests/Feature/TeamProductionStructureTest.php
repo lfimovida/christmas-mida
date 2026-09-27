@@ -16,8 +16,9 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-100342 — a produção de equipa soma TODA a estrutura, incluindo quem a
- * administra, e ninguém entra duas vezes.
+ * LF-100342 — a produção de equipa soma TODA a estrutura abaixo da pessoa,
+ * seja qual for o papel, e ninguém entra duas vezes. A própria pessoa fica no
+ * separador Pessoal / na «Produção Pessoal» (decisão do #367).
  *
  * A estrutura do Diretor de Equipa usada em todos os testes (valores em
  * potências de 2, para que qualquer subconjunto contado se leia no total):
@@ -34,7 +35,8 @@ use Tests\TestCase;
  *     Mudou        supervisor_id = DE, mas Supervision ativa → Outro    128
  *     Alheio       ninguém                                              256
  *
- * Total esperado para o DE: 1 + 2 + 4 + 8 + 16 = 31.
+ * Equipa esperada para o DE: 2 + 4 + 8 + 16 = 30 (o 1 dele é Pessoal).
+ * Top de DE (pessoal + equipa): 31.
  */
 class TeamProductionStructureTest extends TestCase
 {
@@ -150,6 +152,12 @@ class TeamProductionStructureTest extends TestCase
         return $ids;
     }
 
+    /** A estrutura abaixo da DE, sem ela: o que o separador Equipa conta. */
+    private function belowIds(): array
+    {
+        return $this->sorted([$this->c1->id, $this->c2->id, $this->c3->id, $this->admin->id]);
+    }
+
     private function expectedIds(): array
     {
         return $this->sorted([$this->de->id, $this->c1->id, $this->c2->id, $this->c3->id, $this->admin->id]);
@@ -197,7 +205,7 @@ class TeamProductionStructureTest extends TestCase
     // Dashboard — separador Equipa
     // -------------------------------------------------------------------
 
-    public function test_equipa_sums_the_whole_structure_including_the_director_and_the_admin_once(): void
+    public function test_equipa_sums_the_whole_structure_below_the_director_and_the_admin_once(): void
     {
         $this->seedPolicies();
 
@@ -205,22 +213,19 @@ class TeamProductionStructureTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('reference', 'team')
-                ->where('resultados.team.scope_ids', fn ($ids) => $this->sorted(collect($ids)->all()) === $this->expectedIds())
-                // O carrossel: o próprio primeiro, depois os três diretos.
+                ->where('resultados.team.scope_ids', fn ($ids) => $this->sorted(collect($ids)->all()) === $this->belowIds())
+                // O carrossel: os três diretos pelo pai efetivo; o próprio não.
                 ->where('resultados.team.members', function ($members) {
                     $members = collect($members)->values();
 
                     return $members->pluck('id')->all() === [
-                            $this->de->id,
                             // por nome: Consultor Dois, Consultor Tres, Consultora Um
                             $this->c2->id, $this->c3->id, $this->c1->id,
                         ]
-                        && $members[0]['is_viewer'] === true
-                        && $members[0]['team_size'] === 0
-                        && $members->slice(1)->every(fn ($m) => $m['is_viewer'] === false);
+                        && $members->every(fn ($m) => $m['is_viewer'] === false);
                 })
-                ->where('resultados.policies.aprovadas', 5)
-                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), fn ($v) => abs((float) $v - 31.0) < 0.005)
+                ->where('resultados.policies.aprovadas', 4)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), fn ($v) => abs((float) $v - 30.0) < 0.005)
                 // A lista de produção: uma linha por cartão, cada uma com o
                 // seu ramo — C1 leva a administrativa (2+16), C3 fica só com
                 // os 8 dele (não entra também no ramo de C1).
@@ -231,21 +236,27 @@ class TeamProductionStructureTest extends TestCase
                         'Consultora Um' => 18.0,
                         'Consultor Tres' => 8.0,
                         'Consultor Dois' => 4.0,
-                        'Diretora da Estrutura' => 1.0,
                     ];
                 })
             );
     }
 
-    public function test_picking_the_director_in_the_carousel_shows_only_their_own_production(): void
+    public function test_the_director_is_not_a_card_and_their_production_stays_in_pessoal(): void
     {
         $this->seedPolicies();
 
+        // Pedir o próprio no carrossel cai em «Todos»: ele não é um cartão.
         $this->actingAs($this->de)->get(route('dashboard.team', ['team_member' => $this->de->id]))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.selected', $this->de->id)
-                ->where('resultados.team.scope_ids', [$this->de->id])
-                ->where('resultados.policies.aprovadas', 1)
+                ->where('resultados.team.selected', null)
+                ->where('resultados.team.scope_ids', fn ($ids) => $this->sorted(collect($ids)->all()) === $this->belowIds())
+                ->where('resultados.policies.aprovadas', 4)
+            );
+
+        // O 1 da DE está no Pessoal, e só lá.
+        $this->actingAs($this->de)->get(route('dashboard'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), fn ($v) => abs((float) $v - 1.0) < 0.005)
             );
 
         // E escolher C1 traz o ramo dele, com a administrativa.
@@ -286,16 +297,17 @@ class TeamProductionStructureTest extends TestCase
                 // Supervision e a administrativa.
                 ->where('teamMembers', fn ($members) => $this->sorted(collect($members)->pluck('id')->all())
                     === $this->sorted([$this->c1->id, $this->c2->id, $this->c3->id, $this->admin->id]))
-                // C1: pessoal 2, equipa 2 + 16 (C3 é da DE, não de C1).
+                // C1: pessoal 2, equipa 16 — a administrativa (C3 é da DE,
+                // não de C1; o 2 dela é pessoal, não de equipa).
                 ->where('teamMembers', function ($members) {
                     $c1 = collect($members)->firstWhere('id', $this->c1->id);
 
                     return abs((float) $c1['individual_api'] - 2.0) < 0.005
-                        && abs((float) $c1['api_goal'] - 18.0) < 0.005;
+                        && abs((float) $c1['api_goal'] - 16.0) < 0.005;
                 })
-                // Top de Diretores de Equipa: a DE com a estrutura inteira,
-                // 31 — nem 30 (sem ela), nem 32 (ela contada duas vezes),
-                // nem 39 (C3 duas vezes).
+                // Top de Diretores de Equipa: pessoal + equipa da DE, 31 —
+                // nem 30 (sem ela), nem 32 (ela contada duas vezes), nem 39
+                // (C3 duas vezes).
                 ->where('globalTopPerformers', function ($top) {
                     $de = collect($top)->firstWhere('id', $this->de->id);
 

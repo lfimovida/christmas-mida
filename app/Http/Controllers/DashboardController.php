@@ -1193,15 +1193,15 @@ class DashboardController extends Controller
     ];
 
     /**
-     * The people a team dashboard reports on: the viewer THEMSELVES, then
-     * their direct subordinates.
+     * The people a team dashboard reports on: the viewer's direct reports.
      *
      * LF-100342 (reunião de 25/09): a produção de equipa soma TODA a
-     * estrutura, incluindo quem a administra. O próprio entra como o primeiro
-     * cartão do carrossel e conta só por si (o resto da estrutura são os outros
-     * cartões); os diretos vêm de ProductionStructure, a mesma definição que a
-     * Análise de Performance e o Ranking usam. Antes o próprio nunca entrava e
-     * os diretos eram só `users.supervisor_id`.
+     * estrutura abaixo do observador — seja qual for o papel, e com os
+     * diretos pelo pai efetivo de ProductionStructure (Supervision ativa,
+     * senão supervisor_id), a mesma definição que a Análise de Performance e o
+     * Ranking usam. O PRÓPRIO continua fora: os valores dele vivem no
+     * separador Pessoal (decisão do #367, validada pelo Francisco a 23/09).
+     * Para o incluir, reverter o commit que o tirou (ver o PR #422).
      *
      * The RAIL is direct reports; the NUMBERS are not. On the Equipa tab each
      * card on the rail stands for that person plus everyone under them (always,
@@ -1212,16 +1212,13 @@ class DashboardController extends Controller
      */
     private function teamMembers(User $user)
     {
-        // LF-100342 — o próprio vem primeiro: a produção de equipa inclui quem
-        // administra a estrutura (ver ProductionStructure). Os diretos vêm do
-        // pai efetivo (Supervision ativa, senão supervisor_id), por isso quem
-        // só está ligado pela tabela de supervisões deixa de ficar de fora.
-        $directs = User::whereIn('id', $this->structure()->directReportIds($user->id))
+        // LF-100342 — os diretos pelo pai efetivo, por isso quem só está
+        // ligado pela tabela de supervisões deixa de ficar de fora. O próprio
+        // NÃO entra (vive no separador Pessoal).
+        return User::whereIn('id', $this->structure()->directReportIds($user->id))
             ->with('roles')
             ->orderBy('name')
             ->get();
-
-        return collect([$user->loadMissing('roles')])->concat($directs)->values();
     }
 
     /** A estrutura de produção de hoje, lida uma vez por pedido. */
@@ -1282,10 +1279,10 @@ class DashboardController extends Controller
     {
         $branches = $this->structure()->branches($rootIds);
 
-        // LF-100342 — no seu próprio separador Equipa o observador é um cartão
-        // como os outros e conta SÓ por si: a estrutura dele já está nos
-        // cartões dos diretos. Sem isto, escolhê-lo no carrossel somava a
-        // equipa inteira debaixo do nome dele.
+        // LF-100342 — SE o observador estiver no seu próprio carrossel (não
+        // está: teamMembers() deixa-o no Pessoal), o cartão dele conta SÓ por
+        // si: a estrutura dele já está nos cartões dos diretos. Fica para que
+        // incluir o próprio seja só reverter teamMembers().
         $viewerId = Auth::id();
         if ($viewerId !== null && isset($branches[$viewerId])) {
             $branches[$viewerId] = [$viewerId];

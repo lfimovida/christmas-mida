@@ -622,8 +622,9 @@ class PerformanceAnalysisController extends Controller
      * Produção pessoal e produção de equipa de uma pessoa num mês.
      *
      * LF-100342 (reunião de 25/09) — a «Produção de Equipa» soma TODA a
-     * estrutura da pessoa: ela própria (quem administra a estrutura) e toda a
-     * gente abaixo dela, seja qual for o papel (ProductionStructure::memberIds).
+     * estrutura abaixo da pessoa, seja qual for o papel
+     * (ProductionStructure::descendantIds). A produção da própria pessoa fica
+     * na «Produção Pessoal», como no separador Pessoal do dashboard (#367).
      *
      * Antes era uma recursão por `users.supervisor_id` que deixava de fora o
      * próprio e quem só está ligado pela tabela `supervisions`, e que não tinha
@@ -636,7 +637,7 @@ class PerformanceAnalysisController extends Controller
         $userPerformance = $rows[$user->id] ?? null;
 
         $sum = ['api' => 0.0, 'credits' => 0.0, 'rgpds' => 0, 'recruitment' => 0];
-        foreach ($this->structure()->memberIds($user->id) as $id) {
+        foreach ($this->structure()->descendantIds($user->id) as $id) {
             if (!isset($rows[$id])) {
                 continue;
             }
@@ -711,11 +712,10 @@ class PerformanceAnalysisController extends Controller
         foreach ($allUsers as $user) {
             $performance = $this->calculateTeamPerformance($user, $year, $month);
 
-            // Consultores: a produção pessoal. Restantes papéis: a produção de
-            // equipa, que desde a LF-100342 já inclui a pessoal — somá-las de
-            // novo contaria o próprio duas vezes.
-            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : $performance['totalApi'];
-            $creditsValue = $roleName === 'Consultant' ? $performance['individualCredits'] : $performance['totalCredits'];
+            // Consultores: a produção pessoal. Restantes papéis: a pessoal MAIS
+            // a de equipa (que não inclui a pessoal — LF-100342).
+            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : ($performance['individualApi'] + $performance['totalApi']);
+            $creditsValue = $roleName === 'Consultant' ? $performance['individualCredits'] : ($performance['individualCredits'] + $performance['totalCredits']);
 
             $performers->push([
                 'id' => $user->id,

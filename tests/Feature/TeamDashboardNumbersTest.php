@@ -224,20 +224,18 @@ class TeamDashboardNumbersTest extends TestCase
         // Two levels down. Before LF-1391 this policy was in no number on the
         // tab: the rail is direct reports and the tab opened in "Individual".
         $this->policy($this->grandchild, $thisMonth, null, 700);
-        // LF-100342 — o próprio DDJ também conta: é quem administra a estrutura.
+        // The viewer's own production belongs to Pessoal, never to Equipa.
         $this->policy($this->ddj, $thisMonth, null, 900);
         $this->policy($this->stranger, $thisMonth, null, 4000);
 
         $this->team($this->ddj)->assertInertia(fn (Assert $page) => $page
             ->where('reference', 'team')
             ->where('role', 'JuniorDistrictDirector')
-            // The rail: the DDJ (card «Tu») and the direct reports.
+            // The rail is the direct reports — who the DDJ manages.
             ->where('resultados.team.members', function ($members) {
                 $members = collect($members)->values()->all();
 
-                return count($members) === 2
-                    && $members[0]['id'] === $this->ddj->id && $members[0]['is_viewer'] === true
-                    && $members[1]['id'] === $this->ddjConsultant->id;
+                return count($members) === 1 && $members[0]['id'] === $this->ddjConsultant->id;
             })
             // ...but the counters cover the subtree.
             ->where('resultados.team.scope', 'team')
@@ -245,22 +243,19 @@ class TeamDashboardNumbersTest extends TestCase
             ->where('resultados.team.scope_ids', function ($ids) {
                 $ids = collect($ids)->all();
 
-                return count($ids) === 3
-                    && in_array($this->ddj->id, $ids, true)
+                return count($ids) === 2
                     && in_array($this->ddjConsultant->id, $ids, true)
                     && in_array($this->grandchild->id, $ids, true);
             })
-            ->where('resultados.policies.aprovadas', 3)
-            // The card says how many people it is carrying — the DDJ's own
-            // card carries only himself.
-            ->where('resultados.team.members.0.team_size', 0)
-            ->where('resultados.team.members.1.team_size', 1)
+            ->where('resultados.policies.aprovadas', 2)
+            // The card says how many people it is carrying.
+            ->where('resultados.team.members.0.team_size', 1)
             // Totals = sum of the people on the rail, each standing for their
-            // branch: 500 + 700 for the consultant, 900 for the DDJ himself.
+            // branch: 500 + 700, and the DDJ's own 900 is not among them.
             ->where('resultados.teamProduction.seguros', function ($rows) {
-                $values = collect($rows)->pluck('value')->map(fn ($v) => round((float) $v, 2))->values()->all();
+                $rows = collect($rows)->values()->all();
 
-                return $values === [1200.0, 900.0];
+                return count($rows) === 1 && abs((float) $rows[0]['value'] - 1200.0) < 0.005;
             })
         );
     }
@@ -296,7 +291,7 @@ class TeamDashboardNumbersTest extends TestCase
         $this->policy($deepA, $thisMonth, null, 200);
         $this->policy($directB, $thisMonth, null, 400);
         $this->policy($deepB, $thisMonth, null, 800);
-        // LF-100342 — o próprio DE também conta.
+        // The viewer's own production belongs to Pessoal, never to Equipa.
         $this->policy($de, $thisMonth, null, 1600);
         $this->policy($this->stranger, $thisMonth, null, 3200);
 
@@ -304,30 +299,32 @@ class TeamDashboardNumbersTest extends TestCase
         $this->team($de)->assertInertia(fn (Assert $page) => $page
             ->where('resultados.team.scope', 'team')
             ->where('resultados.team.scope_available', true)
-            // The rail: the DE («Tu») and the two directs...
-            ->where('resultados.team.members', function ($members) use ($de, $directA, $directB) {
-                return collect($members)->pluck('id')->all() === [$de->id, $directA->id, $directB->id];
+            // The rail stays on the two directs...
+            ->where('resultados.team.members', function ($members) use ($directA, $directB) {
+                $ids = collect($members)->pluck('id')->sort()->values()->all();
+
+                return $ids === collect([$directA->id, $directB->id])->sort()->values()->all();
             })
             // ...and each says what it is carrying.
-            ->where('resultados.team.members.0.team_size', 0)
+            ->where('resultados.team.members.0.team_size', 1)
             ->where('resultados.team.members.1.team_size', 1)
-            ->where('resultados.team.members.2.team_size', 1)
-            // ...while the counters reach both deep consultants and the DE.
-            ->where('resultados.team.scope_ids', function ($ids) use ($de, $directA, $deepA, $directB, $deepB) {
+            // ...while the counters reach both deep consultants.
+            ->where('resultados.team.scope_ids', function ($ids) use ($directA, $deepA, $directB, $deepB) {
                 $ids = collect($ids)->sort()->values()->all();
 
-                return $ids === collect([$de->id, $directA->id, $deepA->id, $directB->id, $deepB->id])
+                return $ids === collect([$directA->id, $deepA->id, $directB->id, $deepB->id])
                     ->sort()->values()->all();
             })
-            ->where('resultados.policies.aprovadas', 5)
-            // 100 + 200 + 400 + 800 + the DE's 1600; the stranger's 3200 is not in it.
-            ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(3100.0))
+            ->where('resultados.policies.aprovadas', 4)
+            // 100 + 200 + 400 + 800 — the viewer's 1600 is not in it.
+            ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1500.0))
             ->where('resultados.teamProduction.seguros', function ($rows) {
-                $values = collect($rows)->pluck('value')->map(fn ($v) => round((float) $v, 2))->values()->all();
+                $rows = collect($rows)->values()->all();
+                $total = array_sum(array_map(fn ($row) => (float) $row['value'], $rows));
 
-                // One row per card, each standing for its branch: the DE's
-                // 1600, then 400+800 and 100+200.
-                return $values === [1600.0, 1200.0, 300.0];
+                // Two rows, one per person on the rail, each standing for
+                // their branch: 100+200 and 400+800.
+                return count($rows) === 2 && abs($total - 1500.0) < 0.005;
             })
         );
 
@@ -337,8 +334,8 @@ class TeamDashboardNumbersTest extends TestCase
         $this->team($de, ['team_scope' => 'personal'])
             ->assertInertia(fn (Assert $page) => $page
                 ->where('resultados.team.scope', 'team')
-                ->where('resultados.policies.aprovadas', 5)
-                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(3100.0))
+                ->where('resultados.policies.aprovadas', 4)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1500.0))
             );
 
         // O âmbito individual do próprio DE vive no separador Pessoal: os
@@ -376,13 +373,11 @@ class TeamDashboardNumbersTest extends TestCase
                 ->where('resultados.team.scope_ids', function ($ids) {
                     $ids = collect($ids)->sort()->values()->all();
 
-                    return $ids === collect([$this->ddj->id, $this->ddjConsultant->id, $this->grandchild->id])
+                    return $ids === collect([$this->ddjConsultant->id, $this->grandchild->id])
                         ->sort()->values()->all();
                 })
-                // LF-100342: a Equipa é a estrutura com o próprio (2100); o
-                // Pessoal continua só o próprio (900).
-                ->where('resultados.policies.aprovadas', 3)
-                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(2100.0))
+                ->where('resultados.policies.aprovadas', 2)
+                ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(1200.0))
             );
 
             $this->actingAs($this->ddj)->get(route('dashboard', $query))
@@ -420,13 +415,12 @@ class TeamDashboardNumbersTest extends TestCase
             $this->team($this->de, $query)->assertInertia(fn (Assert $page) => $page
                 ->where('resultados.team.scope', 'team')
                 ->where('resultados.team.scope_available', false)
-                // LF-100342: o DE e o consultor (999 + 250).
-                ->where('resultados.team.scope_ids', [$this->de->id, $this->deConsultant->id])
-                ->where('resultados.policies.aprovadas', 2)
+                ->where('resultados.team.scope_ids', [$this->deConsultant->id])
+                ->where('resultados.policies.aprovadas', 1)
                 ->where('resultados.teamProduction.seguros', function ($rows) {
-                    $values = collect($rows)->pluck('value')->map(fn ($v) => round((float) $v, 2))->values()->all();
+                    $rows = collect($rows)->values()->all();
 
-                    return $values === [999.0, 250.0];
+                    return count($rows) === 1 && abs((float) $rows[0]['value'] - 250.0) < 0.005;
                 })
             );
         }
@@ -473,19 +467,10 @@ class TeamDashboardNumbersTest extends TestCase
             'creator_id' => $this->stranger->id,
         ]);
 
-        // LF-100342: sem ninguém ligado, a estrutura é só o próprio — o
-        // carrossel tem o cartão «Tu» e os números são os dele (zero aqui),
-        // nunca os da empresa.
         $this->team($this->lonelyDe)->assertStatus(200)
             ->assertInertia(fn (Assert $page) => $page
-                ->where('resultados.team.members', function ($members) {
-                    $members = collect($members)->values()->all();
-
-                    return count($members) === 1
-                        && $members[0]['id'] === $this->lonelyDe->id
-                        && $members[0]['is_viewer'] === true;
-                })
-                ->where('resultados.team.scope_ids', [$this->lonelyDe->id])
+                ->where('resultados.team.members', [])
+                ->where('resultados.team.scope_ids', [])
                 ->where('resultados.team.scope_available', false)
                 ->where('resultados.policies.aprovadas', 0)
                 ->where('resultados.policies.canceladas', 0)
@@ -535,10 +520,10 @@ class TeamDashboardNumbersTest extends TestCase
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('reference', 'team')
                     ->where('resultados.team.scope', 'team')
-                    ->where('resultados.team.scope_ids', function ($ids) use ($ceo, $ceoDirector, $ceoConsultant) {
+                    ->where('resultados.team.scope_ids', function ($ids) use ($ceoDirector, $ceoConsultant) {
                         $ids = collect($ids)->sort()->values()->all();
 
-                        return $ids === collect([$ceo->id, $ceoDirector->id, $ceoConsultant->id])->sort()->values()->all();
+                        return $ids === collect([$ceoDirector->id, $ceoConsultant->id])->sort()->values()->all();
                     })
                     ->where('resultados.policies.aprovadas', 2)
                 );
@@ -746,13 +731,18 @@ class TeamDashboardNumbersTest extends TestCase
             // subordinates, so the scope is not empty and the block runs.
             $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
 
-            // Non-empty scope is what makes the block run at all — the DDJ is
-            // now among his own subordinates, alongside the real ones.
+            // Non-empty scope is what makes the block run at all. LF-100342:
+            // the Equipa reads ProductionStructure, where supervising yourself
+            // gives you no parent — the DDJ is NOT among his own subordinates
+            // any more; the real ones keep the scope non-empty.
             $this->team($this->ddj)
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->ddj->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->ddjConsultant->id, $ids, true)
+                            && !in_array($this->ddj->id, $ids, true);
                     })
                 );
 
@@ -765,7 +755,10 @@ class TeamDashboardNumbersTest extends TestCase
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->de->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->deConsultant->id, $ids, true)
+                            && !in_array($this->de->id, $ids, true);
                     })
                 );
         } finally {
@@ -795,10 +788,10 @@ class TeamDashboardNumbersTest extends TestCase
 
         $this->policy($this->deConsultant, $thisMonth, null, 500);
 
-        // Before: the DE («Tu») and one consultant, his 500 API.
+        // Before: one consultant, his 500 API.
         $this->team($this->de)->assertInertia(fn (Assert $page) => $page
             ->where('resultados.team.members', function ($members) {
-                return collect($members)->pluck('id')->all() === [$this->de->id, $this->deConsultant->id];
+                return count(collect($members)->all()) === 1;
             })
             ->where('resultados.policies.aprovadas', 1)
             ->where('resultados.production.insurance.yearly.' . (now()->month - 1), $this->money(500.0))
@@ -810,11 +803,8 @@ class TeamDashboardNumbersTest extends TestCase
         $this->team($this->de)
             ->assertStatus(200)
             ->assertInertia(fn (Assert $page) => $page
-                // Only the DE's own card is left (LF-100342).
-                ->where('resultados.team.members', function ($members) {
-                    return collect($members)->pluck('id')->all() === [$this->de->id];
-                })
-                ->where('resultados.team.scope_ids', [$this->de->id])
+                ->where('resultados.team.members', [])
+                ->where('resultados.team.scope_ids', [])
                 ->where('resultados.policies.aprovadas', 0)
                 ->where('resultados.production.insurance.yearly', array_fill(0, 12, 0))
                 // The carousel does explain that it is empty — it just cannot

@@ -35,7 +35,7 @@ têm tooltip, nos quatro separadores).
 | Separador | Quem entra | De onde vem |
 |---|---|---|
 | **Pessoal** | A produção **própria** do diretor. | `index()` — a mesmíssima rota, o mesmo método e o mesmo componente que o consultor usa (`config/lf.php` dá `role_reference = people` aos três papéis, por isso não há redireccionamento). Todos os números da tabela de `consultor.md` valem aqui tal e qual. |
-| **Equipa** | A **estrutura inteira** do diretor, **ele incluído** (LF-100342): o próprio como primeiro cartão do carrossel (conta só a produção dele, cartão «Tu»), depois os subordinados diretos, cada um a contar também quem está abaixo dele — seja qual for o papel (consultores, DE, DDJ, papéis administrativos). | `team()` → `teamMembers()` (o próprio + diretos pelo **pai efetivo**, `App\Support\ProductionStructure`) → `buildTeamPayload()`. |
+| **Equipa** | A **estrutura inteira abaixo** do diretor (LF-100342): os subordinados diretos no carrossel, cada um a contar também quem está abaixo dele — seja qual for o papel (consultores, DE, DDJ, papéis administrativos). | `team()` → `teamMembers()` (diretos pelo **pai efetivo**, `App\Support\ProductionStructure`) → `buildTeamPayload()`. O próprio diretor **não** entra: vive no Pessoal (#367). |
 | **Leads** | O diretor **e toda a sua estrutura**. | `leadsScopeIds()` = `getAllSubordinates()` + o próprio — a mesma visibilidade do CRM de leads. |
 | **Cobranças** | O diretor **e a sua estrutura**. | `AtRiskPolicyService::scopeFor()` → `getTeamMembers()` + o próprio (DE = diretos; DDJ = subárvore completa). |
 
@@ -51,8 +51,10 @@ consultores e administradores da estrutura. Há uma só definição, em
 separadores de ramo do Coordenador (`subtreeMembers()`), pela «Produção de
 Equipa» da Análise de Performance e pela base «estrutura» do Ranking:
 
-- **membros da estrutura = a pessoa + toda a gente abaixo dela**, a qualquer
-  profundidade, **seja qual for o papel**;
+- **equipa = toda a gente abaixo da pessoa**, a qualquer profundidade, **seja
+  qual for o papel**; a produção da própria pessoa fica no separador Pessoal /
+  na «Produção Pessoal» (decisão do #367, validada a 23/09). A base «estrutura»
+  do Ranking soma a pessoa mais a equipa, como sempre somou;
 - cada pessoa tem **um só pai efetivo**: a linha de `supervisions` ativa hoje
   (a mais recente, se houver várias), senão `users.supervisor_id`. Assim quem
   só está ligado pela tabela de supervisões entra, e quem está ligado pelos dois
@@ -60,9 +62,13 @@ Equipa» da Análise de Performance e pela base «estrutura» do Ranking:
 - travessia com «já visto»: um ciclo em `supervisor_id` não pendura o pedido.
 
 Medido em dev a 27/09/2026 (só contagens, produção de seguros ativa de 2026):
-com a regra antiga (só `supervisor_id`, sem o próprio) os 8 ecrãs Equipa de
-DE/DDJ/CEO deixavam de fora o próprio diretor em todos os casos, e o CEO
-perdia ainda 1 pessoa ligada só pela tabela `supervisions`. Nas 35 supervisões
+com a regra antiga (só `supervisor_id`) o CEO perdia 1 pessoa ligada só pela
+tabela `supervisions`, e a «Produção de Equipa» da Análise de Performance
+perdia os papéis sem grupo próprio (ex.: Coordenadora Administrativa).
+Incluir o próprio na Equipa foi medido e **não** adotado: a Equipa do CEO
+duplicava (+99 %), a dos 4 diretores com estrutura subia 0–71 %, e os 3
+diretores sem estrutura veriam no separador Equipa uma cópia do Pessoal em vez
+de «ninguém para analisar» (o sinal da LF-1414). Nas 35 supervisões
 ativas de dev não há nenhuma que discorde de `supervisor_id` (34 iguais, 1 com
 `supervisor_id` nulo). O que continua de fora é quem não tem superior nenhum
 (LF-1414: 348 dos 381 consultores de dev) — isso é configuração, não código.
@@ -97,7 +103,7 @@ leads e da página Apólices em Risco, que não são deste card).
 
 | Separador | Função | Inclui o próprio? | Profundidade |
 |---|---|---|---|
-| **Equipa** | `teamMembers()` = `ProductionStructure` (pai efetivo: `supervisions` ativa, senão `users.supervisor_id`) | **Sim** (desde a LF-100342) | Diretos no carrossel; a subárvore nos números, sempre (desde o #367 não há interruptor; chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo, LF-100336) |
+| **Equipa** | `teamMembers()` = `ProductionStructure` (pai efetivo: `supervisions` ativa, senão `users.supervisor_id`) | **Não** | Diretos no carrossel; a subárvore nos números, sempre (desde o #367 não há interruptor; chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo, LF-100336) |
 | **Leads** | `leadsScopeIds()` = `User::getAllSubordinates()` | **Sim** | Subárvore completa, para os dois papéis |
 | **Cobranças** | `AtRiskPolicyService::scopeFor()` = `User::getTeamMembers()` | **Sim** | **Depende do papel**: `TeamDirector` → só os **diretos**; `JuniorDistrictDirector` → subárvore completa |
 
@@ -179,7 +185,7 @@ meses anteriores» leem todos a mesma regra.
 «Mais >>» do cartão «Pendentes» do crédito ia para `route("processes")` **nu**,
 enquanto os cinco irmãos do mesmo bloco passam pelo `creditLink(...)`. Na
 Equipa de um DE: cartão a **4**, quadro a **6** — os dois a mais são os
-processos do próprio diretor, que este separador excluía de propósito até à LF-100342. No
+processos do próprio diretor, que este separador exclui de propósito. No
 Pessoal da mesma pessoa: **2** contra **4**.
 
 Os comentários do componente justificavam duas coisas — mandar «Pendentes» ao
@@ -270,7 +276,7 @@ tooltips de cada cartão e são as do consultor com o sujeito mudado.
 
 | Número | Definição | Verificado (DE 14 · DDJ 7) | Observações |
 |---|---|---|---|
-| Carrossel «Equipa» | O próprio primeiro (cartão «Tu», só a produção dele), depois os diretos pelo pai efetivo (`ProductionStructure::directReportIds`), ordenados por nome. Antes da LF-100342: só `users.supervisor_id = observador`, sem o próprio. | 7 consultores · 8 consultores | O DDJ de dev **não tem DE nenhum abaixo**: os 4 DE reportam ao CEO. Ver perguntas de produto. |
+| Carrossel «Equipa» | Os diretos pelo pai efetivo (`ProductionStructure::directReportIds`), ordenados por nome. O próprio não entra. Antes da LF-100342: só `users.supervisor_id = observador`. | 7 consultores · 8 consultores | O DDJ de dev **não tem DE nenhum abaixo**: os 4 DE reportam ao CEO. Ver perguntas de produto. |
 | Chip «Inclui a estrutura» (ex-interruptor Individual / Com equipa) | O interruptor saiu no #367: o separador Equipa conta SEMPRE cada cartão do carrossel por si **mais** toda a gente abaixo dele (`subtreeByRoot`, um `SELECT` por nível, com guarda de ciclos e limite de 10 níveis). O gráfico e a lista mostram o chip «Inclui a estrutura» só quando alguém do carrossel tem gente abaixo (`scope_available`); nos separadores de ramo e de rede não há chip (LF-100336). | sem chip (nenhum dos 7 tem equipa) · com chip | Antes do LF-100336 os separadores de ramo de um Coordenador mostravam «Individual», um modo que já não se escolhe. |
 | Apólices · Ativas | `policies` · `user_id IN (ids)` · estado «Ativa» · `cancel_date IS NULL` · por `start_date` · período. | 0 / 75 · 0 / 102 (mês / desde sempre) | |
 | Apólices · Canceladas | `policies` · `user_id IN (ids)` · `cancel_date IS NOT NULL` · por `cancel_date` · período. | 0 / 6 · 0 / 7 | |
