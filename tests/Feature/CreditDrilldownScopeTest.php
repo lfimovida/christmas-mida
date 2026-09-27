@@ -171,7 +171,8 @@ class CreditDrilldownScopeTest extends TestCase
         $this->creditProcess($this->consultantA);
         $this->creditProcess($this->consultantB);
         $this->creditProcess($this->consultantB);
-        // …e dois do próprio diretor, que o separador Equipa não conta.
+        // …e dois do próprio diretor, que o separador Equipa CONTA desde a
+        // LF-100342 (a produção de equipa inclui quem administra a estrutura).
         $this->creditProcess($this->de);
         $this->creditProcess($this->de);
 
@@ -188,16 +189,16 @@ class CreditDrilldownScopeTest extends TestCase
         $resultados = $this->props($this->de, 'dashboard.team')['resultados'];
 
         $this->assertSame(
-            4,
+            6,
             $resultados['proposals_funding']['pendentes'],
-            'o cartão «Pendentes» da Intermediação devia contar só a equipa'
+            'o cartão «Pendentes» da Intermediação conta a equipa e o próprio diretor (4 + 2)'
         );
 
         $scopeIds = $resultados['team']['scope_ids'];
-        $this->assertNotContains(
+        $this->assertContains(
             $this->de->id,
             $scopeIds,
-            'o separador Equipa de um DE não inclui o próprio: se passar a incluir, este teste deixa de medir o defeito'
+            'LF-100342: o separador Equipa de um DE inclui o próprio'
         );
 
         // O link tal como o componente o monta hoje: `route("processes")`, nu.
@@ -210,21 +211,24 @@ class CreditDrilldownScopeTest extends TestCase
             'team_roots' => implode(',', $resultados['team']['roots']),
         ]));
 
-        // 4 do mês + 1 de há três meses: as PESSOAS são exatamente as do
+        // 6 do mês + 1 de há três meses: as PESSOAS são exatamente as do
         // contador, e a única diferença que sobra é o período.
         $this->assertSame(
-            5,
+            7,
             $scoped,
             'com as pessoas do contador, o quadro tem de mostrar os processos dessas pessoas e de mais ninguém'
         );
 
-        // E a mordida: sem as pessoas, o quadro é outro conjunto. Era este o
-        // quadro que o «Mais >>» abria — os processos do próprio diretor a mais.
+        // Antes da LF-100342 a mordida estava aqui: o quadro nu trazia os
+        // processos do próprio diretor que o cartão não contava. Agora o
+        // separador Equipa conta o próprio, e num DE de equipa rasa o universo
+        // do quadro (getTeamMembers() + o próprio) e o do cartão são as mesmas
+        // pessoas. A mordida continua medida no separador Pessoal (teste
+        // seguinte), onde o cartão é só o próprio.
         $this->assertSame(
-            7,
+            $scoped,
             $bare,
-            'o quadro sem narrowing devia continuar a ser o universo do papel; '
-            . 'se passar a coincidir com o estreitado, este teste deixa de medir nada'
+            'num DE de equipa rasa, o quadro nu e o estreitado são agora o mesmo conjunto'
         );
 
         // Dito com os ids, porque é a afirmação que interessa: a diferença
@@ -237,9 +241,9 @@ class CreditDrilldownScopeTest extends TestCase
 
         $this->assertContains($stale->id, $listed, 'o processo fora do mês está na lista, porque o link não leva período');
         $this->assertSame(
-            5,
+            7,
             count($listed),
-            'e mais nada: nenhum processo do próprio diretor entrou'
+            'e mais nada: os 4 da equipa, os 2 do diretor e o de há três meses'
         );
     }
 

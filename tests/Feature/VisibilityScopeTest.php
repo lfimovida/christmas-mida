@@ -572,8 +572,9 @@ class VisibilityScopeTest extends TestCase
 
     public function test_dashboard_team_of_a_de_is_its_own_team_by_default_and_the_network_when_widened(): void
     {
+        // LF-100342: o próprio entra no carrossel da sua estrutura.
         $own = $this->teamMemberIds($this->de);
-        $this->assertSame([$this->direct->id], $own['ids']);
+        $this->assertSame($this->ids($this->de, $this->direct), $own['ids']);
         $this->assertFalse($own['team']['network']);
 
         $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
@@ -590,7 +591,7 @@ class VisibilityScopeTest extends TestCase
 
     public function test_dashboard_team_of_a_ddj_follows_the_setting_too(): void
     {
-        $this->assertSame($this->ids($this->de, $this->siblingDe), $this->teamMemberIds($this->ddj)['ids']);
+        $this->assertSame($this->ids($this->ddj, $this->de, $this->siblingDe), $this->teamMemberIds($this->ddj)['ids']);
 
         $this->setScope('JuniorDistrictDirector', VisibilityScope::WHOLE_NETWORK);
 
@@ -603,7 +604,7 @@ class VisibilityScopeTest extends TestCase
     public function test_dashboard_team_of_the_ceo_is_never_affected(): void
     {
         $before = $this->teamMemberIds($this->ceo);
-        $this->assertSame($this->ids($this->ddj, $this->ddjSouth), $before['ids']);
+        $this->assertSame($this->ids($this->ceo, $this->ddj, $this->ddjSouth), $before['ids']);
 
         $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
         $this->setScope('JuniorDistrictDirector', VisibilityScope::WHOLE_NETWORK);
@@ -763,7 +764,7 @@ class VisibilityScopeTest extends TestCase
         $this->assertSame('TeamDirector', $this->de->getRoleNames()->first());
 
         $own = $this->teamMemberIds($this->de);
-        $this->assertSame([$this->direct->id], $own['ids']);
+        $this->assertSame($this->ids($this->de, $this->direct), $own['ids']);
         $this->assertFalse($own['team']['network']);
 
         $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
