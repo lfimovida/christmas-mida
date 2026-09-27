@@ -17,6 +17,15 @@ class ProcessCreateOfferTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // O formulário lista os agentes por cargo (User::role([...])): os cargos têm de existir.
+        foreach (['CreditManager', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+    }
+
     private function user(string $role): User
     {
         Role::findOrCreate($role, 'web');

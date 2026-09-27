@@ -21,16 +21,19 @@ function NewsCard({ news, index = 0 }) {
         return isPrimary ? "bg-primary" : "bg-accent";
     };
 
+    // LF-100369 A1 — no cartão dourado o texto é escuro (branco sobre o
+    // dourado dava 1,8:1). Classes escritas por inteiro para o Tailwind as ver.
     const getTextColor = () => {
-        return "white";
+        return isPrimary ? "text-white" : "text-accent-foreground";
     };
 
     const getButtonColor = () => {
         return "white";
     };
 
+    // O rótulo dourado sobre o botão branco dava 1,8:1: fica escuro nos dois.
     const getButtonTextColor = () => {
-        return isPrimary ? "primary" : "accent";
+        return "text-primary";
     };
 
     const cardColor = getCardColor();
@@ -58,15 +61,15 @@ function NewsCard({ news, index = 0 }) {
                 }
             >
             <div
-                className={`inline-flex items-center space-x-1 text-${textColor}`}
+                className={`inline-flex items-center space-x-1 ${textColor}`}
             >
                 <CiClock1 className="w-3 h-3 sm:w-4 sm:h-4" />
-                <span className={`font-medium text-xs opacity-50`}>
+                <span className={`font-medium text-xs opacity-80`}>
                     há {news.time_elapsed}
                 </span>
             </div>
             <span
-                className={`text-center font-black text-${textColor} break-words text-xs sm:text-sm md:text-base`}
+                className={`text-center font-black ${textColor} break-words text-xs sm:text-sm md:text-base`}
                 style={{
                     overflowWrap: "break-word", // Standard for breaking long words
                     wordBreak: "break-word", // Fallback for older browsers
@@ -79,7 +82,7 @@ function NewsCard({ news, index = 0 }) {
             </span>
 
             <span
-                className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
+                className={`inline-flex items-center rounded-full ${buttonTextColor} font-bold bg-${buttonColor} uppercase text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
             >
                 Novidades
             </span>
