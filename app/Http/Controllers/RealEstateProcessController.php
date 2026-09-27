@@ -494,7 +494,7 @@ class RealEstateProcessController extends Controller
      * Que imóveis se podem ligar a um processo novo (H2 da revisão): nunca um
      * imóvel com processo activo (um processo por imóvel), e — para quem só vê
      * os seus / a sua estrutura — só os seus (agent_id) ou os ainda não
-     * publicados. Quem vê tudo liga qualquer um. A mesma regra serve a lista
+     * publicados SEM dono (LF-100348). Quem vê tudo liga qualquer um. A mesma regra serve a lista
      * do formulário e a validação do store(), para não haver dois critérios.
      */
     private function attachableHousesQuery()
@@ -512,9 +512,12 @@ class RealEstateProcessController extends Controller
             ? $user->getTeamMembers()->pluck('id')->push($user->id)->all()
             : [$user->id];
 
+        // LF-100348: «por publicar» só vale para um imóvel SEM dono. A casa
+        // não aprovada de outro agente ficava ligável, e o processo dava a
+        // quem a ligou a edição e as fotografias dela.
         return $query->where(function ($q) use ($ownerIds) {
             $q->whereIn('agent_id', $ownerIds)
-                ->orWhere('status', '!=', 'approved');
+                ->orWhere(fn ($free) => $free->whereNull('agent_id')->where('status', '!=', 'approved'));
         });
     }
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Document;
+use App\Models\House;
 use App\Models\RealEstateProcess;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -148,7 +149,9 @@ class RealEstateListingContractTest extends TestCase
             $this->actingAs($outsider)->get(route('documents.download', ['id' => $docId]))->assertForbidden();
         }
 
+        // O agente DONO da casa (LF-100348: um agente só abre as suas casas).
         $agent = $this->userWithRole('RealEstateAgent');
+        House::whereKey($this->process->house_id)->update(['agent_id' => $agent->id]);
         $this->actingAs($agent)->get(route('admin.houses.edit', ['id' => $this->process->house_id]))
             ->assertOk()
             ->assertInertia(fn ($page) => $page->where('house.documents', fn ($docs) => ! collect($docs)->pluck('id')->contains($docId)));
