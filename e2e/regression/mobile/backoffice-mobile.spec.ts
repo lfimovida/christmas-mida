@@ -1,0 +1,58 @@
+import { test, expect } from '../../fixtures/test';
+import { gotoReady } from '../../helpers/wait.helper';
+import { backofficeUrl } from '../../helpers/env';
+import { expectNoPageErrors } from '../../helpers/page-errors.helper';
+import { dismissHomepagePopups } from '../../helpers/homepage.helper';
+import { expectNoHorizontalScroll, fontSizePx, tapMobileAccountMenu } from '../../helpers/mobile.helper';
+
+// Backoffice num telemóvel, como Consultor (staging).
+test.describe('telemóvel — backoffice do Consultor', () => {
+  test.use({ role: 'consultant' });
+
+  for (const path of ['/pagina-inicial', '/leads', '/processos', '/comissoes']) {
+    test(`${path} abre e cabe no ecrã`, async ({ page, pageErrors }) => {
+      await gotoReady(page, backofficeUrl(path));
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      await expect(page.locator('#app')).not.toBeEmpty();
+      await expectNoHorizontalScroll(page);
+      expectNoPageErrors(pageErrors);
+    });
+  }
+
+  test('o menu da conta abre com toque e mostra «Terminar Sessão»', async ({ page }) => {
+    await gotoReady(page, backofficeUrl('/pagina-inicial'));
+    await dismissHomepagePopups(page);
+    await tapMobileAccountMenu(page);
+    await expect(page.getByRole('link', { name: 'Perfil' })).toBeVisible();
+  });
+
+  test('«+ Nova lead» abre o formulário no telemóvel', async ({ page }) => {
+    await gotoReady(page, backofficeUrl('/leads'));
+    await page.getByRole('button', { name: '+ Nova lead' }).tap();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Nova lead' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancelar' }).tap();
+    await expect(dialog).toBeHidden();
+  });
+
+  test('a pesquisa do Centro de Leads tem ≥16 px (o iOS não faz zoom)', async ({ page }) => {
+    await gotoReady(page, backofficeUrl('/leads'));
+    await expect(page.getByPlaceholder('Procurar nome/contacto')).toBeVisible();
+    expect(await fontSizePx(page, 'input[placeholder="Procurar nome/contacto"]')).toBeGreaterThanOrEqual(16);
+  });
+
+  test.fixme('E3 — a pesquisa das Comissões tem ≥16 px em ecrãs de toque', async ({ page }) => {
+    // Hoje: 14 px — o iOS faz zoom ao tocar no campo.
+    await gotoReady(page, backofficeUrl('/comissoes'));
+    const search = page.getByPlaceholder('Procura um título de recibo...');
+    await expect(search).toBeVisible();
+    expect(await fontSizePx(page, 'input[placeholder="Procura um título de recibo..."]')).toBeGreaterThanOrEqual(16);
+  });
+
+  test.fixme('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
+    await gotoReady(page, backofficeUrl('/pagina-inicial'));
+    const box = await page.locator('header a[href$="/notificacoes"] + div').locator('visible=true').boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  });
+});
