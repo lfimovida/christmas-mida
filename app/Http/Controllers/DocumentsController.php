@@ -93,10 +93,15 @@ class DocumentsController extends Controller
         // /admin/imoveis, where Houses/Edit.jsx already links at this route.
         // Until now they reached those files through /storage/; with the public
         // disk gone this branch is the only way in.
-        if ($document->house_id && $user->hasAnyRole([
-            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
-            'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
-        ])) return true;
+        // LF-100348: a gestão vê os de todas as casas; um Agente Imobiliário
+        // só os das SUAS casas (a mesma regra da HousePolicy). Antes qualquer
+        // agente lia a caderneta da casa de outro agente pelo id.
+        if ($document->house_id) {
+            if (\App\Policies\HousePolicy::isManager($user)) return true;
+
+            $house = $document->house()->withTrashed()->first();
+            if ($house && \App\Policies\HousePolicy::isOwningAgent($user, $house)) return true;
+        }
 
         // O contrato de angariação (e, mais tarde, os documentos do imóvel) de
         // um processo de imobiliário (LF-1166): quem vê o processo vê o

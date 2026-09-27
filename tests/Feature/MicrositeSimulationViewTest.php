@@ -235,8 +235,12 @@ class MicrositeSimulationViewTest extends TestCase
         $agent = $this->makeAgent('Sara Pintos');
         $this->assertStringEndsWith('/consultor/sara-pintos', (string) $this->profileMicrositeUrl($agent), 'âncora');
 
-        // O login recusa Inactive; o actingAs mostra só que a prop segue a regra.
+        // LF-100349 — um Inactive já não abre o Perfil (EnsureUserIsActive o
+        // desliga em qualquer rota web); a regra que alimenta a prop continua
+        // a ser o helper, que dá null.
         $agent->assignRole('Inactive');
-        $this->assertNull($this->profileMicrositeUrl($agent->fresh()));
+        $this->assertNull($agent->fresh()->micrositeUrl());
+        $this->actingAs($agent->fresh())->get('/perfil')->assertRedirect(route('login'));
+        $this->assertGuest();
     }
 }

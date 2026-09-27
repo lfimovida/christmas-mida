@@ -445,21 +445,22 @@ class CoordinatorProductionScopeTest extends TestCase
 
     public function test_directors_are_unchanged(): void
     {
-        // DE: o separador Equipa continua a ser a equipa dele, e a página de
-        // Carteiras (sem guarda de papel, como em main) continua a somar tudo.
+        // DE: o separador Equipa continua a ser a equipa dele. A página de
+        // Carteiras deixou de lhe abrir: desde o LF-100124 (#424) o grupo
+        // /painel/* tem gate de papel (DashboardAccess::ROUTE_ROLES) e
+        // 'dashboard.wallets' não lista o DE nem o DDJ. Antes este teste
+        // fixava como esperado o buraco (a soma da empresa toda sem guarda).
         $member = $this->user('Consultor da DE', 'Consultant', $this->teamDirector);
         $team = $this->resultados($this->open($this->teamDirector, 'dashboard.team'));
         $this->assertSame([$member->id], collect($team['team']['members'] ?? $team['team']['scope_ids'])
             ->map(fn ($m) => (int) (is_array($m) ? $m['id'] : $m))->values()->all());
         $this->assertFalse($team['team']['network']);
 
-        $wallets = $this->resultados($this->open($this->teamDirector, 'dashboard.wallets'));
-        $this->assertMoney(self::ALL_API, $wallets['global']['portfolio_value'], 'DE: carteira como em main');
+        $this->open($this->teamDirector, 'dashboard.wallets')->assertForbidden();
 
         // DDJ: o mesmo.
         $ddj = $this->user('Diretor Distrital', 'JuniorDistrictDirector');
-        $wallets = $this->resultados($this->open($ddj, 'dashboard.wallets'));
-        $this->assertMoney(self::ALL_API, $wallets['global']['portfolio_value'], 'DDJ: carteira como em main');
+        $this->open($ddj, 'dashboard.wallets')->assertForbidden();
         $this->open($ddj, 'dashboard.cs')->assertRedirect(route('dashboard'));
     }
 }
