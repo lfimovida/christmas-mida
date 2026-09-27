@@ -276,4 +276,82 @@ class HouseOwnershipTest extends TestCase
         $this->assertSame('approved', $house->fresh()->status);
         $this->assertTrue($house->fresh()->is_active);
     }
+
+    // ------------------------------------------- revisão do PR #419 (LF-100348)
+
+    /**
+     * O site público só olha para `is_active` (House::publicationState), não
+     * para `status`. A primeira edição do agente numa casa aprovada põe-na em
+     * `status = pending` com `pending_changes` — e continua no ar. A segunda
+     * edição caía no ramo «casa não aprovada → grava directamente» e ia para o
+     * site sem aprovação.
+     */
+    public function test_a_second_edit_on_a_live_house_also_waits_for_approval(): void
+    {
+        $house = $this->houseOf($this->agentA, ['status' => 'approved', 'is_active' => true]);
+
+        $this->actingAs($this->agentA)
+            ->put(route('admin.houses.update', $house->id), $this->updatePayload($house, ['title' => 'Casa original', 'price' => 199000]))
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $fresh = $house->fresh();
+        // Âncora: a primeira edição ficou pendente, a casa continua no ar.
+        $this->assertSame(199000, (int) $fresh->pending_changes['price']['new']);
+        $this->assertSame(185000, (int) $fresh->price);
+        $this->assertTrue($fresh->isPubliclyAdvertised());
+
+        $this->actingAs($this->agentA)
+            ->put(route('admin.houses.update', $house->id), $this->updatePayload($fresh, ['title' => 'Casa de sonho']))
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $fresh = $house->fresh();
+        $this->assertSame('Casa original', $fresh->title);
+        // As duas edições esperam juntas pela gestão; a segunda não apaga a primeira.
+        $this->assertSame('Casa de sonho', $fresh->pending_changes['title']['new']);
+        $this->assertSame(199000, (int) $fresh->pending_changes['price']['new']);
+
+        $this->actingAs($this->manager)->post(route('admin.houses.approve', $house->id))->assertRedirect();
+        $fresh = $house->fresh();
+        $this->assertSame('Casa de sonho', $fresh->title);
+        $this->assertSame(199000, (int) $fresh->price);
+    }
+
+    /**
+     * As casas anteriores à migração de aprovação (30/12/2025) ficaram com o
+     * default `status = pending` e `is_active = true`: estão no site. O
+     * agente dono alterava-as directamente.
+     */
+    public function test_an_edit_on_a_live_house_that_was_never_approved_waits_for_approval(): void
+    {
+        $house = $this->houseOf($this->agentA, ['status' => 'pending', 'is_active' => true]);
+        $this->assertTrue($house->isPubliclyAdvertised());
+
+        $this->actingAs($this->agentA)
+            ->put(route('admin.houses.update', $house->id), $this->updatePayload($house))
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $fresh = $house->fresh();
+        // Âncora: o pedido chegou e ficou registado.
+        $this->assertSame('Casa alterada', $fresh->pending_changes['title']['new']);
+        $this->assertSame('Casa original', $fresh->title);
+    }
+
+    /**
+     * /documentos/{id}/ver e /descarregar deixavam qualquer Agente
+     * Imobiliário ler os documentos (caderneta, certidões) da casa de outro
+     * agente — o id é sequencial.
+     */
+    public function test_another_agent_cannot_read_the_house_documents_by_id(): void
+    {
+        $house = $this->houseOf($this->agentA);
+        $doc = $this->documentOf($house);
+        Storage::disk('private')->put($doc->path, '%PDF-1.4 caderneta');
+
+        // Âncora: o dono e a gestão descarregam o ficheiro.
+        $this->actingAs($this->agentA)->get(route('documents.download', ['id' => $doc->id]))->assertOk();
+        $this->actingAs($this->manager)->get(route('documents.download', ['id' => $doc->id]))->assertOk();
+
+        $this->actingAs($this->agentB)->get(route('documents.download', ['id' => $doc->id]))->assertForbidden();
+        $this->actingAs($this->agentB)->get(route('documents.view', ['id' => $doc->id]))->assertForbidden();
+    }
 }

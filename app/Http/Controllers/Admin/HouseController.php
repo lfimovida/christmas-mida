@@ -479,10 +479,22 @@ class HouseController extends Controller
             }
         }
 
-        // For RealEstateAgent: if house is approved, store changes in pending_changes
-        if ($isRealEstateAgent && $house->status === 'approved') {
-            // Store current values and new values in pending_changes
-            $pendingChanges = [];
+        // LF-100348 (revisão do PR #419): as alterações do agente vão para
+        // aprovação sempre que a casa já foi revista OU está no ar. O site
+        // público só olha para `is_active` (House::publicationState), não para
+        // `status`: depois da primeira edição a casa fica `pending` e continua
+        // no ar, e uma segunda edição caía no «não aprovada → grava
+        // directamente». O mesmo com as casas anteriores à aprovação
+        // (30/12/2025), que ficaram `pending` + activas. Directo só numa casa
+        // que nunca foi revista e está fora do site (rascunho ou rejeitada).
+        $needsApproval = ! $isManager
+            && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
+
+        if ($needsApproval) {
+            // Junta às pendentes que já existam: o formulário mostra os valores
+            // publicados, por isso um campo igual ao publicado não desfaz uma
+            // alteração pendente anterior.
+            $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
                 if ($house->$key != $value) {
                     $pendingChanges[$key] = [
@@ -499,16 +511,8 @@ class HouseController extends Controller
                 ]);
                 return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
             }
-        }
-
-        // For managers or if house is not approved, apply changes directly
-        if ($isManager || $house->status !== 'approved') {
-            $house->update($houseData);
         } else {
-            // RealEstateAgent can only update pending houses directly
-            if ($house->status === 'pending' && $house->agent_id === $user->id) {
-                $house->update($houseData);
-            }
+            $house->update($houseData);
         }
 
         // Handle agent photo removal
