@@ -155,7 +155,7 @@ check('«Simular» ignores the old external redirect', () => {
 
 // The Simuladores page (signed in).
 const PORTAL = 'https://online.realvidaseguros.pt/AreaReservada/Login/defaultAgente.aspx';
-const INSURANCE_ROUTES = ['simulate.vh', 'simulate.vp', 'simulate.health.rvs', 'simulate.personal-accidents'];
+const INSURANCE_ROUTES = ['simulate.vh', 'simulate.vp', 'simulate.health', 'simulate.personal-accidents'];
 const page = (props, can_access_insurance = true) => {
     globalThis.__pageProps = { auth: { user: { roles: ['Consultant'], can_access_insurance } } };
     return render(mod.SimulatePage, props);

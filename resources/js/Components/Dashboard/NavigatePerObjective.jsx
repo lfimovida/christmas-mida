@@ -27,6 +27,17 @@ const CATALOG = {
     wallets: { title: "Carteiras", href: () => route("dashboard.wallets") },
 };
 
+// Catalog keys whose page some viewers may not open, and the routeAccess entry
+// that says so. A card is skipped only on an explicit false from the server
+// (e.g. the Coordenador Nacional — NationalCoordinatorBlockedRoutes).
+const ACCESS_KEY = {
+    "proposal-review": "reviewProposals",
+    calendar: "calendar",
+    documents: "documents",
+    ranking: "ranking",
+    leads: "dashboardLeads",
+};
+
 /** Total card slots per section: fixed ones + earned-by-use ones. */
 const SLOTS = 6;
 
@@ -46,12 +57,13 @@ const SLOTS = 6;
  * so muscle memory survives.
  */
 export default function NavigatePerObjective({ fixed = [], defaults = [], centerTitle = false }) {
-    const shortcuts = usePage().props.objectiveShortcuts;
+    const { objectiveShortcuts: shortcuts, routeAccess } = usePage().props;
+    const available = (key) => CATALOG[key] && routeAccess?.[ACCESS_KEY[key]] !== false;
 
-    const chosen = fixed.filter((key) => CATALOG[key]);
+    const chosen = fixed.filter(available);
     for (const key of [...(shortcuts ?? []), ...defaults]) {
         if (chosen.length >= SLOTS) break;
-        if (!chosen.includes(key) && CATALOG[key]) chosen.push(key);
+        if (!chosen.includes(key) && available(key)) chosen.push(key);
     }
 
     const cards = chosen.map((key) => ({ key, title: CATALOG[key].title, route: CATALOG[key].href() }));

@@ -45,6 +45,12 @@ class RealEstateOwnerReminderService
                 && $contractRequest->document_id === null
                     ? $contractRequest->publicUrl()
                     : null,
+            // The property-documents link, while the owner still owes any.
+            'documents_url' => ($docsRequest = \App\Models\RealEstatePropertyDocsRequest::activeFor($process))
+                && $docsRequest->acceptsUploads()
+                && $process->propertyDocumentsOwedByOwner() !== []
+                    ? $docsRequest->publicUrl()
+                    : null,
         ];
     }
 

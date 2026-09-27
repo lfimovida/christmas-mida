@@ -13,7 +13,6 @@ import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses"
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function CoordinatorResponsibilities({ user }) {
     return (
@@ -25,10 +24,10 @@ export default function CoordinatorResponsibilities({ user }) {
             <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
-            {<RecruitmentCard invertColors />}
+            {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
-            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <StaffRegistrationsCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>

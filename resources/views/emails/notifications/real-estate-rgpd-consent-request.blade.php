@@ -1,4 +1,8 @@
 @extends('emails.layouts.gold-email')
+{{-- Real-estate footer and contacts, not the credit ones. --}}
+@php
+    $emailBrand = 'real_estate';
+@endphp
 
 @section('title', 'Pedido de consentimento RGPD')
 @section('preheader', 'Precisamos da tua autorização para tratar os teus dados no processo de mediação do teu imóvel.')

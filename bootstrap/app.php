@@ -56,6 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simular/vida-pleno',
             'publico/simular/vida-habitacao',
             'publico/simular/saude',
+            // LF-100175 — a morada já só serve o redireccionamento 308 para
+            // `publico/simular/saude`. Fica na lista porque o CSRF corre ANTES
+            // do redireccionamento: tirá-la daqui daria 419 a um separador
+            // antigo, em vez de o levar ao simulador que ficou.
             'publico/simular/saude-rvs',
             'publico/simular/acidentes-pessoais',
             'publico/simulacoes',
@@ -65,14 +69,23 @@ return Application::configure(basePath: dirname(__DIR__))
             'simular/vida-pleno',
             'simular/vida-habitacao',
             'simular/saude',
+            // LF-100175 — idem, o par autenticado.
             'simular/saude-rvs',
             'simular/acidentes-pessoais',
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
+
+            // WhatsApp delivery-status webhook (Meta signs its POSTs; the
+            // controller verifies X-Hub-Signature-256) — LF-152.
+            'webhooks/whatsapp',
         ]);
 
         $middleware->web(append: [
+            // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
+            // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
+            // Inertia partilhar dados com ele.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -85,6 +98,10 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
+            // /api/commission-policies, /api/commission-summary, mock-mode)
+            // também autenticam pela sessão: um Inactive não passa delas.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
 
@@ -100,7 +117,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
+            'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
     })
 

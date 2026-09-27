@@ -182,6 +182,14 @@ class RealEstateListingContractLinkTest extends TestCase
         // O RGPD já estava assinado, por isso validar fecha o portão e o
         // automatismo leva o processo para a requisição de documentos.
         $this->assertSame('Requisição de Documentos do Imóvel', $process->stage);
+
+        // The owner has no account: the detail says the file came from him
+        // and who validated it, instead of «carregado por —».
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('process.contract.document.from_owner', true)
+                ->where('process.contract.registered_by', $this->consultant->name));
     }
 
     public function test_there_is_nothing_to_validate_before_the_owner_uploads(): void
@@ -471,5 +479,65 @@ class RealEstateListingContractLinkTest extends TestCase
         $this->process->update(['pending_side' => 'LF', 'pending_side_manual' => true]);
 
         $this->assertSame('LF', $this->process->fresh()->effectivePendingSide());
+    }
+
+    // ---------------------------------------------------------------------
+    // The terms a contract cannot go out without (Ricardo, 23/09/2026): an
+    // empty «Guardar» used to save «exclusivo» because the radio came ticked,
+    // and the type alone was enough to ask the owner for a contract with no
+    // fee and no duration.
+    // ---------------------------------------------------------------------
+
+    public function test_an_empty_save_is_refused_and_chooses_nothing(): void
+    {
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.save-contract', ['id' => $this->process->id]),
+            []
+        )->assertSessionHasErrors('contract');
+
+        $this->assertNull($this->process->fresh()->listing_contract_type);
+    }
+
+    public function test_agreed_terms_can_be_saved_without_the_type(): void
+    {
+        $this->saveContract([], ['listing_contract_type' => '', 'listing_contract_starts_at' => '', 'listing_contract_ends_at' => ''])
+            ->assertSessionHasNoErrors();
+
+        $process = $this->process->fresh();
+        $this->assertNull($process->listing_contract_type, 'an unchosen type must stay unchosen');
+        $this->assertSame(5.0, (float) $process->listing_commission_pct);
+    }
+
+    public function test_the_link_is_refused_without_the_fee_or_the_duration(): void
+    {
+        $this->sendLink(['listing_commission_pct' => '', 'listing_contract_starts_at' => '', 'listing_contract_ends_at' => ''])
+            ->assertSessionHasErrors(['listing_commission_pct', 'listing_contract_starts_at', 'listing_contract_ends_at']);
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+    }
+
+    public function test_a_signed_contract_is_not_registered_without_all_the_terms(): void
+    {
+        $this->saveContract(
+            ['file' => UploadedFile::fake()->create('assinado.pdf', 40, 'application/pdf')],
+            ['listing_commission_pct' => '']
+        )->assertSessionHasErrors('listing_commission_pct');
+
+        $this->assertFalse($this->process->fresh()->hasListingContract());
+    }
+
+    public function test_the_automatic_request_waits_for_the_full_terms_and_names_them(): void
+    {
+        $this->saveContract(['draft' => $this->draft()], ['listing_contract_type' => '', 'listing_contract_ends_at' => ''])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull(RealEstateListingContractRequest::activeFor($this->process->fresh()));
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page->where(
+                'process.contract.request_block_reason',
+                'Faltam condições do contrato: o tipo (exclusivo ou aberto) e a data de fim.'
+            ));
     }
 }

@@ -284,6 +284,32 @@ class RealEstateFlyerTest extends TestCase
     }
 
     /** E a frase chega ao ecrã. */
+    /**
+     * A flyer nobody has edited says who created it, not «Editado por» — and
+     * the first real edit is what makes it say «Editado por».
+     */
+    public function test_a_new_flyer_has_no_editor_until_someone_edits_it(): void
+    {
+        $process = $this->openProcess();
+        $flyer = $this->createFlyer($process);
+
+        $this->assertSame($process->assignee->id, $flyer->created_by);
+        $this->assertNull($flyer->updated_by);
+
+        $payload = $this->actingAs($process->assignee)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['flyers'][0];
+        $this->assertSame($process->assignee->name, $payload['created_by']);
+        $this->assertNull($payload['updated_by']);
+
+        $this->actingAs($process->assignee)
+            ->patch(route('real-estate.process.update-flyer', ['id' => $process->id, 'flyerId' => $flyer->id]),
+                ['template' => 'classico'] + $flyer->fields)
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($process->assignee->id, $flyer->fresh()->updated_by);
+    }
+
     public function test_the_detail_carries_the_change_list(): void
     {
         $process = $this->openProcess();

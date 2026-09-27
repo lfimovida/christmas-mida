@@ -1,4 +1,4 @@
-import { Link, router } from "@inertiajs/react";
+import { Link, router, usePage } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
@@ -10,6 +10,9 @@ import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 
 export default function RealEstate({ settings, statistics, houses }) {
+    // «Fala connosco» goes to the real-estate team's WhatsApp, the same number
+    // as this page's footer (config/real_estate_mediator.php).
+    const realEstateWhatsapp = usePage().props.realEstateMediator?.whatsapp;
     const [searchTab, setSearchTab] = useState("buy"); // "buy" or "rent"
     const [location, setLocation] = useState("");
     const [propertyType, setPropertyType] = useState("");
@@ -219,7 +222,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                 resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }, 100);
         } catch (error) {
-            console.error('Search error:', error);
+            console.error('Search error:', error?.message);
             // Fallback to client-side filtering
             const searchCriteria = {
                 searchTab,
@@ -604,7 +607,7 @@ export default function RealEstate({ settings, statistics, houses }) {
 
                                     {/* Call to Action Card - Ao lado direito */}
                                     <a
-                                        href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                        href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
@@ -629,7 +632,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                         {isSimplifiedMode && (
                             <div className="flex flex-col lg:flex-row items-stretch gap-4 sm:gap-6 w-full max-w-6xl">
                                 <a
-                                    href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                    href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
@@ -1323,7 +1326,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                     </div>
                 </section>
 
-                <GuestFooter />
+                <GuestFooter variant="real-estate" />
             </div>
         </>
     );

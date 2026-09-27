@@ -136,8 +136,12 @@ class RealEstateListingContractRequest extends Model
             return 'O proprietário ainda não assinou o consentimento RGPD — só depois disso lhe podemos pedir o contrato. Se já tens o contrato assinado em papel, carrega o PDF.';
         }
 
-        if (! in_array($process->listing_contract_type, RealEstateProcess::CONTRACT_TYPES, true)) {
-            return 'Falta registar as condições do contrato (pelo menos o tipo: exclusivo ou aberto).';
+        if ($missing = $process->missingListingContractTerms()) {
+            $list = count($missing) > 1
+                ? implode(', ', array_slice($missing, 0, -1)) . ' e ' . end($missing)
+                : $missing[0];
+
+            return 'Faltam condições do contrato: ' . $list . '.';
         }
 
         // The agency drafts the contract; the owner only signs it. Without a

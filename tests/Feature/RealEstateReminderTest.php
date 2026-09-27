@@ -231,9 +231,10 @@ class RealEstateReminderTest extends TestCase
         // contract. Nothing is in the owner's hands, so nothing to remind.
         $this->assertSame([], $this->process->fresh()->ownerPendingItems());
 
+        // Asked yesterday: a request sent today already is today's nudge.
         $request = RealEstateListingContractRequest::create([
             'real_estate_process_id' => $this->process->id,
-            'sent_at' => now(),
+            'sent_at' => now()->subDay(),
         ]);
 
         $this->assertSame(
@@ -252,6 +253,45 @@ class RealEstateReminderTest extends TestCase
         });
     }
 
+    public function test_no_reminder_on_the_day_a_request_went_out(): void
+    {
+        // Seen on dev (24/09): the RGPD request left at 12:00 and the «daily»
+        // reminder followed a minute later — two emails for the same ask.
+        $this->lisbon('2026-09-09 12:00');
+        $this->process->rgpdConsents()->update(['sent_at' => now()]);
+
+        $this->lisbon('2026-09-09 12:01');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+        $this->assertSame(0, RealEstateReminderLog::count());
+        $this->assertSame('10-09-2026 12:00', $this->process->fresh()->nextReminderAt()->format('d-m-Y H:i'), 'the detail announces tomorrow, not today');
+
+        $this->lisbon('2026-09-10 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+    }
+
+    public function test_a_resent_request_also_counts_as_that_days_email(): void
+    {
+        // The RGPD is signed and the contract was first asked for days ago; the
+        // consultant resends it at 11:00, so the 12:00 reminder stays quiet.
+        $this->lisbon('2026-09-09 11:00');
+        $this->process->rgpdConsents()->update(['signed_at' => now()->subDays(3)]);
+        RealEstateListingContractRequest::create([
+            'real_estate_process_id' => $this->process->id,
+            'sent_at' => now(),
+            'created_at' => now()->subDays(3),
+        ]);
+
+        $this->lisbon('2026-09-09 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertNothingSent();
+
+        $this->lisbon('2026-09-10 12:00');
+        Artisan::call('reminders:real-estate-owner');
+        Notification::assertSentOnDemandTimes(RealEstateOwnerReminderNotification::class, 1);
+    }
+
     public function test_no_contract_reminder_once_the_owner_has_sent_it(): void
     {
         $this->process->rgpdConsents()->update(['signed_at' => now()]);
@@ -268,5 +308,27 @@ class RealEstateReminderTest extends TestCase
         // It waits for the consultant's validation now: asking the owner
         // daily to «assinar e devolver» would be asking for what he already did.
         $this->assertSame([], $this->process->fresh()->ownerPendingItems());
+    }
+
+    /**
+     * «Dispara o email agora» on a process where the next move is the
+     * consultant's used to send «precisa de ti para continuar:» followed by an
+     * empty list (Ricardo, 23/09/2026) — the daily reminder already refused
+     * this; the manual button did not.
+     */
+    public function test_dispara_o_email_agora_refuses_when_nothing_is_in_the_owners_hands(): void
+    {
+        $fresh = $this->makeProcess($this->consultant, ['stage' => 'Novo', 'owner_email' => 'dono.novo@example.test']);
+
+        $this->actingAs($this->consultant)
+            ->from(route('real-estate.process.detail', ['id' => $fresh->id]))
+            ->post(route('real-estate.process.send-reminder', ['id' => $fresh->id]))
+            ->assertSessionHasErrors('reminder');
+
+        Notification::assertNothingSent();
+        $this->assertSame(0, RealEstateReminderLog::count());
+
+        $this->actingAs($this->consultant)->get(route('real-estate.process.detail', ['id' => $fresh->id]))
+            ->assertInertia(fn ($page) => $page->where('process.reminders.owner_pending_items', []));
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Support\MidaAccess;
+use App\Support\RouteRoleGate;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -54,6 +55,45 @@ class HandleInertiaRequests extends Middleware
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
                 ] : null,
             ],
+            // LF-100272 — o que a página inicial pode oferecer, decidido pela
+            // MESMA regra que a rota aplica. Um cartão lê daqui; nunca de uma
+            // lista de papéis própria no JSX, que diverge da rota sem ninguém
+            // dar por isso (foi assim que «Rever Propostas» apareceu a quem a
+            // rota devolvia 404). Nem em `auth` nem em `can`: há páginas que
+            // substituem esses props pela sua própria forma (as de leads mandam
+            // um `can` delas), e um prop partilhado substituído desaparece.
+            //
+            // LF-100338 — cada entrada chama a guarda da SUA rota (a função ou a
+            // declaração `role:` que a rota usa), nunca uma lista escrita aqui.
+            // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
+            // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
+            // do teste pára-o.
+            'routeAccess' => [
+                'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // Ranking / Documentos / Calendário / Leads: open to everyone except the
+                // Coordenador Nacional (same answer as their routes' middleware).
+                'ranking' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'documents' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'calendar' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'dashboardLeads' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
+                // (as três rotas têm o mesmo middleware; os três cartões leem esta).
+                'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
+                'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-1166 — Processos de Imobiliário (the route's own guard).
+                'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+                'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
+                'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
+                'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
+                'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
+                'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
+                'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+            ],
+            // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
+            // user». A MESMA função que guarda /equipa/criar, para o botão nunca
+            // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
+            // que substituem esse prop.
+            'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
@@ -110,6 +150,24 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
+            // LF-100124 — the gated /painel/* panels this user can NOT open,
+            // read from DashboardAccess's own route→roles map so a homepage
+            // card and the gate can never disagree. DashboardCard and
+            // ContractsCard render nothing for a denied target instead of
+            // leading to "Acesso Negado". Homepage only — the only page that
+            // draws those cards; null everywhere else.
+            // Route::has(): o mapa pode classificar uma rota antes de ela
+            // existir (uma rota que chega noutro PR em voo — ver o comentário
+            // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
+            // não esconde cartão nenhum e rebenta em quem tente route($nome).
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+                ? array_keys(array_filter(
+                    DashboardAccess::ROUTE_ROLES,
+                    fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
+                        && ! $user->hasAnyRole($roles),
+                    ARRAY_FILTER_USE_BOTH
+                ))
+                : null,
             // LF-100167: the credit-intermediation legal disclosure, from
             // config/credit_intermediary.php — the same source the email footer
             // reads. GuestFooter and CreditIntermediationDisclosure render it
@@ -123,6 +181,9 @@ class HandleInertiaRequests extends Middleware
             // this card exists to prevent. It is a static array with no query
             // behind it, so there is nothing to defer.
             'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            // The real-estate counterpart: the footer variant of the public
+            // real-estate pages reads its contacts and disclosure from here.
+            'realEstateMediator' => \App\Support\RealEstateMediator::all(),
         ];
     }
 }

@@ -12,13 +12,19 @@ use App\Models\Simulation;
 use Inertia\Inertia;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use App\Exceptions\InsurerHttpException;
+use App\Exceptions\InsurerRejectedSimulationException;
+use App\Exceptions\InsurerUnavailableException;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\HealthPlanPremium;
+use App\Services\Insurance\PersonalAccidentsPremium;
+use App\Services\Insurance\ProductLimits;
 use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
 use Illuminate\Support\Facades\Validator;
@@ -26,8 +32,12 @@ use Illuminate\Validation\Rule;
 
 class SimulateController extends Controller
 {
-    /** Holds the detected error type from the last API call (used to enrich error responses) */
-    private ?string $lastApiErrorType = null;
+    /**
+     * LF-1153 — what the visitor reads when the failure is ours or the
+     * insurer's infrastructure (token, timeout, 5xx), never the exception
+     * text: `$e->getMessage()` used to go out in clear in a 500.
+     */
+    private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
     /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
     private const RV_RELATIONSHIP_SPOUSE = 2;
@@ -176,16 +186,23 @@ class SimulateController extends Controller
      */
     private function getErrorMessage($errorCode, $field = null)
     {
+        // Keys are compared case-insensitively: the APG (Acidentes Pessoais)
+        // API names the field `Birthday`, the fulllife one `birthDay` (LF-1153).
         $fieldTranslations = [
-            'award'       => 'Prémio',
-            'birthDay'    => 'Data de Nascimento',
-            'capital'     => 'Capital',
-            'deadLine'    => 'Prazo',
-            'date'        => 'Data',
-            'paymentType' => 'Tipo de Pagamento',
-            'risks'       => 'Coberturas',
-            'risks 52'    => 'Doenças Graves',
-            'risk52Value' => 'Doenças Graves',
+            'award'              => 'Prémio',
+            'birthday'           => 'Data de Nascimento',
+            'birthday1insurance' => 'Data de Nascimento (1.º titular)',
+            'birthday2insurance' => 'Data de Nascimento (2.º titular)',
+            'capital'            => 'Capital',
+            'deadline'           => 'Prazo',
+            'date'               => 'Data',
+            'payment'            => 'Tipo de Pagamento',
+            'paymenttype'        => 'Tipo de Pagamento',
+            'professioncode'     => 'Profissão',
+            'risks'              => 'Coberturas',
+            'risks 52'           => 'Doenças Graves',
+            'risk52value'        => 'Doenças Graves',
+            'version'            => 'Versão',
         ];
 
         // Specific field+code combinations with user-friendly messages
@@ -206,12 +223,22 @@ class SimulateController extends Controller
             984 => 'O prémio calculado é inferior ao mínimo de 93,66 €/mês. Reduza as coberturas selecionadas ou aumente o capital segurado.',
         ];
 
-        $message = $messages[$errorCode] ?? "Erro de validação (código: {$errorCode})";
+        $fieldName = $field ? ($fieldTranslations[strtolower((string) $field)] ?? (string) $field) : null;
 
-        if ($field) {
-            $fieldName = $fieldTranslations[$field] ?? $field;
+        // An unmapped code (the APG's 1002 on Birthday, for one) used to come
+        // out as «Erro de validação (código: 1002) - Campo: Birthday». The
+        // visitor gets a sentence; the code stays in the log (LF-1153).
+        if (! isset($messages[$errorCode])) {
+            return $fieldName
+                ? "A seguradora não aceitou o campo «{$fieldName}». Verifique o valor e tente novamente."
+                : 'A seguradora não aceitou os dados introduzidos. Verifique-os e tente novamente.';
+        }
+
+        $message = $messages[$errorCode];
+
+        if ($fieldName) {
             // For capital-specific errors, add a hint
-            if ($field === 'capital') {
+            if (strtolower((string) $field) === 'capital') {
                 return "{$message} - Campo: {$fieldName}. Verifique se o valor do capital é suportado pela seguradora.";
             }
             return "{$message} - Campo: {$fieldName}";
@@ -266,6 +293,20 @@ class SimulateController extends Controller
         $data = json_decode($responseBody, true);
 
         if (json_last_error() === JSON_ERROR_NONE && is_array($data)) {
+            // ASP.NET ProblemDetails keeps the field errors under `errors` and
+            // metadata (`status`, `title`, `traceId`) at the top level — the
+            // loop below would otherwise read `status: 400` as an error code
+            // on a field called «status» (LF-1153).
+            if (isset($data['errors']) && is_array($data['errors']) && $data['errors'] !== []) {
+                $data = $data['errors'];
+            }
+
+            // Real Vida's ErrorDto ({code, message, requestId}, ApiSimsApg.json):
+            // `code` is the error, not a field.
+            if (isset($data['code']) && ! is_array($data['code']) && is_numeric($data['code']) && (int) $data['code'] > 0) {
+                return $this->getErrorMessage((int) $data['code']);
+            }
+
             // Check for error codes in response
             foreach ($data as $key => $value) {
                 if (is_array($value) && isset($value[0])) {
@@ -281,53 +322,355 @@ class SimulateController extends Controller
                 }
             }
 
-            // If we have field errors but couldn't parse codes, format them nicely
-            $errorMessages = [];
-            foreach ($data as $key => $value) {
-                if (is_array($value)) {
-                    $errorMessages[] = "Campo '{$key}': " . implode(', ', $value);
-                } else {
-                    $errorMessages[] = "Campo '{$key}': {$value}";
-                }
+            // Field errors without codes (ASP.NET ProblemDetails puts them
+            // under `errors`): name the fields, never echo the texts — they
+            // are English and technical (LF-1153).
+            $fields = isset($data['errors']) && is_array($data['errors']) ? array_keys($data['errors']) : [];
+            if ($fields === []) {
+                $fields = array_keys(array_filter($data, fn ($value, $key) => is_array($value) && ! is_int($key), ARRAY_FILTER_USE_BOTH));
             }
-            if (!empty($errorMessages)) {
-                return implode(' | ', $errorMessages);
+            if ($fields !== []) {
+                return $this->getErrorMessage(null, (string) $fields[0]);
             }
         }
 
-        // If no structured error found, return the raw response
-        return $responseBody;
+        // Nothing we can interpret (plain text, HTML, an empty body): a
+        // generic sentence — the raw body goes to the log, not the browser.
+        return $this->getErrorMessage(null);
     }
 
     /**
-     * Strip internal prefixes from exception messages to produce clean, user-facing text.
+     * LF-1153 — turn the insurer's 4xx into the exception the `catch` blocks
+     * answer with a 422: pt-PT sentence for the visitor, raw body for the log.
      */
-    private function formatApiErrorMessage(string $message): string
+    private function insurerRejection(\Illuminate\Http\Client\Response $response): InsurerRejectedSimulationException
     {
-        $prefixes = [
-            'API call failed: ',
-            'Error calling VP API: API call failed: ',
-            'Error calling VP API: ',
+        $body = $response->body();
+
+        return new InsurerRejectedSimulationException(
+            $this->parseApiError($body),
+            Str::limit($body, 500),
+            $this->detectErrorType($body),
+            $response->status(),
+        );
+    }
+
+    /**
+     * Estados HTTP que são avaria DELES: 5xx, e o 401 a meio do voo (o token
+     * expirou entre a autenticação e a cotação — sessão deles, não bug nosso).
+     * Um 401 na AUTENTICAÇÃO é outra coisa: são as nossas credenciais, e essa
+     * é reportada (senão o simulador ficava em baixo indefinidamente com a
+     * cara do fornecedor).
+     */
+    private function isInsurerOutage(?int $status): bool
+    {
+        return $status !== null && ($status >= 500 || $status === 401);
+    }
+
+    /**
+     * LOW-3 (revisão #337) — a seguradora respondeu 5xx, ou não respondeu de
+     * todo. O visitante leva o mesmo 503 de qualquer outra falha, mas isto NÃO
+     * vai para o GlitchTip: uma avaria da Real Vida não é um bug nosso, e um
+     * evento por cada simulação falhada enterrava os bugs a sério durante as
+     * duas indisponibilidades dos últimos três dias. Fica no log; o alarme
+     * dedicado é o LF-100261.
+     */
+    private function insurerUnavailable(string $api, ?int $status, ?string $body = null, ?\Throwable $previous = null): InsurerUnavailableException
+    {
+        $detail = $status !== null ? "HTTP {$status}" : 'sem resposta';
+        if ($body !== null && $body !== '') {
+            $detail .= ': ' . Str::limit($body, 300);
+        }
+
+        return new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+    }
+
+    /**
+     * LF-1153 — the one answer for every simulator's `catch`.
+     *
+     * The insurer refused a field → 422 with the translated reason (and the
+     * `error_type` SimulatorVP.jsx uses for its inline hints). Anything else —
+     * token, timeout, insurer 5xx, a bug of ours — → 503 with a fixed pt-PT
+     * sentence; the exception text stays in the log. Before this, four public
+     * endpoints returned `$e->getMessage()` in clear in a 500.
+     */
+    private function simulationFailure(\Throwable $e, string $label): \Illuminate\Http\JsonResponse
+    {
+        if ($e instanceof InsurerRejectedSimulationException) {
+            // The raw body of a validation 4xx names fields and codes, not
+            // the person; it is what support needs to read the refusal.
+            Log::warning("{$label}: a seguradora recusou a simulação", [
+                'insurer_status'  => $e->insurerStatus,
+                'insurer_message' => $e->insurerMessage,
+                'error_type'      => $e->errorType,
+                'user_message'    => $e->userMessage,
+            ]);
+
+            return response()->json([
+                'success'    => false,
+                'error'      => $e->userMessage,
+                'error_type' => $e->errorType,
+            ], 422);
+        }
+
+        if ($e instanceof InsurerUnavailableException) {
+            // LOW-3: avaria do fornecedor — fica no log, não vai para o
+            // GlitchTip (ver o docblock da excepção).
+            Log::error("{$label}: " . $e->getMessage(), [
+                'exception'      => get_class($e),
+                'insurer_status' => $e->insurerStatus,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+            ], 503);
+        }
+
+        // M2 (revisão #337): a resposta fica fixa, mas a exceção segue para o
+        // handler (Sentry/GlitchTip, stack trace) — um TypeError nosso não se
+        // pode confundir com a seguradora em baixo só porque ambos dão 503.
+        report($e);
+        Log::error("{$label}: " . $e->getMessage(), ['exception' => get_class($e)]);
+
+        return response()->json([
+            'success' => false,
+            'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
+    /**
+     * LF-1154 — the insurer quoted a capital other than the one requested
+     * (Vida Pleno raises anything below the product minimum; the page used to
+     * show the adjusted number as if it were the request). Returns the notice
+     * for the response, or null when nothing changed / nothing comparable.
+     *
+     * `$onlyIncreases`: Vida Habitação has no top-level capital, only the
+     * first year of the projection — with «capital atualizado» that already
+     * carries amortisation, so only a RAISE counts as an adjustment there.
+     */
+    private function capitalAdjustment(mixed $requested, mixed $applied, ?int $productMinimum = null, bool $onlyIncreases = false): ?array
+    {
+        if (! is_numeric($requested) || ! is_numeric($applied) || is_bool($requested) || is_bool($applied)) {
+            return null;
+        }
+
+        $requested = (float) $requested;
+        $applied = (float) $applied;
+
+        if ($applied <= 0 || abs($applied - $requested) < 0.5 || ($onlyIncreases && $applied < $requested)) {
+            return null;
+        }
+
+        $whole = fn (float $amount) => $amount === floor($amount) ? (int) $amount : round($amount, 2);
+
+        // MED-1 (revisão #337): «subiu para o mínimo do produto» só se pode
+        // dizer de uma SUBIDA. Sem a comparação com o pedido, um capital
+        // BAIXADO para 120 000 (200 000 → 120 000) saía como «ajustou para o
+        // mínimo do produto», que é falso — e, desde que o simulador público
+        // recusa tudo abaixo do mínimo antes de chamar, a descida passou a ser
+        // a ÚNICA forma de um visitante ver essa frase.
+        $message = $productMinimum !== null && $applied > $requested && abs($applied - $productMinimum) < 0.5
+            ? 'A Real Vida ajustou o capital para o mínimo do produto: ' . ProductLimits::euros($productMinimum) . '.'
+            : sprintf(
+                'A Real Vida ajustou o capital seguro de %s para %s.',
+                ProductLimits::euros($requested),
+                ProductLimits::euros($applied)
+            );
+
+        Log::info('Capital ajustado pela seguradora', ['requested' => $requested, 'applied' => $applied]);
+
+        return [
+            'requested' => $whole($requested),
+            'applied'   => $whole($applied),
+            'message'   => $message,
         ];
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($message, $prefix)) {
-                return substr($message, strlen($prefix));
+    }
+
+    /** The 422 shape every simulator validation answers with (same as validateHealthRequest). */
+    private function validationFailure(\Illuminate\Validation\Validator $validator, ?string $errorType = null): \Illuminate\Http\JsonResponse
+    {
+        $payload = [
+            'success' => false,
+            'error'   => $validator->errors()->first(),
+            'errors'  => $validator->errors()->toArray(),
+        ];
+        if ($errorType !== null) {
+            $payload['error_type'] = $errorType;
+        }
+
+        return response()->json($payload, 422);
+    }
+
+    /**
+     * Age rule shared by the Vida Pleno and Acidentes Pessoais validations
+     * (LF-1153). Only runs when the date itself passed `date`; the limits are
+     * ProductLimits' (a confirmar com a Real Vida, LF-100173 §8).
+     */
+    private function addAgeError(\Illuminate\Validation\Validator $validator, string $field, mixed $birthDate, int $min, int $max): void
+    {
+        if ($validator->errors()->has($field) || $birthDate === null || $birthDate === '') {
+            return;
+        }
+
+        $age = ProductLimits::ageAt($birthDate);
+        if ($age === null || $age < $min || $age > $max) {
+            $validator->errors()->add($field, ProductLimits::ageLimitMessage($min, $max));
+        }
+    }
+
+    /**
+     * Server-side rules for the Acidentes Pessoais simulator (LF-1153) —
+     * PUBLIC **and** internal.
+     *
+     * The APG API validates the birth date itself but answers with a code the
+     * visitor cannot read — and it accepted an 11-year-old. Same pattern as the
+     * health simulator (LF-100177): shape and age are checked here, before a
+     * Real Vida token is spent; the enums are the QuoteRequestV2Dto's.
+     *
+     * OS LIMITES DE IDADE VALEM PARA TODA A GENTE, o simulador interno
+     * incluído (decisão do André, 22/09/2026 — reverte o M3 da revisão). A
+     * razão é a emissão: uma cotação fora dos limites de subscrição NÃO é
+     * emitível, e um consultor que a apresente ao cliente só descobre o
+     * problema na emissão, quando já prometeu um preço. Barrar na simulação é
+     * barato; desfazer uma promessa não é. A FORMA (LOW-4 da revisão) era já
+     * validada nos dois lados: um POST sem `birthday`/`payment`/`version`
+     * rebentava dentro do construtor do payload e saía como 503 «seguradora
+     * indisponível» (mais um evento no GlitchTip) por um erro de input.
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validatePersonalAccidentsRequest(Request $request)
+    {
+        $data = $request->all();
+
+        $validator = Validator::make($data, [
+            'birthday'       => ['required', 'string', 'date'],
+            'payment'        => ['required', Rule::in([65, 77, 83, 84])],
+            'version'        => ['required', Rule::in([29, 30])],
+            'professionCode' => ['nullable', 'integer', 'between:1,999'],
+            'professionRisk' => ['nullable', 'integer'],
+            'quoteQuestions' => ['nullable', 'array'],
+        ], [
+            'birthday.required'  => 'Introduza a data de nascimento',
+            'birthday.string'    => 'Introduza uma data de nascimento válida',
+            'birthday.date'      => 'Introduza uma data de nascimento válida',
+            'payment.required'   => 'Selecione o tipo de pagamento',
+            'payment.in'         => 'Selecione o tipo de pagamento',
+            'version.required'   => 'Selecione a versão do seguro',
+            'version.in'         => 'Selecione a versão do seguro',
+            'professionCode.integer' => 'Selecione uma profissão válida',
+            'professionCode.between' => 'Selecione uma profissão válida',
+            'professionRisk.integer' => 'Selecione uma profissão válida',
+            'quoteQuestions.array'   => 'Questionário inválido',
+        ]);
+
+        // A idade corre SEMPRE — público e interno (ver o docblock).
+        $validator->after(function ($validator) use ($data) {
+            $this->addAgeError(
+                $validator,
+                'birthday',
+                $data['birthday'] ?? null,
+                ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE,
+                ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE
+            );
+        });
+
+        return $validator->fails() ? $this->validationFailure($validator) : null;
+    }
+
+    /**
+     * Server-side rules for the Vida Pleno simulator (LF-1153 age, LF-1154
+     * capital). Only the fields the two cards are about — the fulllife API
+     * validates the rest and its refusal now arrives as a readable 422.
+     *
+     * A fronteira entre público e interno é UMA e está no argumento:
+     *
+     *  - IDADE: vale nos dois (decisão do André, 22/09/2026 — reverte o M3 da
+     *    revisão). Uma cotação fora dos limites de subscrição não é emitível,
+     *    e o erro aparecia só na emissão, caro de desfazer;
+     *  - CAPITAL MÍNIMO: só no público (`$withCapitalMinimum`). Este chão é da
+     *    SEGURADORA, não nosso — ela sobe sozinha o que vem abaixo dele (ver o
+     *    docblock de ProductLimits::VIDA_PLENO_MIN_CAPITAL). O que o LF-1154
+     *    proibiu foi a nossa subida SILENCIOSA de 100 000 → 120 000 com a
+     *    página a mostrar o ajustado como se fosse o pedido. Ao visitante
+     *    respondemos antes de gastar um token (422 no campo `capital` + dica no
+     *    formulário); ao staff deixamos a seguradora ajustar e dizemos o que
+     *    ela fez (`capital_adjustment`), que é como se observa a fronteira real
+     *    do produto sem martelar a API.
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validateVPRequest(Request $request, bool $withCapitalMinimum = true)
+    {
+        $data = $request->all();
+        $twoInsured = is_numeric($data['numberOfInsurances'] ?? null) && (int) $data['numberOfInsurances'] === 2;
+
+        $validator = Validator::make($data, [
+            'numberOfInsurances' => ['nullable', Rule::in([1, 2])],
+            'birthDay1Insurance' => ['required', 'string', 'date'],
+            'birthDay2Insurance' => [Rule::requiredIf($twoInsured), 'nullable', 'string', 'date'],
+            'capital'            => $withCapitalMinimum
+                ? ['required', 'numeric', 'min:' . ProductLimits::VIDA_PLENO_MIN_CAPITAL]
+                : ['required', 'numeric'],
+        ], [
+            'numberOfInsurances.in'       => 'Selecione o número de pessoas seguras',
+            'birthDay1Insurance.required' => 'Introduza a data de nascimento do 1.º titular',
+            'birthDay1Insurance.string'   => 'Introduza uma data de nascimento válida para o 1.º titular',
+            'birthDay1Insurance.date'     => 'Introduza uma data de nascimento válida para o 1.º titular',
+            'birthDay2Insurance.required' => 'Introduza a data de nascimento do 2.º titular',
+            'birthDay2Insurance.string'   => 'Introduza uma data de nascimento válida para o 2.º titular',
+            'birthDay2Insurance.date'     => 'Introduza uma data de nascimento válida para o 2.º titular',
+            'capital.required'            => 'Introduza o capital seguro',
+            'capital.numeric'             => 'Introduza o capital seguro',
+            'capital.min'                 => 'O capital mínimo deste produto é ' . ProductLimits::euros(ProductLimits::VIDA_PLENO_MIN_CAPITAL) . '.',
+        ]);
+
+        $validator->after(function ($validator) use ($data, $twoInsured) {
+            $this->addAgeError($validator, 'birthDay1Insurance', $data['birthDay1Insurance'] ?? null, ProductLimits::VIDA_PLENO_MIN_AGE, ProductLimits::VIDA_PLENO_MAX_AGE);
+            if ($twoInsured) {
+                $this->addAgeError($validator, 'birthDay2Insurance', $data['birthDay2Insurance'] ?? null, ProductLimits::VIDA_PLENO_MIN_AGE, ProductLimits::VIDA_PLENO_MAX_AGE);
             }
+        });
+
+        if ($validator->fails()) {
+            // `capital_invalid` is what SimulatorVP.jsx already knows how to
+            // show inline («Capital não suportado» + suggestion).
+            return $this->validationFailure($validator, $validator->errors()->has('capital') ? 'capital_invalid' : null);
         }
 
-        // Generic connectivity error — surface a safe message
-        if (str_contains($message, 'cURL') || str_contains($message, 'Connection') || str_contains($message, 'timed out')) {
-            return 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.';
-        }
+        return null;
+    }
 
-        return $message;
+    /**
+     * Vida Pleno page props (LF-1153 / LF-1154).
+     *
+     * A dica de idade vai aos DOIS formulários — o limite é o mesmo para toda
+     * a gente, e quem cota tem de o ler ANTES de submeter (é esse o ponto de
+     * barrar na simulação em vez de na emissão). A dica do capital mínimo é só
+     * do público: no interno não há esse portão, quem ajusta é a seguradora e
+     * o que se mostra é o ajuste que ela fez.
+     */
+    private function vpLimitsProps(bool $withMinCapital): array
+    {
+        return ($withMinCapital ? ['minCapital' => ProductLimits::VIDA_PLENO_MIN_CAPITAL] : []) + [
+            'ageLimits'  => ['min' => ProductLimits::VIDA_PLENO_MIN_AGE, 'max' => ProductLimits::VIDA_PLENO_MAX_AGE],
+        ];
+    }
+
+    /** Acidentes Pessoais page props (LF-1153): a dica de idade vale nos dois formulários. */
+    private function personalAccidentsLimitsProps(): array
+    {
+        return [
+            'ageLimits' => ['min' => ProductLimits::PERSONAL_ACCIDENTS_MIN_AGE, 'max' => ProductLimits::PERSONAL_ACCIDENTS_MAX_AGE],
+        ];
     }
 
     /**
      * Server-side rules for the health simulator (LF-100177).
      *
-     * These mirror the rules `SimulatorHealth.jsx` / `SimulatorHealthRVS.jsx`
-     * already enforce in the browser — the Real Vida API itself validates
+     * These mirror the rules `SimulatorHealth.jsx`
+     * already enforces in the browser — the Real Vida API itself validates
      * nothing (it quoted a 70-year-old policyholder and two spouses during the
      * LF-100173 review), so without this any direct POST got a quote the
      * commercial table does not allow.
@@ -480,10 +823,23 @@ class SimulateController extends Controller
                 'status' => $response->status(),
                 'body' => $response->body()
             ]);
-            throw new \Exception('Failed to retrieve token: HTTP ' . $response->status() . ' - ' . $response->body());
+
+            // LOW-3: 5xx é a seguradora em baixo (não reportado); um 4xx é o
+            // nosso lado do contrato (credenciais) e continua a ir para o
+            // GlitchTip.
+            if ($response->serverError()) {
+                throw $this->insurerUnavailable('Authentication', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('Failed to retrieve token: HTTP ' . $response->status());
+        } catch (InsurerUnavailableException $e) {
+            throw $e;
+        } catch (ConnectionException $e) {
+            Log::error("Token retrieval error: " . $e->getMessage());
+            throw $this->insurerUnavailable('Authentication', null, null, $e);
         } catch (\Exception $e) {
             Log::error("Token retrieval error: " . $e->getMessage());
-            throw new \Exception('Error fetching token: ' . $e->getMessage());
+            throw new \RuntimeException('Error fetching token: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -527,13 +883,12 @@ class SimulateController extends Controller
             }
         }
 
-        // Use NUMBERS (not strings) - matching working Postman payload
-        // If capital < 120000, send 120000 to API (minimum required), but keep original in formData for storage
+        // Use NUMBERS (not strings) - matching working Postman payload.
+        // LF-1154: this used to raise anything below 120 000 to 120 000 in
+        // silence; the minimum is now validateVPRequest's job (422 with the
+        // value), and what passed validation is sent as requested.
         if (isset($formData['capital'])) {
-            $originalCapital = (int)$formData['capital'];
-            $apiCapital = $originalCapital < 120000 ? 120000 : $originalCapital;
-            $filteredFormData['capital'] = $apiCapital;
-            // Keep original capital in formData for storage (will be saved correctly)
+            $filteredFormData['capital'] = (int)$formData['capital'];
         }
 
         // Always set deadLine to 1 since API only provides for one year
@@ -671,16 +1026,28 @@ class SimulateController extends Controller
 
             Log::info("VP API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response and detect specific error type for richer frontend feedback
-            $responseBody = $response->body();
-            $this->lastApiErrorType = $this->detectErrorType($responseBody);
-            $errorMessage = $this->parseApiError($responseBody);
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling VP API: ' . $e->getMessage());
+            // A 4xx is the insurer refusing a field (422 for the visitor);
+            // a 5xx is the insurer down (503) — LF-1153.
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
             }
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('VP', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('VP API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('VP', null, null, $e);
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling VP API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -751,14 +1118,26 @@ class SimulateController extends Controller
 
             Log::info("Health API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response
-            $errorMessage = $this->parseApiError($response->body());
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling Health API: ' . $e->getMessage());
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
             }
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('Health', $response->status(), $response->body());
+            }
+
+            throw new \RuntimeException('Health API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('Health', null, null, $e);
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling Health API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -870,31 +1249,29 @@ class SimulateController extends Controller
 
             Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response));
 
-            // Parse error response
-            $responseBody = $response->body();
-            $errorMessage = $this->parseApiError($responseBody);
-
-            // If error message is empty, try to get more details
-            if (empty($errorMessage) || $errorMessage === '') {
-                $errorMessage = 'Unknown error';
-                if (!empty($responseBody)) {
-                    $decoded = json_decode($responseBody, true);
-                    if ($decoded) {
-                        $errorMessage = json_encode($decoded);
-                    } else {
-                        $errorMessage = $responseBody;
-                    }
-                } else {
-                    $errorMessage = "HTTP " . $response->status() . " - Empty response body";
-                }
+            // LF-1153 — «Erro de validação (código: 1002) - Campo: Birthday»
+            // came out of here as a 500. A 4xx is the insurer refusing a field
+            // (422, translated); a 5xx is the insurer down (503).
+            if (in_array($response->status(), [400, 422], true)) {
+                throw $this->insurerRejection($response);
+            }
+            // MED (revisão 3 do #337): só 5xx e 401 são «a seguradora em
+            // baixo». Tudo o resto — 404 (mudaram a rota, ou escrevemos mal o
+            // URL), 405 (verbo errado), 429 — é um bug NOSSO e tem de ser
+            // reportado, senão desaparece com a cara do fornecedor, que era
+            // exactamente o que o M2 veio impedir.
+            if ($this->isInsurerOutage($response->status())) {
+                throw $this->insurerUnavailable('Personal Accidents', $response->status(), $response->body());
             }
 
-            throw new \Exception('API call failed: ' . $errorMessage);
-        } catch (\Exception $e) {
-            if (strpos($e->getMessage(), 'API call failed') === false) {
-                throw new \Exception('Error calling Personal Accidents API: ' . $e->getMessage());
-            }
+            throw new \RuntimeException('Personal Accidents API HTTP ' . $response->status() . ': ' . Str::limit($response->body(), 300));
+        } catch (InsurerRejectedSimulationException|InsurerUnavailableException $e) {
             throw $e;
+        } catch (ConnectionException $e) {
+            // Ligação recusada / timeout: também é o fornecedor.
+            throw $this->insurerUnavailable('Personal Accidents', null, null, $e);
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Error calling Personal Accidents API: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -907,7 +1284,62 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVH($formData)
     {
-        return app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+        try {
+            $result = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->simulate($formData);
+        } catch (InsurerHttpException $e) {
+            // Mesmo critério dos outros três simuladores, agora pelo ESTADO
+            // HTTP e não por um prefixo de mensagem (revisão 3 do #337): o VH
+            // classificava por texto e, com o serviço a re-embrulhar tudo, até
+            // um 400 saía como «seguradora indisponível» — enquanto os irmãos
+            // o transformavam num 422 legível.
+            if (in_array($e->status, [400, 422], true)) {
+                throw new InsurerRejectedSimulationException(
+                    $this->parseApiError($e->body),
+                    Str::limit($e->body, 500),
+                    // Mesmo `error_type` que os irmãos (o SimulatorVP.jsx usa-o
+                    // nas dicas inline). O corpo do VH é XML, por isso na
+                    // prática dá quase sempre null — mas o critério é o mesmo,
+                    // e se um dia a Real Vida devolver JSON aqui, funciona.
+                    $this->detectErrorType($e->body),
+                    $e->status,
+                );
+            }
+
+            if ($this->isInsurerOutage($e->status)) {
+                throw $this->insurerUnavailable('VH', $e->status, $e->body, $e);
+            }
+
+            // 404 / 405 / 429: bug nosso, reportado.
+            throw $e;
+        } catch (ConnectionException $e) {
+            throw $this->insurerUnavailable('VH', null, null, $e);
+        }
+
+        // parseSoapResponse() answers ['error' => …] instead of throwing when
+        // the XML cannot be read; that is not a quote and must not be saved
+        // or shown as one (LF-1153).
+        if (isset($result['error']) && ! isset($result['sucesso'])) {
+            throw new \RuntimeException('VH API answer could not be parsed: ' . $result['error']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * LF-1154 (c) — the RVH SOAP echoes no capital; the first year of the
+     * projection is the capital it actually quoted.
+     */
+    private function vhCapitalAdjustment(array $formData, array $result): ?array
+    {
+        $projection = $result['detalheSimulacaoProjectado'] ?? null;
+        $firstYear = is_array($projection) && isset($projection[0]) && is_array($projection[0]) ? $projection[0] : null;
+
+        return $this->capitalAdjustment(
+            $formData['capitalEmDivida'] ?? null,
+            $firstYear['capital'] ?? null,
+            null,
+            true
+        );
     }
 
     /** Customer-facing names of the insurance simulators, for lead notes. */
@@ -940,16 +1372,36 @@ class SimulateController extends Controller
                 $note .= ' · capital ' . $simulation->capital;
             }
 
-            $lead = LeadCaptureService::capture([
-                // Public website, no login → Centro de Leads da L&F (not the
-                // per-agent microsite).
-                'source' => 'centro_lf',
-                'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
-                'interest' => 'seguro',
-                'email' => $email,
-                'phone' => $phone,
-                'notes' => $note,
-            ]);
+            // LF-100313 — uma simulação aberta a partir de um microsite
+            // (?consultor={slug}, guardado no form_data) é do dono dele, como
+            // o formulário do microsite: source=microsite, owner e consultor
+            // = o agente, fora do pool. O slug é resolvido aqui, com a mesma
+            // guarda da página do microsite; inválido ou de quem já não vende
+            // → a lead vai para o Centro de Leads como qualquer outra.
+            $agent = \App\Models\User::findMicrositeAgent($simulation->form_data['consultor'] ?? null);
+
+            $lead = LeadCaptureService::capture($agent
+                ? [
+                    // Sem capture_channel: o canal restringe o dedupe às leads
+                    // do centro sem dono (LF-100248), e esta tem dono — o
+                    // dedupe é o do microsite, por dono.
+                    'source' => 'microsite',
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                    'owner_id' => $agent->id,
+                    'assigned_consultant_id' => $agent->id,
+                ]
+                : [
+                    // Public website, no login → Centro de Leads da L&F.
+                    'source' => 'centro_lf',
+                    'capture_channel' => Lead::CHANNEL_SITE_INSURANCE_SIMULATOR,
+                    'interest' => 'seguro',
+                    'email' => $email,
+                    'phone' => $phone,
+                    'notes' => $note,
+                ]);
 
             if ($lead) {
                 $simulation->forceFill(['lead_id' => $lead->id])->save();
@@ -971,11 +1423,40 @@ class SimulateController extends Controller
      */
     private function leadAssignee(?Lead $lead): ?\App\Models\User
     {
-        if (! $lead || $lead->wasRecentlyCreated || ! $lead->assigned_consultant_id) {
+        if (! $lead || ! $lead->assigned_consultant_id) {
+            return null;
+        }
+        // LF-100313 — uma lead acabada de criar só tem consultor quando veio
+        // de um microsite (as do centro nascem no pool, sem ninguém): esse
+        // consultor é o dono e é ele quem tem de saber.
+        if ($lead->wasRecentlyCreated && $lead->source !== 'microsite') {
             return null;
         }
 
         return \App\Models\User::find($lead->assigned_consultant_id);
+    }
+
+    /**
+     * Revisão do #381 — avisos ao consultor da lead (lead nova, «quer ser
+     * contactado»). Estas notificações vão por mail E database
+     * (BaseNotification::via), e o notify() directo saltava o interruptor do
+     * tipo nas Definições de Email. Com o LF-100313 toda a lead de microsite
+     * nasce com consultor e passa por aqui, por isso o email obedece ao
+     * interruptor; o sino (database) fica sempre, porque não é email.
+     */
+    private function notifyLeadAssignee(?\App\Models\User $assignee, \App\Notifications\BaseNotification $notification, string $typeKey): void
+    {
+        if (! $assignee) {
+            return;
+        }
+
+        if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+            $assignee->notify($notification);
+
+            return;
+        }
+
+        \Illuminate\Support\Facades\Notification::sendNow($assignee, $notification, ['database']);
     }
 
     // Public route methods
@@ -1033,7 +1514,9 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ];
+            // A dica de idade também aqui: o limite é o mesmo do público (o
+            // capital mínimo não — ver vpLimitsProps).
+        ] + $this->vpLimitsProps(withMinCapital: false);
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1069,7 +1552,7 @@ class SimulateController extends Controller
         $props = [
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
-        ];
+        ] + $this->personalAccidentsLimitsProps();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1092,6 +1575,15 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        // Os limites de IDADE valem aqui como no público (decisão do André,
+        // 22/09/2026): quem cota fora deles produz uma proposta que não pode
+        // ser emitida, e o erro só aparecia na emissão. O capital mínimo NÃO:
+        // esse chão é da seguradora, que o aplica sozinha, e o que o staff
+        // recebe é o `capital_adjustment` a dizer o que ela fez.
+        if ($validationError = $this->validateVPRequest($request, withCapitalMinimum: false)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1103,15 +1595,10 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->capitalAdjustment($request->input('capital'), $result['capital'] ?? null, ProductLimits::VIDA_PLENO_MIN_CAPITAL),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VP Simulation Error: " . $e->getMessage());
-            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $errorMessage,
-                'error_type' => $this->lastApiErrorType,
-            ], 422);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VP Simulation Error');
         }
     }
 
@@ -1147,12 +1634,8 @@ class SimulateController extends Controller
             $response['simulation_id'] = $simulation ? $simulation->id : null;
 
             return response()->json($response, 200);
-        } catch (\Exception $e) {
-            Log::error("Health Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health Simulation Error');
         }
     }
 
@@ -1197,13 +1680,10 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->vhCapitalAdjustment($request->all(), $result),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VH Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VH Simulation Error');
         }
     }
 
@@ -1363,6 +1843,13 @@ class SimulateController extends Controller
     {
         Log::info("Personal Accidents Simulation Request", $this->simulationLogContext($request->all()));
 
+        // Mesma validação do público — forma (LOW-4) E limites de idade
+        // (decisão do André, 22/09/2026): uma cotação fora dos limites de
+        // subscrição não é emitível, e o consultor só o descobria na emissão.
+        if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 
@@ -1384,13 +1871,19 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Personal Accidents Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Personal Accidents Simulation Error');
         }
+    }
+
+    /** A premium the API serialised as a number or numeric string, rounded to the column's 2 decimals; null otherwise. */
+    private function premiumValue(mixed $value): ?float
+    {
+        if (is_bool($value) || ! is_numeric($value) || (float) $value <= 0 || ! is_finite((float) $value)) {
+            return null;
+        }
+
+        return round((float) $value, 2);
     }
 
     /**
@@ -1420,6 +1913,23 @@ class SimulateController extends Controller
                     $healthPremium = HealthPlanPremium::summary($apiResponse);
                     $premiumTotal = $healthPremium['annual'];
                     $premiumFractioned = $healthPremium['monthly'];
+                }
+
+                // LF-100259 — same story for Vida Pleno: the fulllife answer
+                // names its premiums `premioTotal` (the year, what the result
+                // table shows as «Prémio Total») and `premioTotalFrac` (the
+                // instalment on the button), neither on the generic list.
+                if ($simulationType === 'vp') {
+                    $premiumTotal = $this->premiumValue($apiResponse['premioTotal'] ?? null);
+                    $premiumFractioned = $this->premiumValue($apiResponse['premioTotalFrac'] ?? null);
+                }
+
+                // LF-100259 — and for Acidentes Pessoais, whose answer is a
+                // plan per size: cheapest plan, annualised by the payment code.
+                if ($simulationType === 'personal-accidents') {
+                    $paPremium = PersonalAccidentsPremium::summary($apiResponse, $formData['payment'] ?? null);
+                    $premiumTotal = $paPremium['annual'];
+                    $premiumFractioned = $paPremium['fractioned'];
                 }
             }
 
@@ -1502,7 +2012,7 @@ class SimulateController extends Controller
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
                     \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -1514,6 +2024,19 @@ class SimulateController extends Controller
             // Don't throw - simulation should still work even if saving fails
             return null;
         }
+    }
+
+    /**
+     * LF-100313 — o consultor do microsite de onde o visitante veio
+     * (?consultor={slug}), para o simulador o levar no POST. Só o slug e o
+     * nome — o que a página pública do microsite já mostra. Slug inválido ou
+     * de quem já não vende → null, e a simulação segue para o centro.
+     */
+    private function micrositeConsultorProp(): ?array
+    {
+        $agent = \App\Models\User::findMicrositeAgent(request()->query('consultor'));
+
+        return $agent ? ['slug' => $agent->microsite_slug, 'name' => $agent->name] : null;
     }
 
     // Public route methods
@@ -1530,7 +2053,9 @@ class SimulateController extends Controller
             // o Débito Directo. Filtra-se aqui (em vez de apagar a linha) para não
             // partir simulações/propostas antigas que ainda referenciem o rv_code.
             'paymentOptions' => PaymentOption::where('name', '!=', 'Multibanco')->get()
-        ];
+        ] + $this->vpLimitsProps(withMinCapital: true);
+
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1548,6 +2073,8 @@ class SimulateController extends Controller
             'defaultEuribor' => $defaultEuribor,
         ];
 
+        $props['consultor'] = $this->micrositeConsultorProp();
+
         return Inertia::render('Simulate/Index', $props);
     }
 
@@ -1560,28 +2087,7 @@ class SimulateController extends Controller
             'familyRelationships' => FamilyRelationship::all()
         ];
 
-        return Inertia::render('Simulate/Index', $props);
-    }
-
-    public function healthRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'familyRelationships' => FamilyRelationship::all()
-        ];
-
-        return Inertia::render('Simulate/Index', $props);
-    }
-
-    public function healthPublicRVS()
-    {
-        $props = [
-            'title' => 'Simular health',
-            'type' => 'health-rvs',
-            'isPublic' => true,
-            'familyRelationships' => FamilyRelationship::all()
-        ];
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1592,7 +2098,9 @@ class SimulateController extends Controller
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
             'isPublic' => true,
-        ];
+        ] + $this->personalAccidentsLimitsProps();
+
+        $props['consultor'] = $this->micrositeConsultorProp();
 
         return Inertia::render('Simulate/Index', $props);
     }
@@ -1615,6 +2123,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateVPRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1635,15 +2147,12 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                // LF-1154 — the visitor is told when the insurer quoted a
+                // different capital from the one asked for.
+                'capital_adjustment' => $this->capitalAdjustment($request->input('capital'), $result['capital'] ?? null, ProductLimits::VIDA_PLENO_MIN_CAPITAL),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VP Public Simulation Error: " . $e->getMessage());
-            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $errorMessage,
-                'error_type' => $this->lastApiErrorType,
-            ], 422);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VP Public Simulation Error');
         }
     }
 
@@ -1697,13 +2206,10 @@ class SimulateController extends Controller
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
+                'capital_adjustment' => $this->vhCapitalAdjustment($request->all(), $result),
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("VH Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'VH Public Simulation Error');
         }
     }
 
@@ -1749,104 +2255,8 @@ class SimulateController extends Controller
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Health Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
-        }
-    }
-
-    public function simulateHealthRVS(Request $request)
-    {
-        Log::info("Health RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation('health', $request->all(), $result, false);
-
-            $response = is_array($result) ? $result : ['data' => $result];
-            $response['simulation_id'] = $simulation ? $simulation->id : null;
-
-            return response()->json($response, 200);
-        } catch (\Exception $e) {
-            Log::error("Health RVS Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
-        }
-    }
-
-    public function simulateHealthPublicRVS(Request $request)
-    {
-        Log::info("Health Public RVS Simulation Request", $this->simulationLogContext($request->all()));
-
-        // Validate NIF if provided
-        $nifError = $this->validateNIF(
-            $request->input('policyHolderNIF'),
-            $request->boolean('policyHolderNIFIsForeign'),
-            true // NIF is optional
-        );
-        if ($nifError) {
-            return response()->json([
-                'success' => false,
-                'error' => $nifError,
-            ], 400);
-        }
-
-        if ($validationError = $this->validateHealthRequest($request)) {
-            return $validationError;
-        }
-
-        try {
-            $token = $this->getRVToken('health');
-            $result = $this->getSimulationResultForHealth($request->all(), $token);
-
-            // Save simulation
-            $simulation = $this->saveSimulation(
-                'health',
-                $request->all(),
-                $result,
-                true,
-                $request->input('email'),
-                $request->input('phone'),
-                $request->boolean('marketing_consent')
-            );
-
-            return response()->json([
-                'success' => true,
-                'data' => $result,
-                'simulation_token' => $simulation ? $simulation->public_token : null,
-                'simulation_id' => $simulation ? $simulation->id : null,
-            ], 200);
-        } catch (\Exception $e) {
-            Log::error("Health Public RVS Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Health Public Simulation Error');
         }
     }
 
@@ -1870,6 +2280,12 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        // LF-1153 — age and shape are checked here, before a token is spent;
+        // the insurer's own refusal comes back as a 422 in Portuguese.
+        if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
             $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
@@ -1891,12 +2307,8 @@ class SimulateController extends Controller
                 'simulation_token' => $simulation ? $simulation->public_token : null,
                 'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
-        } catch (\Exception $e) {
-            Log::error("Personal Accidents Public Simulation Error: " . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+        } catch (\Throwable $e) {
+            return $this->simulationFailure($e, 'Personal Accidents Public Simulation Error');
         }
     }
 
@@ -2119,8 +2531,29 @@ class SimulateController extends Controller
             })
             ->firstOrFail();
 
+        // LF-100331 — uma simulação feita a partir de um microsite guarda o
+        // slug do consultor no form_data (?consultor={slug}, LF-100313). O
+        // slug não é um dado do cliente nem se lê: sai da lista de campos e
+        // volta como o NOME do consultor. Esta vista é um registo interno:
+        // quem pediu a simulação foi aquele consultor, por isso o nome
+        // resolve-se SÓ pelo slug (único na tabela), mesmo que ele já não
+        // venda; micrositeConsultorActive diz se o microsite ainda está vivo
+        // (hasLiveMicrosite, a regra da página pública). Slug desconhecido →
+        // sem linha. Só a resposta muda; a BD fica como está.
+        $formData = is_array($simulation->form_data) ? $simulation->form_data : [];
+        $slug = $formData['consultor'] ?? null;
+        $micrositeAgent = is_string($slug) && $slug !== ''
+            ? \App\Models\User::where('microsite_slug', $slug)->first()
+            : null;
+        if (array_key_exists('consultor', $formData)) {
+            unset($formData['consultor']);
+            $simulation->form_data = $formData;
+        }
+
         return Inertia::render('Simulations/View', [
             'simulation' => $simulation,
+            'micrositeConsultorName' => $micrositeAgent?->name,
+            'micrositeConsultorActive' => (bool) $micrositeAgent?->hasLiveMicrosite(),
         ]);
     }
 
@@ -2191,7 +2624,6 @@ class SimulateController extends Controller
                     'phone' => $phone ?? $fresh->phone,
                     'wants_contact' => true,
                 ])->save();
-                $simulation->setRawAttributes($fresh->getAttributes(), true);
 
                 \App\Models\MarketingConsent::record(
                     \App\Models\MarketingConsent::SOURCE_SIMULATOR,
@@ -2203,11 +2635,18 @@ class SimulateController extends Controller
                 // A lead nasce aqui quando ainda não existe (fluxo novo: o
                 // quote correu sem contacto) — espelha o que saveSimulation()
                 // fazia no passo 1. Sem contacto continua a não haver lead.
-                if (!$fresh->lead_id && ($fresh->email || $fresh->phone)) {
-                    return $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone);
-                }
+                $lead = (!$fresh->lead_id && ($fresh->email || $fresh->phone))
+                    ? $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone)
+                    : $fresh->lead;
 
-                return $fresh->lead;
+                // A cópia para $simulation vem DEPOIS de a lead ficar gravada:
+                // copiada antes, levava lead_id a null e o resto do pedido
+                // (nota «Pediu para ser contactado», aviso ao consultor) não
+                // via a lead criada pelo modal.
+                $simulation->setRawAttributes($fresh->getAttributes(), true);
+                $simulation->setRelation('lead', $lead);
+
+                return $lead;
             });
             if ($lead) {
                 $alert = [
@@ -2221,7 +2660,7 @@ class SimulateController extends Controller
                 $assignee = $this->leadAssignee($lead);
                 \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
                 try {
-                    $assignee?->notify(new \App\Notifications\NewLeadCreatedNotification($alert, $simulation));
+                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Throwable $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }
@@ -2243,7 +2682,8 @@ class SimulateController extends Controller
                     'note',
                     null,
                     'Pediu para ser contactado após a simulação de ' . $this->simulationTypeLabel($simulation->simulation_type) . '.',
-                    ['source' => 'centro_lf', 'simulation_id' => $simulation->id],
+                    // LF-100313 — a origem é a da lead (microsite ou centro).
+                    ['source' => $simulation->lead?->source ?? 'centro_lf', 'simulation_id' => $simulation->id],
                 );
             } catch (\Throwable $e) {
                 Log::warning('Failed to note the contact request on the lead: ' . $e->getMessage(), [
@@ -2264,7 +2704,7 @@ class SimulateController extends Controller
                     ? \App\Models\User::find($lead->assigned_consultant_id)
                     : null;
                 \App\Services\EmailNotificationService::send('lead_wants_contact', $alert, $simulation, null, $assignee?->id);
-                $assignee?->notify(new \App\Notifications\LeadWantsContactNotification($alert, $simulation));
+                $this->notifyLeadAssignee($assignee, new \App\Notifications\LeadWantsContactNotification($alert, $simulation), 'lead_wants_contact');
             } catch (\Exception $e) {
                 Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
             }

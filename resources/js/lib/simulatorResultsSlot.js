@@ -96,3 +96,25 @@ export function resultSkeletonClasses({
             : `grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 ${motion}`,
     };
 }
+
+/**
+ * LF-100310 — o token que o pedido de contacto (`useContactPreference`) recebe.
+ *
+ * Só há pedido de contacto enquanto o slot MOSTRA resultados. O formulário fica
+ * visível por cima dos resultados, e re-submeter não desliga `isResult`: durante
+ * o loading (skeleton) e depois de uma falha de rede (painel de erro) o
+ * `isResult` continua a true com o token da simulação ANTERIOR. Ligado a
+ * `isResult`, o temporizador de 20 s continuava a correr e abria o «Deseja ser
+ * contactado?» por cima do skeleton ou do erro, a gravar contra uma simulação
+ * que já não estava no ecrã. Ligado ao slot, sair de 'results' limpa o
+ * temporizador e a resposta; o token novo recomeça o ciclo.
+ *
+ * @param {{isPublic: boolean, slot: 'idle'|'loading'|'error'|'results', resultData: any}} s
+ * @returns {string|null}
+ */
+export function contactPromptToken({ isPublic, slot, resultData }) {
+    if (!isPublic || slot !== 'results') {
+        return null;
+    }
+    return resultData?.simulation_token || null;
+}
