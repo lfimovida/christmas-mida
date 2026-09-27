@@ -34,6 +34,10 @@ export default function ContractsDashboard({ resultados }) {
         });
     };
 
+    // O mês aplicado sobrevive a um recarregamento (está no URL); o selector mostra-o.
+    const appliedMonth = Number(new URLSearchParams(window.location.search).get("emissoes_month"));
+    const emissoesMonthLabel = Object.keys(MONTHS).find((label) => MONTHS[label] === appliedMonth);
+
     const openLibrary = (filters) => {
         router.get(route("consultant-contracts.index"), filters);
     };
@@ -81,7 +85,7 @@ export default function ContractsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
-                        <MonthSelect onRangeSelect={selectEmissoesMonth} />
+                        <MonthSelect onRangeSelect={selectEmissoesMonth} value={emissoesMonthLabel} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {emissoes.map((item, index) => (
