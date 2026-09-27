@@ -243,6 +243,7 @@ class ContractsDashboardLibraryTest extends TestCase
     public function test_a_team_director_contract_can_be_uploaded_to_the_private_disk(): void
     {
         Storage::fake('private');
+        Storage::fake('public');
         $director = $this->person('Diretora Por Carregar', 'TeamDirector');
 
         $this->actingAs($this->ceo)
@@ -255,8 +256,10 @@ class ContractsDashboardLibraryTest extends TestCase
         $this->assertSame(ConsultantContract::STATUS_FINALIZADO, $contract->status);
         $this->assertSame('contrato-digitalizado.pdf', $contract->original_name);
         Storage::disk('private')->assertExists($contract->file_path);
+        // Revisão #416: o ficheiro existe no privado (âncora acima); o público fica vazio.
+        $this->assertSame([], Storage::disk('public')->allFiles());
 
-        // Quem não tem cargo da biblioteca continua fora (404), e o disco público nunca é usado.
+        // Quem não tem cargo da biblioteca continua fora (404).
         $financial = $this->person('Diretora Financeira', 'FinancialDirector');
         $this->actingAs($this->ceo)->get(route('consultant-contracts.show', $financial->id))->assertNotFound();
     }
@@ -267,5 +270,105 @@ class ContractsDashboardLibraryTest extends TestCase
         $consultant = $this->person('Consultor Curioso', 'Consultant');
 
         $this->actingAs($consultant)->get(route('consultant-contracts.index'))->assertRedirect();
+    }
+
+    /**
+     * Revisão #416 — todos os cartões, não só um: para cada cartão de «Por
+     * cargo» e de «Mediadores», a página aberta com os filtros que o cartão
+     * envia (Contracts.jsx: {cargo} e {cargo: Consultant, estado}) lista
+     * exatamente o número que o cartão mostra.
+     */
+    public function test_every_card_matches_the_list_it_opens(): void
+    {
+        $this->seedLibrary();
+
+        $blocks = $this->actingAs($this->ceo)->get(route('dashboard.contracts'))
+            ->viewData('page')['props']['resultados'];
+
+        $this->assertCount(3, $blocks['porcargo']);
+        foreach ($blocks['porcargo'] as $card) {
+            $page = $this->actingAs($this->ceo)
+                ->get(route('consultant-contracts.index', ['cargo' => $card['role']]))
+                ->viewData('page')['props'];
+            $this->assertSame($card['total'], count($page['consultants']), "total de {$card['role']}");
+            $this->assertSame($card['finalizados'], $page['counts']['finalizado'], "finalizados de {$card['role']}");
+        }
+
+        $this->assertCount(3, $blocks['mediadores']);
+        foreach ($blocks['mediadores'] as $card) {
+            $page = $this->actingAs($this->ceo)
+                ->get(route('consultant-contracts.index', ['cargo' => 'Consultant', 'estado' => $card['status']]))
+                ->viewData('page')['props'];
+            $this->assertSame((int) $card['value'], count($page['consultants']), "mediadores {$card['status']}");
+        }
+    }
+
+    /**
+     * Revisão #416 — um cargo da biblioteca que não exista na tabela roles
+     * (base de dados antiga, cargo renomeado) não pode deitar abaixo o
+     * dashboard nem a página: o cargo aparece a zero.
+     */
+    public function test_a_holder_role_missing_from_the_roles_table_does_not_break_the_screen(): void
+    {
+        $this->person('Consultora Finalizada', 'Consultant');
+        Role::where('name', 'JuniorDistrictDirector')->delete();
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $this->actingAs($this->ceo)->get(route('dashboard.contracts'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.porcargo.0.value', '0 de 1')
+                ->where('resultados.porcargo.2.role', 'JuniorDistrictDirector')
+                ->where('resultados.porcargo.2.value', '0 de 0')
+            );
+
+        $this->actingAs($this->ceo)->get(route('consultant-contracts.index', ['cargo' => 'JuniorDistrictDirector']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.cargo', 'JuniorDistrictDirector')
+                ->where('counts.total', 0)
+            );
+    }
+
+    /**
+     * Revisão #416 — alargar a biblioteca a DE e DDJ não os torna leitores
+     * nem editores: as acções continuam só para CEO e Coordenadora
+     * Administrativa. Âmbito positivo primeiro (a Coordenadora entra e
+     * carrega), depois o DE e o DDJ recusados em cada acção.
+     */
+    public function test_holder_roles_are_in_the_library_but_cannot_use_it(): void
+    {
+        Storage::fake('private');
+        $director = $this->person('Diretor Curioso', 'TeamDirector');
+        $ddj = $this->person('DDJ Curiosa', 'JuniorDistrictDirector');
+        $coordinator = $this->person('Coordenadora Admin', 'AdministrativeCoordinator');
+
+        $this->actingAs($coordinator)->get(route('consultant-contracts.index'))->assertOk();
+        $this->actingAs($coordinator)
+            ->post(route('consultant-contracts.store', $director->id), [
+                'file' => UploadedFile::fake()->create('contrato.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect(route('consultant-contracts.show', $director->id));
+        $path = ConsultantContract::firstWhere('user_id', $director->id)->file_path;
+        Storage::disk('private')->assertExists($path);
+
+        foreach ([$director, $ddj] as $holder) {
+            $this->actingAs($holder)->get(route('consultant-contracts.index'))->assertRedirect();
+            $this->actingAs($holder)->get(route('consultant-contracts.show', $director->id))->assertRedirect();
+            $this->actingAs($holder)->get(route('consultant-contracts.view', $director->id))->assertRedirect();
+            $this->actingAs($holder)
+                ->post(route('consultant-contracts.store', $holder->id), [
+                    'file' => UploadedFile::fake()->create('meu.pdf', 50, 'application/pdf'),
+                ])
+                ->assertRedirect();
+            $this->actingAs($holder)
+                ->patch(route('consultant-contracts.status', $director->id), ['status' => ConsultantContract::STATUS_REJEITADO])
+                ->assertRedirect();
+            $this->actingAs($holder)->delete(route('consultant-contracts.destroy', $director->id))->assertRedirect();
+        }
+
+        $this->assertSame(ConsultantContract::STATUS_FINALIZADO, ConsultantContract::firstWhere('user_id', $director->id)->status);
+        Storage::disk('private')->assertExists($path);
+        $this->assertFalse(ConsultantContract::where('user_id', $ddj->id)->exists());
     }
 }
