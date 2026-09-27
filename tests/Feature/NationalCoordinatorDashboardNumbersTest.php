@@ -523,7 +523,12 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     // Untouched neighbours
     // -------------------------------------------------------------------
 
-    public function test_a_regional_coordinator_still_sees_only_their_own_branch(): void
+    /**
+     * LF-100341 (reunião de 25/09): o Coordenador deixou de ver só o próprio
+     * ramo — lê a rede toda, como o Coordenador Nacional. Com o c2 no ramo
+     * dele, o separador traz também o c1 e o c3, que pendem de outros.
+     */
+    public function test_a_regional_coordinator_now_reads_the_whole_network(): void
     {
         $this->seedNetwork();
 
@@ -532,9 +537,10 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         $this->tab($regional, 'dashboard.cs')->assertInertia(fn (Assert $page) => $page
             ->where('role', 'Coordinator')
-            ->where('resultados.team.network', false)
-            ->where('resultados.team.scope_ids', [$this->c2->id])
-            ->where('resultados.policies.aprovadas', 1)
+            ->where('resultados.team.network', true)
+            ->where('resultados.team.scope_ids', $this->sameIds([$this->c1->id, $this->c2->id, $this->c3->id]))
+            // c1 100 + 200 e c2 300 deste mês (o c3 só tem a do ano passado).
+            ->where('resultados.policies.aprovadas', 3)
         );
     }
 
@@ -974,9 +980,10 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $this->assertSame('personal', $swept['team']['scope']);
 
         // LF-100305: o interruptor "Individual / Com equipa" saiu no #367 e os
-        // separadores de estrutura ficam SEMPRE individuais, também num
-        // separador de ramo. Um team_scope=team antigo é ignorado: o C1 conta
-        // só por ele, e o DDJ pendurado debaixo dele fica no separador dos DDJ's.
+        // separadores de estrutura ficam SEMPRE individuais. Um team_scope=team
+        // antigo é ignorado: o C1 conta só por ele, e o DDJ pendurado debaixo
+        // dele fica no separador dos DDJ's. LF-100341: o Coordenador lê agora a
+        // rede (já não um ramo), e a regra continua a mesma.
         $regional = $this->user('Coordenador Regional', 'Coordinator');
         $this->c1->forceFill(['supervisor_id' => $regional->id])->save();
 
@@ -984,17 +991,19 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             $branch = $this->props($this->tab($regional, 'dashboard.cs', $query))['resultados'];
             $this->assertSame('personal', $branch['team']['scope']);
             // Âncora positiva: o C1 está no âmbito; o DDJ abaixo dele não.
-            $this->assertSame([$this->c1->id], array_values($branch['team']['scope_ids']));
+            $this->assertContains($this->c1->id, $branch['team']['scope_ids']);
+            $this->assertNotContains($this->ddj->id, $branch['team']['scope_ids']);
         }
     }
 
     /**
-     * NETWORK_WIDE_ROLES is one role, and mutating it away stayed green because
-     * TEAM_TAB_ROLES blocks everyone else from these tabs. The CEO does reach
-     * them, so the CEO is the discriminator: they must still get their subtree
-     * until LF-1378 decides otherwise.
+     * NETWORK_WIDE_ROLES is the coordinator roles (LF-100341:
+     * ProductionScope::COORDINATOR_ROLES), and mutating it away stayed green
+     * because TEAM_TAB_ROLES blocks everyone else from these tabs. The CEO does
+     * reach them, so the CEO is the discriminator: they must still get their
+     * subtree until LF-1378 decides otherwise.
      */
-    public function test_only_the_national_coordinator_reads_the_whole_network(): void
+    public function test_only_the_coordinators_read_the_whole_network(): void
     {
         $this->seedNetwork();
 

@@ -16,6 +16,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Support\ProductionScope;
 use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
@@ -1330,10 +1331,17 @@ class DashboardController extends Controller
      * and two coordinators with different branches would see different
      * "national" numbers.
      *
+     * LF-100341 (reunião de 25/09): TODOS os coordenadores — Coordenador,
+     * Coordenador Nacional, Norte e Sul — veem a carteira global de produção da
+     * rede. A lista é a de ProductionScope, a regra única dos coordenadores; o
+     * Coordenador deixou de ver só o próprio ramo. A produção pessoal do CEO
+     * não entra nestes separadores porque cada um lista os detentores de UM
+     * papel da rede comercial (Consultor, DE, DDJ).
+     *
      * The CEO is deliberately NOT here yet: their dashboard is validated under
      * its own card (LF-1378), which decides whether to add 'CEO' to this list.
      */
-    private const NETWORK_WIDE_ROLES = ['NationalCoordinator'];
+    private const NETWORK_WIDE_ROLES = ProductionScope::COORDINATOR_ROLES;
 
     /**
      * Everyone in the company holding one role, whoever they report to.
@@ -1946,9 +1954,11 @@ class DashboardController extends Controller
      */
     private const TEAM_TAB_ROLES = [
         'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
-        'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'des'  => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator'],
+        // LF-100341: os coordenadores regionais (Norte / Sul) usam o painel do
+        // Coordenador, com os mesmos separadores (LF-100326: «como o Coordenador»).
+        'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
+        'des'  => ['CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
+        'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
     ];
 
     /**
@@ -2857,14 +2867,21 @@ class DashboardController extends Controller
 
     public function production()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $viewer = Auth::user();
+        $user_role = $viewer->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
         // LF-1374 (auditoria) — the same four roles as everywhere else. This
         // one said `=== 'Coordinator'`, so a Coordenador Nacional typing
         // /painel/producao got colleagues' full names and emails where a
         // regional coordinator gets a first name and no email. The page has no
         // tab on either dashboard; the URL is reachable all the same.
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], true);
+        //
+        // LF-100341: a mesma lista de ProductionScope, que também tira da
+        // página a produção pessoal do CEO para estes papéis.
+        $isCoordinator = ProductionScope::appliesTo($viewer);
+        // Só as queries de produção deste ecrã passam por aqui: a rede toda
+        // para o coordenador, menos a produção pessoal do CEO.
+        $scoped = fn ($query, string $ownerColumn = 'user_id') => ProductionScope::forViewer($viewer, $query, $ownerColumn);
 
         // Get user_id from request (for linking from wallets page)
         $selectedUserId = request()->get('user_id');
@@ -2883,10 +2900,17 @@ class DashboardController extends Controller
             $user = User::find($selectedUserId);
         }
 
+        // LF-100341: um coordenador que peça a produção do CEO pelo URL cai no
+        // «Todos» (a rede sem o CEO), como um id fora da equipa no separador Equipa.
+        if ($user && ! ProductionScope::viewerMaySee($viewer, $user->id)) {
+            $user = null;
+            $selectedUserId = null;
+        }
+
         // Build base query for insurance policies
-        $insuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $insuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionYearlyYear);
+            ->whereYear('start_date', $productionYearlyYear));
 
         // If user_id is provided, filter for that user
         if ($user) {
@@ -2911,10 +2935,10 @@ class DashboardController extends Controller
         $monthlyProductionInsurance = [];
 
         // Build query for monthly insurance
-        $monthlyInsuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $monthlyInsuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
-            ->whereMonth('start_date', $productionMonthlyMonth);
+            ->whereMonth('start_date', $productionMonthlyMonth));
 
         if ($user) {
             $monthlyInsuranceQuery->where('user_id', $user->id);
@@ -2933,8 +2957,8 @@ class DashboardController extends Controller
         }
 
         // Funding: Yearly production (monthly totals for selected year)
-        $fundingQuery = DB::table('fundings')
-            ->whereYear('deed_date', $productionYearlyYear);
+        $fundingQuery = $scoped(DB::table('fundings')
+            ->whereYear('deed_date', $productionYearlyYear));
 
         if ($user) {
             $fundingQuery->where('user_id', $user->id);
@@ -2956,9 +2980,9 @@ class DashboardController extends Controller
         $monthlyProductionFunding = [];
 
         // Build query for monthly funding
-        $monthlyFundingQuery = DB::table('fundings')
+        $monthlyFundingQuery = $scoped(DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
-            ->whereMonth('deed_date', $productionMonthlyMonth);
+            ->whereMonth('deed_date', $productionMonthlyMonth));
 
         if ($user) {
             $monthlyFundingQuery->where('user_id', $user->id);
@@ -3021,36 +3045,44 @@ class DashboardController extends Controller
 
     public function wallets()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $viewer = Auth::user();
+        $user_role = $viewer->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        // LF-100341: os coordenadores veem a carteira global da rede, sem a
+        // produção pessoal do CEO — a regra é a de ProductionScope, aplicada a
+        // cada soma e a cada lista deste ecrã através de $scoped.
+        $isCoordinator = ProductionScope::appliesTo($viewer);
+        $scoped = fn ($query, string $ownerColumn = 'user_id') => ProductionScope::forViewer($viewer, $query, $ownerColumn);
 
         // Get user_id from request (for linking from policies page)
         $selectedUserId = request()->get('user_id');
+        if ($selectedUserId && ! ProductionScope::viewerMaySee($viewer, (int) $selectedUserId)) {
+            $selectedUserId = null;
+        }
 
         // Get active status for policies
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
 
         // Get global wallet value - all active non-cancelled policies
-        $globalWalletValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
+        $globalWalletValue = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date'))
             ->get()
             ->sum(fn($policy) => $policy->getValorCarteira());
 
         // Total portfolio value (same as wallet — all active policies)
-        $globalPortfolioValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
+        $globalPortfolioValue = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date'))
             ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
 
         // "Em dia" value - only policies with all payments current
-        $globalPaidValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $globalPaidValue = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->where('current_payment_status', 'all_paid')
+            ->where('current_payment_status', 'all_paid'))
             ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
 
         // Get wallet value per user with unlock information
-        $walletByUser = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
+        $walletByUser = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date'))
             ->with('user.roles')
             ->get()
             ->groupBy('user_id')
@@ -3125,11 +3157,11 @@ class DashboardController extends Controller
         $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
 
         // Get total expected wallet payments (all time)
-        $totalExpectedWalletPayments = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $totalExpectedWalletPayments = $scoped(CommissionPolicy::whereIn('type', ['WP', 'WT']))
             ->sum('total_commission');
 
         // Get wallet payments by user
-        $walletPaymentsByUser = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $walletPaymentsByUser = $scoped(CommissionPolicy::whereIn('type', ['WP', 'WT']))
             ->with(['user', 'commission'])
             ->get()
             ->groupBy('user_id')
@@ -3173,7 +3205,7 @@ class DashboardController extends Controller
             ->toArray();
 
         // Get wallet payments by month for current year
-        $walletPaymentsByMonth = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $walletPaymentsByMonth = $scoped(CommissionPolicy::whereIn('type', ['WP', 'WT']), 'commission_policies.user_id')
             ->whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
@@ -3210,9 +3242,9 @@ class DashboardController extends Controller
         // Cancelled wallet policies per user — so consultants/TDs can see which of their
         // carteira policies were cancelled. Scoped to the current calendar year.
         $currentYear = Carbon::now()->year;
-        $cancelledWalletByUser = Policy::whereNotNull('cancel_date')
+        $cancelledWalletByUser = $scoped(Policy::whereNotNull('cancel_date')
             ->whereYear('cancel_date', $currentYear)
-            ->whereNotNull('user_id')
+            ->whereNotNull('user_id'))
             ->with('insuranceType:id,slug,name')
             ->get()
             ->groupBy('user_id')

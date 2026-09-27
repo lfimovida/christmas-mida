@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
@@ -14,6 +14,10 @@ export default function WalletsDashboard({ resultados }) {
     const walletByUser = resultados?.by_user?.wallet_values || [];
     const cancelledWalletByUser = resultados?.by_user?.cancelled_wallet || {};
     const isAnonymized = resultados?.is_anonymized || false;
+    // LF-100341: o Coordenador Nacional abre esta página mas não «Rever
+    // Propostas» (NationalCoordinatorBlockedRoutes / ReviewProposalsAccess):
+    // aí a contagem de apólices fica, sem ligação — como no Pessoal (PR #412).
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
 
     // Find user from URL parameter if provided
     const initialSelectedUser = selectedUserIdFromUrl 
@@ -88,12 +92,18 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
-                            <Link
-                                href={route('proposal.review', { user_id: selectedUser.id, start_date: '2000-01-01', end_date: new Date().toISOString().split('T')[0], view: 'policies' })}
-                                className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
-                            >
-                                {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
-                            </Link>
+                            {canReview ? (
+                                <Link
+                                    href={route('proposal.review', { user_id: selectedUser.id, start_date: '2000-01-01', end_date: new Date().toISOString().split('T')[0], view: 'policies' })}
+                                    className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
+                                >
+                                    {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
+                                </Link>
+                            ) : (
+                                <span className="text-sm text-primary font-semibold mt-2 inline-block">
+                                    {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
+                                </span>
+                            )}
                         </div>
                         
                         <div className="bg-accent-light rounded-2xl p-4 sm:p-6">

@@ -1,6 +1,8 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
+import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
+import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
 
 /**
  * The Coordenador Nacional's dashboard (LF-1374).
@@ -12,6 +14,9 @@ import TeamDashboard from "@/Components/Dashboard/Team";
  * coordinators read the same network figures (DashboardController::tabMembers).
  * The tab wording, headings and ⓘ say "de todos os … da L&F" so a network
  * figure is never mistaken for a branch's.
+ *
+ * LF-100341 (reunião de 25/09): Carteiras e Produção são a carteira global de
+ * produção da rede, sem a produção pessoal do CEO (App\Support\ProductionScope).
  */
 export default function NationalCoordinatorDashboard({
     role,
@@ -38,6 +43,16 @@ export default function NationalCoordinatorDashboard({
                         active={reference === "ddjs"}
                     />
                     <NavButton
+                        label="Carteiras"
+                        path="dashboard.wallets"
+                        active={reference === "wallets"}
+                    />
+                    <NavButton
+                        label="Produção"
+                        path="dashboard.production"
+                        active={reference === "production"}
+                    />
+                    <NavButton
                         label="Pessoal"
                         path="dashboard"
                         active={reference === "people"}
@@ -52,7 +67,9 @@ export default function NationalCoordinatorDashboard({
              * structure and was handed one person's numbers.
              */}
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
-            {reference !== "people" && <TeamDashboard resultados={resultados} />}
+            {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference === "production" && <ProductionDashboard resultados={resultados} />}
+            {["cs", "des", "ddjs"].includes(reference) && <TeamDashboard resultados={resultados} />}
         </>
     );
 }

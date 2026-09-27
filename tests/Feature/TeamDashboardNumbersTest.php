@@ -536,13 +536,17 @@ class TeamDashboardNumbersTest extends TestCase
         $this->policy($coordDirector, $thisMonth, null, 40);
         $this->policy($coordConsultant, $thisMonth, null, 60);
 
+        // LF-100341: o separador DE's do Coordenador é a rede (os dois DE's,
+        // o do CEO e o dele), sempre em âmbito individual — o consultor abaixo
+        // de cada DE não entra.
         foreach ([[], ['team_scope' => 'team']] as $query) {
             $this->actingAs($coordinator)->get(route('dashboard.des', $query))
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('reference', 'des')
                     ->where('resultados.team.scope', 'personal')
-                    ->where('resultados.team.scope_ids', [$coordDirector->id])
-                    ->where('resultados.policies.aprovadas', 1)
+                    ->where('resultados.team.scope_ids', fn ($ids) => collect($ids)->sort()->values()->all()
+                        === collect([$ceoDirector->id, $coordDirector->id])->sort()->values()->all())
+                    ->where('resultados.policies.aprovadas', 2)
                 );
         }
     }

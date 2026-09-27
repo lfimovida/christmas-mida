@@ -1,6 +1,17 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
+import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
+import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
+
+/**
+ * O painel do Coordenador — e dos Coordenadores Norte e Sul, que o usam tal e
+ * qual (LF-100326 / LF-100341).
+ *
+ * LF-100341 (reunião de 25/09): C's / DE's / DDJ's, Carteiras e Produção são a
+ * carteira GLOBAL de produção da rede, sem a produção pessoal do CEO
+ * (App\Support\ProductionScope). Pessoal é a produção do próprio.
+ */
 
 export default function CoordinatorDashboard({ role, reference, resultados }) {
 
@@ -11,6 +22,8 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
                     <NavButton label="C's" path="dashboard.cs" active={reference === 'cs'} />
                     <NavButton label="DE's" path="dashboard.des" active={reference === 'des'} />
                     <NavButton label="DDJ's" path="dashboard.ddjs" active={reference === 'ddjs'} />
+                    <NavButton label="Carteiras" path="dashboard.wallets" active={reference === 'wallets'} />
+                    <NavButton label="Produção" path="dashboard.production" active={reference === 'production'} />
                     <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
                 </div>
             </div>
@@ -21,7 +34,9 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
              * was labelled "Sul/Norte" and fell through to the team component.
              */}
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
-            {reference !== "people" && <TeamDashboard resultados={resultados} />}
+            {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference === "production" && <ProductionDashboard resultados={resultados} />}
+            {["cs", "des", "ddjs"].includes(reference) && <TeamDashboard resultados={resultados} />}
         </>
     );
 }
