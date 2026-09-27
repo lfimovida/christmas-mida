@@ -74,18 +74,21 @@ class ContractsDashboardLibraryTest extends TestCase
         ConsultantContract::create(['user_id' => $user->id, 'status' => $status]);
     }
 
-    private function policy(User $owner): void
+    private function policy(User $owner, ?string $start = null, ?string $cancel = null): void
     {
         static $n = 0;
         Policy::create([
             'number' => '07/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
-            'start_date' => now()->toDateString(),
+            'start_date' => $start ?? now()->toDateString(),
+            'cancel_date' => $cancel,
             'is_reactivated' => false,
             'base_api' => 100,
             'complementary_api' => 0,
             'taxpayer_number' => '123456789',
             'insurance_type_id' => $this->type->id,
-            'policy_status_id' => $this->active->id,
+            'policy_status_id' => $cancel
+                ? PolicyStatus::firstWhere('slug', 'cancelled')->id
+                : $this->active->id,
             'user_id' => $owner->id,
         ]);
     }
@@ -159,6 +162,44 @@ class ContractsDashboardLibraryTest extends TestCase
         $this->assertNotEquals($values['porcargo'], $values['mediadores']);
         $this->assertNotEquals($values['mediadores'], $values['emissoes']);
         $this->assertNotEquals($values['porcargo'], $values['emissoes']);
+    }
+
+    /**
+     * O selector de mês de «Emissões» filtra no servidor: apólice ativa pela
+     * data de início, cancelada pela data de cancelamento. As apólices dos
+     * outros dois blocos (arquivo) não têm selector.
+     */
+    public function test_the_emissoes_month_selector_filters_by_the_policy_dates(): void
+    {
+        $this->seedLibrary(); // 4 apólices ativas com início hoje
+        $owner = User::role('Consultant')->first();
+        $other = now()->startOfMonth()->subMonths(2);
+        $this->policy($owner, $other->toDateString());
+        $this->policy($owner, $other->toDateString(), now()->toDateString());
+
+        // Sem mês: os totais de sempre.
+        $this->actingAs($this->ceo)->get(route('dashboard.contracts'))->assertInertia(fn (Assert $page) => $page
+            ->where('resultados.emissoes.0.value', '5')
+            ->where('resultados.emissoes.2.value', '01')
+        );
+
+        // Este mês: as 4 que começaram hoje e o cancelamento de hoje.
+        $this->actingAs($this->ceo)
+            ->get(route('dashboard.contracts', ['emissoes_month' => now()->month, 'emissoes_year' => now()->year]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.emissoes.0.value', '4')
+                ->where('resultados.emissoes.2.value', '01')
+            );
+
+        // Dois meses antes: só a ativa desse mês; o cancelamento não é desse mês.
+        $this->actingAs($this->ceo)
+            ->get(route('dashboard.contracts', ['emissoes_month' => $other->month, 'emissoes_year' => $other->year]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('resultados.emissoes.0.value', '1')
+                ->where('resultados.emissoes.2.value', '00')
+                // O arquivo não depende do mês.
+                ->where('resultados.mediadores.0.value', '1')
+            );
     }
 
     /** O cartão e a lista que ele abre contam o mesmo. */

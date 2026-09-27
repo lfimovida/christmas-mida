@@ -1,17 +1,38 @@
 import React from "react";
 import { router } from "@inertiajs/react";
+import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardSingle from "./CardSingle";
+
+const MONTHS = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
 
 // LF-100291 — os três blocos já não servem os mesmos três números:
 //  · «Por cargo» e «Mediadores» vêm da biblioteca de contratos (PR #409) e
 //    abrem a «Consulta de Contratos» já filtrada pelo que o cartão conta;
 //  · «Emissões na Real Vida» é produção (apólices), não arquivo.
-// Os selectores de mês saíram: o servidor nunca os leu, e o arquivo é o estado
-// dos livros hoje, sem data.
+// Selectores de mês: os dois blocos de arquivo não têm (um contrato pendente
+// não tem data nenhuma), por isso saíram; o de «Emissões» filtra no servidor
+// (emissoes_month / emissoes_year — ver DashboardController::contracts).
 export default function ContractsDashboard({ resultados }) {
     const porcargo = resultados?.porcargo || [];
     const mediadores = resultados?.mediadores || [];
     const emissoes = resultados?.emissoes || [];
+
+    const selectEmissoesMonth = (label) => {
+        const params = Object.fromEntries(new URLSearchParams(window.location.search));
+        const month = MONTHS[label];
+        if (month) {
+            params.emissoes_month = month;
+            params.emissoes_year = new Date().getFullYear();
+        } else {
+            delete params.emissoes_month;
+            delete params.emissoes_year;
+        }
+        router.get(route("dashboard.contracts"), params, {
+            preserveState: true,
+            preserveScroll: true,
+            only: ["resultados"],
+        });
+    };
 
     const openLibrary = (filters) => {
         router.get(route("consultant-contracts.index"), filters);
@@ -60,6 +81,7 @@ export default function ContractsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
+                        <MonthSelect onRangeSelect={selectEmissoesMonth} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {emissoes.map((item, index) => (
