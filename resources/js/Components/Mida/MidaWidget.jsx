@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
-import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress } from "react-icons/fa";
+import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
@@ -142,6 +142,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         setOpen(nextOpen);
     }, []);
     const [conversationId, setConversationId] = useState(null);
+    const [conversations, setConversations] = useState([]);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [historyBusy, setHistoryBusy] = useState(false);
+    const [historyError, setHistoryError] = useState("");
+    const historyLoadRef = useRef(0);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
@@ -169,6 +174,24 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // chegaria se a resposta que estava a caminho da pessoa ANTERIOR aterrasse
     // — em texto ou em voz — no painel da pessoa seguinte.
     const turnGenRef = useRef(0);
+
+    const loadConversations = useCallback(async () => {
+        const gen = turnGenRef.current;
+        const request = ++historyLoadRef.current;
+        try {
+            const res = await window.axios.get(apiUrl("/web-api/mida/conversations"));
+            if (gen === turnGenRef.current && request === historyLoadRef.current) {
+                setConversations(res.data.conversations);
+                setHistoryError((error) => error === "Não foi possível carregar o histórico." ? "" : error);
+            }
+        } catch {
+            if (gen === turnGenRef.current && request === historyLoadRef.current) setHistoryError("Não foi possível carregar o histórico.");
+        }
+    }, []);
+
+    useEffect(() => {
+        if (open && enabled && userId != null) loadConversations();
+    }, [open, historyOpen, enabled, userId, loadConversations]);
 
     const ensureConversation = useCallback(async () => {
         if (conversationId) return conversationId;
@@ -199,7 +222,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
-        if (!text || loading) return;
+        if (!text || loading || historyBusy) return;
 
         // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
         // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
@@ -250,9 +273,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             ]);
         } finally {
             lastInputVoiceRef.current = false;
-            setLoading(false);
+            if (gen === turnGenRef.current) {
+                setLoading(false);
+                loadConversations();
+            }
         }
-    }, [input, loading, ensureConversation, navigate]);
+    }, [input, loading, historyBusy, ensureConversation, navigate, loadConversations]);
 
     /**
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
@@ -496,6 +522,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // (é dela, e fica no histórico dela) — o que se corta é o acesso a ela
         // a partir deste separador.
         setConversationId(null);
+        setConversations([]);
+        setHistoryOpen(false);
+        setHistoryBusy(false);
+        setHistoryError("");
         setMessages([]);
         setInput("");
         setToolStatus(null);
@@ -547,11 +577,98 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         }
     }, [open, stopListening, cancelSpeech]);
 
-    const newConversation = () => {
-        setConversationId(null);
-        setMessages([]);
-        stopListening();
-        cancelSpeech();
+    // LF-1424 — abaixo de 640 px o histórico é uma gaveta POR CIMA das mensagens
+    // (absolute, w-64). Escolhida a conversa, a gaveta fecha; senão a pessoa
+    // abria uma conversa e continuava a ver só a lista.
+    const closeHistoryOnNarrow = () => {
+        if (window.matchMedia?.("(max-width: 639px)").matches) setHistoryOpen(false);
+    };
+
+    const newConversation = async () => {
+        if (loading || historyBusy) return;
+        const gen = ++turnGenRef.current;
+        setHistoryBusy(true);
+        setHistoryError("");
+        try {
+            const res = await window.axios.post(apiUrl("/web-api/mida/conversations"));
+            if (gen !== turnGenRef.current) return;
+            setConversationId(res.data.conversation.id);
+            setMessages([]);
+            setInput("");
+            setToolStatus(null);
+            stopListening();
+            cancelSpeech();
+            loadConversations();
+            closeHistoryOnNarrow();
+        } catch {
+            if (gen === turnGenRef.current) {
+                setHistoryOpen(true);
+                setHistoryError("Não foi possível criar a conversa.");
+            }
+        } finally {
+            if (gen === turnGenRef.current) setHistoryBusy(false);
+        }
+    };
+
+    const openConversation = async (id) => {
+        if (loading || historyBusy || id === conversationId) return;
+        const gen = ++turnGenRef.current;
+        setHistoryBusy(true);
+        setHistoryError("");
+        try {
+            const res = await window.axios.get(apiUrl(`/web-api/mida/conversations/${id}`));
+            if (gen !== turnGenRef.current) return;
+            stopListening();
+            cancelSpeech();
+            setConversationId(res.data.conversation.id);
+            setMessages(res.data.messages);
+            setInput("");
+            setToolStatus(null);
+            closeHistoryOnNarrow();
+        } catch {
+            if (gen === turnGenRef.current) setHistoryError("Não foi possível abrir a conversa.");
+        } finally {
+            if (gen === turnGenRef.current) setHistoryBusy(false);
+        }
+    };
+
+    const renameConversation = async (item) => {
+        const title = window.prompt("Novo título da conversa", item.title)?.trim();
+        if (!title || title === item.title || loading || historyBusy) return;
+        const gen = turnGenRef.current;
+        setHistoryBusy(true);
+        setHistoryError("");
+        try {
+            await window.axios.put(apiUrl(`/web-api/mida/conversations/${item.id}/title`), { title });
+            if (gen === turnGenRef.current) loadConversations();
+        } catch {
+            if (gen === turnGenRef.current) setHistoryError("Não foi possível renomear a conversa.");
+        } finally {
+            if (gen === turnGenRef.current) setHistoryBusy(false);
+        }
+    };
+
+    const deleteConversation = async (item) => {
+        if (loading || historyBusy || !window.confirm(`Apagar «${item.title}»?`)) return;
+        const gen = ++turnGenRef.current;
+        setHistoryBusy(true);
+        setHistoryError("");
+        try {
+            await window.axios.delete(apiUrl(`/web-api/mida/conversations/${item.id}`));
+            if (gen !== turnGenRef.current) return;
+            if (item.id === conversationId) {
+                stopListening();
+                cancelSpeech();
+                setConversationId(null);
+                setMessages([]);
+                setInput("");
+            }
+            loadConversations();
+        } catch {
+            if (gen === turnGenRef.current) setHistoryError("Não foi possível apagar a conversa.");
+        } finally {
+            if (gen === turnGenRef.current) setHistoryBusy(false);
+        }
     };
 
     // LF-100327 — o botão da Mida e os toasts (sonner) vivem os dois no canto
@@ -628,7 +745,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 />
                 <button
                     type="submit"
-                    disabled={loading || !input.trim()}
+                    disabled={loading || historyBusy || !input.trim()}
                     aria-label="Enviar"
                     className="flex items-center justify-center h-10 w-10 rounded-lg bg-neutral-900 text-white hover:bg-primary disabled:opacity-40 transition-colors"
                 >
@@ -682,6 +799,14 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
                         <span className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => { setStage(false); setHistoryOpen(true); }}
+                                aria-label="Ver histórico de conversas"
+                                className="flex items-center justify-center h-9 w-9 rounded-full text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                            >
+                                <FaHistory className="h-4 w-4" />
+                            </button>
                             {sttSupported && (
                                 <button
                                     type="button"
@@ -791,7 +916,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // Tab a partir do compositor do palco chegava aos botões da Sheet escondida
                     // por trás. `inert` tira-a da ordem de tabulação sem a desmontar.
                     {...(stage ? { inert: "" } : {})}
-                    className="w-full sm:max-w-md p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20 lf-fit-above-cookies"
+                    className={`w-full ${historyOpen ? "sm:max-w-[44rem]" : "sm:max-w-md"} p-0 flex flex-col gap-0 h-[100dvh] max-h-[100dvh] [&>button]:z-20 lf-fit-above-cookies`}
                 >
                     {/* LF-100298 — `lf-shrink-above-cookies`: com o aviso de cookies à vista o
                         cabeçalho cede altura para o compositor não sair da Sheet (app.css). */}
@@ -802,7 +927,17 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         >
                             <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
                                 <span className="text-base font-semibold drop-shadow-sm">Mida</span>
-                                <span className="flex items-center gap-1">
+                                {/* Keep the Sheet's close (X) clear even when this user has no voice controls. */}
+                                <span className="mr-7 flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setHistoryOpen((v) => !v)}
+                                    aria-label={historyOpen ? "Fechar histórico de conversas" : "Ver histórico de conversas"}
+                                    aria-expanded={historyOpen}
+                                    className={`flex items-center justify-center h-8 w-8 rounded-full hover:bg-white/40 ${historyOpen ? "bg-neutral-900 text-accent" : "text-neutral-900/70"}`}
+                                >
+                                    <FaHistory className="h-4 w-4" />
+                                </button>
                                 {avatar && (
                                     // The stage is the full 3D body — nothing to show a role without the avatar.
                                     <button
@@ -833,17 +968,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                     </button>
                                 )}
                                 {ttsSupported && (
-                                    // mr-7 keeps this clear of the Sheet's own close (X)
-                                    // button, which is absolutely positioned at right-4
-                                    // top-4 — without it the X overlaps the toggle's right
-                                    // half and real clicks land on close, dismissing Mida.
                                     <button
                                         type="button"
                                         onClick={() => setSpeakReplies((v) => !v)}
                                         aria-pressed={speakReplies}
                                         aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
                                         title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
-                                        className={`mr-7 flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
+                                        className={`flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
                                             speakReplies
                                                 ? "bg-neutral-900 text-accent"
                                                 : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
@@ -870,18 +1001,57 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 </p>
                             )}
 
-                            <button
-                                type="button"
-                                onClick={newConversation}
-                                className="relative z-10 text-xs font-medium text-neutral-900/80 hover:text-neutral-900 text-left w-fit"
-                            >
-                                + Nova conversa
-                            </button>
+                            {!historyOpen && (
+                                <button
+                                    type="button"
+                                    onClick={newConversation}
+                                    disabled={loading || historyBusy}
+                                    className="relative z-10 text-xs font-medium text-neutral-900/80 hover:text-neutral-900 text-left w-fit"
+                                >
+                                    + Nova conversa
+                                </button>
+                            )}
                         </div>
                     </SheetHeader>
 
-                    {/* LF-100327 — `lf-keep-above-cookies`: com o aviso à vista esta área
-                        guarda pelo menos 40 % da altura da Sheet (app.css). */}
+                    {/* LF-1424 — `lf-hold-above-cookies`: com o aviso à vista este invólucro
+                        (histórico + mensagens + compositor) não desce abaixo do que tem
+                        dentro: o piso das mensagens MAIS o compositor. Com `min-h-0` o
+                        compositor saía pelo fundo da Sheet (app.css). */}
+                    <div className="relative flex flex-1 min-h-0 lf-hold-above-cookies">
+                        {historyOpen && (
+                            <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none lf-drawer-above-cookies">
+                                <div className="p-3 border-b">
+                                    <button type="button" onClick={newConversation} disabled={loading || historyBusy} className="w-full rounded-lg bg-neutral-900 px-3 py-2 text-left text-sm text-white hover:bg-primary disabled:opacity-40">
+                                        + Nova conversa
+                                    </button>
+                                </div>
+                                {historyError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{historyError}</p>}
+                                <p className="px-4 pt-3 text-xs font-semibold text-neutral-500">Conversas recentes</p>
+                                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                                    {conversations.length === 0 && !historyError && <p className="p-2 text-xs text-neutral-500">Ainda não há conversas.</p>}
+                                    {conversations.map((item) => (
+                                        <div key={item.id} className={`group flex items-center gap-1 rounded-lg border-l-[3px] ${item.id === conversationId ? "border-amber-500 bg-amber-50" : "border-transparent hover:bg-neutral-100"}`}>
+                                            <button
+                                                type="button"
+                                                onClick={() => openConversation(item.id)}
+                                                disabled={loading || historyBusy}
+                                                aria-current={item.id === conversationId ? "true" : undefined}
+                                                className="min-w-0 flex-1 truncate px-2 py-2 text-left text-sm text-neutral-800 disabled:opacity-50"
+                                                title={item.title}
+                                            >
+                                                {item.title}
+                                            </button>
+                                            <button type="button" onClick={() => renameConversation(item)} disabled={loading || historyBusy} aria-label={`Renomear ${item.title}`} className="p-1 text-neutral-500 hover:text-neutral-900 disabled:opacity-40"><FaPen className="h-3 w-3" /></button>
+                                            <button type="button" onClick={() => deleteConversation(item)} disabled={loading || historyBusy} aria-label={`Apagar ${item.title}`} className="p-1 mr-1 text-neutral-500 hover:text-red-700 disabled:opacity-40"><FaTrash className="h-3 w-3" /></button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </aside>
+                        )}
+                        <div className="flex flex-1 min-w-0 flex-col">
+                    {/* LF-100327 — `lf-keep-above-cookies`: com o aviso à vista a área de
+                        mensagens guarda pelo menos 40 % da altura da Sheet (app.css). */}
                     <div
                         ref={scrollRef}
                         className="flex-1 overflow-y-auto p-4 space-y-3 bg-secondary lf-keep-above-cookies"
@@ -915,7 +1085,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         )}
                     </div>
 
-{composer()}
+                    {composer()}
+                        </div>
+                    </div>
                 </SheetContent>
             </Sheet>
         </>

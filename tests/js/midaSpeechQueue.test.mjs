@@ -420,6 +420,8 @@ test("mudar de PESSOA limpa a conversa e cala a Mida", () => {
     // O que é da PESSOA e não da página.
     assert.ok(/setMessages\(\[\]\)/.test(body), "a transcrição tem de ser limpa");
     assert.ok(/setConversationId\(null\)/.test(body), "a conversa do servidor deixa de estar acessível daqui");
+    assert.ok(/setConversations\(\[\]\)/.test(body), "o histórico da pessoa anterior deixa de estar visível");
+    assert.ok(/setHistoryOpen\(false\)/.test(body), "a sidebar da pessoa anterior fecha");
     assert.ok(/setInput\(""\)/.test(body), "o que estava por enviar era da pessoa anterior");
     assert.ok(/releaseVoice\(\)/.test(body), "e a voz cala-se");
     assert.ok(/turnGenRef\.current \+= 1;/.test(body), "um turno já a caminho tem de desistir");
@@ -572,4 +574,22 @@ test("o widget passa mesmo a identidade ao resumo proactivo", () => {
         /<MidaProactive enabled=\{enabled\} userId=\{userId\}/,
         "sem isto o resumo nunca sabe que a pessoa mudou"
     );
+});
+
+// LF-1424 (revisão do #407). Abaixo de 640 px o histórico é uma gaveta por cima
+// das mensagens: abrir ou criar uma conversa tem de a fechar, senão a pessoa
+// escolhe a conversa e continua a ver só a lista.
+test("em ecrã estreito, escolher ou criar uma conversa fecha a gaveta do histórico", () => {
+    const src = read("resources/js/Components/Mida/MidaWidget.jsx");
+    const helper = src.slice(src.indexOf("const closeHistoryOnNarrow = () => {"));
+    assert.ok(helper.length > 0, "a guarda do ecrã estreito não foi encontrada");
+    assert.match(helper.slice(0, 200), /max-width: 639px\)"\)\.matches\) setHistoryOpen\(false\)/, "fecha só abaixo do breakpoint sm (640 px)");
+
+    for (const fn of ["const newConversation = async", "const openConversation = async"]) {
+        const start = src.indexOf(fn);
+        assert.ok(start > 0, `${fn} não foi encontrada`);
+        const body = src.slice(start, src.indexOf("} catch", start));
+        assert.ok(/setConversationId\(res\.data\.conversation\.id\)/.test(body), `${fn}: âncora — o caminho de sucesso`);
+        assert.ok(/closeHistoryOnNarrow\(\);/.test(body), `${fn}: a gaveta tem de fechar no caminho de sucesso`);
+    }
 });
