@@ -242,7 +242,11 @@ function medirSheet(page) {
     return page.evaluate(({ AVISO, COMPOSITOR }) => {
         const ta = document.querySelector(COMPOSITOR);
         const sheet = ta.closest('[role="dialog"]');
-        const mensagens = sheet.querySelector('.lf-keep-above-cookies');
+        // A área de mensagens é a que fica imediatamente acima do compositor —
+        // lida pela POSIÇÃO, não pela classe: no #407 a classe do piso mudou
+        // para um invólucro que também contém o compositor, e uma medida pela
+        // classe passou a ler invólucro (77 px) com as mensagens a 32 px.
+        const mensagens = ta.closest('form').previousElementSibling;
         const titulo = sheet.querySelector('h2');
         const aviso = document.querySelector(AVISO);
         const s = sheet.getBoundingClientRect();
@@ -281,13 +285,22 @@ const CASOS_SHEET = [
     { largura: 390, altura: 700, personalizar: false, piso: false },
     { largura: 390, altura: 600, personalizar: true, piso: false },
     { largura: 844, altura: 390, personalizar: false, piso: true },
+    // LF-1424 — com a gaveta do histórico aberta (a partir de 640 px fica AO
+    // LADO das mensagens e do compositor, não por cima): a gaveta não pode
+    // roubar altura ao compositor nem ao piso das mensagens.
+    { largura: 844, altura: 390, personalizar: false, piso: true, historico: true },
 ];
 
-for (const { largura, altura, personalizar, piso } of CASOS_SHEET) {
-    const nome = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}`;
+for (const { largura, altura, personalizar, piso, historico = false } of CASOS_SHEET) {
+    const nome = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}${historico ? ' com o histórico aberto' : ''}`;
     await test(`${nome}: a Sheet da Mida guarda ≥ 40 % para mensagens e o compositor fica por cima do aviso`, async () => {
         const page = await abrir(largura, altura);
         await abrirSheet(page, personalizar);
+        if (historico) {
+            await page.getByRole('button', { name: 'Ver histórico de conversas' }).click();
+            await page.getByRole('complementary', { name: 'Histórico de conversas' }).waitFor();
+            await page.waitForTimeout(300);
+        }
         const m = await medirSheet(page);
         console.log(
             `     sheet ${Math.round(m.sheetTopo)}–${Math.round(m.sheetFundo)} (altura ${Math.round(m.sheetAltura)}) / ` +
