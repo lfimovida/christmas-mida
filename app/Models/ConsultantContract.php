@@ -80,7 +80,10 @@ class ConsultantContract extends Model
     /** Todas as pessoas ativas com um cargo da biblioteca, por nome. */
     public static function holdersQuery()
     {
-        return User::role(array_keys(self::HOLDER_ROLES))
+        // whereHas e não User::role(): o scope do Spatie lança uma excepção se
+        // um dos cargos não existir na tabela roles, e o dashboard do CEO
+        // caía inteiro por causa de um cargo sem ninguém.
+        return User::whereHas('roles', fn ($q) => $q->whereIn('name', array_keys(self::HOLDER_ROLES)))
             ->whereDoesntHave('roles', fn ($q) => $q->where('name', self::ARCHIVED_ROLE))
             ->orderBy('name');
     }
