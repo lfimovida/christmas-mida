@@ -88,18 +88,56 @@ class User extends Authenticatable
      */
     public function assignRole(...$roles)
     {
+        $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
+        $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
     }
 
     public function syncRoles(...$roles)
     {
+        $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieSyncRoles(...$roles);
         $this->ensureMicrositeSlug();
+        $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
+    }
+
+    /**
+     * LF-100349 — no momento em que um utilizador PASSA a Inactive (arquivar,
+     * mudança de papel na ficha, histórico de papéis: todas as vias passam
+     * por assignRole/syncRoles), as sessões dele acabam e o cookie
+     * «lembrar-me» deixa de valer. O middleware EnsureUserIsActive recusa-o
+     * de qualquer forma; isto fecha a porta também do lado do servidor.
+     */
+    private function endSessionsIfNowInactive(bool $wasInactive): void
+    {
+        if ($wasInactive || ! $this->exists || ! $this->hasRole('Inactive')) {
+            return;
+        }
+
+        $this->endAllSessions();
+    }
+
+    /**
+     * Apaga as sessões guardadas deste utilizador (só existe registo por
+     * utilizador com o driver `database`, o de dev e o do docker-compose) e
+     * roda o remember_token, o que invalida todos os cookies «lembrar-me»
+     * já emitidos (o SessionGuard compara o token do cookie com o da BD).
+     */
+    public function endAllSessions(): void
+    {
+        if (config('session.driver') === 'database') {
+            \Illuminate\Support\Facades\DB::connection(config('session.connection'))
+                ->table(config('session.table', 'sessions'))
+                ->where('user_id', $this->getKey())
+                ->delete();
+        }
+
+        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
     }
 
     /**

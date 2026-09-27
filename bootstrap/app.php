@@ -82,6 +82,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->web(append: [
+            // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
+            // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
+            // Inertia partilhar dados com ele.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
