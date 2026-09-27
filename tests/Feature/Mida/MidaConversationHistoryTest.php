@@ -8,6 +8,7 @@ use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
 use Tests\Fixtures\MidaFakeProvider;
 use Tests\TestCase;
@@ -113,5 +114,32 @@ class MidaConversationHistoryTest extends TestCase
         $this->deleteJson("/web-api/mida/conversations/{$id}")->assertOk();
         $this->assertDatabaseMissing('mida_conversations', ['id' => $id]);
         $this->assertDatabaseMissing('mida_messages', ['id' => $message->id]);
+    }
+
+    /**
+     * Em dev (dump de produção) as tabelas da Mida são MyISAM: a cascata da
+     * migração não existe. Desligar as chaves estrangeiras reproduz isso na DB
+     * de testes (InnoDB) — sem esta linha o teste de cima passa pela cascata
+     * da base de dados e não pelo código.
+     */
+    public function test_delete_removes_the_messages_even_without_a_foreign_key_cascade(): void
+    {
+        $doomed = MidaConversation::create(['user_id' => $this->owner->id, 'title' => 'A apagar']);
+        $doomed->messages()->create(['role' => 'user', 'content' => 'Nota do processo do cliente']);
+        $doomed->messages()->create(['role' => 'assistant', 'content' => 'Resposta com a nota']);
+        $kept = MidaConversation::create(['user_id' => $this->owner->id, 'title' => 'A manter']);
+        $kept->messages()->create(['role' => 'user', 'content' => 'Pergunta que fica']);
+
+        Schema::disableForeignKeyConstraints();
+        try {
+            $this->actingAs($this->owner)->deleteJson("/web-api/mida/conversations/{$doomed->id}")->assertOk();
+        } finally {
+            Schema::enableForeignKeyConstraints();
+        }
+
+        // Âncora positiva: a outra conversa da mesma pessoa continua inteira.
+        $this->assertSame(['Pergunta que fica'], MidaMessage::where('conversation_id', $kept->id)->pluck('content')->all());
+        $this->assertDatabaseMissing('mida_conversations', ['id' => $doomed->id]);
+        $this->assertSame(0, MidaMessage::where('conversation_id', $doomed->id)->count());
     }
 }
