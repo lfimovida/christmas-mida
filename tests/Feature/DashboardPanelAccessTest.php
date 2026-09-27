@@ -89,7 +89,7 @@ class DashboardPanelAccessTest extends TestCase
         'dashboard.total' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager'],
         'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'AdministrativeCoordinator'],
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'],
     ];
 
     /**
@@ -166,12 +166,33 @@ class DashboardPanelAccessTest extends TestCase
      */
     public function test_a_matriz_cobre_todas_as_rotas_do_grupo_painel(): void
     {
-        $group = collect(Route::getRoutes()->getRoutes())
-            ->filter(fn ($route) => $route->uri() === 'painel' || str_starts_with($route->uri(), 'painel/'))
+        $underPainel = collect(Route::getRoutes()->getRoutes())
+            ->filter(fn ($route) => $route->uri() === 'painel' || str_starts_with($route->uri(), 'painel/'));
+
+        // O grupo é o que leva este gate. Desde o merge com main há rotas com
+        // URI /painel/… FORA do grupo (painel/consulta-contratos, com o seu
+        // próprio `role:CEO|AdministrativeCoordinator`) — não são deste mapa,
+        // mas nenhuma rota debaixo de /painel pode ficar sem gate de papel.
+        foreach ($underPainel as $route) {
+            $middleware = $route->gatherMiddleware();
+            $this->assertTrue(
+                in_array('dashboard.access', $middleware, true)
+                    || collect($middleware)->contains(fn ($m) => is_string($m) && str_starts_with($m, 'role:')),
+                "A rota {$route->getName()} ({$route->uri()}) está debaixo de /painel sem gate de papel."
+            );
+        }
+
+        $group = $underPainel
+            ->filter(fn ($route) => in_array('dashboard.access', $route->gatherMiddleware(), true))
             ->map(fn ($route) => $route->getName())
             ->values()
             ->sort()
             ->all();
+
+        // Âncora: o filtro por middleware tem de encontrar o grupo — sem isto,
+        // um grupo que perdesse o gate dava uma lista vazia e a comparação
+        // abaixo falhava por outra razão, ou uma matriz vazia passava.
+        $this->assertContains('dashboard.production', $group);
 
         $this->assertSame(
             collect(array_keys(self::MATRIX))
@@ -219,10 +240,23 @@ class DashboardPanelAccessTest extends TestCase
 
                 $response = $this->actingAs($this->users[$role])->get(route($name));
 
+                // O Coordenador Nacional numa página que o #412 lhe tirou
+                // recebe a resposta do `national-coordinator.blocked`: a
+                // página inicial.
+                if ($role === 'NationalCoordinator'
+                    && in_array('national-coordinator.blocked', Route::getRoutes()->getByName($name)->gatherMiddleware(), true)) {
+                    $response->assertRedirect(route('homepage'));
+
+                    continue;
+                }
+
                 // Quem está em REDIRECT_HOME é recusado à mesma, mas vai para
                 // casa em vez de ver «Acesso Negado»: a área não é dele por
-                // decisão do cliente, não por fronteira de autorização.
-                if (in_array($role, DashboardAccess::REDIRECT_HOME[$name] ?? [], true)) {
+                // decisão do cliente, não por fronteira de autorização. Nos
+                // separadores de estrutura isso vale para todos os papéis de
+                // fora (REDIRECT_HOME_EVERYONE_ELSE, contrato de main).
+                if (in_array($role, DashboardAccess::REDIRECT_HOME[$name] ?? [], true)
+                    || in_array($name, DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE, true)) {
                     $response->assertRedirect(route('dashboard'));
 
                     continue;
@@ -412,10 +446,45 @@ class DashboardPanelAccessTest extends TestCase
                 "{$name}: um papel não pode ser audiência e ser mandado para casa."
             );
 
-            // E quem não é nem uma coisa nem outra continua a levar 403.
+            // E quem não é nem uma coisa nem outra continua a levar 403 —
+            // excepto nos separadores de estrutura, onde toda a gente de fora
+            // vai para casa (REDIRECT_HOME_EVERYONE_ELSE).
+            if (in_array($name, DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE, true)) {
+                continue;
+            }
+
             $this->actingAs($this->users['Consultant'])
                 ->get(route($name))
                 ->assertStatus(403);
+        }
+
+        // Âncora: o ciclo acima tem de ter medido pelo menos um 403 (o de
+        // /painel/pagamentos), senão passava por vacuidade.
+        $this->assertArrayHasKey('dashboard.payments', DashboardAccess::REDIRECT_HOME);
+        $this->assertNotContains('dashboard.payments', DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE);
+    }
+
+    /**
+     * Merge com main: os separadores de estrutura e o bloqueio do CN recusam
+     * com redirect — mas recusam. O payload não chega ao browser.
+     */
+    public function test_os_redirects_do_merge_continuam_a_recusar(): void
+    {
+        // Positiva primeiro: quem tem o separador vê-o.
+        $this->actingAs($this->users['TeamDirector'])->get(route('dashboard.team'))->assertOk();
+
+        foreach (DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE as $name) {
+            $this->actingAs($this->users['Consultant'])
+                ->get(route($name))
+                ->assertRedirect(route('dashboard'));
+        }
+
+        // O CN em /painel/analisar e /painel/contratos: página inicial (#412).
+        $this->actingAs($this->users['CEO'])->get(route('dashboard.analyse'))->assertOk();
+        foreach (['dashboard.analyse', 'dashboard.contracts'] as $name) {
+            $this->actingAs($this->users['NationalCoordinator'])
+                ->get(route($name))
+                ->assertRedirect(route('homepage'));
         }
     }
 

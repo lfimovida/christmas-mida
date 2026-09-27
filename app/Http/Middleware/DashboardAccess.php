@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\NationalCoordinatorBlockedRoutes;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -98,13 +99,17 @@ class DashboardAccess
         // Carteiras e Produção: valores de toda a empresa, com nomes
         // anonimizados para a família de Coordenador — esse ramo existe no
         // controlador, portanto esses papéis são audiência intencional.
-        // production() só anonimiza para 'Coordinator'; wallets() para os
-        // quatro. As listas seguem o que cada método sabe anonimizar.
+        // wallets() e production() anonimizam para os quatro papéis de
+        // coordenação. As listas seguem o que cada método sabe anonimizar.
         // O AdministrativeCoordinator entra em 'dashboard.production' por
         // decisão do cliente (3 de 20/09/2026, [[LF-1375]] / PR #341), não por
         // anonimização: vê a produção da empresa com nomes, como a Financeira.
         'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'AdministrativeCoordinator'],
+        //
+        // Merge com main (#374–#419): production() passou a anonimizar para os
+        // quatro papéis de coordenação, como wallets() — a regra acima («as
+        // listas seguem o que cada método sabe anonimizar») dá-lhes a rota.
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'],
     ];
 
     /**
@@ -154,6 +159,27 @@ class DashboardAccess
      * Isto NÃO abre nada: o pedido continua a não chegar ao controlador e o
      * payload continua a não ser construído. Só muda a cara da recusa.
      */
+    /**
+     * Separadores de estrutura (Equipa, DDJ's, DE's, C's): quem está fora da
+     * audiência vai para casa, SEJA QUAL FOR o papel.
+     *
+     * Estas quatro rotas nunca foram o furo do LF-100124 — o guardTeamTab()
+     * do controlador já recusava antes deste PR, mandando para /painel. Em
+     * `main` essa resposta ficou escrita como contrato (LF-100338:
+     * HomepageCardRouteCoherenceTest REFUSED_AS['dashboardTeam'] = 'dashboard';
+     * TeamDashboardNumbersTest e NationalCoordinatorDashboardNumbersTest
+     * afirmam o redirect). O separador não existe no dashboard desses papéis:
+     * é «área que não é deste papel», não fronteira de autorização.
+     *
+     * Continua a NÃO abrir nada: o pedido não chega ao controlador.
+     */
+    public const REDIRECT_HOME_EVERYONE_ELSE = [
+        'dashboard.team',
+        'dashboard.ddjs',
+        'dashboard.des',
+        'dashboard.cs',
+    ];
+
     public const REDIRECT_HOME = [
         'dashboard.team' => ['AdministrativeCoordinator'],
         'dashboard.payments' => ['AdministrativeCoordinator'],
@@ -197,10 +223,28 @@ class DashboardAccess
             return $next($request);
         }
 
+        // Coordenador Nacional numa página que o PR #412 lhe tirou (rota com
+        // o middleware `national-coordinator.blocked`): recebe a MESMA resposta
+        // que esse middleware dá — ida para a página inicial. Sem isto este
+        // gate, que corre primeiro, trocava-a por 403 em /painel/analisar e
+        // /painel/contratos, e o NationalCoordinatorBlockedRoutesTest de main
+        // ficava vermelho. Só muda a cara da recusa: o pedido não passa.
+        $routeMiddleware = $request->route()?->gatherMiddleware() ?? [];
+
+        if (in_array('national-coordinator.blocked', $routeMiddleware, true)
+            && NationalCoordinatorBlockedRoutes::blocks($user)) {
+            return redirect()->route('homepage');
+        }
+
         // Área que o cliente tirou a este papel: vai para casa, não leva 403.
         $sentHome = ($routeName !== null) ? (self::REDIRECT_HOME[$routeName] ?? []) : [];
 
         if ($sentHome !== [] && $user->hasAnyRole($sentHome)) {
+            return redirect()->route('dashboard');
+        }
+
+        // Separador de estrutura que o dashboard deste papel não tem.
+        if ($routeName !== null && in_array($routeName, self::REDIRECT_HOME_EVERYONE_ELSE, true)) {
             return redirect()->route('dashboard');
         }
 

@@ -268,6 +268,12 @@ class DashboardPanelScopeTest extends TestCase
      */
     public function test_um_ceo_com_um_segundo_papel_nao_perde_os_separadores_de_estrutura(): void
     {
+        // Merge com main: a ordem de getRoleNames() segue o id do papel, e o
+        // CreditTeamManager tem id maior do que o CEO — para ele o CEO sai
+        // primeiro e o caso mau não se forma. A sanidade passa a ser: pelo
+        // menos UM dos papéis extra forma o caso mau (o Consultant forma).
+        $badCases = 0;
+
         foreach (['Consultant', 'CreditTeamManager'] as $extra) {
             $ceo = User::factory()->create([
                 'name' => "CEO com {$extra}",
@@ -279,7 +285,9 @@ class DashboardPanelScopeTest extends TestCase
             $ceo->refresh();
 
             // Sanidade: o papel colapsado NÃO é o CEO — é isto que fazia o bug.
-            $this->assertSame($extra, $ceo->getRoleNames()->first());
+            if ($ceo->getRoleNames()->first() === $extra) {
+                $badCases++;
+            }
 
             foreach (['dashboard.team', 'dashboard.ddjs', 'dashboard.des', 'dashboard.cs'] as $route) {
                 $this->assertSame(
@@ -289,6 +297,8 @@ class DashboardPanelScopeTest extends TestCase
                 );
             }
         }
+
+        $this->assertGreaterThanOrEqual(1, $badCases, 'nenhum papel extra ficou à frente do CEO: o teste não mede o bug');
     }
 
     // ------------------------------------------------------------------
@@ -394,8 +404,27 @@ class DashboardPanelScopeTest extends TestCase
         $user->assignRole('Trainee');
 
         foreach (['dashboard.production', 'dashboard.wallets', 'dashboard.total', 'dashboard.payments', 'dashboard.credit', 'dashboard.team'] as $route) {
-            $this->actingAs($user)->get(route($route))->assertStatus(403);
+            $this->assertPanelRefuses($user, $route);
         }
+    }
+
+    /**
+     * A recusa com a cara que o gate dá a esta rota (merge com main): 403 por
+     * omissão; redirect para /painel nos separadores de estrutura
+     * (DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE). Nos dois casos o
+     * controlador não corre — nenhum dos dois é uma página.
+     */
+    private function assertPanelRefuses(User $user, string $route): void
+    {
+        $response = $this->actingAs($user)->get(route($route));
+
+        if (in_array($route, \App\Http\Middleware\DashboardAccess::REDIRECT_HOME_EVERYONE_ELSE, true)) {
+            $response->assertRedirect(route('dashboard'));
+
+            return;
+        }
+
+        $response->assertStatus(403);
     }
 
     // ------------------------------------------------------------------
@@ -458,7 +487,7 @@ class DashboardPanelScopeTest extends TestCase
 
             // The prop must not lie: every panel it hides really refuses.
             foreach ($denied as $route) {
-                $this->actingAs($user)->get(route($route))->assertStatus(403);
+                $this->assertPanelRefuses($user, $route);
             }
         }
     }
