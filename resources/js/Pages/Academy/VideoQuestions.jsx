@@ -42,7 +42,7 @@ function ReplyForm({ questionId }) {
             <button
                 type="submit"
                 disabled={!body.trim() || busy}
-                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-white px-4 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
+                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
             >
                 <FaReply /> Responder
             </button>
@@ -61,7 +61,7 @@ export default function VideoQuestions({ auth, questions = [] }) {
         <div className="bg-white rounded-2xl shadow-sm p-5">
             <div className="flex items-center justify-between gap-2 mb-1">
                 <p className="text-sm font-bold text-gray-800">{q.author}</p>
-                <span className="text-xs text-gray-400">{formatDate(q.created_at)}</span>
+                <span className="text-xs text-neutral-600">{formatDate(q.created_at)}</span>
             </div>
             <p className="text-xs text-gray-500 mb-2">
                 {q.module ? `${q.module} · ` : ''}Vídeo: <span className="font-semibold">{q.video || '-'}</span>
@@ -74,7 +74,7 @@ export default function VideoQuestions({ auth, questions = [] }) {
                         <div key={r.id}>
                             <div className="flex items-center justify-between gap-2">
                                 <p className="text-xs font-bold text-primary">{r.author}</p>
-                                <span className="text-xs text-gray-400">{formatDate(r.created_at)}</span>
+                                <span className="text-xs text-neutral-600">{formatDate(r.created_at)}</span>
                             </div>
                             <p className="text-sm text-gray-700 whitespace-pre-wrap">{r.body}</p>
                         </div>
@@ -93,7 +93,7 @@ export default function VideoQuestions({ auth, questions = [] }) {
             <div className="py-6 sm:py-10">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <h1 className="font-black text-2xl sm:text-3xl text-primary mb-6 flex items-center gap-3">
-                        <FaQuestionCircle className="text-accent" /> Perguntas dos Formandos
+                        <FaQuestionCircle className="text-accent-ink" /> Perguntas dos Formandos
                     </h1>
 
                     {questions.length === 0 ? (

@@ -122,7 +122,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BellIcon className="w-6 h-6" />
                                 {unreadCount > 0 && (
-                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                    <span className="absolute -top-1 -right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                         {unreadCount}
                                     </span>
                                 )}
@@ -174,7 +174,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
                         <Link
                             href={route("manual.index")}
-                            className="text-white hover:text-primary transition-colors"
+                            className="text-white hover:text-accent transition-colors"
                             title="Manual"
                             aria-label="Manual"
                         >
@@ -207,11 +207,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         {!restrictedToVisualAssets && (
                         <Link
                             href={route("notifications.index")}
-                            className="relative text-white hover:text-primary transition-colors"
+                            className="relative text-white hover:text-accent transition-colors"
                         >
                             <BellIcon className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                             {unreadCount > 0 && (
-                                <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                <span className="absolute -top-1 -right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
                                     {unreadCount}
                                 </span>
                             )}

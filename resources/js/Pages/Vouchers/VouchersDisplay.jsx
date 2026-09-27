@@ -64,7 +64,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
                                 >
                                     <div className="inline-flex items-center space-x-2 min-w-0">
                                         <IoDocumentTextSharp
-                                            className="text-accent shrink-0"
+                                            className="text-accent-ink shrink-0"
                                             size="40"
                                         />
                                         <div className="flex flex-col min-w-0">
@@ -85,7 +85,7 @@ export default function VouchersDisplay({ auth, vouchers }) {
                                     <div className="flex justify-center">
                                         <button
                                             onClick={() => handleDownload(voucher.id, voucher.name)}
-                                            className="p-2 text-accent hover:text-primary transition-colors"
+                                            className="p-2 text-accent-ink hover:text-primary transition-colors"
                                             title="Descarregar"
                                         >
                                             <IoDownloadOutline size="20" />

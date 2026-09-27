@@ -97,7 +97,7 @@ export default function Favorites({ houses: initialHouses }) {
                         />
                     </Link>
                     <Link href={route("login")}>
-                        <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent fill-accent hover:text-primary transition-colors" />
+                        <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                     </Link>
                 </header>
 
@@ -168,7 +168,7 @@ export default function Favorites({ houses: initialHouses }) {
                                                     }}
                                                     className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                                 >
-                                                    <FaHeart className="w-4 h-4 sm:w-5 sm:h-5 text-accent fill-accent" />
+                                                    <FaHeart className="w-4 h-4 sm:w-5 sm:h-5 text-accent-ink fill-accent" />
                                                 </button>
                                                 {/* Navigation Arrows */}
                                                 {property.images && property.images.length > 1 && (
@@ -232,31 +232,31 @@ export default function Favorites({ houses: initialHouses }) {
                                         {/* Colored Section */}
                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                             property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                        } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                        } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                             <div className="flex items-center justify-between">
-                                                <p className="text-white font-bold text-base sm:text-lg">
+                                                <p className="text-inherit font-bold text-base sm:text-lg">
                                                     {property.property_type || property.type}
                                                 </p>
 
                                                 {property.is_highlighted && (
-                                                    <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                                    <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                         {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                         {areaLabel(property) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{areaLabel(property)}</span>
                                                             </div>
                                                         )}
                                                         {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                         {roomCountLabel(property.bedrooms) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{roomCountLabel(property.bedrooms)}</span>
                                                             </div>
                                                         )}
                                                         {roomCountLabel(property.bathrooms) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{roomCountLabel(property.bathrooms)}</span>
                                                             </div>
                                                         )}

@@ -451,7 +451,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                     </div>
                     </div>
@@ -479,7 +479,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
@@ -619,14 +619,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         {/* "RGPD" leads deliberately. The label truncates in a
                             narrow track, and as "Recusados RGPD" the word that
@@ -640,7 +640,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"

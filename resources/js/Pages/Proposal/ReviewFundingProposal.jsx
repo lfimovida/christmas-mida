@@ -192,7 +192,7 @@ export default function ReviewFundingProposal({
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -329,7 +329,7 @@ export default function ReviewFundingProposal({
 
                                     <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                         <Link href={route("proposal.review")}>
-                                            <button className="w-full sm:w-auto px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                            <button className="w-full sm:w-auto px-6 py-2 bg-accent text-accent-foreground font-bold rounded-full hover:bg-accent transition">
                                                 Voltar
                                             </button>
                                         </Link>
@@ -338,7 +338,7 @@ export default function ReviewFundingProposal({
                                             <button
                                                 type="submit"
                                                 disabled={processing}
-                                                className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                                className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             >
                                                 CONFIRMAR
                                             </button>
@@ -366,7 +366,7 @@ export default function ReviewFundingProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-accent cursor-pointer">
+                                                    <b className="text-accent-ink cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
@@ -385,7 +385,7 @@ export default function ReviewFundingProposal({
                                             </div>
                                             <div className="flex justify-end p-4">
                                                 <button
-                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
+                                                    className="px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL

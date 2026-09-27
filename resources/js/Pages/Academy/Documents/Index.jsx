@@ -230,7 +230,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     {canEditDocument(doc) && (
                                                         <Link
                                                             href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}
-                                                            className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                            className="bg-accent text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Editar
                                                         </Link>
@@ -296,7 +296,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                 <tr key={doc.id} className="hover:bg-gray-50">
                                                     <td className="px-6 py-4">
                                                         <div className="flex items-center gap-2">
-                                                            <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <svg className="w-5 h-5 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                                             </svg>
                                                             <span className="font-medium truncate max-w-xs">{doc.name}</span>
@@ -369,7 +369,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             {canEditDocument(doc) && (
                                                                 <Link
                                                                     href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}
-                                                                    className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                    className="bg-accent text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Editar
                                                                 </Link>
@@ -392,11 +392,11 @@ export default function Index({ auth, documents, categories, filters, academyUse
                             </>
                         ) : (
                             <div className="p-8 text-center">
-                                <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <svg className="mx-auto h-12 w-12 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                 </svg>
                                 <p className="text-gray-500 mt-4 mb-4">Não há documentos disponíveis.</p>
-                                <p className="text-gray-400 text-sm mb-4">Os documentos da academia aparecerão aqui quando forem carregados.</p>
+                                <p className="text-neutral-600 text-sm mb-4">Os documentos da academia aparecerão aqui quando forem carregados.</p>
                                 <Link href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>
                                     <PrimaryButton>Carregar Primeiro Documento</PrimaryButton>
                                 </Link>
@@ -413,7 +413,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="text-gray-400 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-gray-600"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />

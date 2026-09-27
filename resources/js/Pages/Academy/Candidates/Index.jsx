@@ -95,7 +95,7 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                                     <button
                                         type="button"
                                         onClick={handleClearSearch}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none"
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 hover:text-gray-600 focus:outline-none"
                                         aria-label="Limpar pesquisa"
                                     >
                                         <BiX className="w-5 h-5" />

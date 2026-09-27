@@ -63,7 +63,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
 
     if (!items.length) {
         return (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-gray-400">
+            <div className="flex flex-col items-center justify-center py-16 text-center text-neutral-600">
                 <div className="text-4xl mb-2">🏆</div>
                 <p className="text-sm">Sem produção registada neste período.</p>
             </div>
@@ -85,7 +85,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
             )}
 
             {filtered.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-center text-gray-400">
+                <div className="flex flex-col items-center justify-center py-12 text-center text-neutral-600">
                     <p className="text-sm">Nenhum resultado para &ldquo;{query}&rdquo;.</p>
                 </div>
             ) : (
@@ -119,7 +119,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                             <div className="text-primary text-xs sm:text-sm font-bold truncate">
                                                 {item.name}
                                                 {isViewer && (
-                                                    <span className="ml-1 font-normal text-accent">(tu)</span>
+                                                    <span className="ml-1 font-normal text-accent-ink">(tu)</span>
                                                 )}
                                             </div>
                                             {item.email && (
@@ -156,7 +156,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                 </button>
                                 {displayPages.map((item) =>
                                     item.type === "ellipsis" ? (
-                                        <span key={item.key} className="px-2 py-1 text-sm text-gray-400">...</span>
+                                        <span key={item.key} className="px-2 py-1 text-sm text-neutral-600">...</span>
                                     ) : (
                                         <button
                                             key={item.key}

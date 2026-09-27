@@ -34,17 +34,17 @@ function PriorityLowIcon({ className = "" }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
+            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
             <span className="absolute text-white font-bold text-lg sm:text-xl leading-none">
                 !
             </span>

@@ -50,7 +50,7 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
 // (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
 // são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
-const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange";
+const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent-ink focus:ring-lf-orange";
 
 const CoverageLineText = ({ linha, i }) => (
     <>
@@ -214,7 +214,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             <div className="bg-primary p-4 text-primary rounded-3xl">
                                 {optional.length > 0 && (
                                     <>
-                                        <div className="text-accent">
+                                        <div className="text-accent-ink">
                                             <span>Ambulatório</span>
                                         </div>
                                         <div className="w-full text-white ">
@@ -232,7 +232,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
                                 {optional2.length > 0 && (
                                     <>
-                                        <div className="text-accent">
+                                        <div className="text-accent-ink">
                                             <span>Estomatologia / Rede Dentária</span>
                                         </div>
                                         <div className="w-full text-white ">
@@ -466,7 +466,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         </span>
                     </div>
                 </section>
-                <section className="mb-8 md:mb-18 mt-2 text-center text-accent text-lg md:text-xl lg:text-1xl">
+                <section className="mb-8 md:mb-18 mt-2 text-center text-accent-ink text-lg md:text-xl lg:text-1xl">
                     Seguro de saúde para <b>{data?.numberOfPeople || 1} {data?.numberOfPeople === 1 ? 'pessoa' : 'pessoas'}</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
@@ -541,7 +541,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         <div className="bg-white rounded-3xl p-4 md:p-8">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                                 {data.descontos.map((desconto, index) => (
-                                    <div key={index} className="bg-accent rounded-2xl p-4 text-white">
+                                    <div key={index} className="bg-accent rounded-2xl p-4 text-accent-foreground">
                                         <div className="text-2xl md:text-3xl font-bold mb-2">
                                             {(desconto.value * 100).toFixed(1)}%
                                         </div>
@@ -576,7 +576,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                             }
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         Nova Simulação
                     </Button>

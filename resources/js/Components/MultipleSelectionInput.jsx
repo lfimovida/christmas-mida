@@ -203,7 +203,7 @@ export default function MultipleSelectionInput({
                     {title}
                 </span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">
+                    <span className="text-accent-ink uppercase font-bold">
                         *
                     </span>
                 )}

@@ -46,7 +46,7 @@ export default function SearchableUserSelect({
             <div className="inline-flex">
                 <span className="text-primary uppercase font-bold">{title}</span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">*</span>
+                    <span className="text-accent-ink uppercase font-bold">*</span>
                 )}
             </div>
 
@@ -60,7 +60,7 @@ export default function SearchableUserSelect({
                         {selectedOption ? selectedOption.name : placeholder}
                     </span>
                     <BiChevronDown
-                        className={`text-accent transition-transform ${
+                        className={`text-accent-ink transition-transform ${
                             isOpen ? "transform rotate-180" : ""
                         }`}
                         size="20"

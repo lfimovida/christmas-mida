@@ -88,7 +88,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Anúncio do Imóvel</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -140,7 +140,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                 href={ad.public_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-3 ml-6 inline-flex items-center gap-2 text-sm font-bold text-accent hover:underline"
+                                className="mt-3 ml-6 inline-flex items-center gap-2 text-sm font-bold text-accent-ink hover:underline"
                             >
                                 <FaExternalLinkAlt className="w-3 h-3" />
                                 Ver no site público
@@ -178,7 +178,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                     <button type="button" onClick={() => { setSuspending(false); setReason(""); }} className="rounded-full px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">
                                         Anular
                                     </button>
-                                    <button type="button" onClick={suspend} disabled={busy || !reason.trim()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50">
+                                    <button type="button" onClick={suspend} disabled={busy || !reason.trim()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-50">
                                         {busy ? "A suspender…" : "Suspender e retirar do site"}
                                     </button>
                                 </div>
@@ -189,7 +189,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                 type="button"
                                 onClick={resume}
                                 disabled={busy}
-                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"
+                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-50"
                             >
                                 <FaPlay className="w-3 h-3" />
                                 {busy ? "A publicar…" : "Voltar a publicar"}

@@ -152,7 +152,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Marketing do Imóvel</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -173,7 +173,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="min-w-0">
-                                <h4 className="font-bold text-black text-sm">Fotografias do Anúncio <span className="text-gray-400 font-normal">({images.length})</span></h4>
+                                <h4 className="font-bold text-black text-sm">Fotografias do Anúncio <span className="text-neutral-600 font-normal">({images.length})</span></h4>
                                 {/* LF-1421 — as fotografias já não estão no
                                     disco público. Ficam visíveis fora da
                                     plataforma exactamente enquanto o imóvel
@@ -194,7 +194,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             {canWrite && (
                                 <>
                                     <input ref={photosRef} id="marketing-fotos" type="file" accept=".jpg,.jpeg,.png,.webp" multiple className="hidden" onChange={(e) => uploadPhotos(e.target.files)} />
-                                    <label htmlFor="marketing-fotos" className="cursor-pointer text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
+                                    <label htmlFor="marketing-fotos" className="cursor-pointer text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
                                         {uploadingPhotos ? <FaSpinner className="animate-spin w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
                                         Adicionar fotografias
                                     </label>
@@ -271,7 +271,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             {canWrite && (
                                 <div className="flex gap-3">
                                     <button type="button" onClick={() => setText(marketing.listing_text || "")} disabled={!dirty} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
-                                    <button type="button" onClick={saveText} disabled={savingText || !dirty} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{savingText ? "A guardar…" : "Guardar"}</button>
+                                    <button type="button" onClick={saveText} disabled={savingText || !dirty} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{savingText ? "A guardar…" : "Guardar"}</button>
                                 </div>
                             )}
                         </div>
@@ -281,7 +281,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                     <section>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="min-w-0">
-                                <h4 className="font-bold text-black text-sm">Material de Marketing <span className="text-gray-400 font-normal">({materials.length})</span></h4>
+                                <h4 className="font-bold text-black text-sm">Material de Marketing <span className="text-neutral-600 font-normal">({materials.length})</span></h4>
                                 <p className="text-xs font-bold text-green-700 mt-1 flex items-center gap-1.5">
                                     <FaLock className="w-3 h-3" />
                                     Privado — só quem tem acesso a este processo o consegue abrir.
@@ -290,7 +290,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             {canWrite && (
                                 <>
                                     <input ref={materialRef} id="marketing-material" type="file" className="hidden" onChange={(e) => uploadMaterial(e.target.files?.[0] || null)} />
-                                    <label htmlFor="marketing-material" className="cursor-pointer text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
+                                    <label htmlFor="marketing-material" className="cursor-pointer text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2">
                                         {uploadingMaterial ? <FaSpinner className="animate-spin w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
                                         Carregar material
                                     </label>
@@ -308,9 +308,9 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                                             <p className="text-[11px] text-gray-500">Carregado por {doc.uploaded_by || "—"} em {doc.uploaded_at_formatted}</p>
                                         </div>
                                         <div className="flex items-center gap-3 flex-shrink-0">
-                                            <a href={doc.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline inline-flex items-center gap-1"><FaDownload className="w-3 h-3" />Abrir</a>
+                                            <a href={doc.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent-ink hover:underline inline-flex items-center gap-1"><FaDownload className="w-3 h-3" />Abrir</a>
                                             {canManage && (
-                                                <button type="button" onClick={() => removeMaterial(doc)} className="text-gray-400 hover:text-red-600 p-1" title="Remover material">
+                                                <button type="button" onClick={() => removeMaterial(doc)} className="text-neutral-600 hover:text-red-600 p-1" title="Remover material">
                                                     <FaTrash className="w-3.5 h-3.5" />
                                                 </button>
                                             )}

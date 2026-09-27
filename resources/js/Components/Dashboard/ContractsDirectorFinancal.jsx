@@ -85,7 +85,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                 <div className={'w-full xl:w-80 justify-between flex flex-col text-center xl:pr-4'}>
                     <div className={'bg-white p-4 sm:p-6 '}>
                         <p className="text-primary text-base sm:text-lg font-bold"><b>Contratos Assinados Neste Mês</b></p>
-                        <p className="text-accent pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
+                        <p className="text-accent-ink pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
                         {variacaoContratos !== 0 && (
                             <p className={`${variacaoContratos > 0 ? 'text-green-600' : 'text-red-600'} text-xs flex justify-center items-center gap-1`}>
                                 <IoCaretUpOutline className="inline" /> {Math.abs(variacaoContratos)}% vs mês passado

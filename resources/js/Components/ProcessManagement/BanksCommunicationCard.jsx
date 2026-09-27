@@ -690,7 +690,7 @@ export default function BanksCommunicationCard({
                                         </div>
                                     );
                                 })()}
-                                <p className="text-[11px] text-gray-400 truncate">
+                                <p className="text-[11px] text-neutral-600 truncate">
                                     {log.recipient_email}
                                     {log.has_documents && !docsGroups(log).length ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
@@ -718,7 +718,7 @@ export default function BanksCommunicationCard({
                             type="checkbox"
                             checked={b.include}
                             onChange={(e) => setBank(idx, { include: e.target.checked })}
-                            className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                            className="w-5 h-5 rounded accent-accent cursor-pointer shrink-0"
                         />
                         <span className="font-bold text-sm text-gray-800">{b.label}</span>
                     </label>
@@ -822,14 +822,14 @@ export default function BanksCommunicationCard({
                                         onClick={() => toggleBankMuted(b.bank_name, true)}
                                         disabled={!canManage || busy}
                                         title={`Tira ${b.label} dos lembretes automáticos sem registar uma resposta que não houve.`}
-                                        className="text-[11px] text-gray-400 hover:text-gray-600 underline disabled:opacity-60 whitespace-nowrap"
+                                        className="text-[11px] text-neutral-600 hover:text-gray-600 underline disabled:opacity-60 whitespace-nowrap"
                                     >
                                         Retirar dos lembretes
                                     </button>
                                 ) : null
                             )}
                             {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && reminderCounts[b.bank_name] > 0 && (
-                                <span className="text-[11px] text-gray-400 whitespace-nowrap">
+                                <span className="text-[11px] text-neutral-600 whitespace-nowrap">
                                     {reminderCounts[b.bank_name]} lembrete{reminderCounts[b.bank_name] === 1 ? '' : 's'} enviado{reminderCounts[b.bank_name] === 1 ? '' : 's'}
                                 </span>
                             )}
@@ -859,14 +859,14 @@ export default function BanksCommunicationCard({
                         <p className="text-xs text-gray-500">
                             Documentos deste processo
                             {attachedDocIds.length > 0 && (
-                                <span className="text-gray-400"> · {attachedDocIds.length} selecionado{attachedDocIds.length === 1 ? '' : 's'}</span>
+                                <span className="text-neutral-600"> · {attachedDocIds.length} selecionado{attachedDocIds.length === 1 ? '' : 's'}</span>
                             )}
                         </p>
                         {/* With 14 documents, "send everything" was 14 clicks. */}
                         <button
                             type="button"
                             onClick={toggleAllDocs}
-                            className="text-xs font-bold text-accent underline shrink-0"
+                            className="text-xs font-bold text-accent-ink underline shrink-0"
                         >
                             {allDocsSelected ? 'Limpar seleção' : 'Selecionar todos'}
                         </button>
@@ -886,7 +886,7 @@ export default function BanksCommunicationCard({
                                             type="checkbox"
                                             checked={attachedDocIds.includes(doc.id)}
                                             onChange={() => toggleDoc(doc.id)}
-                                            className="w-4 h-4 rounded accent-[#EAB849] shrink-0"
+                                            className="w-4 h-4 rounded accent-accent shrink-0"
                                         />
                                         <span className="truncate" title={`${doc.category || doc.type || ''} — ${doc.name}`}>
                                             {doc.name}
@@ -898,7 +898,7 @@ export default function BanksCommunicationCard({
                                             repeating it after that says
                                             nothing either. */}
                                         {doc.type && !String(doc.name || '').startsWith(doc.type) && (
-                                            <span className="text-xs text-gray-400 truncate hidden sm:inline">· {doc.type}</span>
+                                            <span className="text-xs text-neutral-600 truncate hidden sm:inline">· {doc.type}</span>
                                         )}
                                     </label>
                                 ))}
@@ -913,7 +913,7 @@ export default function BanksCommunicationCard({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={!canManage || busy}
-                    className="inline-flex items-center gap-2 border-2 border-accent text-accent px-4 py-2 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60"
+                    className="inline-flex items-center gap-2 border-2 border-accent text-accent-ink px-4 py-2 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60"
                 >
                     <FaPaperclip /> Anexar ficheiro
                 </button>
@@ -928,7 +928,7 @@ export default function BanksCommunicationCard({
                     className="hidden"
                     onChange={(e) => addUploads(e.target.files)}
                 />
-                <span className="text-xs text-gray-400">Até {MAX_ATTACHMENTS} ficheiros, 15 MB cada. Documentos, imagens ou ZIP.</span>
+                <span className="text-xs text-neutral-600">Até {MAX_ATTACHMENTS} ficheiros, 15 MB cada. Documentos, imagens ou ZIP.</span>
             </div>
 
             {uploads.length > 0 && (
@@ -952,7 +952,7 @@ export default function BanksCommunicationCard({
             <div className="flex items-center justify-between mb-4">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Comunicação com os Bancos</h3>
                 <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? 'Expandir' : 'Recolher'}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? 'Expandir' : 'Recolher'}>
                         <FaChevronDown className={`transition-transform ${collapsed ? '-rotate-90' : ''}`} />
                     </button>
                 </div>
@@ -1008,7 +1008,7 @@ export default function BanksCommunicationCard({
                                 // and drop the alarm colour with it.
                                 hasContactedBanks && outstandingContactedCount === 0 ? (
                                     <div className="flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 text-gray-700 rounded-xl px-4 py-3 mb-4">
-                                        <FaRegClock className="shrink-0 text-accent" />
+                                        <FaRegClock className="shrink-0 text-accent-ink" />
                                         <p className="text-sm">
                                             A cadência está <strong>ligada às {banksDailyReminderTime}</strong>, mas neste momento
                                             não há nenhum banco por responder — <strong>não sai nenhum email</strong>. Volta a
@@ -1067,7 +1067,7 @@ export default function BanksCommunicationCard({
                             {(editDaily || !remindersOn) && canManage && !responded && (
                                 <div className="flex flex-wrap items-center gap-3 mb-4">
                                     <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                                        <FaRegClock className="text-accent" />
+                                        <FaRegClock className="text-accent-ink" />
                                         <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                                     </label>
                                     <button type="button" onClick={saveDailyTime} disabled={busy}
@@ -1104,7 +1104,7 @@ export default function BanksCommunicationCard({
                                         envio como pendente (efeito de reload lá em cima). */}
                                     {nextScheduledDue
                                         ? <FaSpinner className="shrink-0 animate-spin" />
-                                        : <FaRegCalendarAlt className="shrink-0 text-accent" />}
+                                        : <FaRegCalendarAlt className="shrink-0 text-accent-ink" />}
                                     <p className="text-sm">
                                         Há um{' '}
                                         <strong>
@@ -1206,7 +1206,7 @@ export default function BanksCommunicationCard({
                             {/* Mesmos três campos que no modal dos documentos: ficam
                                 neste processo (LF-100449). */}
                             <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
-                                <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
+                                <FaExclamationTriangle className="shrink-0 text-accent-ink mt-0.5" />
                                 <span>
                                     O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
                                     padrão de cada banco só se altera em{' '}
@@ -1225,7 +1225,7 @@ export default function BanksCommunicationCard({
                                     </button>
                                 )}
                                 <button type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
-                                    className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                    className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
                                     {busy ? <FaSpinner className="animate-spin" /> : null} Dispara o email agora
                                 </button>
                             </div>
@@ -1286,11 +1286,11 @@ export default function BanksCommunicationCard({
                                     <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
                                     <div className="flex flex-wrap items-center gap-3 mb-4">
                                         <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                                            <FaRegCalendarAlt className="text-accent" />
+                                            <FaRegCalendarAlt className="text-accent-ink" />
                                             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                                         </label>
                                         <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                                            <FaRegClock className="text-accent" />
+                                            <FaRegClock className="text-accent-ink" />
                                             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                                         </label>
                                     </div>
@@ -1300,12 +1300,12 @@ export default function BanksCommunicationCard({
                             <div className="flex flex-wrap items-center justify-end gap-3">
                                 {customMode === 'enviar' ? (
                                     <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
-                                        className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                        className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
                                         {busy ? <FaSpinner className="animate-spin" /> : null} Enviar Agora
                                     </button>
                                 ) : (
                                     <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
-                                        className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                        className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
                                         {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
                                     </button>
                                 )}

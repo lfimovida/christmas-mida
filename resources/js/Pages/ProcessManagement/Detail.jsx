@@ -270,7 +270,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
             <p className="text-xs">
                 Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
             </p>
-            <p className="mt-1 text-[10px] text-gray-300 break-all">
+            <p className="mt-1 text-[10px] text-neutral-600 break-all">
                 {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · {section}
             </p>
         </div>
@@ -346,7 +346,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="ml-1 text-gray-400 hover:text-gray-600"
+                        className="ml-1 text-neutral-600 hover:text-gray-600"
                         aria-label="Fechar"
                     >
                         <FaTimes className="w-4 h-4" />
@@ -373,7 +373,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
                     {/* Faixa-título */}
                     <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
-                        <span className="text-white text-xl font-extrabold">
+                        <span className="text-accent-foreground text-xl font-extrabold">
                             Prova de consentimento –{' '}
                         </span>
                         <span className="text-white text-xl font-medium">
@@ -413,7 +413,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         2. Identificação do Titular dos Dados Consentidos:
                     </h4>
                     <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                             {holderTab}
                         </div>
                         <dl>
@@ -427,7 +427,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     {/* 3. Histórico de Consentimento Granular */}
                     <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
                     <div className="mt-3 overflow-hidden rounded-xl border border-gray-100">
-                        <div className="flex bg-accent text-white text-sm font-bold">
+                        <div className="flex bg-accent text-accent-foreground text-sm font-bold">
                             <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
                             <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
                             <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
@@ -548,7 +548,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         <>
                             <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
                             <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                                     Documentos Abrangidos
                                 </div>
                                 <ul>
@@ -811,7 +811,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                             setSelectedId(gcManager?.id ? String(gcManager.id) : "");
                             setIsEditing(true);
                         }}
-                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                        className="text-xs font-bold text-accent-ink hover:underline whitespace-nowrap"
                     >
                         {gcManager ? 'Alterar' : 'Atribuir'}
                     </button>
@@ -883,7 +883,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         className="w-full flex items-center justify-between text-left text-xs font-bold text-gray-700 hover:text-gray-900"
                     >
                         <span>Histórico de atribuições ({history.length})</span>
-                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                        <FaChevronDown className={`w-3 h-3 text-neutral-600 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
                         // Timeline rather than a flat list: the entries are a sequence,
@@ -910,7 +910,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         creator, and a website submission names the
                                         origin, both already on the adjacent cards. The
                                         full sentence stays on the status-history record. */}
-                                    <p className="text-[11px] text-gray-400 leading-tight break-words">
+                                    <p className="text-[11px] text-neutral-600 leading-tight break-words">
                                         {h.at_formatted}
                                         {!h.automatic && h.by_name ? ` · ${h.by_name}` : ''}
                                     </p>
@@ -942,11 +942,11 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         seeing it inside the history is what made the
                                         entry ambiguous in the first place. */}
                                     <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
-                                        <span className="text-gray-400">De: </span>
+                                        <span className="text-neutral-600">De: </span>
                                         {h.from || 'Sem gestor(a) atribuído(a)'}
                                     </p>
                                     <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
-                                        <span className="font-normal text-gray-400">Para: </span>
+                                        <span className="font-normal text-neutral-600">Para: </span>
                                         {h.to || 'Sem gestor(a) atribuído(a)'}
                                     </p>
                                 </li>
@@ -1034,7 +1034,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                     <button
                         type="button"
                         onClick={startEditing}
-                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                        className="text-xs font-bold text-accent-ink hover:underline whitespace-nowrap"
                     >
                         {partner ? 'Alterar' : 'Associar'}
                     </button>
@@ -1075,7 +1075,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                             <button
                                 type="button"
                                 onClick={() => setIsNew(false)}
-                                className="text-xs font-bold text-accent hover:underline self-start"
+                                className="text-xs font-bold text-accent-ink hover:underline self-start"
                             >
                                 Escolher contacto existente
                             </button>
@@ -1106,7 +1106,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                             <button
                                 type="button"
                                 onClick={() => setIsNew(true)}
-                                className="text-xs font-bold text-accent hover:underline self-start"
+                                className="text-xs font-bold text-accent-ink hover:underline self-start"
                             >
                                 + Novo contacto
                             </button>
@@ -1243,7 +1243,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
                     <span className="font-semibold text-gray-700">C</span> = Consultor
                 </p>
                 {canEdit && !isManual && (
-                    <p className="mt-2 text-[11px] text-gray-400 text-center">
+                    <p className="mt-2 text-[11px] text-neutral-600 text-center">
                         Clique num lado para o definir manualmente.
                     </p>
                 )}
@@ -1468,13 +1468,13 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
         <div className="border border-gray-200 rounded-lg p-3 bg-white">
             <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2 min-w-0">
-                    <span className={row.satisfied ? 'text-green-600' : (row.is_required === false ? 'text-gray-400' : 'text-orange-500')}>
+                    <span className={row.satisfied ? 'text-green-600' : (row.is_required === false ? 'text-neutral-600' : 'text-orange-500')}>
                         {row.satisfied ? '✓' : (row.is_required === false ? '○' : '⚠')}
                     </span>
                     <span className="text-sm font-semibold text-gray-800 truncate" title={row.title}>
                         {row.title}
                         {row.is_required === false && (
-                            <span className="ml-1.5 text-xs font-normal text-gray-400">(opcional)</span>
+                            <span className="ml-1.5 text-xs font-normal text-neutral-600">(opcional)</span>
                         )}
                     </span>
                 </div>
@@ -1544,7 +1544,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                 className={`text-xs font-semibold rounded px-3 py-1.5 disabled:opacity-50 ${
                                     hasFiles
                                         ? 'border border-dashed border-gray-300 text-gray-600 hover:border-primary hover:text-primary'
-                                        : 'bg-[#E2A90C] text-white hover:opacity-90'
+                                        : 'bg-accent text-accent-foreground hover:opacity-90'
                                 }`}
                             >
                                 {isUploading ? 'A enviar…' : hasFiles ? '+ Adicionar' : 'Carregar'}
@@ -1821,12 +1821,12 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 }
                             }}
                             disabled={isSaving}
-                            className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors disabled:opacity-50"
+                            className="bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors disabled:opacity-50"
                         >
                             {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                         </button>
                     )}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -2130,7 +2130,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                         type="button"
                                         onClick={onResendClick}
                                         disabled={resendingDocs}
-                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                        className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                     >
                                         {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
                                     </button>
@@ -2406,7 +2406,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                 <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
-                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors"
+                    className="bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors"
                 >
                     {open ? 'Cancelar' : '+ Adicionar'}
                 </button>
@@ -2454,7 +2454,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                             type="button"
                             onClick={handleSubmit}
                             disabled={saving}
-                            className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
+                            className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
                         >
                             {saving ? 'A adicionar…' : 'Adicionar e enviar RGPD'}
                         </button>
@@ -2688,7 +2688,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
             <div className="flex items-center justify-between mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Notas sobre o processo</h3>
                 <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -2724,7 +2724,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
-                                        <div className="ml-14 mt-1 text-[11px] text-gray-400">
+                                        <div className="ml-14 mt-1 text-[11px] text-neutral-600">
                                             {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
                                             {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
@@ -2748,7 +2748,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                             <div>
                                 <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
                                     <span>A quem queres atribuir esta nota?</span>
-                                    <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
+                                    <FaChevronDown className={`text-accent-ink transition-transform ${assignOpen ? "rotate-180" : ""}`} />
                                 </button>
                                 {assignOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
@@ -2756,13 +2756,13 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                             e o rótulo depende de quem escreve — Gestora de
                                             Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent-ink focus:ring-accent" /> {counterpartLabel}
                                         </label>
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
+                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent-ink focus:ring-accent" /> Cliente
                                         </label>
-                                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-gray-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
-                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
+                                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-neutral-600 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
+                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
                                         </label>
                                     </div>
                                 )}
@@ -2772,7 +2772,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                             <div>
                                 <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
                                     <span>Por que via queres que seja entregue um alerta desta nota?</span>
-                                    <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
+                                    <FaChevronDown className={`text-accent-ink transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
@@ -2781,8 +2781,8 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                             ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
                                             ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
                                         ].map(([k, lbl, disabled, why]) => (
-                                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
-                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-neutral-600 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
+                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> {lbl}
                                             </label>
                                         ))}
                                         {canAttach && (
@@ -2821,7 +2821,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                                     ...c,
                                                     ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
                                                 }))}
-                                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                                className="w-5 h-5 rounded-md border-gray-300 text-accent-ink focus:ring-accent"
                                             /> Todos
                                         </label>
                                     </div>
@@ -2830,8 +2830,8 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
                             {/* Ações */}
                             <div className="flex justify-end gap-3">
-                                <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
-                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving || !!attachmentProblem} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
+                                <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-accent-foreground px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
+                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving || !!attachmentProblem} className="bg-accent text-accent-foreground px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
                                     {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
                                 </button>
                             </div>
@@ -4500,7 +4500,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Mapa de simulações
                 </h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -4531,7 +4531,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     >
                         <span>{scenarioLabels[idx]}</span>
                         {!simScenarioIsFilled(sc) && (
-                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-gray-400'}`}>vazio</span>
+                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-neutral-600'}`}>vazio</span>
                         )}
                         {canEdit && scenarios.length > 1 && (
                             <button
@@ -4615,7 +4615,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </div>
             </div>
             {view !== 'mensal' && (
-                <p className="text-[10px] sm:text-xs text-gray-400 mb-3 -mt-3">
+                <p className="text-[10px] sm:text-xs text-neutral-600 mb-3 -mt-3">
                     Valores calculados automaticamente a partir da vista Mensal. Para editar, muda para “Mensal”.
                 </p>
             )}
@@ -4713,11 +4713,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                 {expense.label}
                                 {view === "final" && expense.kind === "onetime" && (
-                                    <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">(uma vez, na escritura)</span>
+                                    <span className="text-[9px] sm:text-[10px] text-neutral-600 ml-1">(uma vez, na escritura)</span>
                                 )}
                                 {expense.key === "seguroVida" && (
                                     <span
-                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        className="text-[9px] sm:text-[10px] text-neutral-600 ml-1"
                                         title="O seguro de vida da FINE do banco não é usado — o seguro aplicado é o nosso (Real Vida)."
                                     >
                                         (o nosso)
@@ -4756,7 +4756,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             type="button"
                                             onClick={() => setActive(s => simTaxCopyToOthers(s, bankIndex))}
                                             title="Copiar este valor de IMT + Imposto do Selo para as outras colunas do cenário. Cada coluna continua editável depois."
-                                            className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2"
+                                            className="self-center text-[9px] sm:text-[10px] text-neutral-600 hover:text-primary underline underline-offset-2"
                                         >
                                             copiar para as outras colunas
                                         </button>
@@ -4782,7 +4782,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 onClick={() => quoteLifeInsurance(bankIndex)}
                                                 disabled={lifeQuoteBank != null}
                                                 title="Recalcular o nosso seguro de vida (Real Vida) com os dados do processo e desta coluna"
-                                                className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                                className="self-center text-[9px] sm:text-[10px] text-neutral-600 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
                                             >
                                                 {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> a simular…</>) : 'recalcular'}
                                             </button>
@@ -4872,7 +4872,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
                                         <span
-                                            className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                            className="text-[9px] sm:text-[10px] text-neutral-600 ml-1"
                                             title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
                                         >
                                             (em vez de prestações futuras)
@@ -5032,7 +5032,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             <h4 className="text-primary font-extrabold text-base sm:text-lg">
                                 Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
                             </h4>
-                            <button onClick={closeFineReview} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
+                            <button onClick={closeFineReview} className="text-neutral-600 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
@@ -5202,7 +5202,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         <div className="text-[11px] sm:text-xs text-gray-600 mt-1">
                                             <span className="text-primary font-medium">{f.proposed}</span>
                                             {f.current ? (
-                                                <span className="text-gray-400"> (atual: {f.current})</span>
+                                                <span className="text-neutral-600"> (atual: {f.current})</span>
                                             ) : null}
                                         </div>
                                         {f.conflict && (
@@ -5429,7 +5429,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                         </button>
                     )}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
                 </div>
@@ -5520,10 +5520,10 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         </div>
                     )}
                     {isEditing && !canEditAcquisition && (
-                        <p className="text-xs text-gray-400 mt-1">Só editável pela Gestão de Crédito.</p>
+                        <p className="text-xs text-neutral-600 mt-1">Só editável pela Gestão de Crédito.</p>
                     )}
                     {details.acquisitionValueSubmitted && (
-                        <p className="text-xs text-gray-400 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Submetido pelo consultor: {details.acquisitionValueSubmitted}
                         </p>
                     )}
@@ -5604,20 +5604,20 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         className="w-full flex items-center justify-between text-left text-sm font-bold text-gray-700 hover:text-gray-900"
                     >
                         <span>Histórico de alterações ({typeChangeHistory.length})</span>
-                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                        <FaChevronDown className={`w-3 h-3 text-neutral-600 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
                         <ul className="space-y-2 mt-3">
                             {typeChangeHistory.map((h, i) => (
                                 <li key={i} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:items-center sm:gap-2">
-                                    <span className="text-xs text-gray-400 whitespace-nowrap">
+                                    <span className="text-xs text-neutral-600 whitespace-nowrap">
                                         {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
                                     </span>
                                     <span className="text-gray-800">
                                         {h.label && <span className="text-xs font-semibold text-gray-500 mr-1">{h.label}:</span>}
-                                        {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
+                                        {(h.from || '—')} <span className="text-neutral-600">→</span> <strong>{h.to || '—'}</strong>
                                         {h.resent && (
-                                            <span className="ml-2 text-xs text-gray-400">(documentos reenviados)</span>
+                                            <span className="ml-2 text-xs text-neutral-600">(documentos reenviados)</span>
                                         )}
                                     </span>
                                 </li>
@@ -5686,7 +5686,7 @@ function EmailLogCard({ logs = [] }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between mb-4">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Emails enviados</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -5715,7 +5715,7 @@ function EmailLogCard({ logs = [] }) {
                                         caracteres com parágrafos, e um line-clamp-2
                                         só os mostrava no tooltip do rato. */}
                                     <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
-                                    <p className="text-[11px] text-gray-400 truncate">
+                                    <p className="text-[11px] text-neutral-600 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                     {/* Porque é que NÃO saiu — mensagem do relay,
@@ -5744,7 +5744,7 @@ function EmailLogCard({ logs = [] }) {
                                         </p>
                                     )}
                                     {log.insurance_attachment === 'none' && (
-                                        <p className="text-[11px] text-gray-400 truncate">Sem simulação de seguro em anexo.</p>
+                                        <p className="text-[11px] text-neutral-600 truncate">Sem simulação de seguro em anexo.</p>
                                     )}
                                 </div>
                                 {/* Um envio que não saiu (LF-1118) não pode
@@ -6084,14 +6084,14 @@ const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NO
 function GestorOverrideMark({ onReset = null }) {
     const label = "definido neste processo";
     if (!onReset) {
-        return <div className="mt-1 text-[10px] text-accent/70 text-center truncate" title={label}>{label}</div>;
+        return <div className="mt-1 text-[10px] text-accent-ink/70 text-center truncate" title={label}>{label}</div>;
     }
     return (
         <button
             type="button"
             onClick={onReset}
             title="Repor o valor do cadastro global do banco"
-            className="mt-1 w-full text-[10px] text-accent/70 hover:text-accent text-center truncate"
+            className="mt-1 w-full text-[10px] text-accent-ink/70 hover:text-accent-ink text-center truncate"
         >
             {label} ✕
         </button>
@@ -6101,7 +6101,7 @@ function GestorOverrideMark({ onReset = null }) {
 function GestorPill({ value, placeholder, overridden = false }) {
     return (
         <div>
-            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent-ink/70"}`} title={value || ""}>
                 {value || placeholder}
             </div>
             {overridden && <GestorOverrideMark />}
@@ -6530,7 +6530,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         <div className="p-4 sm:p-6 border-t border-gray-100">
             <div className="flex justify-between items-center mb-4">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Bancos Mutuantes</h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -6579,17 +6579,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             <div className="mt-8 border-t border-gray-100 pt-6">
                 <div className="flex items-center gap-3 mb-4">
                     <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold">{fines.length}</span>
                 </div>
                 <div className="flex flex-wrap gap-4">
                     {fines.map((f) => (
                         <div key={f.id} className="relative w-28 group">
                             <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-gray-200 rounded-xl p-3 hover:shadow-md transition-shadow">
                                 <div className="flex items-center justify-center h-14 mb-2">
-                                    <FaFile className="text-accent w-9 h-9" />
+                                    <FaFile className="text-accent-ink w-9 h-9" />
                                 </div>
                                 <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
-                                <div className="text-center text-[10px] text-gray-400 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
+                                <div className="text-center text-[10px] text-neutral-600 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
                                 {/* LF-100181 — duas FINEs do mesmo banco só se
                                     distinguem pelo cenário; a lista tem de o dizer. */}
                                 <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
@@ -6634,15 +6634,15 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             title={onAnalyzeFine ? 'Carregar uma FINE: os valores são extraídos e o banco é sugerido automaticamente' : undefined}
                             className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
                         >
-                            <div className="flex items-center justify-center h-14 mb-2 text-accent">
+                            <div className="flex items-center justify-center h-14 mb-2 text-accent-ink">
                                 {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
                             </div>
-                            <div className="text-center text-xs font-semibold text-accent leading-tight">
+                            <div className="text-center text-xs font-semibold text-accent-ink leading-tight">
                                 {fineAnalyzing
                                     ? (fineSlow ? <>A aguardar<br />o serviço de IA…</> : <>A analisar<br />a FINE…</>)
                                     : <>Adiciona<br />mais FINES</>}
                             </div>
-                            <div className="text-center text-[10px] text-accent/60">Pdf</div>
+                            <div className="text-center text-[10px] text-accent-ink/60">Pdf</div>
                         </button>
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
@@ -6708,7 +6708,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Relatório para o cliente */}
             {canManage && (
                 <div className="mt-8">
-                    <button type="button" onClick={() => setShowReport(true)} className="w-full bg-accent text-white py-3 rounded-lg font-bold hover:bg-accent/90 transition-colors inline-flex items-center justify-center gap-2">
+                    <button type="button" onClick={() => setShowReport(true)} className="w-full bg-accent text-accent-foreground py-3 rounded-lg font-bold hover:bg-accent/90 transition-colors inline-flex items-center justify-center gap-2">
                         <FaEnvelope /> Escrever relatório para enviar ao cliente
                     </button>
                     {clientReport?.status === 'sent' && (
@@ -6796,7 +6796,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             </button>
                             <button type="button" onClick={addFine} disabled={uploading || pendingFineChoiceMissing}
                                 title={pendingFineChoiceMissing ? 'Escolha substituir a FINE existente ou criar um novo cenário de comparação' : undefined}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                className="px-6 py-2 rounded-lg bg-accent text-accent-foreground font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
                                 {uploading ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Submeter FINE'}
                             </button>
                         </div>
@@ -6854,7 +6854,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                                     <span className="text-sm font-bold text-primary">Rascunho da Mida</span>
                                     <button type="button" onClick={generateAiDraft} disabled={aiBusy}
-                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent-ink text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
                                         {aiBusy ? (<><FaSpinner className="animate-spin" /> {aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
                                     </button>
                                 </div>
@@ -6889,7 +6889,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                             className={`mb-2 ${aiDraftIsPrevious ? '!border-amber-200 !bg-amber-50/40 !text-gray-500' : ''}`} />
                                         <div className="flex justify-end">
                                             <button type="button" onClick={insertAiDraft}
-                                                className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
+                                                className="px-3 py-1.5 rounded-lg bg-accent text-accent-foreground text-xs font-bold hover:bg-accent/90">
                                                 {aiDraftIsPrevious ? 'Inserir o rascunho anterior' : 'Inserir no relatório'}
                                             </button>
                                         </div>
@@ -6907,7 +6907,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 <span className="text-sm font-bold text-primary">Simulação de seguro (opcional)</span>
                                 {!uploadedInsurance && (
                                     <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
-                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent-ink text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
                                         {insuranceBusy ? (<><FaSpinner className="animate-spin" /> A carregar…</>) : 'Carregar PDF'}
                                     </button>
                                 )}
@@ -6943,7 +6943,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     </div>
                                 </div>
                             ) : (
-                                <p className="mt-2 text-[11px] text-gray-400">
+                                <p className="mt-2 text-[11px] text-neutral-600">
                                     Nenhum ficheiro carregado — segue a simulação gerada pelo sistema.
                                 </p>
                             )}
@@ -6953,8 +6953,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 
                         <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
-                            <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
-                            <button type="button" onClick={requestSend} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
+                            <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent-ink font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
+                            <button type="button" onClick={requestSend} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-accent-foreground font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
                                 {busy ? (<><FaSpinner className="animate-spin" /> A processar…</>) : 'Enviar'}
                             </button>
                         </div>
@@ -8381,7 +8381,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
                                         aria-label="Abrir menu"
                                     >
-                                        <FaBars className="w-6 h-6 text-accent" />
+                                        <FaBars className="w-6 h-6 text-accent-ink" />
                                     </button>
                                 </div>
                                 {/* Process Title */}
@@ -8389,7 +8389,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
                                         PROCESSO
                                     </span>
-                                    <span className="font-black text-xl sm:text-2xl text-accent mt-1">
+                                    <span className="font-black text-xl sm:text-2xl text-accent-ink mt-1">
                                         N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (
@@ -8482,7 +8482,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                         PROCESSO
                                     </span>
-                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
+                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                         N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (

@@ -125,7 +125,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                             </p>
                             <Link
                                 href={route("credit-simulator.public")}
-                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-white px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
+                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-accent-foreground px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
                             >
                                 Simular crédito
                             </Link>
@@ -267,7 +267,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="data_consent"
                                         checked={dataConsent}
                                         onChange={(e) => setDataConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -283,7 +283,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="privacy_consent"
                                         checked={privacyConsent}
                                         onChange={(e) => setPrivacyConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -309,7 +309,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                     <p className="text-sm text-red-600">{consentError}</p>
                                 )}
 
-                                <p className="text-xs text-neutral-500 leading-relaxed pt-1">
+                                <p className="text-xs text-neutral-600 leading-relaxed pt-1">
                                     *Após o envio deste formulário, a nossa equipa entrará em contacto consigo através dos meios indicados (telefone ou email) para dar seguimento ao seu pedido.
                                 </p>
                             </div>

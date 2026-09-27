@@ -555,7 +555,7 @@ export default function ReviewInsuranceProposal({
                         className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar número da apólice</h3>
+                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
                         <p className="text-xs text-gray-500 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
@@ -601,7 +601,7 @@ export default function ReviewInsuranceProposal({
                                 <button
                                     type="submit"
                                     disabled={savingNumber}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
+                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingNumber ? "A guardar..." : "Guardar"}
                                 </button>
@@ -621,7 +621,7 @@ export default function ReviewInsuranceProposal({
                         className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar API da apólice</h3>
+                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar API da apólice</h3>
                         <p className="text-xs text-gray-500 mb-4">
                             A alteração fica registada no histórico de preços da apólice.
                         </p>
@@ -665,7 +665,7 @@ export default function ReviewInsuranceProposal({
                                 <button
                                     type="submit"
                                     disabled={savingApi}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
+                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingApi ? "A guardar..." : "Guardar"}
                                 </button>
@@ -879,14 +879,14 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={policy.number || "N/A"}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                             {canEditNumber && (
                                                 <button
                                                     type="button"
                                                     onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
                                                     title="Editar número da apólice"
-                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                                 >
                                                     <Pencil size={14} />
                                                     Editar número
@@ -901,7 +901,7 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={policy.policy_status?.name || "N/A"}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                     </div>
@@ -918,7 +918,7 @@ export default function ReviewInsuranceProposal({
                                                         : "N/A"
                                                 }
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                         {policy.cancel_date && (
@@ -930,7 +930,7 @@ export default function ReviewInsuranceProposal({
                                                     type="text"
                                                     value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
                                                     disabled
-                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                                 />
                                             </div>
                                         )}
@@ -944,7 +944,7 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                         <div>
@@ -955,7 +955,7 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                     </div>
@@ -969,7 +969,7 @@ export default function ReviewInsuranceProposal({
                                                 setIsEditApiOpen(true);
                                             }}
                                             title="Editar valores de API da apólice"
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                         >
                                             <Pencil size={14} />
                                             Editar API
@@ -1012,7 +1012,7 @@ export default function ReviewInsuranceProposal({
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -1138,7 +1138,7 @@ export default function ReviewInsuranceProposal({
 
                                             <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                                 <Link href={route("proposal.review")}>
-                                                    <button className="w-full sm:w-auto px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                                    <button className="w-full sm:w-auto px-6 py-2 bg-accent text-accent-foreground font-bold rounded-full hover:bg-accent transition">
                                                         Voltar
                                                     </button>
                                                 </Link>
@@ -1147,7 +1147,7 @@ export default function ReviewInsuranceProposal({
                                                     <button
                                                         type="submit"
                                                         disabled={processing}
-                                                        className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                                        className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         CONFIRMAR
                                                     </button>
@@ -1199,7 +1199,7 @@ export default function ReviewInsuranceProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-accent cursor-pointer">
+                                                    <b className="text-accent-ink cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
@@ -1218,7 +1218,7 @@ export default function ReviewInsuranceProposal({
                                             </div>
                                             <div className="flex justify-end p-4">
                                                 <button
-                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
+                                                    className="px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL

@@ -88,7 +88,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     ))}
                 </select>
                 <div>
-                    <p className="text-xs text-neutral-500 mt-1">
+                    <p className="text-xs text-neutral-600 mt-1">
                         {(data.financing_type || "aquisicao") === "aquisicao"
                             ? "Aquisição: inclui IMT e Imposto do Selo da compra."
                             : "Sem IMT nem Imposto do Selo da aquisição — não há compra de imóvel a tributar."}
@@ -114,7 +114,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         placeholder="Ex: 180000"
                     />
                     <div>
-                        <p className="text-xs text-neutral-500 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Mínimo {Number(minLoanAmount).toLocaleString("pt-PT")} € — este simulador é de crédito à
                             habitação.
                         </p>
@@ -136,7 +136,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         placeholder="Para estimar IMT e Imposto do Selo"
                     />
                     <div>
-                        <p className="text-xs text-neutral-500 mt-1">
+                        <p className="text-xs text-neutral-600 mt-1">
                             Opcional — usado para estimar o IMT e o Imposto do Selo. Deixe vazio numa transferência de
                             crédito.
                         </p>
@@ -162,7 +162,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         placeholder="Ex: 30"
                     />
                     <div>
-                        <p className="text-xs text-neutral-500 mt-1">{termHint}</p>
+                        <p className="text-xs text-neutral-600 mt-1">{termHint}</p>
                         {/* LF-100235 — o limite de idade tem de ser EXPLICADO, não
                             só calculado: antes o campo baixava o `max` em silêncio
                             e quem já tinha escrito 40 anos só via o balão nativo do
@@ -213,7 +213,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         className={inputClass}
                     />
                     <div>
-                        <p className="text-xs text-neutral-500 mt-1">Opcional — só com dois titulares.</p>
+                        <p className="text-xs text-neutral-600 mt-1">Opcional — só com dois titulares.</p>
                         <InputError message={errors.birth_date_2} />
                     </div>
                 </div>
@@ -239,7 +239,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                             placeholder="Ex: 1500"
                         />
                         <div>
-                            <p className="text-xs text-neutral-500 mt-1">
+                            <p className="text-xs text-neutral-600 mt-1">
                                 Para a taxa de esforço (limite {limits.maxEffortRatePct ?? 45}%). Opcional.
                             </p>
                             <InputError message={errors.income_1} />
@@ -260,14 +260,14 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                             placeholder="Ex: 1200"
                         />
                         <div>
-                            <p className="text-xs text-neutral-500 mt-1">Opcional — só com dois titulares.</p>
+                            <p className="text-xs text-neutral-600 mt-1">Opcional — só com dois titulares.</p>
                             <InputError message={errors.income_2} />
                         </div>
                     </div>
                 </div>
             )}
 
-            <p className="text-xs text-neutral-500 leading-relaxed">
+            <p className="text-xs text-neutral-600 leading-relaxed">
                 As datas de nascimento servem apenas para cotar o seguro de vida no nosso simulador.
             </p>
         </div>

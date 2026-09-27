@@ -938,7 +938,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         </span>
                                                     )}
                                                     {index < recruitmentStages.length - 1 && (
-                                                        <span className="text-gray-300">→</span>
+                                                        <span className="text-neutral-600">→</span>
                                                     )}
                                                 </React.Fragment>
                                             );
@@ -1005,7 +1005,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         )}
                                                     </div>
                                                 ) : isReadOnly ? (
-                                                    <span className="text-xs text-gray-400 italic">Sem documento</span>
+                                                    <span className="text-xs text-neutral-600 italic">Sem documento</span>
                                                 ) : (
                                                     <label className="cursor-pointer flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-primary transition-colors">
                                                         <input
@@ -1019,7 +1019,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                             <span className="text-xs text-gray-500">A carregar...</span>
                                                         ) : (
                                                             <>
-                                                                <MdOutlineFileUpload className="text-gray-400 mb-1" size={24} />
+                                                                <MdOutlineFileUpload className="text-neutral-600 mb-1" size={24} />
                                                                 <span className="text-xs text-gray-500">Carregar</span>
                                                             </>
                                                         )}

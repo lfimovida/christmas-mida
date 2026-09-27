@@ -67,7 +67,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                         {canDrag && (isTouch ? (
                             <div className="relative" ref={menuRef}>
                                 <button type="button" onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v); }} className="p-1 -mr-1" aria-label="Mover para">
-                                    <FaEllipsisV className="w-5 h-5 text-accent" />
+                                    <FaEllipsisV className="w-5 h-5 text-accent-ink" />
                                 </button>
                                 {menuOpen && (
                                     <div className="absolute right-0 top-8 bg-white rounded-lg shadow-lg border border-gray-200 z-30 min-w-[190px] p-2">
@@ -79,7 +79,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                                         ))}
                                         {canClose && COMPLETED_TARGETS.map((t) => (
                                             <button key={t.type} type="button" onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onMove?.(process, t.type); }} className="w-full text-left px-2 py-2 text-sm text-gray-700 hover:bg-primary/10 rounded flex items-center gap-2">
-                                                {t.type === "escriturado" && <FaStar className="w-4 h-4 text-accent" />}
+                                                {t.type === "escriturado" && <FaStar className="w-4 h-4 text-accent-ink" />}
                                                 {t.type === "recusado" && <FaTimes className="w-4 h-4 text-black" />}
                                                 {t.type === "nao-qualificado" && <FaExclamationTriangle className="w-4 h-4 text-black" />}
                                                 {t.label}
@@ -90,7 +90,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                             </div>
                         ) : (
                             <div draggable onDragStart={handleDragStart} onDragEnd={() => setDragging(false)} onClick={(e) => e.stopPropagation()} className="cursor-move" title="Arrastar para alterar prioridade ou estado">
-                                <FaArrowsAlt className="w-5 h-5 text-accent" />
+                                <FaArrowsAlt className="w-5 h-5 text-accent-ink" />
                             </div>
                         ))}
                     </div>
@@ -105,8 +105,8 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                     </span>
                 )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
-                    {process.ownerEmail && <span className="inline-flex items-center gap-1 min-w-0"><FaEnvelope className="w-3 h-3 text-accent flex-shrink-0" /><span className="truncate">{process.ownerEmail}</span></span>}
-                    <span className="inline-flex items-center gap-1"><FaCalendarAlt className="w-3 h-3 text-accent" />{formatShortDate(process.issuedAt || process.createdAt)}</span>
+                    {process.ownerEmail && <span className="inline-flex items-center gap-1 min-w-0"><FaEnvelope className="w-3 h-3 text-accent-ink flex-shrink-0" /><span className="truncate">{process.ownerEmail}</span></span>}
+                    <span className="inline-flex items-center gap-1"><FaCalendarAlt className="w-3 h-3 text-accent-ink" />{formatShortDate(process.issuedAt || process.createdAt)}</span>
                 </div>
                 {process.contractType && (
                     <span className={`absolute bottom-3 right-4 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${process.contractType === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`} title="Contrato de angariação">
@@ -131,7 +131,7 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                         </div>
                     </>
                 ) : (
-                    <p className="text-sm text-gray-300">Sem imóvel associado</p>
+                    <p className="text-sm text-neutral-600">Sem imóvel associado</p>
                 )}
             </div>
         </div>

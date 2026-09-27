@@ -40,7 +40,7 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                             <div className="p-8 sm:p-12 text-center">
                                 <div className="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                    <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <svg className="w-8 h-8 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
                                     </svg>
                                 </div>
@@ -70,7 +70,7 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                                                     {!quiz.is_created_by_current_user && (
                                                         <>
                                                             {quiz.is_academy_director_quiz && (
-                                                                <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                                <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                     Diretor Academia
                                                                 </span>
                                                             )}
@@ -126,7 +126,7 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                                                             {!quiz.is_created_by_current_user && (
                                                                 <>
                                                                     {quiz.is_academy_director_quiz && (
-                                                                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                             Diretor Academia
                                                                         </span>
                                                                     )}

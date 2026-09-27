@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 export default function InfoTip({
     label = "Mais informação",
     size = 12,
-    className = "text-gray-400 hover:text-accent transition-colors",
+    className = "text-neutral-600 hover:text-accent-ink transition-colors",
     contentClassName = "",
     side = "top",
     children,

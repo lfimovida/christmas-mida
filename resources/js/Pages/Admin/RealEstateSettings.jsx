@@ -440,7 +440,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                             <div className="flex items-center justify-between">
                                                 <div className="flex items-center gap-4 flex-1">
                                                     <div 
-                                                        className="text-gray-400 cursor-move hover:text-gray-600 select-none"
+                                                        className="text-neutral-600 cursor-move hover:text-gray-600 select-none"
                                                         draggable
                                                         onDragStart={(e) => {
                                                             e.stopPropagation();

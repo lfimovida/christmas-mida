@@ -199,7 +199,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
         <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
             <span className="w-32 shrink-0 text-xs font-bold text-primary uppercase">{label}</span>
             <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={file?.name}>
-                {file ? file.name : <span className="italic text-gray-400">Por carregar</span>}
+                {file ? file.name : <span className="italic text-neutral-600">Por carregar</span>}
             </span>
             <div className="shrink-0 flex items-center gap-2 justify-end">
                 {file ? (
@@ -210,7 +210,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             rel="noreferrer"
                             className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
                         >
-                            <FaEye className="text-accent" /> Visualizar
+                            <FaEye className="text-accent-ink" /> Visualizar
                         </a>
                         {canDelete && (
                             <button
@@ -218,7 +218,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                                 onClick={() => onDelete(file)}
                                 className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                             >
-                                <Trash2 size={13} className="text-accent" /> Eliminar
+                                <Trash2 size={13} className="text-accent-ink" /> Eliminar
                             </button>
                         )}
                     </>
@@ -235,7 +235,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             type="button"
                             onClick={() => inputRefs.current[key]?.click()}
                             disabled={uploading !== null}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 shrink-0"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 shrink-0"
                         >
                             {uploading === key ? <FaSpinner className="animate-spin" /> : <FaPlus />} Carregar
                         </button>
@@ -333,7 +333,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     // Two stacked lines (name, then role) so it fits the fixed "Estado" column
     // instead of overflowing into the file name.
     return (
-        <span className="text-[11px] leading-tight text-gray-400 inline-block" title={full}>
+        <span className="text-[11px] leading-tight text-neutral-600 inline-block" title={full}>
             {first ? `Carregado por ${first}` : 'Carregado pela equipa'}
             {first && role ? <><br />{role}</> : null}
         </span>
@@ -913,7 +913,7 @@ export default function ClientSubmittedDocsCard({
             ? 'returns'
             : (downloadHistory.length > 0 ? 'downloads' : 'submissions'));
 
-    const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
+    const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
     // LF-1110: atalho estático para o portal Hapi (serviço externo, sem
     // SSO/deep-link), pedido na reunião L&F de 27/08. Vive no cabeçalho da
@@ -928,7 +928,7 @@ export default function ClientSubmittedDocsCard({
             title="Abre o portal Hapi num novo separador"
             className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors shrink-0"
         >
-            <ExternalLink size={13} className="text-accent" /> Portal Hapi
+            <ExternalLink size={13} className="text-accent-ink" /> Portal Hapi
         </a>
     );
 
@@ -959,7 +959,7 @@ export default function ClientSubmittedDocsCard({
                 <div>
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">{title}</h3>
                     {showSubmissionChrome && (
-                        <p className="text-accent font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
+                        <p className="text-accent-ink font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
                     )}
                     {/* LF-100102: contador permanente de documentos por validar. O
                         número já é calculado no servidor (validation.pending) e até
@@ -1005,7 +1005,7 @@ export default function ClientSubmittedDocsCard({
                             <>
                                 <p className="text-sm text-gray-500">Devolvida em <span className="font-bold text-gray-800">{returnedAt}</span></p>
                                 {lastSubmission && (
-                                    <p className="text-xs text-gray-400">Última submissão em {lastSubmission}</p>
+                                    <p className="text-xs text-neutral-600">Última submissão em {lastSubmission}</p>
                                 )}
                             </>
                         ) : (
@@ -1055,7 +1055,7 @@ export default function ClientSubmittedDocsCard({
                                     title={reminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
                                         : `Envia ao cliente a lista dos ${missingDocuments.length} documentos em falta`}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 transition-colors"
                                 >
                                     {reminding ? <FaSpinner className="animate-spin" /> : <FaEnvelope />}
                                     {reminderSentToday
@@ -1110,7 +1110,7 @@ export default function ClientSubmittedDocsCard({
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
                         {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
-                            <p className="mt-2 text-right text-xs text-gray-400">
+                            <p className="mt-2 text-right text-xs text-neutral-600">
                                 Último lembrete em {lastReminderAt}.
                             </p>
                         )}
@@ -1256,7 +1256,7 @@ export default function ClientSubmittedDocsCard({
                             title={canValidate && hasJudged
                                 ? 'Seleciona todos os documentos. As ações de validação atuam apenas sobre os que ainda estão por validar.'
                                 : 'Seleciona todos os documentos'}
-                            className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
+                            className="w-4 h-4 rounded accent-accent cursor-pointer"
                         />
                     )}
                     <span className="font-bold text-primary text-sm flex-1 min-w-0">
@@ -1285,7 +1285,7 @@ export default function ClientSubmittedDocsCard({
                         <div key={groupKey} className="space-y-2">
                             {/* Barra do titular (dourada) — só quando há rótulo (2 titulares) */}
                             {group.label && (
-                                <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-white rounded-lg">
+                                <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-accent-foreground rounded-lg">
                                     {selectable && groupIds.length > 0 && (
                                         <input
                                             type="checkbox"
@@ -1365,7 +1365,7 @@ export default function ClientSubmittedDocsCard({
                                 >
                                     <span className="font-semibold text-sm truncate">
                                         {cat.title}
-                                        {isOptional ? <span className="font-normal text-gray-300"> (opcional)</span> : ''}
+                                        {isOptional ? <span className="font-normal text-neutral-600"> (opcional)</span> : ''}
                                         {!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
                                     </span>
                                 </button>
@@ -1379,7 +1379,7 @@ export default function ClientSubmittedDocsCard({
                                     </div>
                                 ) : (
                                     <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
-                                        <FaChevronDown className={`text-xs text-gray-300 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                                        <FaChevronDown className={`text-xs text-neutral-600 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
                                     </button>
                                 )}
                             </div>
@@ -1394,7 +1394,7 @@ export default function ClientSubmittedDocsCard({
                                                     type="checkbox"
                                                     checked={selected.has(f.id)}
                                                     onChange={() => toggleFile(f.id)}
-                                                    className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
+                                                    className="w-4 h-4 rounded accent-accent cursor-pointer"
                                                 />
                                             )}
                                             <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
@@ -1419,7 +1419,7 @@ export default function ClientSubmittedDocsCard({
                                                     rel="noreferrer"
                                                     className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
                                                 >
-                                                    <FaEye className="text-accent" /> Visualizar
+                                                    <FaEye className="text-accent-ink" /> Visualizar
                                                 </a>
                                                 {/* LF-1097 — invalidar um documento validado depois de a
                                                     documentação estar aprovada. Só documentos do ciclo
@@ -1471,7 +1471,7 @@ export default function ClientSubmittedDocsCard({
                                                         })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
-                                                        <Trash2 size={13} className="text-accent" /> Eliminar
+                                                        <Trash2 size={13} className="text-accent-ink" /> Eliminar
                                                     </button>
                                                 )}
                                             </div>
@@ -1486,7 +1486,7 @@ export default function ClientSubmittedDocsCard({
                     );
                 })}
                 {checklistCats.length === 0 && (
-                    <p className="text-sm text-gray-400 italic py-6 text-center">
+                    <p className="text-sm text-neutral-600 italic py-6 text-center">
                         {showDocsChrome
                             ? 'Sem documentos pedidos para este processo.'
                             : 'Aguarda a submissão da documentação pelo cliente.'}
@@ -1521,7 +1521,7 @@ export default function ClientSubmittedDocsCard({
                                         className={`px-3 pb-2 text-sm font-bold border-b-2 -mb-px transition-colors ${
                                             historyTab === tab.key
                                                 ? 'border-accent text-primary'
-                                                : 'border-transparent text-gray-400 hover:text-gray-600'
+                                                : 'border-transparent text-neutral-600 hover:text-gray-600'
                                         }`}
                                     >
                                         {tab.label}
@@ -1545,7 +1545,7 @@ export default function ClientSubmittedDocsCard({
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-sm text-gray-400 italic">
+                                    <p className="text-sm text-neutral-600 italic">
                                         {lastSubmission ? `Submissão registada em ${lastSubmission}.` : 'Sem histórico de submissões registado.'}
                                     </p>
                                 )
@@ -1747,7 +1747,7 @@ export default function ClientSubmittedDocsCard({
                                         type="button"
                                         onClick={applyCommonNote}
                                         disabled={!rejectCommonNote.trim()}
-                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-xs font-bold hover:bg-accent-hover disabled:opacity-50"
+                                        className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold hover:bg-accent-hover disabled:opacity-50"
                                     >
                                         Aplicar a todos
                                     </button>
@@ -1762,10 +1762,10 @@ export default function ClientSubmittedDocsCard({
                                 return (
                                     <div key={row.id}>
                                         <p className="text-sm font-bold text-gray-800">
-                                            {row.group ? <span className="text-gray-400 font-semibold">{row.group} · </span> : null}
+                                            {row.group ? <span className="text-neutral-600 font-semibold">{row.group} · </span> : null}
                                             {row.title}
                                         </p>
-                                        {row.detail && <p className="text-xs text-gray-400 mb-1">{row.detail}</p>}
+                                        {row.detail && <p className="text-xs text-neutral-600 mb-1">{row.detail}</p>}
                                         <textarea
                                             value={value}
                                             onChange={(e) => setRejectNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
@@ -1875,7 +1875,7 @@ export default function ClientSubmittedDocsCard({
                                     {rejectedPreview.map((row, i) => (
                                         <div key={i} className="text-xs">
                                             <p className="font-semibold text-gray-800">
-                                                {row.holder ? <span className="text-accent">{row.holder} — </span> : null}
+                                                {row.holder ? <span className="text-accent-ink">{row.holder} — </span> : null}
                                                 {row.labels.join(', ')}
                                             </p>
                                             {row.note ? (
@@ -1932,7 +1932,7 @@ export default function ClientSubmittedDocsCard({
                             {selectedForDownload.map((block, i) => (
                                 <div key={i} className="text-xs">
                                     {block.label ? (
-                                        <p className="font-semibold text-accent">{block.label}</p>
+                                        <p className="font-semibold text-accent-ink">{block.label}</p>
                                     ) : null}
                                     {block.rows.map((row, j) => (
                                         <p key={j} className="text-gray-700">• {row}</p>
@@ -1951,7 +1951,7 @@ export default function ClientSubmittedDocsCard({
                             <button
                                 type="button"
                                 onClick={confirmBulkDownload}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover"
+                                className="px-6 py-2 rounded-lg bg-accent text-accent-foreground font-bold inline-flex items-center gap-2 hover:bg-accent-hover"
                             >
                                 Download
                             </button>
@@ -1975,7 +1975,7 @@ export default function ClientSubmittedDocsCard({
                                 <p key={i} className="text-xs text-gray-800">• {doc}</p>
                             ))}
                         </div>
-                        <p className="text-xs text-gray-400 mb-4">
+                        <p className="text-xs text-neutral-600 mb-4">
                             Este email também sai automaticamente, sozinho, ao longo do prazo de submissão.
                             {lastReminderAt ? ` O último lembrete saiu em ${lastReminderAt}.` : ''}
                         </p>
@@ -1990,7 +1990,7 @@ export default function ClientSubmittedDocsCard({
                                     onSendReminder({ onFinish: () => { setReminding(false); setReminderOpen(false); } });
                                 }}
                                 disabled={reminding}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover disabled:opacity-50"
+                                className="px-6 py-2 rounded-lg bg-accent text-accent-foreground font-bold inline-flex items-center gap-2 hover:bg-accent-hover disabled:opacity-50"
                             >
                                 {reminding ? <><FaSpinner className="animate-spin" /> A enviar…</> : 'Enviar lembrete'}
                             </button>
@@ -2185,7 +2185,7 @@ export function OtherDocumentsCard({
             <div className="flex items-center justify-between">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Outros Documentos</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="p-1">
-                    <FaChevronDown className={`text-accent transition-transform ${open ? '' : '-rotate-90'}`} />
+                    <FaChevronDown className={`text-accent-ink transition-transform ${open ? '' : '-rotate-90'}`} />
                 </button>
             </div>
 
@@ -2212,10 +2212,10 @@ export function OtherDocumentsCard({
                                 className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-gray-400">(opcional)</span></span>
+                                    <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-neutral-600">(opcional)</span></span>
                                     <span className="block text-xs text-gray-500 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
                                 </span>
-                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
+                                <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {catOpen && (
                                 <div className="mt-2 rounded-xl border border-gray-200 max-h-32 overflow-y-auto divide-y divide-gray-50">
@@ -2225,12 +2225,12 @@ export function OtherDocumentsCard({
                                             name="other-doc-category"
                                             checked={categoryId === null}
                                             onChange={() => setCategoryId(null)}
-                                            className="w-4 h-4 accent-[#EAB849]"
+                                            className="w-4 h-4 accent-accent"
                                         />
-                                        <span>Sem categoria <span className="text-xs text-gray-400">— só para uso interno</span></span>
+                                        <span>Sem categoria <span className="text-xs text-neutral-600">— só para uso interno</span></span>
                                     </label>
                                     {categoryOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem categorias disponíveis.</p>
+                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem categorias disponíveis.</p>
                                     )}
                                     {categoryOptions.map((c) => (
                                         <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
@@ -2239,7 +2239,7 @@ export function OtherDocumentsCard({
                                                 name="other-doc-category"
                                                 checked={categoryId === c.id}
                                                 onChange={() => setCategoryId(c.id)}
-                                                className="w-4 h-4 accent-[#EAB849]"
+                                                className="w-4 h-4 accent-accent"
                                             />
                                             {c.title}
                                         </label>
@@ -2265,12 +2265,12 @@ export function OtherDocumentsCard({
                                             : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
                                     </span>
                                 </span>
-                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
+                                <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {holderOpen && (
                                 <div className={`mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
                                     {holderOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem titulares.</p>
+                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem titulares.</p>
                                     )}
                                     {holderOptions.map((h) => (
                                         <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
@@ -2279,7 +2279,7 @@ export function OtherDocumentsCard({
                                                 name="other-doc-holder"
                                                 checked={!categoryIsShared && holderId === h.id}
                                                 onChange={() => setHolderId(h.id)}
-                                                className="w-4 h-4 accent-[#EAB849]"
+                                                className="w-4 h-4 accent-accent"
                                             />
                                             {h.label}
                                         </label>
@@ -2332,18 +2332,18 @@ export function OtherDocumentsCard({
                                 onChange={(e) => { startUpload(e.target.files); e.target.value = ''; }}
                             />
                             {uploading ? (
-                                <FaSpinner className="animate-spin mx-auto text-2xl text-accent" />
+                                <FaSpinner className="animate-spin mx-auto text-2xl text-accent-ink" />
                             ) : (
                                 <FaPlus className="mx-auto text-2xl text-gray-700" />
                             )}
                             <p className="mt-2 text-sm font-bold text-gray-700">Arrasta para aqui o teu documento</p>
-                            <p className="text-xs text-gray-400">Ou clica para fazer upload</p>
+                            <p className="text-xs text-neutral-600">Ou clica para fazer upload</p>
                         </div>
                     ) : (
                         <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
-                            <FaPlus className="mx-auto text-2xl text-gray-300" />
-                            <p className="mt-2 text-sm font-bold text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
-                            <p className="text-xs text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
+                            <FaPlus className="mx-auto text-2xl text-neutral-600" />
+                            <p className="mt-2 text-sm font-bold text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
+                            <p className="text-xs text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
                         </div>
                     )}
 
@@ -2351,7 +2351,7 @@ export function OtherDocumentsCard({
                         LF-253: escondido de quem só pode submeter (canView=false). */}
                     {canView && existingDocuments.length > 0 && (
                         <div className="mt-5">
-                            <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Documentos carregados</p>
+                            <p className="text-xs font-bold text-neutral-600 uppercase tracking-wide mb-2">Documentos carregados</p>
                             <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
                                 {existingDocuments.map((d) => {
                                     // A slot upload is named after its own category (see
@@ -2367,7 +2367,7 @@ export function OtherDocumentsCard({
                                             slot upload, the category it was filed under. */}
                                         <div className="flex-1 min-w-0">
                                             <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
-                                            {meta && <p className="truncate text-xs text-gray-400" title={meta}>{meta}</p>}
+                                            {meta && <p className="truncate text-xs text-neutral-600" title={meta}>{meta}</p>}
                                         </div>
                                         <a
                                             href={route('documents.view', d.id)}
@@ -2375,7 +2375,7 @@ export function OtherDocumentsCard({
                                             rel="noreferrer"
                                             className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
                                         >
-                                            <FaEye className="text-accent" /> Visualizar
+                                            <FaEye className="text-accent-ink" /> Visualizar
                                         </a>
                                         {canDelete && (
                                             <button
@@ -2383,7 +2383,7 @@ export function OtherDocumentsCard({
                                                 onClick={() => setDeleteTarget({ id: d.id, name: d.name, clientVisible: d.clientVisible !== false })}
                                                 className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                             >
-                                                <Trash2 size={13} className="text-accent" /> Eliminar
+                                                <Trash2 size={13} className="text-accent-ink" /> Eliminar
                                             </button>
                                         )}
                                     </div>
@@ -2456,7 +2456,7 @@ export function OtherDocumentsCard({
                                                 name="identity-side"
                                                 checked={pendingSide === s.side}
                                                 onChange={() => setPendingSide(s.side)}
-                                                className="accent-[#EAB849]"
+                                                className="accent-accent"
                                             />
                                             <span>{s.label}</span>
                                             {identity.sides[s.side] && (
@@ -2493,7 +2493,7 @@ export function OtherDocumentsCard({
                                 type="button"
                                 onClick={() => doUpload(pending.files, pending.kind === 'identity' ? pendingSide : null)}
                                 disabled={uploading || (pending.kind === 'identity' && !pendingSide)}
-                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent-hover inline-flex items-center gap-2 disabled:opacity-50"
+                                className="px-6 py-2 rounded-lg bg-accent text-accent-foreground font-bold hover:bg-accent-hover inline-flex items-center gap-2 disabled:opacity-50"
                             >
                                 {uploading
                                     ? <><FaSpinner className="animate-spin" /> A carregar…</>

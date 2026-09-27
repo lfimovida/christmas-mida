@@ -1190,7 +1190,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 href={route('documents.view', document.id)}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
-                                                                className="text-primary hover:text-accent text-sm mt-2 inline-block"
+                                                                className="text-primary hover:text-accent-ink text-sm mt-2 inline-block"
                                                             >
                                                                 Ver documento
                                                             </a>

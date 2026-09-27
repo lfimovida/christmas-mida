@@ -202,7 +202,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         )}
                     </div>
                     <div className="mt-8 md:mt-44 text-center md:text-end">
-                        <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                        <Button className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                             {(() => {
                                 if (!resultData || !resultData.premioTotalFrac) return "N/A";
                                 const paymentCode = formData.parcel || "";
@@ -360,7 +360,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         }
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     Nova Simulação
                 </Button>

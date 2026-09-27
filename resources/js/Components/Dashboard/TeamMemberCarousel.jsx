@@ -54,7 +54,7 @@ export default function TeamMemberCarousel({
         return (
             <div className="w-full">
                 <span className="text-primary font-black text-lg sm:text-xl">{label}</span>
-                <p className="mt-2 text-sm text-neutral-500">
+                <p className="mt-2 text-sm text-neutral-600">
                     {emptyMessage}
                 </p>
             </div>
@@ -66,14 +66,14 @@ export default function TeamMemberCarousel({
             <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
                 <div>
                     <span className="text-primary font-black text-lg sm:text-xl">{label}</span>
-                    <p className="text-xs sm:text-sm text-neutral-500">{hint}</p>
+                    <p className="text-xs sm:text-sm text-neutral-600">{hint}</p>
                     {/* Said on arrival, not only on hover: the reader who
                         clicks "Mais >>" and lands on a shorter list needs the
                         explanation before the surprise, not after it. The
                         counter is the right number — the list is the one that
                         is short (LF-100264). */}
                     {drilldownLimited && (
-                        <p className="mt-1 text-xs text-neutral-500">
+                        <p className="mt-1 text-xs text-neutral-600">
                             As listas abertas em "Mais &gt;&gt;" mostram apenas os teus
                             subordinados diretos, por isso podem trazer menos do que os
                             cartões contam. Os números dos cartões são os corretos.
@@ -95,7 +95,7 @@ export default function TeamMemberCarousel({
                             className="w-full rounded-full border-neutral-200 bg-neutral-50 py-2 pl-4 pr-10 text-sm text-primary placeholder:text-neutral-400 focus:border-accent focus:ring-accent"
                         />
                         <FiSearch
-                            className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-accent"
+                            className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-accent-ink"
                             size={16}
                         />
                     </div>
@@ -108,7 +108,7 @@ export default function TeamMemberCarousel({
                     type="button"
                     onClick={() => scrollBy(-1)}
                     aria-label="Ver membros anteriores"
-                    className="hidden sm:flex shrink-0 h-8 w-8 items-center justify-center rounded-full text-accent hover:bg-accent-light/40 transition-colors"
+                    className="hidden sm:flex shrink-0 h-8 w-8 items-center justify-center rounded-full text-accent-ink hover:bg-accent-light/40 transition-colors"
                 >
                     <IoIosArrowBack size={22} />
                 </button>
@@ -136,7 +136,7 @@ export default function TeamMemberCarousel({
                     ))}
 
                     {visible.length === 0 && (
-                        <div className="flex items-center px-2 text-sm text-neutral-500">
+                        <div className="flex items-center px-2 text-sm text-neutral-600">
                             Ninguém corresponde a "{search}".
                         </div>
                     )}
@@ -146,7 +146,7 @@ export default function TeamMemberCarousel({
                     type="button"
                     onClick={() => scrollBy(1)}
                     aria-label="Ver membros seguintes"
-                    className="hidden sm:flex shrink-0 h-8 w-8 items-center justify-center rounded-full text-accent hover:bg-accent-light/40 transition-colors"
+                    className="hidden sm:flex shrink-0 h-8 w-8 items-center justify-center rounded-full text-accent-ink hover:bg-accent-light/40 transition-colors"
                 >
                     <IoIosArrowForward size={22} />
                 </button>
@@ -180,7 +180,7 @@ function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick })
                     <span className="text-primary font-bold text-xs leading-tight line-clamp-2 min-h-[2rem]">
                         {name}
                     </span>
-                    {role && <span className="text-accent text-[11px] leading-none">{role}</span>}
+                    {role && <span className="text-accent-ink text-[11px] leading-none">{role}</span>}
 
                     <UserAvatar
                         photo={photo}
@@ -195,7 +195,7 @@ function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick })
                         tried first and read as a rendering fault. */}
                     {teamSize > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-accent-light/60 px-2 py-0.5 text-[10px] font-bold text-primary">
-                            <IoPeople size={10} className="text-accent" />
+                            <IoPeople size={10} className="text-accent-ink" />
                             +{teamSize} na equipa
                         </span>
                     )}

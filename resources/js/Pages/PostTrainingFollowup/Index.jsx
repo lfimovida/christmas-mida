@@ -297,7 +297,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                             <button
                                                 type="button"
                                                 onClick={handleSelectAll}
-                                                className="text-sm text-primary hover:text-accent font-medium"
+                                                className="text-sm text-primary hover:text-accent-ink font-medium"
                                             >
                                                 {filteredUsers.filter(u => !submissionUserIds.includes(u.id)).length > 0 &&
                                                     filteredUsers.filter(u => !submissionUserIds.includes(u.id)).every(u => selectedUsers.includes(u.id))
@@ -480,7 +480,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                     {sortedAnswers.length > 0 && (
                                                                         <button
                                                                             onClick={() => toggleSubmission(submission.id)}
-                                                                            className="text-gray-400 hover:text-gray-600 transition-transform duration-150"
+                                                                            className="text-neutral-600 hover:text-gray-600 transition-transform duration-150"
                                                                             style={{ transform: isExpanded ? 'rotate(90deg)' : 'none' }}
                                                                         >
                                                                             ▶
@@ -518,7 +518,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                                                         {answer.question?.question_text}
                                                                                     </p>
                                                                                     <p className="text-sm text-gray-600 whitespace-pre-wrap">
-                                                                                        {answer.answer_text || <span className="italic text-gray-400">Sem resposta</span>}
+                                                                                        {answer.answer_text || <span className="italic text-neutral-600">Sem resposta</span>}
                                                                                     </p>
                                                                                 </div>
                                                                             ))}

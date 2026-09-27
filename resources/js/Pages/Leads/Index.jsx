@@ -191,7 +191,7 @@ export default function Index({
                         <button
                             type="button"
                             onClick={() => applyFilter({ campanha: undefined })}
-                            className="text-xs font-bold text-accent hover:underline"
+                            className="text-xs font-bold text-accent-ink hover:underline"
                         >
                             Ver todas as leads
                         </button>
@@ -213,7 +213,7 @@ export default function Index({
                                 href={micrositeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-1 inline-block max-w-full truncate text-sm text-accent hover:underline"
+                                className="mt-1 inline-block max-w-full truncate text-sm text-accent-ink hover:underline"
                             >
                                 {micrositeUrl}
                             </a>
@@ -223,7 +223,7 @@ export default function Index({
                                 href={micrositeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-3xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition"
+                                className="inline-flex items-center rounded-3xl bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90 transition"
                             >
                                 Ver página
                             </a>
@@ -240,7 +240,7 @@ export default function Index({
 
                 {/* Origem da Lead — sub-nav */}
                 <div className="mt-6">
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-accent">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-accent-ink">
                         Origem da Lead
                     </span>
                     <div className="mt-2 flex flex-wrap gap-2">
@@ -250,7 +250,7 @@ export default function Index({
                                 onClick={() => applyFilter({ origin: o.id })}
                                 className={`inline-flex items-center gap-1.5 rounded-3xl border px-4 py-1.5 text-sm font-semibold transition ${
                                     activeOrigin === o.id
-                                        ? "bg-accent text-white border-accent"
+                                        ? "bg-accent text-accent-foreground border-accent"
                                         : "bg-white text-primary border-primary/20 hover:bg-primary-light"
                                 }`}
                             >
@@ -295,7 +295,7 @@ export default function Index({
                                     applyFilter({ view: v });
                                 }}
                                 className={`px-4 py-1.5 rounded-3xl text-sm font-semibold transition ${
-                                    view === v ? "bg-accent text-white" : "text-primary"
+                                    view === v ? "bg-accent text-accent-foreground" : "text-primary"
                                 }`}
                             >
                                 {v === "board" ? "Quadro" : "Lista"}
@@ -366,7 +366,7 @@ export default function Index({
                                                 </div>
                                                 <div className="mt-1.5 flex items-center justify-between">
                                                     <StarRating value={lead.rating} />
-                                                    <span className="text-[10px] text-gray-400">{lead.reference}</span>
+                                                    <span className="text-[10px] text-neutral-600">{lead.reference}</span>
                                                 </div>
                                                 <div className="mt-2 flex flex-wrap gap-1">
                                                     <span className="text-[10px] uppercase font-bold bg-primary-light text-primary rounded-full px-2 py-0.5">
@@ -394,7 +394,7 @@ export default function Index({
                                                 <button
                                                     onClick={() => apanhar(lead.id)}
                                                     disabled={pool?.at_max}
-                                                    className="mt-2 w-full text-[11px] font-semibold rounded-lg bg-accent text-white py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    className="mt-2 w-full text-[11px] font-semibold rounded-lg bg-accent text-accent-foreground py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     title={pool?.at_max ? "Máximo de leads atingido" : "Apanhar esta lead"}
                                                 >
                                                     Apanhar
@@ -415,7 +415,7 @@ export default function Index({
                                         </div>
                                     ))}
                                     {col.leads.length === 0 && (
-                                        <div className="text-xs text-gray-400 text-center py-4">Sem leads</div>
+                                        <div className="text-xs text-neutral-600 text-center py-4">Sem leads</div>
                                     )}
                                 </div>
                             </div>
@@ -458,7 +458,7 @@ export default function Index({
                                 ))}
                                 {leads.length === 0 && (
                                     <tr>
-                                        <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                                        <td colSpan={6} className="px-4 py-8 text-center text-neutral-600">
                                             Nenhuma lead encontrada.
                                         </td>
                                     </tr>
@@ -641,7 +641,7 @@ function StarRating({ value = 0, onChange }) {
             {stars.map((s) => {
                 const filled = s <= value;
                 const star = (
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={`w-4 h-4 ${filled ? "text-accent" : "text-gray-300"}`}>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={`w-4 h-4 ${filled ? "text-accent-ink" : "text-neutral-600"}`}>
                         <path d="M9.05 2.93c.3-.92 1.6-.92 1.9 0l1.36 4.18a1 1 0 0 0 .95.69h4.4c.97 0 1.37 1.24.59 1.81l-3.56 2.59a1 1 0 0 0-.36 1.12l1.36 4.18c.3.92-.76 1.68-1.54 1.11l-3.56-2.59a1 1 0 0 0-1.18 0l-3.56 2.59c-.78.57-1.84-.19-1.54-1.11l1.36-4.18a1 1 0 0 0-.36-1.12L1.4 9.6c-.78-.57-.38-1.81.59-1.81h4.4a1 1 0 0 0 .95-.69L9.05 2.93Z" />
                     </svg>
                 );

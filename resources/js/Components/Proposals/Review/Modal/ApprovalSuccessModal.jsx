@@ -35,7 +35,7 @@ export default function ApprovalSuccessModal({
                     <div className="flex justify-end mb-4">
                         <button
                             onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 transition-colors"
+                            className="text-neutral-600 hover:text-gray-600 transition-colors"
                         >
                             <IoClose size={24} />
                         </button>

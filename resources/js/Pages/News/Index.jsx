@@ -66,7 +66,7 @@ export default function NewsIndex({ auth, news }) {
                                                         className="flex-1 cursor-pointer"
                                                     >
                                                         <div className="flex items-center gap-3 mb-2">
-                                                            <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                            <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                                 {item.title}
                                                             </h3>
                                                             <span

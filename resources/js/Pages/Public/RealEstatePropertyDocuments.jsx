@@ -156,16 +156,16 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                             <div className="min-w-0">
                                                 <p className="font-bold text-black">
                                                     {doc.title}
-                                                    {!doc.isRequired && <span className="ml-2 text-xs font-normal text-neutral-500">(opcional)</span>}
+                                                    {!doc.isRequired && <span className="ml-2 text-xs font-normal text-neutral-600">(opcional)</span>}
                                                 </p>
-                                                {doc.subtitle && <p className="mt-0.5 text-sm text-neutral-500">{doc.subtitle}</p>}
+                                                {doc.subtitle && <p className="mt-0.5 text-sm text-neutral-600">{doc.subtitle}</p>}
                                                 <span className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-bold ${meta.className}`}>{meta.label}</span>
                                             </div>
                                             <div className="flex-shrink-0">
                                                 <input id={`doc-${doc.id}`} type="file" accept={accepted} className="hidden" onChange={(e) => upload(doc, e.target.files?.[0] || null, e.target)} />
                                                 <label
                                                     htmlFor={`doc-${doc.id}`}
-                                                    className={`inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-sm font-bold text-black sm:w-auto ${doc.state === "missing" || doc.state === "rejected" ? "bg-[#E2A90C] hover:bg-[#c9970b]" : "bg-[#E6E6E6] hover:bg-[#d9d9d9]"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
+                                                    className={`inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-sm font-bold text-black sm:w-auto ${doc.state === "missing" || doc.state === "rejected" ? "bg-accent hover:bg-accent-hover" : "bg-[#E6E6E6] hover:bg-[#d9d9d9]"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
                                                 >
                                                     {busyId === doc.id
                                                         ? (progress !== null ? `A enviar… ${Math.round(progress)}%` : "A enviar…")
@@ -204,12 +204,12 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                         </ul>
 
                         <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <p className="text-sm text-neutral-500">Enviaste o ficheiro errado? Podes removê-lo enquanto o teu consultor não o aceitar.</p>
+                            <p className="text-sm text-neutral-600">Enviaste o ficheiro errado? Podes removê-lo enquanto o teu consultor não o aceitar.</p>
                             <button
                                 type="button"
                                 onClick={requestSubmit}
                                 disabled={draftCount === 0 || submitting || busyId !== null}
-                                className="w-full flex-shrink-0 rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+                                className="w-full flex-shrink-0 rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
                             >
                                 {submitting ? "A submeter…" : draftCount > 0 ? `Submeter documentos (${draftCount})` : "Submeter documentos"}
                             </button>
@@ -229,7 +229,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                         <button type="button" onClick={() => setShowConfirm(false)} className="flex-1 rounded-full bg-gray-100 px-5 py-3 text-sm font-bold text-gray-800 hover:bg-gray-200">
                                             Continuar a carregar
                                         </button>
-                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-[#E2A90C] px-5 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-accent px-5 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50">
                                             {submitting ? "A submeter…" : "Submeter assim mesmo"}
                                         </button>
                                     </div>

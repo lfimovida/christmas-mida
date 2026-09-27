@@ -110,7 +110,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                                     <div className="flex flex-col sm:flex-row gap-2">
                                                         <Link
                                                             href={route("vouchers.edit", item.id)}
-                                                            className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>

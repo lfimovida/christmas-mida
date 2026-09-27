@@ -39,7 +39,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                     <div className="mb-6">
                         <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-lf-orange/10 mb-6">
                             <svg 
-                                className="w-12 h-12 text-accent" 
+                                className="w-12 h-12 text-accent-ink" 
                                 fill="none" 
                                 stroke="currentColor" 
                                 viewBox="0 0 24 24"
@@ -73,7 +73,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                         onDateSelected={() => {}}
                         className="rounded-xl"
                     ></MonthlyCalendar>
-                    <div className="p-5 flex flex-col gap-y-2 bg-accent text-white text-lg rounded-xl">
+                    <div className="p-5 flex flex-col gap-y-2 bg-accent text-accent-foreground text-lg rounded-xl">
                         <span className="font-black ">Objetivo Mensal</span>
                         <span>Financiamentos: {fundingObjective.toLocaleString("de-DE")} €</span>
                         <span>API: {apiObjective.toLocaleString("de-DE")} €</span>
@@ -86,9 +86,9 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                         }}
                     >
                         <div className="flex justify-between items-center">
-                            <FaPlus className="text-accent" />
+                            <FaPlus className="text-accent-ink" />
                             <span className="text-white">Adicionar nota</span>
-                            <FaRegStar className="text-accent" />
+                            <FaRegStar className="text-accent-ink" />
                         </div>
                     </div>
                 </div>
@@ -96,16 +96,16 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                     <div className="flex justify-end">
                         <a 
                             href={`${route("coming-soon")}?feature=${encodeURIComponent("Adicionar Nota no Calendário")}`}
-                            className="text-primary text-xs cursor-pointer hover:text-accent"
+                            className="text-primary text-xs cursor-pointer hover:text-accent-ink"
                         >
                             Adicionar Nota +
                         </a>
                     </div>
                     <div className="inline-flex gap-x-1 items-center">
-                        <FaRegEye className="text-accent" />
+                        <FaRegEye className="text-accent-ink" />
                         <div className="flex flex-col">
                             <span className="text-xs font-black">De Manhã</span>
-                            <span className="text-xs text-gray-400">
+                            <span className="text-xs text-neutral-600">
                                 das 09h00 às 13h00
                             </span>
                         </div>
@@ -124,10 +124,10 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                     <div className="mt-10 w-full border-t-2 border-primary opacity-50"></div>
 
                     <div className="mt-5 inline-flex gap-x-1 items-center">
-                        <IoWarningOutline className="text-accent" />
+                        <IoWarningOutline className="text-accent-ink" />
                         <div className="flex flex-col">
                             <span className="text-xs font-black">De Tarde</span>
-                            <span className="text-xs text-gray-400">
+                            <span className="text-xs text-neutral-600">
                                 das 14h00 às 18h00
                             </span>
                         </div>
@@ -146,7 +146,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                     <div className="mt-10 w-full border-t-2 border-primary opacity-50"></div>
 
                     <div className="mt-5 inline-flex gap-x-1 items-center">
-                        <FaRegEye className="text-accent" />
+                        <FaRegEye className="text-accent-ink" />
                         <span className="text-xs font-black">Em Atraso</span>
                     </div>
                 </div>

@@ -440,7 +440,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                         <div className="flex-shrink-0 flex items-center gap-4">
                             {favorites.size > 0 && (
                                 <Link href={route("favorites")}>
-                                    <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent fill-accent hover:text-primary transition-colors" />
+                                    <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                                 </Link>
                             )}
                             <Link href={route("login")}>
@@ -455,7 +455,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                         <h1 className="text-white text-4xl sm:text-5xl lg:text-6xl xl:text-7xl font-extrabold text-center lg:text-left mb-4 sm:mb-6">
                             Encontra a casa
                             <br />
-                            dos teus <span className="text-accent">sonhos</span> hoje!
+                            dos teus <span className="text-accent-ink">sonhos</span> hoje!
                         </h1>
                         <p className="text-white text-base sm:text-lg lg:text-xl text-center lg:text-left mb-8 sm:mb-10 lg:mb-12">
                             {heroText}
@@ -613,7 +613,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
                                     >
                                         <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
-                                            <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                            <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                                         </div>
                                         <div className="flex flex-col">
                                             <p className="text-neutral-600 text-sm sm:text-base mb-1">
@@ -638,7 +638,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
                                 >
                                     <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
-                                        <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                        <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                                     </div>
                                     <div className="flex flex-col">
                                         <p className="text-neutral-600 text-sm sm:text-base mb-1">
@@ -704,7 +704,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             </h2>
                                             <span className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
                                                 searchTab === "buy"
-                                                    ? "bg-accent/10 text-accent border border-accent/20"
+                                                    ? "bg-accent/10 text-accent-ink border border-accent/20"
                                                     : "bg-secondary text-neutral-700 border border-neutral-200"
                                             }`}>
                                                 {searchTab === "buy" ? "Para comprar" : "Para arrendar"}
@@ -829,7 +829,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 onChange={(e) => handlePriceInputChange('minPrice', e.target.value)}
                                                                 className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
                                                             />
-                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
                                                     </div>
                                                     <div className="flex-1">
@@ -842,7 +842,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 onChange={(e) => handlePriceInputChange('maxPrice', e.target.value)}
                                                                 className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
                                                             />
-                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -971,7 +971,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                     className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                                                 >
                                                                     <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                                        favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                                                        favorites.has(property.id) ? "text-accent-ink fill-accent" : "text-neutral-600"
                                                                     }`} />
                                                                 </button>
                                                                 {/* Navigation Arrows */}
@@ -1034,27 +1034,27 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         {/* Colored Section - Type, Badge and Icons */}
                                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                                             property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                                        } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                                        } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                                             {/* Top section: Type and Icons (when badge exists) */}
                                                             <div className="flex items-center justify-between">
-                                                                <p className="text-white font-bold text-base sm:text-lg">
+                                                                <p className="text-inherit font-bold text-base sm:text-lg">
                                                                     {property.property_type || property.type}
                                                                 </p>
 
                                                                 {/* Property Features Icons - Top right when badge exists */}
                                                                 {property.is_highlighted && (
-                                                                    <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                                                    <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                                         {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                                         {areaLabel(property) && (
                                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                                 <span>{areaLabel(property)}</span>
                                                                             </div>
                                                                         )}
                                                                         {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                                         {roomCountLabel(property.bedrooms) && (
                                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                                 <span>{roomCountLabel(property.bedrooms)}</span>
                                                                             </div>
                                                                         )}
@@ -1138,7 +1138,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                             <div className="bg-white rounded-2xl shadow-sm p-8 sm:p-12 text-center">
                                 <div className="max-w-md mx-auto">
                                     <div className="mb-6">
-                                        <svg className="w-16 h-16 sm:w-20 sm:h-20 mx-auto text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <svg className="w-16 h-16 sm:w-20 sm:h-20 mx-auto text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                                         </svg>
                                     </div>
@@ -1178,7 +1178,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                             >
                                                 <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                    favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                                    favorites.has(property.id) ? "text-accent-ink fill-accent" : "text-neutral-600"
                                                 }`} />
                                             </button>
                                             {/* Navigation Arrows */}
@@ -1241,27 +1241,27 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     {/* Colored Section - Type, Badge and Icons */}
                                     <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                         property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                    } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                    } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                         {/* Top section: Type and Icons (when badge exists) */}
                                         <div className="flex items-center justify-between">
-                                            <p className="text-white font-bold text-base sm:text-lg">
+                                            <p className="text-inherit font-bold text-base sm:text-lg">
                                                 {property.property_type || property.type}
                                             </p>
 
                                             {/* Property Features Icons - Top right when badge exists */}
                                             {property.is_highlighted && (
-                                            <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                            <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                 {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                 {areaLabel(property) && (
                                                     <div className="flex items-center gap-1.5 sm:gap-2">
-                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                         <span>{areaLabel(property)}</span>
                                                     </div>
                                                 )}
                                                 {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                 {roomCountLabel(property.bedrooms) && (
                                                     <div className="flex items-center gap-1.5 sm:gap-2">
-                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                         <span>{roomCountLabel(property.bedrooms)}</span>
                                                     </div>
                                                 )}

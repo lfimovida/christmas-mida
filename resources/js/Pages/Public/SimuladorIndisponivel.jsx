@@ -65,7 +65,7 @@ export default function SimuladorIndisponivel({ creditDisclosure = {} }) {
                             <div className="flex flex-col sm:flex-row justify-center gap-3">
                                 <Link
                                     href={route("financiamento")}
-                                    className="inline-flex justify-center items-center bg-accent hover:bg-accent-dark text-white px-6 py-3 rounded-full font-bold transition-colors"
+                                    className="inline-flex justify-center items-center bg-accent hover:bg-accent-dark text-accent-foreground px-6 py-3 rounded-full font-bold transition-colors"
                                 >
                                     Pedir uma simulação
                                 </Link>

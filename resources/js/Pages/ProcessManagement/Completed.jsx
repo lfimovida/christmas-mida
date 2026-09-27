@@ -84,7 +84,7 @@ function PriorityLowIconMenu({ className = "" }) {
 }
 
 function EscrituradosIconMenu({ className = "" }) {
-    return <FaStar className={`w-5 h-5 text-accent ${className}`} />;
+    return <FaStar className={`w-5 h-5 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIconMenu({ className = "" }) {
@@ -304,7 +304,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             <div className="bg-white rounded-t-2xl p-4 sm:p-6 flex-1 flex flex-col">
                 <div className="flex justify-between items-start mb-3">
                     <div className="bg-accent rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
-                        <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                        <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                         <div className="flex-shrink-0">
@@ -319,7 +319,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                         className="flex-shrink-0 p-2 -mr-2 -mt-2"
                                         aria-label="Menu de opções"
                                     >
-                                        <FaEllipsisV className="w-6 h-6 text-accent" />
+                                        <FaEllipsisV className="w-6 h-6 text-accent-ink" />
                                     </button>
                                     {showMobileMenu && menuReady && canDrag && availableZones.length > 0 && (
                                         <div
@@ -360,7 +360,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                     onClick={handleIconClick}
                                     className="flex-shrink-0 cursor-move"
                                 >
-                                    <FaArrowsAlt className="w-6 h-6 text-accent" />
+                                    <FaArrowsAlt className="w-6 h-6 text-accent-ink" />
                                 </div>
                             ) : null}
                         </div>
@@ -390,15 +390,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
 
                 <div className="flex items-center gap-3 mb-3">
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">DE</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">DDJ</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-accent" />
+                        <PersonIcon className="w-4 h-4 text-accent-ink" />
                         <span className="text-xs text-black">C</span>
                     </div>
                 </div>
@@ -722,7 +722,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
                                             aria-label="Abrir menu"
                                         >
-                                            <FaBars className="w-6 h-6 text-accent" />
+                                            <FaBars className="w-6 h-6 text-accent-ink" />
                                         </button>
                                     </div>
                                     {/* Status Title */}
@@ -730,7 +730,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                         <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
                                             CONCLUÍDOS
                                         </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-accent-ink mt-1">
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
@@ -751,7 +751,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                             CONCLUÍDOS
                                         </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
+                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
@@ -780,10 +780,10 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                                     onClick={() => toggleMonth(folder.key)}
                                                     className="flex items-center gap-3 mb-4"
                                                 >
-                                                    {isOpen ? <FaChevronDown className="w-4 h-4 text-accent" /> : <FaChevronRight className="w-4 h-4 text-accent" />}
-                                                    {isOpen ? <FaFolderOpen className="w-6 h-6 text-accent" /> : <FaFolder className="w-6 h-6 text-accent" />}
+                                                    {isOpen ? <FaChevronDown className="w-4 h-4 text-accent-ink" /> : <FaChevronRight className="w-4 h-4 text-accent-ink" />}
+                                                    {isOpen ? <FaFolderOpen className="w-6 h-6 text-accent-ink" /> : <FaFolder className="w-6 h-6 text-accent-ink" />}
                                                     <span className="font-black text-lg sm:text-xl text-primary">{folder.label}</span>
-                                                    <span className="text-sm font-semibold text-accent">
+                                                    <span className="text-sm font-semibold text-accent-ink">
                                                         {folder.items.length} {folder.items.length === 1 ? 'processo' : 'processos'}
                                                     </span>
                                                 </button>
@@ -805,7 +805,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                         <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">
                                             <button
                                                 onClick={() => setShowAllCards(true)}
-                                                className="text-accent font-bold text-base sm:text-lg hover:underline transition-colors"
+                                                className="text-accent-ink font-bold text-base sm:text-lg hover:underline transition-colors"
                                             >
                                                 Ver mais
                                             </button>
@@ -815,7 +815,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                             ) : (
                                 <div className="flex flex-col items-center justify-center py-12 sm:py-16 md:py-20">
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
-                                        <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
+                                        <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-neutral-600 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
                                             {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>

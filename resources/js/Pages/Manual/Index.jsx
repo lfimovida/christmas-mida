@@ -62,7 +62,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                 {canManage && (
                                     <Link
                                         href={route("admin.manual.index")}
-                                        className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                        className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                     >
                                         <Settings className="w-4 h-4" />
                                         Gerir manual
@@ -73,7 +73,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
 
                         {/* Search */}
                         <div className="mb-8 relative max-w-2xl">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-600" />
                             <input
                                 type="text"
                                 value={searchTerm}
@@ -97,7 +97,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                                     href={route("manual.show", article.slug)}
                                                     className="block bg-white rounded-lg shadow-sm border-2 border-gray-200 hover:border-primary transition-colors p-5"
                                                 >
-                                                    <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                    <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                         {article.title}
                                                     </h3>
                                                     {article.summary && (
@@ -129,7 +129,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                             </div>
                         ) : (
                             <div className="text-center py-16">
-                                <BookOpen className="w-12 h-12 text-gray-300 mx-auto mb-4" />
+                                <BookOpen className="w-12 h-12 text-neutral-600 mx-auto mb-4" />
                                 <p className="text-gray-500 text-lg">
                                     {searchTerm
                                         ? "Nenhum artigo corresponde à sua pesquisa."

@@ -275,7 +275,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                             <button
                                 type="button"
                                 onClick={() => setIsOpen(false)}
-                                className="text-gray-400 hover:text-gray-600"
+                                className="text-neutral-600 hover:text-gray-600"
                             >
                                 <X size={18} />
                             </button>
@@ -298,7 +298,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                             placeholder="Valor antigo"
                                                             className="w-full border rounded px-2 py-1 text-sm"
                                                         />
-                                                        <span className="text-gray-400">→</span>
+                                                        <span className="text-neutral-600">→</span>
                                                         <input
                                                             type="number"
                                                             value={editData.new_value}
@@ -333,7 +333,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                             <span className="font-medium text-gray-700">
                                                                 {entry.old_value ? `€${parseFloat(entry.old_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
-                                                            <span className="text-gray-400">→</span>
+                                                            <span className="text-neutral-600">→</span>
                                                             <span className="font-medium text-gray-700">
                                                                 {entry.new_value ? `€${parseFloat(entry.new_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
@@ -362,7 +362,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                     <div className="text-xs text-gray-500">
                                                         Alterado por <span className="font-medium">{entry.changed_by}</span>
                                                     </div>
-                                                    <div className="text-xs text-gray-400">
+                                                    <div className="text-xs text-neutral-600">
                                                         {format(new Date(entry.created_at), "dd/MM/yyyy 'às' HH:mm")}
                                                     </div>
                                                 </>

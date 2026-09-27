@@ -554,7 +554,7 @@ export default function ReviewProposals({
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
-                                    className="text-sm text-accent underline hover:text-primary transition-colors"
+                                    className="text-sm text-accent-ink underline hover:text-primary transition-colors"
                                     title="Voltar ao intervalo predefinido (mês atual)"
                                 >
                                     Repor mês atual
@@ -635,7 +635,7 @@ export default function ReviewProposals({
                         <button
                             onClick={() => handleUserFilter(0)}
                             title="Mostra a lista sem esta limitação"
-                            className="px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
+                            className="px-4 py-2 bg-primary text-accent-foreground text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
                         >
                             Remover filtro
                         </button>
@@ -678,7 +678,7 @@ export default function ReviewProposals({
                         </p>
                         <button
                             onClick={handleShowAllPolicies}
-                            className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
+                            className="ml-4 px-4 py-2 bg-primary text-accent-foreground text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
                         >
                             Mostrar todas
                         </button>
@@ -774,7 +774,7 @@ export default function ReviewProposals({
                                             }, [])
                                             .map((p, i) =>
                                                 p === '...' ? (
-                                                    <span key={`ellipsis-${i}`} className="px-2 py-1 text-sm text-gray-400">...</span>
+                                                    <span key={`ellipsis-${i}`} className="px-2 py-1 text-sm text-neutral-600">...</span>
                                                 ) : (
                                                     <button
                                                         key={p}

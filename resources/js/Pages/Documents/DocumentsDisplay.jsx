@@ -212,19 +212,19 @@ const DocumentDisplay = ({ auth, documents }) => {
                         <nav className="flex items-center space-x-2 text-sm">
                             <button
                                 onClick={goUpOneLevel}
-                                className="text-accent hover:text-primary font-semibold transition-colors duration-200 flex items-center"
+                                className="text-accent-ink hover:text-primary font-semibold transition-colors duration-200 flex items-center"
                             >
                                 Documentos
                             </button>
                             {currentPath.map((folder, index) => (
                                 <React.Fragment key={index}>
-                                    <IoChevronForward className="text-gray-400 flex-shrink-0" size={16} />
+                                    <IoChevronForward className="text-neutral-600 flex-shrink-0" size={16} />
                                     <button
                                         onClick={() => navigateToPath(index)}
                                         className={`${
                                             index === currentPath.length - 1
                                                 ? 'text-gray-700 font-semibold'
-                                                : 'text-accent hover:text-primary'
+                                                : 'text-accent-ink hover:text-primary'
                                         } transition-colors duration-200`}
                                     >
                                         {folder}
@@ -284,11 +284,11 @@ const DocumentDisplay = ({ auth, documents }) => {
                             )
                         ) : Object.keys(currentFolderContents).length === 0 ? (
                             <div className="text-center py-12">
-                                <IoDocumentTextSharp className="mx-auto text-gray-300" size={64} />
+                                <IoDocumentTextSharp className="mx-auto text-neutral-600" size={64} />
                                 <p className="text-gray-500 text-lg mt-4">
                                     Não há documentos disponíveis.
                                 </p>
-                                <p className="text-gray-400 text-sm mt-1">
+                                <p className="text-neutral-600 text-sm mt-1">
                                     Os documentos atribuídos a si aparecerão aqui quando estiverem disponíveis.
                                 </p>
                             </div>
@@ -317,14 +317,14 @@ const DocumentDisplay = ({ auth, documents }) => {
                                     >
                                         <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoDocumentTextSharp
-                                                className="text-accent shrink-0"
+                                                className="text-accent-ink shrink-0"
                                                 size="40"
                                             />
                                             <div className="flex flex-col min-w-0">
                                                 <span className="text-sm truncate">
                                                     {itemData.name || getFileNameWithoutExtension(item)}
                                                 </span>
-                                                <span className="text-gray-400 text-xs">
+                                                <span className="text-neutral-600 text-xs">
                                                     {itemData.extension}
                                                 </span>
                                             </div>
@@ -341,7 +341,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                         <div className="flex justify-center">
                                             <button
                                                 onClick={() => handleDownload(itemData.id)}
-                                                className="p-2 text-accent hover:text-primary transition-colors"
+                                                className="p-2 text-accent-ink hover:text-primary transition-colors"
                                                 title="Descarregar"
                                             >
                                                 <IoDownloadOutline size="20" />
@@ -358,14 +358,14 @@ const DocumentDisplay = ({ auth, documents }) => {
                                     >
                                         <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoMdFolder
-                                                className="text-accent shrink-0"
+                                                className="text-accent-ink shrink-0"
                                                 size="40"
                                             />
                                             <div className="flex flex-col">
                                                 <span className="text-sm">
                                                     {item}
                                                 </span>
-                                                <span className="text-xs text-gray-400">
+                                                <span className="text-xs text-neutral-600">
                                                     Pasta
                                                 </span>
                                             </div>

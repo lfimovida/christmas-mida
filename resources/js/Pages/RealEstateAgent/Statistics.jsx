@@ -15,7 +15,7 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
                     <div className="mb-6">
                         <Link
                             href={route('homepage')}
-                            className="text-primary hover:text-accent font-semibold"
+                            className="text-primary hover:text-accent-ink font-semibold"
                         >
                             ← Voltar à Página Inicial
                         </Link>
@@ -61,7 +61,7 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
                             <p className="text-4xl font-black text-purple-600">{stats.total_inquiries || 0}</p>
                             <Link
                                 href={route('real-estate-agent.leads')}
-                                className="text-sm text-primary hover:text-accent font-semibold mt-2 inline-block"
+                                className="text-sm text-primary hover:text-accent-ink font-semibold mt-2 inline-block"
                             >
                                 Ver Leads →
                             </Link>
@@ -80,7 +80,7 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
                         <div className="flex flex-wrap gap-4">
                             <Link
                                 href={route('admin.houses.create')}
-                                className="bg-primary text-white px-6 py-3 rounded-lg font-bold hover:bg-accent transition-colors"
+                                className="bg-primary text-accent-foreground px-6 py-3 rounded-lg font-bold hover:bg-accent transition-colors"
                             >
                                 Criar Nova Casa
                             </Link>
@@ -92,7 +92,7 @@ export default function Statistics({ auth, statistics, seesAllAgents = false }) 
                             </Link>
                             <Link
                                 href={route('real-estate-agent.leads')}
-                                className="bg-accent text-white px-6 py-3 rounded-lg font-bold hover:bg-primary transition-colors"
+                                className="bg-accent text-accent-foreground px-6 py-3 rounded-lg font-bold hover:bg-primary transition-colors"
                             >
                                 Gerir Leads
                             </Link>

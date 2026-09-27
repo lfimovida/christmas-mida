@@ -79,7 +79,7 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                                 key={t.id}
                                 type="button"
                                 onClick={() => setTab(t.id)}
-                                className={`px-5 py-2.5 rounded-full text-sm font-bold ${tab === t.id ? "bg-accent text-white" : "bg-white text-gray-700 shadow-below hover:bg-gray-50"}`}
+                                className={`px-5 py-2.5 rounded-full text-sm font-bold ${tab === t.id ? "bg-accent text-accent-foreground" : "bg-white text-gray-700 shadow-below hover:bg-gray-50"}`}
                             >
                                 {t.label}
                             </button>
@@ -104,7 +104,7 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                                         type="button"
                                         onClick={confirmList}
                                         disabled={confirming}
-                                        className="mt-3 text-xs font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50"
+                                        className="mt-3 text-xs font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50"
                                     >
                                         {confirming ? "A confirmar…" : "A L&F confirmou esta lista"}
                                     </button>
@@ -214,10 +214,10 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
     return (
         <section className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <h2 className="text-primary font-extrabold text-lg">{label} <span className="text-gray-400 text-sm font-normal">({items.length})</span></h2>
+                <h2 className="text-primary font-extrabold text-lg">{label} <span className="text-neutral-600 text-sm font-normal">({items.length})</span></h2>
                 <div className="flex gap-3">
                     <button type="button" onClick={() => setItems(group.items)} disabled={!dirty} className="bg-black text-white px-5 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
-                    <button type="button" onClick={save} disabled={!dirty || saving} className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                    <button type="button" onClick={save} disabled={!dirty || saving} className="bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
                 </div>
             </div>
 
@@ -264,8 +264,8 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                                 />
                             </div>
                             <div className="flex items-center gap-1 lg:pt-6">
-                                <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Subir" aria-label={`Subir ${item.title || "documento"}`}><FaArrowUp className="w-3.5 h-3.5" /></button>
-                                <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} className="text-gray-400 hover:text-accent p-2 disabled:opacity-30" title="Descer" aria-label={`Descer ${item.title || "documento"}`}><FaArrowDown className="w-3.5 h-3.5" /></button>
+                                <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="text-neutral-600 hover:text-accent-ink p-2 disabled:opacity-30" title="Subir" aria-label={`Subir ${item.title || "documento"}`}><FaArrowUp className="w-3.5 h-3.5" /></button>
+                                <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} className="text-neutral-600 hover:text-accent-ink p-2 disabled:opacity-30" title="Descer" aria-label={`Descer ${item.title || "documento"}`}><FaArrowDown className="w-3.5 h-3.5" /></button>
                                 {/* Uma linha com ficheiros carregados não se
                                     remove (as FKs são nullOnDelete e os
                                     ficheiros ficariam órfãos). O servidor já o
@@ -275,7 +275,7 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                                     type="button"
                                     onClick={() => removeItem(index)}
                                     disabled={item.uploads > 0}
-                                    className="text-gray-400 hover:text-red-600 p-2 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-gray-400"
+                                    className="text-neutral-600 hover:text-red-600 p-2 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:text-gray-400"
                                     title={item.uploads > 0 ? "Já tem ficheiros carregados — torna-o não obrigatório em vez de o remover" : "Remover"}
                                     aria-label={`Remover ${item.title || "documento"}`}
                                 ><FaTrash className="w-3.5 h-3.5" /></button>
@@ -301,7 +301,7 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                 ))}
             </ul>
 
-            <button type="button" onClick={addItem} className="mt-4 text-sm font-bold text-accent hover:underline inline-flex items-center gap-2">
+            <button type="button" onClick={addItem} className="mt-4 text-sm font-bold text-accent-ink hover:underline inline-flex items-center gap-2">
                 <FaPlus className="w-3 h-3" />Adicionar documento
             </button>
         </section>
@@ -395,7 +395,7 @@ function NewTypeCard({ list, suggestedTypes = [], existingTypes = [] }) {
                 <datalist id={`tipos-${list}`}>
                     {available.map((t) => <option key={t} value={t} />)}
                 </datalist>
-                <button type="button" onClick={create} disabled={!type.trim() || saving} className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                <button type="button" onClick={create} disabled={!type.trim() || saving} className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
                     {saving ? "A criar…" : "Criar lista"}
                 </button>
             </div>

@@ -235,11 +235,11 @@ export default function SendToBanksModal({
                 {tab === 'agendar' && (
                     <div className="flex flex-wrap gap-3 mb-4">
                         <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                            <FaRegCalendarAlt className="text-accent" />
+                            <FaRegCalendarAlt className="text-accent-ink" />
                             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                         </label>
                         <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                            <FaRegClock className="text-accent" />
+                            <FaRegClock className="text-accent-ink" />
                             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                         </label>
                     </div>
@@ -252,7 +252,7 @@ export default function SendToBanksModal({
                     só as diferenças em `proposal_bank_managers`, nunca em
                     `bank_contacts` (uma linha por BANCO, partilhada por todos). */}
                 <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
-                    <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
+                    <FaExclamationTriangle className="shrink-0 text-accent-ink mt-0.5" />
                     <span>
                         O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
                         padrão de cada banco só se altera em{' '}
@@ -269,12 +269,12 @@ export default function SendToBanksModal({
                                     type="checkbox"
                                     checked={b.include}
                                     onChange={(e) => setBank(idx, { include: e.target.checked })}
-                                    className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                                    className="w-5 h-5 rounded accent-accent cursor-pointer shrink-0"
                                 />
                                 <span className="min-w-0">
                                     <span className="block font-bold text-sm text-gray-800 truncate">{b.label}</span>
                                     {previousSends[b.bank_name] && (
-                                        <span className="block text-[11px] text-gray-400 truncate" title={`Último envio: ${previousSends[b.bank_name]}`}>
+                                        <span className="block text-[11px] text-neutral-600 truncate" title={`Último envio: ${previousSends[b.bank_name]}`}>
                                             enviado {previousSends[b.bank_name]}
                                         </span>
                                     )}
@@ -316,17 +316,17 @@ export default function SendToBanksModal({
                     </button>
                     <div className="flex flex-wrap gap-3 ml-auto">
                         <button type="button" onClick={handleDraft} disabled={busy}
-                            className="border-2 border-accent text-accent px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60">
+                            className="border-2 border-accent text-accent-ink px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60">
                             Guardar Rascunho
                         </button>
                         {tab === 'enviar' ? (
                             <button type="button" onClick={handleSend} disabled={busy}
-                                className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
+                                className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
                                 {busy ? <FaSpinner className="animate-spin" /> : null} Enviar
                             </button>
                         ) : (
                             <button type="button" onClick={handleSchedule} disabled={busy}
-                                className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
+                                className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
                                 {busy ? <FaSpinner className="animate-spin" /> : null} Agendar o Envio
                             </button>
                         )}

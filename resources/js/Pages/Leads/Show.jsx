@@ -113,7 +113,7 @@ function CreditSimulationCard({ lead }) {
                     <Row label="Política de privacidade" value={sim.privacy_consent ? "Aceite" : "Não"} />
                     <Row label="Comunicações comerciais" value={lead.marketing_state_label || (sim.marketing_consent ? "Pendente de confirmação" : "Não")} />
                 </dl>
-                <p className="mt-3 text-[11px] text-gray-400">
+                <p className="mt-3 text-[11px] text-neutral-600">
                     Evidência: o tratamento de dados e a política de privacidade foram aceites na submissão do
                     formulário público, em {formatDateTime(sim.created_at)}. As comunicações comerciais seguem o
                     registo de marketing (confirmação por email e eventual retirada).
@@ -143,11 +143,11 @@ function PersonCard({ person }) {
                 <Row label="Telefone" value={person.phone ? `${person.phone}${person.phone_from ? ` (via ${person.phone_from})` : ""}` : "—"} />
             </dl>
             {person.hidden_contacts > 0 && (
-                <p className="mt-2 text-[11px] text-gray-400">
+                <p className="mt-2 text-[11px] text-neutral-600">
                     {person.hidden_contacts === 1 ? "1 contacto" : `${person.hidden_contacts} contactos`} noutra lead fora do seu âmbito (não mostrado).
                 </p>
             )}
-            <p className="mt-3 text-[11px] text-gray-400">
+            <p className="mt-3 text-[11px] text-neutral-600">
                 A pessoa junta os contactos de todas as leads dela (encontrada por email ou telefone); cada lead guarda os
                 contactos que foram indicados nessa lead.
             </p>
@@ -182,7 +182,7 @@ function PersonLeadsCard({ person, leads, total }) {
                         <div className="mt-0.5 text-xs text-gray-500">
                             {other.origin_label} · {other.assigned_consultant?.name ? `responsável ${other.assigned_consultant.name}` : "sem responsável"}
                         </div>
-                        <div className="text-[11px] text-gray-400">
+                        <div className="text-[11px] text-neutral-600">
                             Criada {formatDate(other.created_at)}
                             {other.is_closed ? ` · fechada ${formatDate(other.closed_at)}` : ""}
                         </div>
@@ -190,7 +190,7 @@ function PersonLeadsCard({ person, leads, total }) {
                 ))}
             </ul>
             {hidden > 0 && (
-                <p className="mt-2 text-[11px] text-gray-400">
+                <p className="mt-2 text-[11px] text-neutral-600">
                     {hidden === 1 ? "1 lead fora do seu âmbito" : `${hidden} leads fora do seu âmbito`} (sem acesso ao detalhe).
                 </p>
             )}
@@ -314,7 +314,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                             {lead.priority_flag && <PriorityFlag />}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-[11px] font-mono text-gray-400">Nº {lead.reference}</span>
+                            <span className="text-[11px] font-mono text-neutral-600">Nº {lead.reference}</span>
                             <span className={`text-xs font-semibold rounded-full px-3 py-1 ${STATUS_COLORS[lead.status]}`}>
                                 {lead.status_label}
                             </span>
@@ -374,7 +374,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                         <div className="bg-white rounded-2xl border border-gray-100 p-5">
                             <div className="flex items-center justify-between mb-3">
                                 <span className="font-bold text-primary uppercase text-sm">Detalhes</span>
-                                <button onClick={() => setEditing((v) => !v)} className="text-xs text-accent font-semibold">
+                                <button onClick={() => setEditing((v) => !v)} className="text-xs text-accent-ink font-semibold">
                                     {editing ? "Cancelar" : "Editar"}
                                 </button>
                             </div>
@@ -396,7 +396,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                     <Row label="Último contacto" value={lead.last_contacted_at ? formatDateTime(lead.last_contacted_at) : "—"} />
                                     {lead.notes && (
                                         <div className="mt-2">
-                                            <dt className="text-gray-400 text-xs uppercase">Notas</dt>
+                                            <dt className="text-neutral-600 text-xs uppercase">Notas</dt>
                                             <dd className="whitespace-pre-wrap text-gray-700">{lead.notes}</dd>
                                         </div>
                                     )}
@@ -440,7 +440,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                             <div className="flex items-center justify-between gap-2">
                                                 <span className="font-semibold text-gray-800">{SIMULATION_TYPE_LABEL[simulation.simulation_type] || simulation.simulation_type}</span>
                                                 {simulation.can_view && (
-                                                    <Link href={route("simulation.view", simulation.id)} className="text-xs text-accent font-semibold shrink-0">
+                                                    <Link href={route("simulation.view", simulation.id)} className="text-xs text-accent-ink font-semibold shrink-0">
                                                         Ver simulação
                                                     </Link>
                                                 )}
@@ -452,7 +452,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 <span className="text-gray-600">Capital: {simulation.capital}</span>
                                             )}
                                             {simulation.wants_contact && <span className="text-gray-600">Pediu para ser contactado</span>}
-                                            <span className="text-[11px] text-gray-400">{formatDateTime(simulation.created_at)}</span>
+                                            <span className="text-[11px] text-neutral-600">{formatDateTime(simulation.created_at)}</span>
                                         </li>
                                     ))}
                                 </ul>
@@ -534,7 +534,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         />
                                         <PrimaryButton disabled={attemptForm.processing}>Registar tentativa</PrimaryButton>
                                     </div>
-                                    <p className="text-[11px] text-gray-400">
+                                    <p className="text-[11px] text-neutral-600">
                                         Após {lead.attempt_count >= 0 ? "3" : ""} tentativas sem resposta ("não atendeu"), a lead é resgatada e volta ao centro.
                                     </p>
                                 </form>
@@ -578,7 +578,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                             <span className="text-sm font-semibold text-gray-800">
                                                 {EVENT_LABEL[entry.event] || entry.event}
                                             </span>
-                                            <span className="text-[11px] text-gray-400">{formatDateTime(entry.created_at)}</span>
+                                            <span className="text-[11px] text-neutral-600">{formatDateTime(entry.created_at)}</span>
                                         </div>
                                         {entry.event === "status_changed" && entry.meta && (
                                             <p className="text-xs text-gray-600">
@@ -609,46 +609,46 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                         {entry.event === "simulation" && entry.meta && (
                                             <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-gray-600">
                                                 {entry.meta.submission && (
-                                                    <div className="col-span-2 text-[11px] uppercase tracking-wide text-gray-400">
+                                                    <div className="col-span-2 text-[11px] uppercase tracking-wide text-neutral-600">
                                                         {entry.meta.submission}ª simulação
                                                     </div>
                                                 )}
-                                                <dt className="text-gray-400">Montante</dt>
+                                                <dt className="text-neutral-600">Montante</dt>
                                                 <dd className="text-right">{formatMoney(entry.meta.loan_amount)}</dd>
-                                                <dt className="text-gray-400">Valor de aquisição</dt>
+                                                <dt className="text-neutral-600">Valor de aquisição</dt>
                                                 <dd className="text-right">{formatMoney(entry.meta.acquisition_value)}</dd>
-                                                <dt className="text-gray-400">Prazo</dt>
+                                                <dt className="text-neutral-600">Prazo</dt>
                                                 <dd className="text-right">{entry.meta.term_years ? `${entry.meta.term_years} anos` : "—"}</dd>
                                                 {entry.meta.financing_type_label && (
                                                     <>
-                                                        <dt className="text-gray-400">Tipo de financiamento</dt>
+                                                        <dt className="text-neutral-600">Tipo de financiamento</dt>
                                                         <dd className="text-right">{entry.meta.financing_type_label}</dd>
                                                     </>
                                                 )}
-                                                <dt className="text-gray-400">Nascimento 1.º titular</dt>
+                                                <dt className="text-neutral-600">Nascimento 1.º titular</dt>
                                                 <dd className="text-right">{formatDate(entry.meta.birth_date_1)}</dd>
                                                 {entry.meta.birth_date_2 && (
                                                     <>
-                                                        <dt className="text-gray-400">Nascimento 2.º titular</dt>
+                                                        <dt className="text-neutral-600">Nascimento 2.º titular</dt>
                                                         <dd className="text-right">{formatDate(entry.meta.birth_date_2)}</dd>
                                                     </>
                                                 )}
-                                                <dt className="text-gray-400">Pedido</dt>
+                                                <dt className="text-neutral-600">Pedido</dt>
                                                 <dd className="text-right">{entry.meta.request_label || "—"}</dd>
                                                 {Array.isArray(entry.meta.submitted_contacts) && entry.meta.submitted_contacts.length > 0 && (
                                                     <>
-                                                        <dt className="text-gray-400">Contacto indicado</dt>
+                                                        <dt className="text-neutral-600">Contacto indicado</dt>
                                                         <dd className="text-right">{entry.meta.submitted_contacts.join(" · ")} (a lead mantém os seus)</dd>
                                                     </>
                                                 )}
                                             </dl>
                                         )}
                                         {entry.event === "simulation" ? null : entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
-                                        {entry.author && <p className="text-[11px] text-gray-400 mt-0.5">por {entry.author}</p>}
+                                        {entry.author && <p className="text-[11px] text-neutral-600 mt-0.5">por {entry.author}</p>}
                                     </li>
                                 ))}
                                 {lead.timeline.length === 0 && (
-                                    <li className="ml-4 text-sm text-gray-400">Sem atividade registada.</li>
+                                    <li className="ml-4 text-sm text-neutral-600">Sem atividade registada.</li>
                                 )}
                             </ol>
                         </div>
@@ -674,7 +674,7 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 function Row({ label, value }) {
     return (
         <div className="flex justify-between gap-3">
-            <dt className="text-gray-400 text-xs uppercase">{label}</dt>
+            <dt className="text-neutral-600 text-xs uppercase">{label}</dt>
             <dd className="text-gray-700 text-right">{value}</dd>
         </div>
     );

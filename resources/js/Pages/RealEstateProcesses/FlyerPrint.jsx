@@ -43,7 +43,7 @@ export default function FlyerPrint({ flyer, process }) {
                         <button
                             type="button"
                             onClick={() => window.print()}
-                            className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
+                            className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                         >
                             <FaPrint className="w-3.5 h-3.5" />
                             Imprimir / guardar em PDF

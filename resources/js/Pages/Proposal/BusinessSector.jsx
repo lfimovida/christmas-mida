@@ -66,7 +66,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                         <span className="text-primary uppercase font-bold">
                             Criar Proposta em Nome de
                         </span>
-                        <span className="text-accent uppercase font-bold">*</span>
+                        <span className="text-accent-ink uppercase font-bold">*</span>
                     </div>
 
                     <p className="mt-2 text-sm text-gray-600">
@@ -90,7 +90,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
-                            <FaSearch className="w-4 h-4 text-accent" />
+                            <FaSearch className="w-4 h-4 text-accent-ink" />
                         </div>
                     </div>
 
@@ -119,7 +119,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                 <span className="text-primary uppercase font-bold">
                     Sector de Negócio
                 </span>
-                <span className="text-accent uppercase font-bold">*</span>
+                <span className="text-accent-ink uppercase font-bold">*</span>
             </div>
 
             <form onSubmit={submit}>

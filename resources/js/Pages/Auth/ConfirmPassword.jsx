@@ -40,7 +40,7 @@ export default function ConfirmPassword() {
                         onChange={(e) => setData('password', e.target.value)}
                     />
 
-                    <InputError message={errors.password} className="mt-2" />
+                    <InputError message={errors.password} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="flex items-center justify-end mt-4">

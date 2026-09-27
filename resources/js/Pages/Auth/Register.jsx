@@ -58,7 +58,7 @@ export default function Register({ roles }) {
                         required
                     />
 
-                    <InputError message={errors.name} className="mt-2" />
+                    <InputError message={errors.name} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="mt-4">
@@ -75,7 +75,7 @@ export default function Register({ roles }) {
                         required
                     />
 
-                    <InputError message={errors.email} className="mt-2" />
+                    <InputError message={errors.email} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="mt-4">
@@ -92,7 +92,7 @@ export default function Register({ roles }) {
                         required
                     />
 
-                    <InputError message={errors.password} className="mt-2" />
+                    <InputError message={errors.password} className="mt-2 text-red-400" />
                 </div>
 
                 <div className="mt-4">
@@ -116,7 +116,7 @@ export default function Register({ roles }) {
 
                     <InputError
                         message={errors.password_confirmation}
-                        className="mt-2"
+                        className="mt-2 text-red-400"
                     />
                 </div>
 
@@ -156,7 +156,7 @@ export default function Register({ roles }) {
 
                     <InputError
                         message={errors.register_date}
-                        className="mt-2"
+                        className="mt-2 text-red-400"
                     />
                 </div>
 

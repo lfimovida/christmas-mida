@@ -56,8 +56,8 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
         <Card className="border-0 border-none shadow-none rounded-3xl">
           <CardContent className='py-5 px-10'>
             <div className="flex flex-col items-center justify-center w-full gap-2 mt-4 h-64">
-              <Calendar size={64} className="text-slate-400" />
-              <span className="py-2 text-base text-slate-400">
+              <Calendar size={64} className="text-neutral-600" />
+              <span className="py-2 text-base text-neutral-600">
                 Nenhuma comissão mensal encontrada
               </span>
             </div>
@@ -82,7 +82,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                   <div className="flex flex-col gap-4 lg:hidden">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <Calendar className="text-accent w-10 h-10" />
+                        <Calendar className="text-accent-ink w-10 h-10" />
                         <div className="flex flex-col">
                           <span className="font-bold text-base">
                             {getMonthName(summary.month)} / {summary.year}
@@ -122,10 +122,10 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                       {summary.bonus_receivable > 0 && (
                         <div className="flex flex-col bg-green-100 rounded-lg p-3">
                           <div className="flex items-center gap-1">
-                            <Award className="text-green-600 w-4 h-4" />
+                            <Award className="text-green-700 w-4 h-4" />
                             <span className="font-bold text-xs text-green-700">Rappel</span>
                           </div>
-                          <span className="font-bold text-sm text-green-600">
+                          <span className="font-bold text-sm text-green-700">
                             {formatarCurrency(summary.bonus_receivable)}
                           </span>
                         </div>
@@ -133,7 +133,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
 
                       <div className="flex flex-col bg-white rounded-lg p-3">
                         <span className="font-bold text-xs text-slate-600">Valor Líquido</span>
-                        <span className="font-bold text-base text-green-600">
+                        <span className="font-bold text-base text-green-700">
                           {formatarCurrency(summary.net_amount)}
                         </span>
                       </div>
@@ -146,7 +146,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="w-full border-none bg-accent text-white font-bold rounded-full p-3 hover:bg-accent-hover hover:text-white transition"
+                        className="w-full border-none bg-accent text-accent-foreground font-bold rounded-full p-3 hover:bg-accent-hover hover:text-accent-foreground transition"
                       >
                         <FileCheck size={16} className="mr-2" /> Ver Detalhes
                       </Button>
@@ -156,7 +156,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                   {/* Desktop Layout */}
                   <div className="hidden lg:flex items-center justify-between">
                     <div className="flex items-center gap-4">
-                      <Calendar className="text-accent w-14 h-14" />
+                      <Calendar className="text-accent-ink w-14 h-14" />
                       <div className="flex flex-col">
                         <span className="font-bold text-lg">
                           {getMonthName(summary.month)} / {summary.year}
@@ -180,9 +180,9 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
 
                     {summary.bonus_receivable > 0 && (
                       <div className="flex flex-col items-center bg-green-100 rounded-lg px-3 py-2">
-                        <Award className="text-green-600 w-6 h-6 mb-1" />
+                        <Award className="text-green-700 w-6 h-6 mb-1" />
                         <span className="font-bold text-xs text-green-700">Rappel</span>
-                        <span className="font-bold text-green-600">
+                        <span className="font-bold text-green-700">
                           {formatarCurrency(summary.bonus_receivable)}
                         </span>
                       </div>
@@ -190,7 +190,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
 
                     <div className="flex flex-col">
                       <span className="font-bold text-xs">Valor Líquido</span>
-                      <span className="font-bold text-lg text-green-600">
+                      <span className="font-bold text-lg text-green-700">
                         {formatarCurrency(summary.net_amount)}
                       </span>
                     </div>
@@ -218,7 +218,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-white transition"
+                        className="border-none bg-accent text-accent-foreground font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-accent-foreground transition"
                       >
                         <FileCheck size={14} className="mr-1" /> Ver Detalhes
                       </Button>

@@ -117,7 +117,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                                     <div className="flex items-center gap-2 flex-wrap mb-1">
                                                         <p className="font-semibold text-gray-900">{cls.nome}</p>
                                                         {cls.is_academy_director_class && !cls.is_created_by_current_user && (
-                                                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                 Diretor Academia
                                                             </span>
                                                         )}

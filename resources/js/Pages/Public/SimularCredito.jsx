@@ -73,7 +73,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                             Prestação, impostos de escritura e seguro de vida — em cenários de taxa variável, mista e
                             fixa, como os mapas que preparamos para os nossos clientes.
                         </p>
-                        <p className="text-sm text-neutral-500 text-center mb-8 sm:mb-10 md:mb-12 max-w-2xl mx-auto">
+                        <p className="text-sm text-neutral-600 text-center mb-8 sm:mb-10 md:mb-12 max-w-2xl mx-auto">
                             Sem registo e sem deixar contactos: os resultados aparecem de imediato.
                         </p>
 
@@ -118,7 +118,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                                 </PrimaryButton>
                             </div>
 
-                            <p className="text-xs text-neutral-500 leading-relaxed text-center max-w-2xl mx-auto">
+                            <p className="text-xs text-neutral-600 leading-relaxed text-center max-w-2xl mx-auto">
                                 As datas de nascimento servem para cotar o seguro de vida. Só ficam guardadas se nos
                                 pedir contacto.
                                 Depois de ver os resultados pode, se quiser, pedir a simulação por email ou o contacto

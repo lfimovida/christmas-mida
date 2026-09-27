@@ -133,11 +133,11 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                         <td className="py-3 pr-4">
                                                             <Link
                                                                 href={route("admin.manual.edit", article.id)}
-                                                                className="font-semibold text-primary hover:text-accent"
+                                                                className="font-semibold text-primary hover:text-accent-ink"
                                                             >
                                                                 {article.title}
                                                             </Link>
-                                                            <div className="text-xs text-gray-400">/{article.slug}</div>
+                                                            <div className="text-xs text-neutral-600">/{article.slug}</div>
                                                         </td>
                                                         <td className="py-3 pr-4">
                                                             <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
@@ -170,7 +170,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                                     ))}
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-xs text-gray-400">—</span>
+                                                                <span className="text-xs text-neutral-600">—</span>
                                                             )}
                                                         </td>
                                                         <td className="py-3 pr-4 text-gray-600">{article.order}</td>
@@ -201,7 +201,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                                 <Link
                                                                     href={route("admin.manual.edit", article.id)}
                                                                     title="Editar"
-                                                                    className="p-2 rounded-full bg-accent hover:bg-accent-dark text-white transition-colors"
+                                                                    className="p-2 rounded-full bg-accent hover:bg-accent-dark text-accent-foreground transition-colors"
                                                                 >
                                                                     <Pencil className="w-4 h-4" />
                                                                 </Link>

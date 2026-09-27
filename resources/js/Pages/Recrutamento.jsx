@@ -193,7 +193,7 @@ export default function RecrutamentoPage() {
                                 <div className="pt-4">
                                     <button
                                         onClick={scrollToForm}
-                                        className="inline-flex items-center justify-center px-8 py-4 bg-accent hover:bg-accent-hover border border-transparent rounded-3xl font-semibold text-lg text-white focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out hover:scale-105"
+                                        className="inline-flex items-center justify-center px-8 py-4 bg-accent hover:bg-accent-hover border border-transparent rounded-3xl font-semibold text-lg text-accent-foreground focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out hover:scale-105"
                                     >
                                         Quero candidatar-me
                                     </button>

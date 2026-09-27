@@ -90,7 +90,7 @@ function TestCard({ item }) {
                     href={route('academy.trainee.quizzes.start', quiz.id)}
                     method="post"
                     as="button"
-                    className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-white bg-accent hover:bg-accent-hover transition-colors"
+                    className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-accent-foreground bg-accent hover:bg-accent-hover transition-colors"
                 >
                     Continuar Teste
                 </Link>
@@ -99,12 +99,12 @@ function TestCard({ item }) {
                     href={route('academy.trainee.quizzes.start', quiz.id)}
                     method="post"
                     as="button"
-                    className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-white bg-accent hover:bg-accent-hover transition-colors"
+                    className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-accent-foreground bg-accent hover:bg-accent-hover transition-colors"
                 >
                     Iniciar Teste
                 </Link>
             ) : (
-                <span className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-gray-400 bg-neutral-100 cursor-not-allowed">
+                <span className="inline-flex items-center justify-center w-full px-4 py-2 rounded-full font-bold text-sm text-neutral-600 bg-neutral-100 cursor-not-allowed">
                     Indisponível
                 </span>
             )}
@@ -205,7 +205,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                 placeholder="Procura um teste…"
                                 className="rounded-full border border-neutral-200 bg-white pl-4 pr-9 py-2 text-sm w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-accent"
                             />
-                            <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent" />
+                            <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent-ink" />
                         </div>
                     </div>
 
@@ -249,7 +249,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                 onClick={() =>
                                     setOpenGroups(openGroups.size === groups.length ? new Set() : new Set(groups.map((g) => g.nome)))
                                 }
-                                className="rounded-full bg-accent hover:bg-accent-hover text-white px-4 py-1.5 text-xs font-bold transition-colors"
+                                className="rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-1.5 text-xs font-bold transition-colors"
                             >
                                 {openGroups.size === groups.length && groups.length > 0 ? 'Fechar Todos' : 'Ver Todos'}
                             </button>
@@ -258,7 +258,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                         {groups.length === 0 ? (
                             <div className="text-center py-10">
                                 <p className="text-sm text-gray-500 font-semibold mb-1">Nenhum teste de avaliação encontrado</p>
-                                <p className="text-xs text-gray-400">
+                                <p className="text-xs text-neutral-600">
                                     Quando um formador te atribuir um teste de avaliação, ele aparece aqui.
                                 </p>
                             </div>
@@ -269,7 +269,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                     return (
                                         <div key={g.nome} className="rounded-2xl bg-secondary-light">
                                             <div className="flex items-center gap-4 p-4">
-                                                <div className="hidden sm:flex flex-col items-center justify-center h-14 w-14 rounded-xl bg-accent text-white shrink-0">
+                                                <div className="hidden sm:flex flex-col items-center justify-center h-14 w-14 rounded-xl bg-accent text-accent-foreground shrink-0">
                                                     <FaLayerGroup className="h-4 w-4 mb-0.5" />
                                                     <span className="text-[9px] font-bold leading-tight text-center">
                                                         Grupo de {g.tests.length} {g.tests.length === 1 ? 'Teste' : 'Testes'}
@@ -294,7 +294,7 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                                     <button
                                                         type="button"
                                                         onClick={() => toggleGroup(g.nome)}
-                                                        className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-white px-4 py-1.5 text-xs font-bold transition-colors"
+                                                        className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-1.5 text-xs font-bold transition-colors"
                                                     >
                                                         Ver Detalhes {open ? <FaChevronUp className="h-3 w-3" /> : <FaChevronDown className="h-3 w-3" />}
                                                     </button>

@@ -16,7 +16,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 // preview matches how the article body will be rendered elsewhere.
 const markdownComponents = {
     a: ({ node, ...props }) => (
-        <a {...props} className="text-accent underline underline-offset-2" />
+        <a {...props} className="text-accent-ink underline underline-offset-2" />
     ),
     table: ({ node, ...props }) => (
         <div className="overflow-x-auto my-2">
@@ -233,7 +233,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                         className={`inline-flex items-center gap-2 text-sm font-bold px-4 py-2 rounded-full cursor-pointer transition-colors ${
                             uploadingImage
                                 ? "bg-gray-300 text-gray-600 cursor-not-allowed"
-                                : "bg-accent hover:bg-accent-dark text-white"
+                                : "bg-accent hover:bg-accent-dark text-accent-foreground"
                         }`}
                     >
                         <ImagePlus className="w-4 h-4" />
@@ -270,7 +270,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                                     {data.body}
                                 </ReactMarkdown>
                             ) : (
-                                <p className="text-gray-400 text-sm">A pré-visualização aparece aqui.</p>
+                                <p className="text-neutral-600 text-sm">A pré-visualização aparece aqui.</p>
                             )}
                         </div>
                     </div>
@@ -363,7 +363,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                                 <button
                                     type="button"
                                     onClick={() => insertIntoBody(`![${image.alt || "imagem"}](${image.image_path})`)}
-                                    className="mt-1 w-full text-xs text-primary hover:text-accent"
+                                    className="mt-1 w-full text-xs text-primary hover:text-accent-ink"
                                 >
                                     Inserir no conteúdo
                                 </button>

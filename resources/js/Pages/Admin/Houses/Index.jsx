@@ -284,7 +284,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 />
                                                             )}
                                                             <div className="flex-1">
-                                                                <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                                <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                                     {house.location}
                                                                 </h3>
                                                                 {house.title && (
@@ -295,7 +295,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 {getListingTypeLabel(house.listing_type)}
                                                             </span>
                                                             {house.is_highlighted && (
-                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-white">
+                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-accent-foreground">
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
@@ -365,7 +365,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         )}
                                                         <Link
                                                             href={route("admin.houses.edit", house.id)}
-                                                            className="bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>

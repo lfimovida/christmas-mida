@@ -11,10 +11,10 @@ export default function FundingDetailsProposal({ proposal }) {
 
     return (
         <div className={`relative ${isModalOpen ? "overflow-hidden" : ""}`}>
-            <p className="uppercase text-sm text-accent">
+            <p className="uppercase text-sm text-accent-ink">
                 Detalhes do Financiamento
             </p>
-            <p className="uppercase font-black text-lg text-accent">
+            <p className="uppercase font-black text-lg text-accent-ink">
                 Nº {proposal.id}
             </p>
             <h2 className="uppercase mb-6 mt-6 font-black text-2xl md:text-3xl lg:text-4xl text-primary break-words">
@@ -58,7 +58,7 @@ export default function FundingDetailsProposal({ proposal }) {
                             e.target.blur();
                             openModal();
                         }}
-                        className="px-6 py-2 text-white font-bold rounded-full bg-accent transition"
+                        className="px-6 py-2 text-accent-foreground font-bold rounded-full bg-accent transition"
                     >
                         Ver mais
                     </button>

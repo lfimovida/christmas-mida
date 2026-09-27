@@ -242,7 +242,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                     <div className="mt-8 md:mt-44 text-center md:text-end print:mt-8">
                         <Button
                             type="button"
-                            className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto print:bg-white print:text-primary print:border print:border-primary"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto print:bg-white print:text-primary print:border print:border-primary"
                         >
                             {annualPremium > 0
                                 ? `Prémio: ${formatCurrency(displayPremium)} €${periodLabel}`
@@ -255,9 +255,9 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             <section className="text-white p-4 mt-4 w-full">
                 {/* Desktop Table Header - Hidden on mobile, shown in print */}
                 <div className="hidden md:grid print:grid mb-4 grid-cols-3 text-center gap-1 font-bold print:text-primary">
-                    <div className="bg-accent p-3 print:border print:border-gray-300">Anos</div>
-                    <div className="bg-accent p-3 print:border print:border-gray-300">Capital</div>
-                    <div className="bg-accent p-3 print:border print:border-gray-300">Prémio Total Fracionado</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Anos</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Capital</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Prémio Total Fracionado</div>
                 </div>
                 {rows.length > 0 ? (
                     rows.map((row, index) => (
@@ -313,9 +313,9 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
 
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
                     <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold text-base">
-                        <div className="bg-accent p-3">Opções Disponíveis</div>
-                        <div className="bg-accent p-3">Prémio Total Fracionado</div>
-                        <div className="bg-accent p-3">Desconto</div>
+                        <div className="bg-accent text-accent-foreground p-3">Opções Disponíveis</div>
+                        <div className="bg-accent text-accent-foreground p-3">Prémio Total Fracionado</div>
+                        <div className="bg-accent text-accent-foreground p-3">Desconto</div>
                     </div>
 
                     {[
@@ -396,7 +396,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                         }
                         window.scrollTo({ top: 0, behavior: "smooth" });
                     }}
-                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     Nova Simulação
                 </Button>

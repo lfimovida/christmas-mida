@@ -259,7 +259,7 @@ function QuestionItem({
                             type="button"
                             onClick={onMoveUp}
                             disabled={!canMoveUp}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover para cima"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -270,7 +270,7 @@ function QuestionItem({
                             type="button"
                             onClick={onMoveDown}
                             disabled={!canMoveDown}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover para baixo"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -365,7 +365,7 @@ function SectionItem({
                             type="button"
                             onClick={onMoveUp}
                             disabled={!canMoveUp || isCurrentlyEditing}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover secção para cima"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -376,7 +376,7 @@ function SectionItem({
                             type="button"
                             onClick={onMoveDown}
                             disabled={!canMoveDown || isCurrentlyEditing}
-                            className={`text-gray-400 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
+                            className={`text-neutral-600 hover:text-gray-600 disabled:opacity-30 disabled:cursor-not-allowed`}
                             title="Mover secção para baixo"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

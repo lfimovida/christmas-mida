@@ -931,7 +931,7 @@ export default function SimulatorVP({
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 Simular
                             </Button>

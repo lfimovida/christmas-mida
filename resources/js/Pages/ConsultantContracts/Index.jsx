@@ -52,11 +52,11 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                 <div className="flex items-center gap-4 mb-6">
                     <button
                         onClick={() => window.history.back()}
-                        className="text-accent hover:text-accent/80 text-sm font-medium"
+                        className="text-accent-ink hover:text-accent-ink/80 text-sm font-medium"
                     >
                         &larr; Voltar
                     </button>
-                    <h1 className="text-2xl font-bold text-accent">Consulta de Contratos</h1>
+                    <h1 className="text-2xl font-bold text-accent-ink">Consulta de Contratos</h1>
                 </div>
 
                 {/* State filter */}
@@ -69,13 +69,13 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                                 onClick={() => selectState(tab.value)}
                                 className={`px-4 py-2 rounded-full text-sm font-medium transition ${
                                     active
-                                        ? "bg-accent text-white"
+                                        ? "bg-accent text-accent-foreground"
                                         : "bg-white text-gray-600 border border-gray-200 hover:border-accent/40"
                                 }`}
                             >
                                 {tab.label}
                                 {typeof tab.count === "number" && (
-                                    <span className={`ml-2 text-xs ${active ? "text-white/80" : "text-gray-400"}`}>
+                                    <span className={`ml-2 text-xs ${active ? "text-white/80" : "text-neutral-600"}`}>
                                         {tab.count}
                                     </span>
                                 )}
@@ -86,7 +86,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
 
                 {/* Name filter */}
                 <div className="relative mb-6">
-                    <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-600" />
                     <input
                         type="text"
                         value={nome}
@@ -117,17 +117,17 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                                         </div>
                                         <div className="min-w-0">
                                             <p className="font-semibold text-gray-800 truncate">{c.name}</p>
-                                            {c.email && <p className="text-xs text-gray-400 truncate">{c.email}</p>}
+                                            {c.email && <p className="text-xs text-neutral-600 truncate">{c.email}</p>}
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-3 shrink-0">
                                         {c.has_file && (
-                                            <span className="hidden sm:inline text-xs text-gray-400">Contrato carregado</span>
+                                            <span className="hidden sm:inline text-xs text-neutral-600">Contrato carregado</span>
                                         )}
                                         <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${meta.badge || "bg-gray-100 text-gray-700"}`}>
                                             {meta.label || c.status}
                                         </span>
-                                        <ChevronRight size={18} className="text-gray-300" />
+                                        <ChevronRight size={18} className="text-neutral-600" />
                                     </div>
                                 </Link>
                             );

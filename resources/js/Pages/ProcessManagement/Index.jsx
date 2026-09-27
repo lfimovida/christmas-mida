@@ -76,7 +76,7 @@ function Stage({ count, label }) {
                 onClick={handleClick}
                 className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
             >
-                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
+                <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
             </div>
             <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
@@ -97,7 +97,7 @@ function IssuerCard({ id, name, isMe = false }) {
                 onClick={handleClick}
                 className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
             >
-                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
+                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
             </div>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
                 {name}{isMe && <span className="text-gray-500"> (eu)</span>}
@@ -119,9 +119,9 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
                 onClick={handleClick}
                 className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
             >
-                <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-gray-400' : 'text-accent'}`} />
+                <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-neutral-600' : 'text-accent-ink'}`} />
                 {count > 0 && (
-                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent'}`}>{count}</span>
+                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent-ink'}`}>{count}</span>
                 )}
             </div>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
@@ -173,7 +173,7 @@ function UnassignedBanner({ count }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
@@ -265,7 +265,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     {canCreateProcesso && (
                         <button
                             onClick={() => router.visit(route('process.create'))}
-                            className="bg-accent text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-bold hover:bg-accent/90 transition-colors flex items-center gap-2 shadow-lg"
+                            className="bg-accent text-accent-foreground px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-bold hover:bg-accent/90 transition-colors flex items-center gap-2 shadow-lg"
                         >
                             <span className="text-xl">+</span>
                             <span>Criar Novo Processo</span>
@@ -288,7 +288,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Priority Section */}
                 <section className="mt-6 sm:mt-8 md:mt-10">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR PRIORIDADE
                         </span>
 
@@ -308,7 +308,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Stage Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR ETAPA
                         </span>
 
@@ -353,7 +353,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {showIssuers && (
                     <section className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
-                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                            <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR CONSULTOR
                             </span>
                             <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
@@ -382,7 +382,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {showCreditManagers && (
                     <section className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
-                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                            <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR GESTOR(A) DE CRÉDITO
                             </span>
                             <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
@@ -412,7 +412,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Completed Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             CONCLUÍDOS
                         </span>
 

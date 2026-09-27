@@ -59,7 +59,7 @@ export default function ProductionDashboard({ resultados }) {
                 <div className="mb-4">
                     <button
                         onClick={handleBackToAll}
-                        className="mb-4 text-primary hover:text-accent flex items-center gap-2"
+                        className="mb-4 text-primary hover:text-accent-ink flex items-center gap-2"
                     >
                         <IoCaretUpOutline className="rotate-[-90deg]" /> Voltar para Produção Global
                     </button>

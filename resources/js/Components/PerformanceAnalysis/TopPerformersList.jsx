@@ -33,11 +33,11 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                 {renderTitle()}
                 <div className="text-center py-8">
                     <div className="w-20 h-20 bg-accent/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <FaExclamationTriangle className="w-10 h-10 text-accent" />
+                        <FaExclamationTriangle className="w-10 h-10 text-accent-ink" />
                     </div>
                     <h4 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma performance registada</h4>
                     <div className="flex items-center justify-center gap-2 mb-3">
-                        <FaCalendarAlt className="w-4 h-4 text-gray-400" />
+                        <FaCalendarAlt className="w-4 h-4 text-neutral-600" />
                         <p className="text-sm text-gray-600">
                             Para <span className="font-medium text-gray-800">{periodText}</span>
                         </p>

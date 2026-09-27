@@ -532,7 +532,7 @@ export default function CreditSimulatorSettings({
                                                                             ? "text-red-600"
                                                                             : row.delta < 0
                                                                               ? "text-green-700"
-                                                                              : "text-gray-400"
+                                                                              : "text-neutral-600"
                                                                     }`}
                                                                 >
                                                                     {row.delta === 0

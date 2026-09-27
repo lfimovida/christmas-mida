@@ -111,7 +111,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                     onClick={() => setSelectedCategory('')}
                                     className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
                                         selectedCategory === ''
-                                            ? 'bg-accent text-white'
+                                            ? 'bg-accent text-accent-foreground'
                                             : 'bg-white text-gray-700 hover:bg-accent-light'
                                     }`}
                                 >
@@ -125,7 +125,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                         onClick={() => setSelectedCategory(cat)}
                                         className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-left transition-colors ${
                                             selectedCategory === cat
-                                                ? 'bg-accent text-white'
+                                                ? 'bg-accent text-accent-foreground'
                                                 : 'bg-white text-gray-700 hover:bg-accent-light'
                                         }`}
                                     >
@@ -148,7 +148,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                         placeholder="Procura um documento…"
                                         className="rounded-full border border-neutral-200 bg-white pl-4 pr-9 py-2 text-sm w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-accent"
                                     />
-                                    <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent" />
+                                    <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent-ink" />
                                 </div>
                             </div>
 
@@ -156,7 +156,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                 {filtered.length === 0 ? (
                                     <div className="text-center py-10">
                                         <p className="text-sm text-gray-500 font-semibold mb-1">Nenhum documento encontrado</p>
-                                        <p className="text-xs text-gray-400">
+                                        <p className="text-xs text-neutral-600">
                                             {selectedCategory
                                                 ? `Ainda não há documentos na categoria "${selectedCategory}".`
                                                 : 'Quando forem partilhados documentos contigo, eles aparecem aqui.'}
@@ -178,14 +178,14 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                                     <p className="text-sm font-bold text-gray-800 line-clamp-2 break-words w-full mb-0.5">
                                                         {doc.name}
                                                     </p>
-                                                    <p className="text-[11px] text-gray-400 mb-3">{fileKind(doc)}</p>
+                                                    <p className="text-[11px] text-neutral-600 mb-3">{fileKind(doc)}</p>
                                                     <div className="mt-auto flex items-center gap-2">
                                                         <a
                                                             href={viewHref}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
                                                             title="Ver"
-                                                            className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                            className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-accent-foreground transition-colors"
                                                         >
                                                             <FaEye className="h-3.5 w-3.5" />
                                                         </a>
@@ -193,7 +193,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                                             <a
                                                                 href={route('academy.trainee.documents.download', doc.id)}
                                                                 title="Descarregar"
-                                                                className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-white transition-colors"
+                                                                className="flex items-center justify-center h-8 w-8 rounded-full bg-neutral-100 text-gray-600 hover:bg-accent hover:text-accent-foreground transition-colors"
                                                             >
                                                                 <FaDownload className="h-3.5 w-3.5" />
                                                             </a>

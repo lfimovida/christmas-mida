@@ -131,7 +131,7 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
                                                 </label>
                                             ))}
                                         {trainers?.filter((t) => String(t.id) !== String(data.formador_id)).length === 0 && (
-                                            <p className="text-sm text-gray-400">Sem outros formadores disponíveis.</p>
+                                            <p className="text-sm text-neutral-600">Sem outros formadores disponíveis.</p>
                                         )}
                                     </div>
                                     <p className="mt-1 text-xs text-gray-500">

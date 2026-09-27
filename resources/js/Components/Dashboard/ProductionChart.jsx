@@ -92,14 +92,14 @@ export default function ProductionChart({
                         {hint && (
                             <InfoTip
                                 label={`O que conta em "${title}"`}
-                                className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                                className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                             >
                                 {hint}
                             </InfoTip>
                         )}
                     </div>
                     {(subtitle || scopeLabel) && (
-                        <div className="flex items-center gap-1.5 text-xs text-neutral-500 min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs text-neutral-600 min-w-0">
                             {subtitle && (
                                 <span className="sm:truncate" title={subtitle}>
                                     {subtitle}
@@ -107,8 +107,8 @@ export default function ProductionChart({
                             )}
                             {scopeLabel && (
                                 <span className="inline-flex items-center gap-1 shrink-0 font-medium text-primary">
-                                    {subtitle && <span className="text-neutral-400">·</span>}
-                                    <IoPeople size={10} className="text-accent" />
+                                    {subtitle && <span className="text-neutral-600">·</span>}
+                                    <IoPeople size={10} className="text-accent-ink" />
                                     {scopeLabel}
                                 </span>
                             )}

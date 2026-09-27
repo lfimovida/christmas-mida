@@ -61,7 +61,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                     </svg>
                     {/* Value in center */}
                     <div className="absolute inset-0 flex items-center justify-center">
-                        <span className="text-4xl font-bold text-[#FE690A]">
+                        <span className="text-4xl font-bold text-warning">
                             {value}
                         </span>
                     </div>

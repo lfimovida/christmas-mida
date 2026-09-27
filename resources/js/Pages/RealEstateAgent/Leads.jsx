@@ -141,7 +141,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                     <div className="mb-6 flex justify-between items-center">
                         <Link
                             href={route('homepage')}
-                            className="text-primary hover:text-accent font-semibold"
+                            className="text-primary hover:text-accent-ink font-semibold"
                         >
                             ← Voltar à Página Inicial
                         </Link>
@@ -242,7 +242,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                                         <>
                                                             <button
                                                                 onClick={() => handleEdit(lead)}
-                                                                className="text-primary hover:text-accent mr-3"
+                                                                className="text-primary hover:text-accent-ink mr-3"
                                                             >
                                                                 Editar
                                                             </button>
@@ -254,7 +254,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                                             </button>
                                                         </>
                                                     ) : (
-                                                        <span className="text-gray-400">Só leitura</span>
+                                                        <span className="text-neutral-600">Só leitura</span>
                                                     )}
                                                 </td>
                                             </tr>

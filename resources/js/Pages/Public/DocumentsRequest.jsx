@@ -293,8 +293,8 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                             disabled={isUploading}
                             className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
                                 uploaded.length
-                                    ? "border-2 border-dashed border-gray-300 text-gray-600 hover:border-[#E2A90C] hover:text-[#E2A90C]"
-                                    : "bg-[#E2A90C] text-white hover:opacity-90"
+                                    ? "border-2 border-dashed border-gray-300 text-gray-600 hover:border-accent hover:text-accent-ink"
+                                    : "bg-accent text-accent-foreground hover:opacity-90"
                             }`}
                         >
                             {isUploading ? "A enviar…" : uploaded.length ? "+ Adicionar mais" : (ccSide === 'front' ? "Carregar frente" : ccSide === 'back' ? "Carregar verso" : "Carregar")}
@@ -514,13 +514,13 @@ export default function DocumentsRequest({
                         </div>
                         {financingType && (
                             <p className="text-sm font-black">
-                                <span className="text-[#E2A90C]">#</span><span className="text-black">{financingTypeLabel(financingType)}</span>
+                                <span className="text-accent-ink">#</span><span className="text-black">{financingTypeLabel(financingType)}</span>
                             </p>
                         )}
                         <h1 className="text-black font-black text-2xl sm:text-3xl mt-2">
                             Documentos necessários para
                         </h1>
-                        <div className="inline-block bg-[#E2A90C] rounded-full px-8 py-3 mt-3">
+                        <div className="inline-block bg-accent rounded-full px-8 py-3 mt-3">
                             <h2 className="text-black font-black text-xl sm:text-2xl">
                                 {focusProperty ? 'Avaliação do Imóvel' : 'Análise de Crédito'}
                             </h2>
@@ -682,7 +682,7 @@ export default function DocumentsRequest({
                             <button
                                 type="button"
                                 onClick={() => setShowInfo(true)}
-                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-[#E2A90C] transition-colors"
+                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-accent-ink transition-colors"
                             >
                                 <FaInfoCircle size={15} /> Dicas e informações
                             </button>
@@ -699,14 +699,14 @@ export default function DocumentsRequest({
                             {(requiredDocuments || []).map((req) => (
                                 <div key={req.id} className="bg-white border border-gray-200 rounded-xl p-4 sm:p-6 shadow-sm">
                                     <div className="flex items-start gap-4">
-                                        <div className="text-[#E2A90C] font-black text-4xl leading-none flex-shrink-0">
+                                        <div className="text-accent-ink font-black text-4xl leading-none flex-shrink-0">
                                             {req.order}
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-bold text-black text-base sm:text-lg">
                                                 {req.title}
                                                 {req.is_required === false && (
-                                                    <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>
+                                                    <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">(opcional)</span>
                                                 )}
                                             </h4>
                                             {req.subtitle && (
@@ -714,7 +714,7 @@ export default function DocumentsRequest({
                                             )}
                                             {DOC_INSTRUCTIONS[req.title] && (
                                                 <details className="mt-2 group">
-                                                    <summary className="cursor-pointer text-sm font-semibold text-[#E2A90C] hover:underline list-none flex items-center gap-1 select-none">
+                                                    <summary className="cursor-pointer text-sm font-semibold text-accent-ink hover:underline list-none flex items-center gap-1 select-none">
                                                         <span className="transition-transform group-open:rotate-90">▸</span>
                                                         Como obter este documento
                                                     </summary>
@@ -834,7 +834,7 @@ export default function DocumentsRequest({
                                 disabled={!canSubmit || isSubmitting}
                                 className={`px-10 py-4 rounded-full text-base font-bold transition-colors ${
                                     canSubmit && !isSubmitting
-                                        ? 'bg-[#E2A90C] text-black hover:bg-[#c8950a]'
+                                        ? 'bg-accent text-black hover:bg-accent-hover'
                                         : 'bg-gray-200 text-gray-500 cursor-not-allowed'
                                 }`}
                             >
@@ -945,7 +945,7 @@ export default function DocumentsRequest({
                                 type="button"
                                 onClick={postSubmit}
                                 disabled={isSubmitting}
-                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-[#E2A90C] text-black hover:bg-[#c8950a] transition-colors disabled:opacity-50"
+                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-accent text-black hover:bg-accent-hover transition-colors disabled:opacity-50"
                             >
                                 {isSubmitting ? 'A submeter…' : 'Submeter assim mesmo'}
                             </button>
@@ -986,7 +986,7 @@ export default function DocumentsRequest({
                         <button
                             type="button"
                             onClick={() => setShowInfo(false)}
-                            className="w-full mt-6 px-5 py-3 rounded-full text-sm font-bold bg-[#E2A90C] text-black hover:bg-[#c8950a] transition-colors"
+                            className="w-full mt-6 px-5 py-3 rounded-full text-sm font-bold bg-accent text-black hover:bg-accent-hover transition-colors"
                         >
                             Entendi
                         </button>

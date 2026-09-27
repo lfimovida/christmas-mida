@@ -21,9 +21,9 @@ function MonthGroup({ group, mode, filter, canDrag, canClose, onMove }) {
     return (
         <section className="mb-8">
             <button type="button" onClick={() => setOpen((v) => !v)} className="flex items-center gap-2 mb-4">
-                {open ? <FaCaretDown className="w-5 h-5 text-accent" /> : <FaCaretRight className="w-5 h-5 text-accent" />}
+                {open ? <FaCaretDown className="w-5 h-5 text-accent-ink" /> : <FaCaretRight className="w-5 h-5 text-accent-ink" />}
                 <span className="font-black text-xl text-black">{group.label}</span>
-                <span className="text-accent text-sm">{processCountLabel(group.items.length)}</span>
+                <span className="text-accent-ink text-sm">{processCountLabel(group.items.length)}</span>
             </button>
             {open && (
                 <>
@@ -33,7 +33,7 @@ function MonthGroup({ group, mode, filter, canDrag, canClose, onMove }) {
                         ))}
                     </div>
                     {!showAll && group.items.length > PAGE && (
-                        <button type="button" onClick={() => setShowAll(true)} className="mt-4 text-accent font-bold text-sm hover:underline">Ver mais</button>
+                        <button type="button" onClick={() => setShowAll(true)} className="mt-4 text-accent-ink font-bold text-sm hover:underline">Ver mais</button>
                     )}
                 </>
             )}
@@ -101,12 +101,12 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
                         <section className="mb-6 sm:mb-8">
                             <div className="lg:hidden flex justify-between items-center mb-4">
                                 <button onClick={() => router.visit(route("real-estate.processes"))} className="flex items-center gap-2 text-primary font-bold hover:underline"><FaArrowLeft className="w-4 h-4" />Voltar</button>
-                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent" /></button>
+                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent-ink" /></button>
                             </div>
                             <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4">
                                 <div>
                                     <h1 className="font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Processos</h1>
-                                    <p className="font-black text-xl sm:text-2xl text-accent mt-1">{subtitle}</p>
+                                    <p className="font-black text-xl sm:text-2xl text-accent-ink mt-1">{subtitle}</p>
                                     {activeFilters?.consultant && mode !== "consultant" && (
                                         <p className="text-xs text-gray-500 mt-1">A mostrar apenas {activeFilters.consultant.name}</p>
                                     )}

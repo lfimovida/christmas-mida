@@ -223,7 +223,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                 <div className="flex gap-2">
                     <Button
                         onClick={() => setShowCreateDialog(true)}
-                        className="bg-accent hover:bg-accent-hover text-white"
+                        className="bg-accent hover:bg-accent-hover text-accent-foreground"
                     >
                         <Plus size={16} className="mr-2" />
                         Novo Pagamento
@@ -275,7 +275,7 @@ export default function SalaryPaymentList({ userId, userName }) {
             ) : filteredPayments.length === 0 ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
+                        <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
                         <p className="text-slate-600">Nenhum pagamento de salário encontrado</p>
                     </CardContent>
                 </Card>
@@ -306,7 +306,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                     </div>
                                     <div className="text-right">
                                         <p className="text-sm text-gray-600">Valor</p>
-                                        <p className="text-lg font-bold text-green-600">
+                                        <p className="text-lg font-bold text-green-700">
                                             {formatEuros(payment.amount)}
                                         </p>
                                     </div>
@@ -482,7 +482,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                         </Button>
                         <Button
                             onClick={handleCreateSalaryPayment}
-                            className="bg-accent hover:bg-accent-hover text-white"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground"
                         >
                             Criar
                         </Button>
@@ -510,7 +510,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                 </div>
                                 <div className="flex justify-between">
                                     <span className="text-sm text-gray-600">Valor:</span>
-                                    <span className="text-sm font-semibold text-green-600">
+                                    <span className="text-sm font-semibold text-green-700">
                                         {formatEuros(paymentToMarkPaid.amount)}
                                     </span>
                                 </div>

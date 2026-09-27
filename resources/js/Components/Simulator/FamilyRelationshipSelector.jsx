@@ -40,7 +40,7 @@ export default function FamilyRelationshipSelector({
             <div className="w-full relative" ref={dropdownRef}>
                 <span
                     onClick={toggleDropdown}
-                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold"
+                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent-ink font-bold"
                 >
                     <BiChevronDown></BiChevronDown>
                 </span>

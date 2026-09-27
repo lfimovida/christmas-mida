@@ -272,7 +272,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                 <div className="min-w-0">
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                         Documentos do Imóvel
-                        <span className="ml-2 text-gray-400 text-sm font-normal" title="Documentos obrigatórios com ficheiro aprovado">
+                        <span className="ml-2 text-neutral-600 text-sm font-normal" title="Documentos obrigatórios com ficheiro aprovado">
                             ({approvedCount}/{requiredCount})
                         </span>
                     </h3>
@@ -284,7 +284,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         Privados — só quem tem acesso a este processo os consegue abrir.
                     </p>
                 </div>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -311,7 +311,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {(inDocumentsStage || docsRequest) && (
                         <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-gray-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
                             <span className="flex items-start gap-2 text-gray-700">
-                                <FaPaperPlane className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-accent" />
+                                <FaPaperPlane className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-accent-ink" />
                                 <span>
                                     {docsRequest && (approvedRound || !inDocumentsStage)
                                         ? `Documentos pedidos ao proprietário por link em ${docsRequest.sent_at_formatted || "—"}. Pedido concluído — o link já não aceita envios.`
@@ -323,7 +323,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 </span>
                             </span>
                             {canManage && inDocumentsStage && !approvedRound && (
-                                <button type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto text-xs font-bold text-accent px-4 py-1.5 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center justify-center gap-2">
+                                <button type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto text-xs font-bold text-accent-ink px-4 py-1.5 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center justify-center gap-2">
                                     {requesting && <FaSpinner className="animate-spin w-3 h-3" />}
                                     {docsRequest && !docsRequest.email_failed ? "Reenviar pedido de documentos" : "Enviar pedido de documentos"}
                                 </button>
@@ -479,7 +479,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                                 />
                                                 <label
                                                     htmlFor={`doc-imovel-${item.id}`}
-                                                    className="cursor-pointer w-full sm:w-auto justify-center text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2"
+                                                    className="cursor-pointer w-full sm:w-auto justify-center text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center gap-2"
                                                 >
                                                     {uploadingRow === item.id ? <FaSpinner className="animate-spin w-3 h-3" /> : null}
                                                     {files.length ? "Acrescentar ficheiro" : "Carregar"}
@@ -516,7 +516,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         <div className="mt-5 pt-4 border-t border-gray-100">
                             <p className="text-sm font-bold text-black">
                                 Já entregues, fora da checklist atual
-                                <span className="ml-2 text-gray-400 text-xs font-normal">({delivered.length})</span>
+                                <span className="ml-2 text-neutral-600 text-xs font-normal">({delivered.length})</span>
                             </p>
                             <p className="text-xs text-gray-500 mt-0.5 mb-3">
                                 O proprietário entregou estes documentos quando a checklist deste imóvel era outra.
@@ -556,7 +556,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         </div>
                     )}
 
-                    <p className="text-[11px] text-gray-400 mt-4">
+                    <p className="text-[11px] text-neutral-600 mt-4">
                         Esta lista é gerida em Administração &rsaquo; Documentos Exigidos.
                         {process.property_documents_initial_list ? " Lista inicial, a confirmar pela L&F." : ""}
                     </p>

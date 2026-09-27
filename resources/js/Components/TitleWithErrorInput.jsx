@@ -22,7 +22,7 @@ export default function TitleWithErrorInput({
                 <div className="inline-flex">
                     <TitleTag htmlFor={htmlFor || undefined} className={`${uppercaseClass} font-bold ${titleColor} ${disabled && 'opacity-50'}`}>
                         {title}{!optional && (
-                        <span className={`text-accent ${uppercaseClass} font-bold ${disabled && 'opacity-50'}`}>
+                        <span className={`text-accent-ink ${uppercaseClass} font-bold ${disabled && 'opacity-50'}`}>
                         *
                         </span>)}
                     </TitleTag>

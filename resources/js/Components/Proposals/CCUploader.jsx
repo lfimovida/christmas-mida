@@ -551,7 +551,7 @@ export default function CCUploader({
                                 {frontFile.isPdf && !frontFile.id && (
                                     <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
                                         <div className="text-center">
-                                            <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
+                                            <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
                                             <p className="text-xs text-gray-600">PDF carregado</p>
                                         </div>
                                     </div>
@@ -581,14 +581,14 @@ export default function CCUploader({
                                 <div className="flex flex-col items-center justify-center gap-2">
                                     <MdOutlineFileUpload
                                         size={32}
-                                        className={isDragActiveFront ? 'text-primary' : 'text-gray-400'}
+                                        className={isDragActiveFront ? 'text-primary' : 'text-neutral-600'}
                                     />
                                     <p className="text-xs text-center text-gray-600">
                                         {isDragActiveFront
                                             ? 'Solte o ficheiro aqui'
                                             : 'Clique ou arraste para carregar'}
                                     </p>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         JPG, PNG ou PDF
                                     </p>
                                 </div>
@@ -682,7 +682,7 @@ export default function CCUploader({
                                 {backFile.isPdf && !backFile.id && (
                                     <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
                                         <div className="text-center">
-                                            <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
+                                            <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
                                             <p className="text-xs text-gray-600">PDF carregado</p>
                                         </div>
                                     </div>
@@ -712,14 +712,14 @@ export default function CCUploader({
                                 <div className="flex flex-col items-center justify-center gap-2">
                                     <MdOutlineFileUpload
                                         size={32}
-                                        className={isDragActiveBack ? 'text-primary' : 'text-gray-400'}
+                                        className={isDragActiveBack ? 'text-primary' : 'text-neutral-600'}
                                     />
                                     <p className="text-xs text-center text-gray-600">
                                         {isDragActiveBack
                                             ? 'Solte o ficheiro aqui'
                                             : 'Clique ou arraste para carregar'}
                                     </p>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         JPG, PNG ou PDF
                                     </p>
                                 </div>
@@ -760,7 +760,7 @@ export default function CCUploader({
                             {singleFile.isPdf && !singleFile.id && (
                                 <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
                                     <div className="text-center">
-                                        <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
+                                        <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
                                         <p className="text-xs text-gray-600">PDF carregado</p>
                                     </div>
                                 </div>
@@ -790,14 +790,14 @@ export default function CCUploader({
                             <div className="flex flex-col items-center justify-center gap-2">
                                 <MdOutlineFileUpload
                                     size={32}
-                                    className={isDragActiveSingle ? 'text-primary' : 'text-gray-400'}
+                                    className={isDragActiveSingle ? 'text-primary' : 'text-neutral-600'}
                                 />
                                 <p className="text-xs text-center text-gray-600">
                                     {isDragActiveSingle
                                         ? 'Solte o ficheiro aqui'
                                         : 'Clique ou arraste para carregar'}
                                 </p>
-                                <p className="text-xs text-gray-400">
+                                <p className="text-xs text-neutral-600">
                                     JPG, PNG ou PDF
                                 </p>
                             </div>

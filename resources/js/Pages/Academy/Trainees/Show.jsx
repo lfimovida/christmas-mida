@@ -439,7 +439,7 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                                                     <li key={v.id} className="flex items-center gap-2 text-sm text-gray-600">
                                                         <span className={`w-2 h-2 rounded-full ${v.completed ? 'bg-green-500' : 'bg-gray-300'}`} />
                                                         <span className="flex-1">{v.titulo}</span>
-                                                        <span className={v.completed ? 'text-green-600 text-xs font-semibold' : 'text-gray-400 text-xs'}>
+                                                        <span className={v.completed ? 'text-green-600 text-xs font-semibold' : 'text-neutral-600 text-xs'}>
                                                             {v.completed ? 'Concluído' : 'Pendente'}
                                                         </span>
                                                     </li>
@@ -483,7 +483,7 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                                                         <p className="mt-2 text-sm text-gray-700 line-clamp-2">{a.observacoes}</p>
                                                     )}
                                                 </div>
-                                                <span className="text-xs text-gray-400 whitespace-nowrap">
+                                                <span className="text-xs text-neutral-600 whitespace-nowrap">
                                                     {a.created_at ? new Date(a.created_at).toLocaleDateString('pt-PT') : ''}
                                                 </span>
                                             </div>

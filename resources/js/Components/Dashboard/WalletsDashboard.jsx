@@ -75,7 +75,7 @@ export default function WalletsDashboard({ resultados }) {
                 <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
                     <button
                         onClick={handleBackToGlobal}
-                        className="mb-4 text-primary hover:text-accent flex items-center gap-2"
+                        className="mb-4 text-primary hover:text-accent-ink flex items-center gap-2"
                     >
                         <IoCaretUpOutline className="rotate-[-90deg]" /> Voltar
                     </button>
@@ -88,7 +88,7 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-primary font-bold text-lg sm:text-xl mb-2">
                                 Valor em Carteira
                             </p>
-                            <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
+                            <p className="text-accent-ink font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             {/* LF-100407 — a linha «N/A» das apólices sem dono tem id vazio:
@@ -100,7 +100,7 @@ export default function WalletsDashboard({ resultados }) {
                             ) : (
                             <Link
                                 href={route('proposal.review', { user_id: selectedUser.id, start_date: '2000-01-01', end_date: new Date().toISOString().split('T')[0], view: 'policies' })}
-                                className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
+                                className="text-sm text-primary hover:text-accent-ink font-semibold mt-2 cursor-pointer hover:underline inline-block"
                             >
                                 {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
                             </Link>
@@ -175,7 +175,7 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-primary font-bold text-lg sm:text-xl mb-2">
                                 Pagamentos Esperados (Total)
                             </p>
-                            <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
+                            <p className="text-accent-ink font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <p className="text-sm text-gray-600 mt-2">
@@ -297,7 +297,7 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="font-black text-lg sm:text-xl pb-1 text-primary">
                                 Valor Total em Carteira
                             </p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-1 text-accent break-words">
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-1 text-accent-ink break-words">
                                 {globalPortfolioValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <p className="text-xs text-gray-500 pb-3">
@@ -307,7 +307,7 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="font-bold text-sm sm:text-base pb-1 text-primary">
                                 Valor em Carteira (em dia)
                             </p>
-                            <p className="font-bold text-lg sm:text-xl pb-1 text-accent break-words">
+                            <p className="font-bold text-lg sm:text-xl pb-1 text-accent-ink break-words">
                                 {globalPaidValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <p className="text-xs text-gray-500">
@@ -319,7 +319,7 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                                 Total Pagamentos Esperados
                             </p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent-ink break-words">
                                 {totalExpectedPayments.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                         </div>
@@ -354,13 +354,13 @@ export default function WalletsDashboard({ resultados }) {
                             <div className="space-y-2">
                                 <div>
                                     <p className="text-sm text-gray-600">Valor em Carteira</p>
-                                    <p className="font-black text-lg sm:text-xl text-accent">
+                                    <p className="font-black text-lg sm:text-xl text-accent-ink">
                                         {(user.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                                     </p>
                                 </div>
                                 <div>
                                     <p className="text-sm text-gray-600">Pagamentos Esperados</p>
-                                    <p className="font-black text-lg sm:text-xl text-accent">
+                                    <p className="font-black text-lg sm:text-xl text-accent-ink">
                                         {(user.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                                     </p>
                                 </div>

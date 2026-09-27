@@ -95,7 +95,7 @@ function MbBox({ amount, entity, reference }) {
         <div className="mx-auto mt-5 max-w-sm rounded-2xl bg-white p-4 flex items-center gap-4 shadow-inner">
             <div className="shrink-0 w-16 h-16 rounded-xl bg-gray-50 border border-gray-200 flex flex-col items-center justify-center">
                 <span className="text-[#003DA5] font-black text-xl leading-none">MB</span>
-                <span className="text-[7px] font-bold text-gray-400 mt-0.5 tracking-wider">MULTIBANCO</span>
+                <span className="text-[7px] font-bold text-neutral-600 mt-0.5 tracking-wider">MULTIBANCO</span>
             </div>
             <div className="flex-1 space-y-1.5">
                 <Row label="Entidade" value={entity} />

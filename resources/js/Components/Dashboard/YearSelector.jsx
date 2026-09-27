@@ -62,7 +62,7 @@ const YearSelector = ({ onYearSelect, initialYear, className = "" }) => {
                             key={year}
                             onClick={() => handleSelect(year)}
                             className={`cursor-pointer px-4 py-2 text-sm hover:bg-secondary ${
-                                selectedYear === year ? 'bg-accent text-white' : 'text-gray-700'
+                                selectedYear === year ? 'bg-accent text-accent-foreground' : 'text-gray-700'
                             }`}
                         >
                             {year}

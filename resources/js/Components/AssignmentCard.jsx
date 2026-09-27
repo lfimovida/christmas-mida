@@ -116,7 +116,7 @@ export default function AssignmentCard({
                                 {selectedUser ? labelFor(selectedUser) : 'Selecione um utilizador...'}
                             </span>
                             <BiChevronDown
-                                className={`text-accent flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                                className={`text-accent-ink flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
                                 size="20"
                             />
                         </button>

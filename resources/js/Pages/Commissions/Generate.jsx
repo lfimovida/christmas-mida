@@ -458,9 +458,9 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                             }}
                             onClick={() => document.getElementById('bulk_file_input').click()}
                         >
-                            <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
+                            <FiUploadCloud size={48} className="text-neutral-600 mx-auto mb-3" />
                             <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
-                            <p className="text-xs text-gray-400 mt-1">Aceita PDF do Extrato + .xls, .xlsx, .csv (max. 16MB cada)</p>
+                            <p className="text-xs text-neutral-600 mt-1">Aceita PDF do Extrato + .xls, .xlsx, .csv (max. 16MB cada)</p>
                         </div>
                         <input
                             type="file"
@@ -487,7 +487,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                             <span className={`text-${color}-600 font-medium text-sm`}>{label}</span>
                                             <span className="text-gray-500 text-xs">— {data[key].name}</span>
                                         </div>
-                                        <button type="button" onClick={() => setData(key, null)} className="text-gray-400 hover:text-red-500 text-lg">&times;</button>
+                                        <button type="button" onClick={() => setData(key, null)} className="text-neutral-600 hover:text-red-500 text-lg">&times;</button>
                                     </div>
                                 ))}
                             </div>
@@ -506,7 +506,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                         <button
                                             type="button"
                                             onClick={() => setUnclassifiedFiles(current => current.filter((_, idx) => idx !== i))}
-                                            className="text-gray-400 hover:text-red-500 text-lg"
+                                            className="text-neutral-600 hover:text-red-500 text-lg"
                                             aria-label={`Remover ${file.name}`}
                                         >
                                             &times;

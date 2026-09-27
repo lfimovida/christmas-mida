@@ -133,9 +133,9 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
-                    Flyers <span className="text-gray-400 font-normal text-base">({flyers.length})</span>
+                    Flyers <span className="text-neutral-600 font-normal text-base">({flyers.length})</span>
                 </h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -195,7 +195,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                     </p>
                                                 </div>
                                                 {canManage && (
-                                                    <button type="button" onClick={() => remove(f)} className="text-gray-400 hover:text-red-600 p-1" title="Remover flyer" aria-label={`Remover o flyer ${f.template_label}`}>
+                                                    <button type="button" onClick={() => remove(f)} className="text-neutral-600 hover:text-red-600 p-1" title="Remover flyer" aria-label={`Remover o flyer ${f.template_label}`}>
                                                         <FaTrash className="w-3.5 h-3.5" />
                                                     </button>
                                                 )}
@@ -264,7 +264,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                     <button
                                                         type="button"
                                                         onClick={() => setEditingId(editingId === f.id ? null : f.id)}
-                                                        className="text-xs font-bold text-white px-4 py-2 rounded-full bg-accent hover:bg-accent-hover"
+                                                        className="text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover"
                                                     >
                                                         {editingId === f.id ? "Fechar edição" : "Editar criativo"}
                                                     </button>
@@ -343,20 +343,20 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                             <li key={i} className="flex flex-wrap items-center gap-2">
                                                                 <input value={s.label} onChange={(e) => setSpec(i, "label", e.target.value)} maxLength={40} placeholder="Etiqueta" className="flex-1 min-w-[7rem] rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent" />
                                                                 <input value={s.value} onChange={(e) => setSpec(i, "value", e.target.value)} maxLength={40} placeholder="Valor" className="flex-1 min-w-[7rem] rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent" />
-                                                                <button type="button" onClick={() => removeSpec(i)} className="text-gray-400 hover:text-red-600 p-1" aria-label="Remover característica">
+                                                                <button type="button" onClick={() => removeSpec(i)} className="text-neutral-600 hover:text-red-600 p-1" aria-label="Remover característica">
                                                                     <FaTrash className="w-3.5 h-3.5" />
                                                                 </button>
                                                             </li>
                                                         ))}
                                                     </ul>
                                                     {draft.specs.length < maxSpecs && (
-                                                        <button type="button" onClick={addSpec} className="mt-2 text-xs font-bold text-accent hover:underline">+ Acrescentar característica</button>
+                                                        <button type="button" onClick={addSpec} className="mt-2 text-xs font-bold text-accent-ink hover:underline">+ Acrescentar característica</button>
                                                     )}
                                                 </div>
 
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end pt-1">
                                                     <button type="button" onClick={() => setEditingId(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                                    <button type="button" onClick={save} disabled={busy} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                                    <button type="button" onClick={save} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
                                                         {busy ? "A guardar…" : "Guardar"}
                                                     </button>
                                                 </div>

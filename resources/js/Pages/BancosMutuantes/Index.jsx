@@ -190,7 +190,7 @@ function BankDetail({ bank, onBack }) {
     return (
         <form onSubmit={submit} className="bg-white rounded-3xl shadow-below p-6 sm:p-10">
             <div className="flex items-center justify-between mb-6">
-                <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent font-bold">
+                <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent-ink font-bold">
                     <FaArrowLeft /> Voltar
                 </button>
                 <button type="button" onClick={remove} className="flex items-center gap-2 text-red-600 hover:text-red-800 text-sm font-bold">
@@ -207,7 +207,7 @@ function BankDetail({ bank, onBack }) {
                         onChange={(e) => setData("bank_name", e.target.value)}
                         className="w-full text-2xl sm:text-3xl font-black text-primary uppercase border-0 border-b-2 border-secondary focus:border-accent focus:ring-0 px-0"
                     />
-                    <label className="inline-block mt-2 cursor-pointer text-sm text-accent font-bold hover:underline">
+                    <label className="inline-block mt-2 cursor-pointer text-sm text-accent-ink font-bold hover:underline">
                         {data.logo ? "Trocar foto" : "Alterar foto"}
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
                     </label>
@@ -265,7 +265,7 @@ function BankDetail({ bank, onBack }) {
                     <option value="Whatsapp">Whatsapp</option>
                     <option value="Email">Email</option>
                 </select>
-                <FaChevronDown className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-accent text-sm" />
+                <FaChevronDown className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-accent-ink text-sm" />
             </div>
 
             {/* Taxas Atuais */}
@@ -274,10 +274,10 @@ function BankDetail({ bank, onBack }) {
                 <table className="w-full border-separate border-spacing-y-2 text-sm">
                     <thead>
                         <tr className="text-left">
-                            <th className="w-40 font-bold text-accent pb-2">Tipo de Taxa</th>
-                            <th className="w-32 font-bold text-accent pb-2 text-center">Anos</th>
-                            <th className="w-40 font-bold text-accent pb-2 text-center">Valor</th>
-                            <th className="font-bold text-accent pb-2 text-center">Observações</th>
+                            <th className="w-40 font-bold text-accent-ink pb-2">Tipo de Taxa</th>
+                            <th className="w-32 font-bold text-accent-ink pb-2 text-center">Anos</th>
+                            <th className="w-40 font-bold text-accent-ink pb-2 text-center">Valor</th>
+                            <th className="font-bold text-accent-ink pb-2 text-center">Observações</th>
                             <th className="w-8"></th>
                         </tr>
                     </thead>
@@ -297,7 +297,7 @@ function BankDetail({ bank, onBack }) {
                                     <input type="text" value={r.observacoes} onChange={(e) => setRate(i, "observacoes", e.target.value)} className={`${PILL_SM} text-center`} />
                                 </td>
                                 <td className="text-center">
-                                    <button type="button" onClick={() => removeRate(i)} className="text-gray-300 hover:text-red-500">
+                                    <button type="button" onClick={() => removeRate(i)} className="text-neutral-600 hover:text-red-500">
                                         <FaTrash size={12} />
                                     </button>
                                 </td>
@@ -306,7 +306,7 @@ function BankDetail({ bank, onBack }) {
                     </tbody>
                 </table>
             </div>
-            <button type="button" onClick={addRate} className="flex items-center gap-1 text-primary hover:text-accent text-sm font-bold mb-8">
+            <button type="button" onClick={addRate} className="flex items-center gap-1 text-primary hover:text-accent-ink text-sm font-bold mb-8">
                 <FaPlus size={12} /> Adiciona taxa
             </button>
 
@@ -314,7 +314,7 @@ function BankDetail({ bank, onBack }) {
                 <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
                     Cancelar
                 </button>
-                <button type="submit" disabled={processing} className="px-8 py-2.5 rounded-full bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-50">
+                <button type="submit" disabled={processing} className="px-8 py-2.5 rounded-full bg-accent text-accent-foreground font-bold hover:bg-accent/90 disabled:opacity-50">
                     {processing ? "A guardar…" : "Guardar"}
                 </button>
             </div>
@@ -387,8 +387,8 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                 onClick={() => setAdding(true)}
                                 className="bg-white rounded-3xl shadow-below w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
                             >
-                                <FaPlus className="w-11 h-11 text-accent mb-2" />
-                                <span className="text-center text-lg font-bold text-accent leading-tight">
+                                <FaPlus className="w-11 h-11 text-accent-ink mb-2" />
+                                <span className="text-center text-lg font-bold text-accent-ink leading-tight">
                                     Adiciona<br />um banco
                                 </span>
                             </button>
@@ -412,7 +412,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                                 {newLogoPreview ? (
                                     <img src={newLogoPreview} alt="Pré-visualização" className="w-full h-full object-contain p-2" />
                                 ) : (
-                                    <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
+                                    <span className="text-neutral-600 text-xs text-center px-1">Sem foto</span>
                                 )}
                             </div>
                             <label className="cursor-pointer px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold text-sm hover:bg-gray-50">
@@ -425,7 +425,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                             <button type="button" onClick={closeAdd} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
                                 Cancelar
                             </button>
-                            <button type="submit" className="px-5 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90">
+                            <button type="submit" className="px-5 py-2 rounded-lg bg-accent text-accent-foreground font-bold hover:bg-accent/90">
                                 Adicionar
                             </button>
                         </div>

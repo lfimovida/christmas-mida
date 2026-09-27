@@ -22,7 +22,7 @@ export default function SearchInput({ placeholder, onSearch, bgColor = "bg-white
                 value={query}
                 onChange={handleSearch}
             />
-            <FaSearch className="w-4 h-4 text-accent" />
+            <FaSearch className="w-4 h-4 text-accent-ink" />
         </div>
     );
 }

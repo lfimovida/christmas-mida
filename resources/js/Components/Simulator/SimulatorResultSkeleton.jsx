@@ -95,7 +95,7 @@ export default function SimulatorResultSkeleton({
                     </span>
                 </div>
             </section>
-            <section className={`mb-8 mt-2 ${c.status} text-accent text-lg md:text-xl`}>
+            <section className={`mb-8 mt-2 ${c.status} text-accent-ink text-lg md:text-xl`}>
                 {statusText}
             </section>
             <section className="relative p-2 md:p-4 mt-4 w-full">

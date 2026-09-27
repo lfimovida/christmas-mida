@@ -45,13 +45,13 @@ function ChangeDetail({ audit }) {
                     <p className="text-xs uppercase font-bold text-primary mb-1">{label(key)}</p>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
-                            <p className="text-[11px] uppercase text-gray-400 mb-1">Antes</p>
+                            <p className="text-[11px] uppercase text-neutral-600 mb-1">Antes</p>
                             <pre className="text-red-600 font-mono text-xs whitespace-pre-wrap break-all">
                                 {asText(audit.old_values?.[key])}
                             </pre>
                         </div>
                         <div>
-                            <p className="text-[11px] uppercase text-gray-400 mb-1">Depois</p>
+                            <p className="text-[11px] uppercase text-neutral-600 mb-1">Depois</p>
                             <pre className="text-green-700 font-mono text-xs whitespace-pre-wrap break-all">
                                 {asText(audit.new_values?.[key])}
                             </pre>

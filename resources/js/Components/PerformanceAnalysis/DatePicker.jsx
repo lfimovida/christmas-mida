@@ -126,7 +126,7 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
                                             ? 'bg-primary text-white font-semibold'
                                             : selectedMonth === month.value
                                             ? 'bg-secondary text-gray-700'
-                                            : 'text-gray-600 hover:text-accent'
+                                            : 'text-gray-600 hover:text-accent-ink'
                                     }`}
                                 >
                                     {month.label.substring(0, 3)}

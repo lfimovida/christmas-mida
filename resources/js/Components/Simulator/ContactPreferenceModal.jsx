@@ -119,7 +119,7 @@ export function ContactRequestButton({ contact, className = "" }) {
     const done = contact.answered === true;
     const look = done
         ? "bg-secondary text-primary cursor-default"
-        : "bg-accent hover:bg-accent-hover text-white";
+        : "bg-accent hover:bg-accent-hover text-accent-foreground";
 
     return (
         <Button
@@ -272,7 +272,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             <Button
                                 onClick={() => handleResponse(true)}
                                 disabled={loading}
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Sim, contacte-me
                             </Button>
@@ -321,7 +321,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             <Button
                                 onClick={handleConfirmContact}
                                 disabled={loading}
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Confirmar
                             </Button>

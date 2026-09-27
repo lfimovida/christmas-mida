@@ -32,7 +32,7 @@ export default function PaymentsDashboard({ resultados }) {
             titleColor: "#222",
             primary: "#00a4df",
             secondary: "#F9F9F9",
-            red: "#FF0000",
+            red: "#B91C1C",
         },
     };
     
@@ -105,7 +105,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 status="Em falta"
                                 numberOfPolicies={pagamentosGrupoInterno.emFalta ?? 0}
                                 plusHyperLinkRoute={route("payments.internal")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
@@ -138,7 +138,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 status="Em falta"
                                 numberOfPolicies={pagamentosComissoes.emFalta ?? 0}
                                 plusHyperLinkRoute={route("commissions.financial")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
@@ -171,7 +171,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 status="Em falta"
                                 numberOfPolicies={pagamentosCarteiras.emFalta ?? 0}
                                 plusHyperLinkRoute={route("policies")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"

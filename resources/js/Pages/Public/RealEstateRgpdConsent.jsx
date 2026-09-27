@@ -79,7 +79,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
 
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">Lista de dados que vais consentir que tratemos:</p>
-                            <p className="mt-1 text-sm text-neutral-500">Confirma os teus dados e preenche o que estiver em falta.</p>
+                            <p className="mt-1 text-sm text-neutral-600">Confirma os teus dados e preenche o que estiver em falta.</p>
                             <div className="mt-3 overflow-hidden rounded-xl">
                                 {DATA_FIELDS.map(({ key, label, ...field }) => {
                                     const missing = !String(data[key] || "").trim();
@@ -87,10 +87,10 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                                         <div key={key} className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
                                             <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
-                                                {missing && <span className="rounded-full bg-[#E2A90C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Em falta</span>}
+                                                {missing && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-foreground">Em falta</span>}
                                             </label>
                                             <input id={key} aria-label={label} value={data[key]} onChange={(e) => setData(key, field.digitsOnly ? e.target.value.replace(/\D/g, "") : e.target.value)} type={field.type} inputMode={field.inputMode} maxLength={field.maxLength} placeholder={field.placeholder}
-                                                className={missing ? "w-3/5 rounded-md border border-[#E2A90C] bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]" : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"} />
+                                                className={missing ? "w-3/5 rounded-md border border-accent bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent" : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-accent focus:text-black focus:outline-none focus:ring-0"} />
                                         </div>
                                     );
                                 })}
@@ -106,24 +106,24 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
 
                             <div className="mt-8 space-y-2.5">
                                 <label htmlFor="terms_accepted" className="flex cursor-pointer items-start gap-3">
-                                    <input id="terms_accepted" type="checkbox" checked={data.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]" />
+                                    <input id="terms_accepted" type="checkbox" checked={data.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent" />
                                     <span className="text-sm leading-relaxed text-neutral-600">
-                                        Li e aceito as <a href={route("terms-of-use")} target="_blank" rel="noopener noreferrer" className="font-bold text-[#E2A90C] underline">Condições gerais de utilização</a> e a{" "}
-                                        <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-[#E2A90C] underline">Política de Privacidade</a> do Grupo L&amp;F, autorizando o tratamento dos meus dados para a mediação do meu imóvel (Obrigatório).
+                                        Li e aceito as <a href={route("terms-of-use")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">Condições gerais de utilização</a> e a{" "}
+                                        <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">Política de Privacidade</a> do Grupo L&amp;F, autorizando o tratamento dos meus dados para a mediação do meu imóvel (Obrigatório).
                                     </span>
                                 </label>
                                 <label htmlFor="marketing_consent" className="flex cursor-pointer items-start gap-3">
-                                    <input id="marketing_consent" type="checkbox" checked={data.marketing_consent} onChange={(e) => setData("marketing_consent", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]" />
+                                    <input id="marketing_consent" type="checkbox" checked={data.marketing_consent} onChange={(e) => setData("marketing_consent", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent" />
                                     <span className="text-sm leading-relaxed text-neutral-600">Autorizo o Grupo L&amp;F a utilizar as minhas informações de contacto para me enviar novidades, oportunidades e campanhas de marketing (Opcional).</span>
                                 </label>
                             </div>
                             {errors.terms_accepted && <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>}
 
-                            <p className="mt-4 text-sm text-neutral-600">Poderás <span className="font-bold text-[#E2A90C]">retirar o teu consentimento</span> a qualquer momento contactando o consultor responsável pelo teu processo.</p>
+                            <p className="mt-4 text-sm text-neutral-600">Poderás <span className="font-bold text-accent-ink">retirar o teu consentimento</span> a qualquer momento contactando o consultor responsável pelo teu processo.</p>
 
                             <div className="mt-8 flex flex-wrap items-center gap-6">
-                                <button type="button" onClick={handleReject} disabled={processing} className="text-base text-[#E2A90C] underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50">Não autorizo</button>
-                                <button type="submit" disabled={processing || !data.terms_accepted} className="rounded-full bg-[#E2A90C] px-9 py-3 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50">{processing ? "A registar…" : "Autorizar e avançar"}</button>
+                                <button type="button" onClick={handleReject} disabled={processing} className="text-base text-accent-ink underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50">Não autorizo</button>
+                                <button type="submit" disabled={processing || !data.terms_accepted} className="rounded-full bg-accent px-9 py-3 text-base font-bold text-black transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50">{processing ? "A registar…" : "Autorizar e avançar"}</button>
                             </div>
                         </form>
                     </>
@@ -146,8 +146,8 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                                 <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black"><span className="font-bold">Comunicações de marketing: </span>{marketingConsent ? "autorizadas" : "não autorizadas"}.</p>
                             )}
                         </div>
-                        <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-500">Já não pretendes que tratemos os teus dados? Podes retirar o teu consentimento a qualquer momento junto do consultor responsável pelo teu processo.</p>
-                        {signedAt && <p className="mt-10 text-sm text-neutral-400">Registado em {formatDate(signedAt)}</p>}
+                        <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-600">Já não pretendes que tratemos os teus dados? Podes retirar o teu consentimento a qualquer momento junto do consultor responsável pelo teu processo.</p>
+                        {signedAt && <p className="mt-10 text-sm text-neutral-600">Registado em {formatDate(signedAt)}</p>}
                     </div>
                 )}
 
@@ -156,7 +156,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                         <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">{rejectedExplicit ? "Consentimento recusado" : "Pedido expirado"}</h1>
                         <p className="mx-auto mb-2 max-w-lg leading-relaxed text-neutral-700">{rejectedExplicit ? "A tua recusa do consentimento RGPD foi registada. O processo de mediação do teu imóvel foi encerrado." : "Este pedido de consentimento já não está ativo."}</p>
                         <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">Se mudaste de ideias e ainda pretendes avançar, contacta o teu consultor para iniciar um novo processo.</p>
-                        {rejectedAt && <p className="mt-6 text-sm text-neutral-400">Recusado em {formatDate(rejectedAt)}</p>}
+                        {rejectedAt && <p className="mt-6 text-sm text-neutral-600">Recusado em {formatDate(rejectedAt)}</p>}
                     </div>
                 )}
             </div>

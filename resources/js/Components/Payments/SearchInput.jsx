@@ -31,7 +31,7 @@ export default forwardRef(function SearchInput(
                 optional={optional}
                 titleColor={titleColor}
             />
-            <SearchIcon className="absolute right-5 top-5 text-accent" />
+            <SearchIcon className="absolute right-5 top-5 text-accent-ink" />
             <input
                 {...props}
                 type={type}

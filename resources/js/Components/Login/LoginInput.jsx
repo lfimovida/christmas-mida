@@ -62,7 +62,7 @@ export default function LoginInput({
                     </button>
                 )}
             </div>
-            <InputError className="mt-2 text-center" message={errorMessage} />
+            <InputError className="mt-2 text-center text-red-400" message={errorMessage} />
         </div>
     );
 }

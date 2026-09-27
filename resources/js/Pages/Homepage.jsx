@@ -33,7 +33,7 @@ export default function Homepage({ auth }) {
 
                 <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row bg-white rounded-lg">
                     <div className="px-4 sm:px-6 md:px-10 flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/2">
-                        <span className="text-accent text-xs font-normal">
+                        <span className="text-accent-ink text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
                         <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
@@ -54,7 +54,7 @@ export default function Homepage({ auth }) {
                 </section>
 
                 <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col items-center bg-white rounded-lg px-4 sm:px-6">
-                    <span className="text-xs font-normal text-accent">
+                    <span className="text-xs font-normal text-accent-ink">
                         Não percas tempo
                     </span>
                     <span className="mt-2 sm:mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary text-center">
@@ -68,7 +68,7 @@ export default function Homepage({ auth }) {
 
                 <section className="mt-6 sm:mt-8 md:mt-10 px-4 sm:px-6 md:px-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row gap-4 md:gap-6 bg-white rounded-lg w-full">
                     <div className="flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/3">
-                        <span className="text-accent text-xs font-normal">
+                        <span className="text-accent-ink text-xs font-normal">
                             #jornal #noticias
                         </span>
                         <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">

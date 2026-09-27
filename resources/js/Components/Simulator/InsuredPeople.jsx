@@ -94,7 +94,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             className={`font-bold ${
                                 formData.numberOfInsurances == 2
                                     ? "bg-primary text-white"
-                                    : "bg-gray-100 text-gray-400"
+                                    : "bg-gray-100 text-neutral-600"
                             } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
                         >
                             2 PESSOA SEGURA
@@ -104,7 +104,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                         className={`${
                             formData.numberOfInsurances == 2
                                 ? "bg-primary  text-white"
-                                : "bg-gray-100 text-gray-400"
+                                : "bg-gray-100 text-neutral-600"
                         } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
                     >
                         <DateInput
@@ -112,12 +112,12 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             titleColor={`${
                                 formData.numberOfInsurances == 2
                                     ? "text-white"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             }`}
                             className={`bg-white ${
                                 formData.numberOfInsurances == 2
                                     ? "text-primary"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             } p-4 uppercase ${
                                 formData.birthDay2Insurance !== "" &&
                                 "font-semibold"
@@ -139,7 +139,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             titleColor={`${
                                 formData.numberOfInsurances == 2
                                     ? "text-white"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             }`}
                             className={`bg-white text-primary p-4 font-semibold uppercase`}
                             disabled={

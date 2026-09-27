@@ -396,7 +396,7 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                                             <option key={role} value={role}>{role}</option>
                                         ))}
                                     </SelectInput>
-                                    <p className="mt-1 text-xs text-neutral-500">
+                                    <p className="mt-1 text-xs text-neutral-600">
                                         Ao seu nível pode recrutar para: {allowedTargetRoles.length > 0 ? allowedTargetRoles.join(', ') : 'nenhum cargo'}.
                                     </p>
                                     <InputError message={errors.cargo_pretendido} />

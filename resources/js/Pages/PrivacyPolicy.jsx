@@ -85,7 +85,7 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Dados de contacto:</strong> endereço de correio electrónico, número de telefone, morada postal</li>
                                     <li><strong>Dados de simulação:</strong> informações fornecidas nos nossos simuladores de seguros (vida, saúde, acidentes pessoais, etc.) ou financiamentos (financiamentos de habitação, financiamentos a 100% e transferências de financiamentos)</li>
                                     <li><strong>Dados de navegação:</strong> endereço IP, tipo de navegador, páginas visitadas, tempo de permanência</li>
-                                    <li><strong>Cookies e tecnologias similares:</strong> consulte a nossa <Link href={route("cookies")} className="text-accent hover:underline">Política de Cookies</Link></li>
+                                    <li><strong>Cookies e tecnologias similares:</strong> consulte a nossa <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link></li>
                                     <li><strong>Dados de comunicação:</strong> correspondência trocada connosco através de e-mail ou outros canais</li>
                                     <li><strong>Dados profissionais e financeiros:</strong> informações necessárias à análise de propostas de seguros, crédito, financiamentos ou outros serviços solicitados</li>
                                 </ul>
@@ -167,7 +167,7 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Direito de retirar o consentimento:</strong> pode retirar o consentimento a qualquer momento</li>
                                 </ul>
                                 <p className="text-gray-700 leading-relaxed mb-4">
-                                    Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a>
+                                    Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
                                     O titular dos dados poderá ainda apresentar reclamação junto da Comissão Nacional de Protecção de Dados (CNPD), caso considere que os seus dados estão a ser tratados em violação da legislação aplicável.
@@ -216,7 +216,7 @@ export default function PrivacyPolicyPage() {
                                     <p className="text-gray-700 mb-2">1200-651 Lisboa</p>
                                     <p className="text-gray-700 mb-2"><strong>E-mail:</strong> geral@cnpd.pt</p>
                                     <p className="text-gray-700 mb-2"><strong>Telefone:</strong> +351 213 928 400</p>
-                                    <p className="text-gray-700"><strong>Site:</strong> <a href="https://www.cnpd.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.cnpd.pt</a></p>
+                                    <p className="text-gray-700"><strong>Site:</strong> <a href="https://www.cnpd.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.cnpd.pt</a></p>
                                 </div>
                             </section>
 
@@ -236,7 +236,7 @@ export default function PrivacyPolicyPage() {
                                     Para questões sobre esta Política de Privacidade ou sobre o tratamento dos seus dados pessoais, contacte-nos:
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg">
-                                    <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
+                                    <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a></p>
                                     <p className="text-gray-700 mb-2"><strong>Morada:</strong> Rua Padre Américo, nº 300, 5000-761 Vila Cova, Vila Real, Portugal</p>
                                     <p className="text-gray-700"><strong>Grupo Liberdade Financeira, Unipessoal Lda</strong></p>
                                 </div>

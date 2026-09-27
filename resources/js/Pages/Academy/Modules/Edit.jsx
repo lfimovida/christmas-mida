@@ -300,7 +300,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                     <div className="space-y-2">
                                         {data.sections.map((section, index) => (
                                             <div key={section.key} className="flex items-center gap-2">
-                                                <span className="text-sm text-gray-400 w-6 shrink-0">{index + 1}.</span>
+                                                <span className="text-sm text-neutral-600 w-6 shrink-0">{index + 1}.</span>
                                                 <TextInput
                                                     value={section.titulo}
                                                     onChange={(e) => updateSection(index, e.target.value)}

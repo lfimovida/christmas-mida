@@ -24,7 +24,7 @@ import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_MENU } from "@/lib/realEstateP
  */
 export function CompletedIcon({ slug, size = "md", className = "" }) {
     const meta = {
-        escriturados: { Icon: FaStar, bg: "bg-white shadow-below", fg: "text-accent" },
+        escriturados: { Icon: FaStar, bg: "bg-white shadow-below", fg: "text-accent-ink" },
         "nao-qualificados": { Icon: FaExclamationTriangle, bg: "bg-black", fg: "text-white" },
         recusados: { Icon: FaTimes, bg: "bg-black", fg: "text-white" },
         expirados: { Icon: FaHourglassEnd, bg: "bg-black", fg: "text-white" },
@@ -78,7 +78,7 @@ function SideMenu({
                 {!isMobile && <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">Processos</h2>}
 
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3">Por prioridade</h3>
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3">Por prioridade</h3>
                     <div className="space-y-2">
                         {PRIORITY_ORDER.map((p) => (
                             <button key={p} onClick={() => go(route("real-estate.process.priority", { priority: p }))} className={itemClass(currentPriority === p)}>
@@ -90,11 +90,11 @@ function SideMenu({
                 </div>
 
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3">Por etapa</h3>
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3">Por etapa</h3>
                     <div className="space-y-2">
                         {stages.map((stage) => (
                             <button key={stage.label} onClick={() => go(route("real-estate.process.stage", { stage: encodeURIComponent(stage.label) }))} className={itemClass(currentStage === stage.label)}>
-                                <span className="bg-accent text-white text-xs font-bold w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0">{stage.count}</span>
+                                <span className="bg-accent text-accent-foreground text-xs font-bold w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0">{stage.count}</span>
                                 <span className={`text-black text-sm text-left ${currentStage === stage.label ? "font-bold" : ""}`}>{stage.label}</span>
                             </button>
                         ))}
@@ -103,9 +103,9 @@ function SideMenu({
 
                 {showConsultants && (
                     <div className="mb-6">
-                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3">Por consultor</h3>
+                        <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3">Por consultor</h3>
                         <div className="space-y-2">
-                            {consultants.length === 0 && <p className="text-gray-400 text-sm px-2 py-1">Sem processos ativos</p>}
+                            {consultants.length === 0 && <p className="text-neutral-600 text-sm px-2 py-1">Sem processos ativos</p>}
                             {consultants.slice(0, showMoreConsultants ? consultants.length : 7).map((c) => (
                                 <button key={c.id} onClick={() => go(route("real-estate.process.consultant", { userId: c.id }))} className={itemClass(currentConsultantId === c.id)}>
                                     <div className="bg-primary rounded-lg w-8 h-8 flex items-center justify-center flex-shrink-0"><PersonIcon className="w-5 h-5 text-white" /></div>
@@ -113,14 +113,14 @@ function SideMenu({
                                 </button>
                             ))}
                             {!showMoreConsultants && consultants.length > 7 && (
-                                <button onClick={() => setShowMoreConsultants(true)} className="text-accent text-sm font-medium hover:underline w-full text-left p-2">Ver mais</button>
+                                <button onClick={() => setShowMoreConsultants(true)} className="text-accent-ink text-sm font-medium hover:underline w-full text-left p-2">Ver mais</button>
                             )}
                         </div>
                     </div>
                 )}
 
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3">Concluídas</h3>
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3">Concluídas</h3>
                     <div className="space-y-2">
                         {COMPLETED_MENU.map((item) => (
                             <button key={item.slug} onClick={() => go(route("real-estate.process.completed", { status: item.slug }))} className={itemClass(currentCompleted === item.slug)}>

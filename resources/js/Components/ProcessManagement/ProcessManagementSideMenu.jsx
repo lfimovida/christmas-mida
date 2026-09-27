@@ -39,17 +39,17 @@ function PriorityLowIcon({ className = "" }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-6 h-6 text-accent ${className}`} />;
+    return <FaStar className={`w-6 h-6 text-accent-ink ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-6 h-6 text-accent ${className}`} />;
+    return <FaTimes className={`w-6 h-6 text-accent-ink ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-6 h-6 text-accent" />
+            <FaExclamationTriangle className="w-6 h-6 text-accent-ink" />
             <span className="absolute text-white font-bold text-xs leading-none">
                 !
             </span>
@@ -366,7 +366,7 @@ function ProcessManagementSideMenu({
                     unqualified "atribuir" is ambiguous about which one is outstanding. */}
                 {showCreditManagers && unassignedCount > 0 && (
                     <div className="mb-6">
-                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                        <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                             Sem Gestor(a) de Crédito
                         </h3>
                         {/* In this menu a border means "selected" — every other section
@@ -395,7 +395,7 @@ function ProcessManagementSideMenu({
 
                 {/* Por Prioridade */}
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                         Por prioridade
                     </h3>
                     <div className="space-y-2">
@@ -427,7 +427,7 @@ function ProcessManagementSideMenu({
 
                 {/* Por Etapa */}
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                         Por etapa
                     </h3>
                     <div className="space-y-2">
@@ -464,7 +464,7 @@ function ProcessManagementSideMenu({
                     Escondido para Consultores, que só veem os seus. */}
                 {showIssuers && (
                     <div className="mb-6">
-                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                        <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                             Por Consultor
                         </h3>
                         <div className="space-y-2">
@@ -503,12 +503,12 @@ function ProcessManagementSideMenu({
                 {/* Por Gestor(a) de Crédito (LF-148) — CEO and Super Gestor(a) only */}
                 {showCreditManagers && (
                     <div className="mb-6">
-                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                        <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                             Por Gestor(a) de Crédito
                         </h3>
                         <div className="space-y-2">
                             {creditManagersData.length === 0 && (
-                                <p className="text-gray-400 text-sm px-2 py-1">Nenhum processo delegado</p>
+                                <p className="text-neutral-600 text-sm px-2 py-1">Nenhum processo delegado</p>
                             )}
                             {creditManagersData.slice(0, showMoreCreditManager ? creditManagersData.length : 7).map((gc) => (
                                 <button
@@ -546,7 +546,7 @@ function ProcessManagementSideMenu({
 
                 {/* CONCLUÍDOS */}
                 <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent-ink font-bold text-sm sm:text-base mb-3 uppercase">
                         CONCLUÍDOS
                     </h3>
                     <div className="space-y-2">

@@ -761,7 +761,7 @@ export default function NotificationsIndex({ auth, notifications }) {
                                                             ? 'bg-primary text-white'
                                                             : link.url
                                                             ? 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                                            : 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                                                            : 'bg-gray-50 text-neutral-600 cursor-not-allowed'
                                                     }`}
                                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                                 />
@@ -772,7 +772,7 @@ export default function NotificationsIndex({ auth, notifications }) {
                             ) : (
                                 <div className="p-16 text-center">
                                     <div className="mx-auto w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                        <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <svg className="w-12 h-12 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 17h5l-5 5v-5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 7v5l-5 5V7h5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 2a10 10 0 100 20 10 10 0 000-20z"></path>

@@ -75,18 +75,18 @@ export default function SimularCreditoResultados({
                             className="mx-auto max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm bg-neutral-50 border border-neutral-200 rounded-2xl p-5"
                         >
                             <div className="flex justify-between gap-4">
-                                <dt className="text-neutral-500">Montante do empréstimo</dt>
+                                <dt className="text-neutral-600">Montante do empréstimo</dt>
                                 <dd className="font-semibold text-neutral-900">
                                     {formatEuros(inputs.loan_amount || 0)}
                                 </dd>
                             </div>
                             <div className="flex justify-between gap-4">
-                                <dt className="text-neutral-500">Prazo</dt>
+                                <dt className="text-neutral-600">Prazo</dt>
                                 <dd className="font-semibold text-neutral-900">{inputs.term_years} anos</dd>
                             </div>
                             {inputs.acquisition_value ? (
                                 <div className="flex justify-between gap-4">
-                                    <dt className="text-neutral-500">Valor de aquisição</dt>
+                                    <dt className="text-neutral-600">Valor de aquisição</dt>
                                     <dd className="font-semibold text-neutral-900">
                                         {formatEuros(inputs.acquisition_value)}
                                     </dd>
@@ -94,7 +94,7 @@ export default function SimularCreditoResultados({
                             ) : null}
                             {financingTypeLabel ? (
                                 <div className="flex justify-between gap-4">
-                                    <dt className="text-neutral-500">Tipo de financiamento</dt>
+                                    <dt className="text-neutral-600">Tipo de financiamento</dt>
                                     <dd className="font-semibold text-neutral-900">{financingTypeLabel}</dd>
                                 </div>
                             ) : null}

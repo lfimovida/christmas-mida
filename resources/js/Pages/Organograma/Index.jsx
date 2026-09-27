@@ -113,12 +113,12 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
                 <div className="flex-1 min-w-0">
                     <p className="font-semibold text-sm leading-tight text-gray-900 break-words">
                         {node.name}
-                        {isMe && <span className="text-gray-400 font-normal"> (eu)</span>}
+                        {isMe && <span className="text-neutral-600 font-normal"> (eu)</span>}
                     </p>
                     <div className="flex items-center gap-1 flex-wrap">
                         <span className="text-xs text-gray-500">{roleLabel}</span>
                         {node.agent_code && (
-                            <span className="text-xs text-gray-400">({node.agent_code})</span>
+                            <span className="text-xs text-neutral-600">({node.agent_code})</span>
                         )}
                     </div>
                 </div>
@@ -127,7 +127,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
             {/* Subordinate badge + expand/collapse indicator */}
             {hasChildren && (
                 <div className="flex items-center justify-end gap-1 px-3 pb-2 -mt-1 text-xs text-gray-500">
-                    <IoPeople className="text-gray-400" />
+                    <IoPeople className="text-neutral-600" />
                     <span className="font-medium">{countDescendants(node)}</span>
                     {expanded ? <IoChevronUp size={13} /> : <IoChevronDown size={13} />}
                 </div>
@@ -276,7 +276,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             </p>
                         )}
                         {canEdit && (
-                            <p className="text-xs text-accent mt-1 flex items-center gap-1">
+                            <p className="text-xs text-accent-ink mt-1 flex items-center gap-1">
                                 <IoMove /> Arrasta uma caixa para cima de outra para mudar o supervisor.
                             </p>
                         )}
@@ -317,7 +317,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                 {/* Diagram canvas — scrolls horizontally and vertically for large trees */}
                 <div className="bg-gray-50 rounded-xl shadow-sm border border-gray-200 mb-6 overflow-auto min-h-[75vh]">
                     {(tree || []).length === 0 ? (
-                        <p className="text-gray-400 text-center py-12">Sem dados de hierarquia disponíveis.</p>
+                        <p className="text-neutral-600 text-center py-12">Sem dados de hierarquia disponíveis.</p>
                     ) : (
                         <div className="p-8 min-w-max">
                             <div
@@ -340,12 +340,12 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             className="w-full flex items-center justify-between p-4 text-left hover:bg-gray-50 transition-colors rounded-xl"
                         >
                             <div className="flex items-center gap-2">
-                                <IoPersonOutline className="text-gray-400" />
+                                <IoPersonOutline className="text-neutral-600" />
                                 <span className="text-sm font-semibold text-gray-600">
                                     Sem supervisor atribuído ({unlinked.length})
                                 </span>
                             </div>
-                            {showUnlinked ? <IoChevronUp className="text-gray-400" /> : <IoChevronDown className="text-gray-400" />}
+                            {showUnlinked ? <IoChevronUp className="text-neutral-600" /> : <IoChevronDown className="text-neutral-600" />}
                         </button>
                         {showUnlinked && (
                             <div className="border-t border-gray-100 p-4">

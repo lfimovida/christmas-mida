@@ -73,7 +73,7 @@ export default function ProfessionAutocomplete({
             <div className="inline-flex">
                 <span className="text-primary font-bold">{title}</span>
                 {!optional && (
-                    <span className="text-accent font-bold">*</span>
+                    <span className="text-accent-ink font-bold">*</span>
                 )}
             </div>
 
@@ -92,7 +92,7 @@ export default function ProfessionAutocomplete({
                                 : placeholder}
                     </span>
                     <BiChevronDown
-                        className={`text-accent transition-transform ${
+                        className={`text-accent-ink transition-transform ${
                             isOpen ? "transform rotate-180" : ""
                         }`}
                         size="20"

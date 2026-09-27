@@ -119,7 +119,7 @@ function CardTip({ name, children }) {
     return (
         <InfoTip
             label={`O que conta em "${name}"`}
-            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
             contentClassName="text-left font-normal normal-case"
         >
             {children}
@@ -148,13 +148,13 @@ const atRiskUrl = (card) => route("reminders.at-risk", { card });
 
 function SectionTitle({ children, hint }) {
     return (
-        <span className="text-accent text-base lg:text-2xl font-bold uppercase text-center inline-flex items-center gap-2">
+        <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center inline-flex items-center gap-2">
             {children}
             {hint && (
                 <InfoTip
                     label={`Como funciona "${children}"`}
                     size={14}
-                    className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                    className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                     contentClassName="normal-case font-normal text-left"
                 >
                     {hint}
@@ -176,7 +176,7 @@ function SummaryCard({ card, data, hint }) {
             <span className="inline-flex items-center gap-1.5">
                 <Link
                     href={atRiskUrl(card)}
-                    className="bg-accent text-white text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow"
+                    className="bg-accent text-accent-foreground text-sm font-bold rounded-full px-5 py-2 text-center whitespace-nowrap group-hover:shadow-lg transition-shadow"
                     aria-label={`${SUMMARY_TITLES[card]} — abrir a lista`}
                 >
                     {SUMMARY_TITLES[card]}
@@ -248,7 +248,7 @@ function StageCircle({ card, label, count, hint }) {
                 className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
                 aria-label={`${label}: ${fmtNumber(count)} apólices`}
             >
-                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
+                <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
             </Link>
             <span className="mt-3 inline-flex items-center justify-center gap-1 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
@@ -321,7 +321,7 @@ export default function CollectionsPanel({ resultados }) {
                     {canSync && (
                         <Link
                             href={route("rvs.sync")}
-                            className="inline-flex items-center gap-2 bg-accent text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
+                            className="inline-flex items-center gap-2 bg-accent text-accent-foreground px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
                         >
                             <FaSyncAlt className="w-3 h-3" />
                             Sincronizar dados

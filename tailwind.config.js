@@ -39,10 +39,17 @@ export default {
                     hover: '#D4D4D4',
                     light: '#F0F0F0',
                 },
+    			// `accent` é só para FUNDOS. Texto sobre o dourado usa
+    			// `accent-foreground` (#212121, 8,8:1); branco sobre o dourado dá
+    			// 1,8:1 e falha a WCAG. Texto ou ligação dourada sobre fundo claro
+    			// usa `accent-ink` (6,3:1 no branco, 5,1:1 no #E6E6E6): o próprio
+    			// #EAB849 como texto só se lê sobre #212121/#333 (LF-100369).
     			accent: {
     				DEFAULT: '#EAB849',
     				hover: '#D4A43F',
     				light: '#F8E9B8',
+    				ink: '#7A5B00',
+    				foreground: '#212121',
     			},
     			neutral: {
     				900: '#212121',
@@ -57,9 +64,17 @@ export default {
     				50: '#F5F5F5',
     			},
     			white: '#FFFFFF',
-    			success: '#00FF00',
-    			warning: '#FE690A',
-    			error: '#FF0000',
+    			// Semânticas sóbrias: os valores antigos eram neon (#00FF00 dava
+    			// 1,37:1 sobre branco). Todos passam 4,5:1 sobre branco (LF-100369).
+    			success: '#15803D',
+    			warning: '#C2410C',
+    			error: '#B91C1C',
+    			danger: '#B91C1C',
+    		},
+    		// O BwModelica não tem ficheiro 600: `font-semibold` era desenhado com
+    		// o 700 na mesma. Declarado aqui para a escala dizer a verdade.
+    		fontWeight: {
+    			semibold: '700',
     		},
     		boxShadow: {
     			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',

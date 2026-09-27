@@ -207,7 +207,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                         <div key={schedule.id} className="p-4">
                                             {/* Agendamento header (shown once) */}
                                             <div className="flex items-center gap-2 mb-1 flex-wrap">
-                                                <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+                                                <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-neutral-600 line-through' : 'text-gray-900'}`}>
                                                     {schedule.title}
                                                 </h3>
                                                 <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -257,7 +257,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                                     <span className="flex items-center gap-1 text-gray-500"><FaUserTie className="w-3 h-3" /> {trainerName}</span>
                                                                 )}
                                                             </div>
-                                                            <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <svg className="w-4 h-4 text-neutral-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
                                                             </svg>
                                                         </Link>

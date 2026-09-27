@@ -20,7 +20,7 @@ export default function ForgotPassword({ status }) {
     const errorClasses = hasErrorMessage
         ? "border-2 border-red-500"
         : "border-none";
-    const iconColor = hasErrorMessage ? "text-red-500" : "text-accent";
+    const iconColor = hasErrorMessage ? "text-red-500" : "text-accent-ink";
 
     return (
         <GuestLayout>
@@ -55,7 +55,7 @@ export default function ForgotPassword({ status }) {
 
                 <InputError
                     message={errors.email}
-                    className="mt-2 text-center"
+                    className="mt-2 text-center text-red-400"
                 />
 
                 {status && (

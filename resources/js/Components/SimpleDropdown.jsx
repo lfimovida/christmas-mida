@@ -90,7 +90,7 @@ const SimpleDropdown = ({
                     {searchable && (
                         <div className="p-2 border-b border-gray-200 bg-white sticky top-0">
                             <div className="relative">
-                                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-600" />
                                 <input
                                     ref={searchInputRef}
                                     type="text"

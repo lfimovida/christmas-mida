@@ -93,7 +93,7 @@ function PrioritySelect({ value, onChange }) {
                         {selected ? selected.name : "Todas"}
                     </span>
                     <BiChevronDown
-                        className={`text-accent transition-transform ${isOpen ? "transform rotate-180" : ""}`}
+                        className={`text-accent-ink transition-transform ${isOpen ? "transform rotate-180" : ""}`}
                         size="20"
                     />
                 </button>
@@ -348,7 +348,7 @@ export default function AtRisk({
                         {canSync && (
                             <Link
                                 href={route("rvs.sync")}
-                                className="inline-flex items-center gap-2 bg-accent text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
+                                className="inline-flex items-center gap-2 bg-accent text-accent-foreground px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
                             >
                                 <FaSyncAlt className="w-3 h-3" />
                                 Sincronizar dados
@@ -387,7 +387,7 @@ export default function AtRisk({
                                     left out of the last upload would otherwise look
                                     fresh — and the figures can now come either from a
                                     sync or from the monthly commission close. */}
-                                <p className="text-[10px] text-gray-400 mb-2 leading-tight">
+                                <p className="text-[10px] text-neutral-600 mb-2 leading-tight">
                                     {card.synced_at ? (
                                         <>
                                             Atualizado a {fmtDateTime(card.synced_at)}
@@ -500,7 +500,7 @@ export default function AtRisk({
                                 {/* Kept short on purpose: the report the count refers
                                     to is already named in the sentence on the left. */}
                                 {!isSearching && (
-                                    <p className="text-xs text-gray-400 mt-1">
+                                    <p className="text-xs text-neutral-600 mt-1">
                                         (n.º) = apólices neste relatório
                                     </p>
                                 )}
@@ -616,10 +616,10 @@ export default function AtRisk({
                                             {clientDataHidden ? (
                                                 // LF-100324 — o nome nem chega ao browser; dizer
                                                 // «não disponível» sugeria que faltava na Real Vida.
-                                                <span className="text-gray-400 italic">{ANONYMOUS_CLIENT}</span>
+                                                <span className="text-neutral-600 italic">{ANONYMOUS_CLIENT}</span>
                                             ) : (
                                                 p.holder_name || (
-                                                    <span className="text-gray-400 italic">Nome não disponível</span>
+                                                    <span className="text-neutral-600 italic">Nome não disponível</span>
                                                 )
                                             )}
                                         </td>
@@ -634,7 +634,7 @@ export default function AtRisk({
                                                 // cargo, não o estado da apólice: «só com atraso»
                                                 // numa linha em atraso não fazia sentido.
                                                 <span
-                                                    className="text-gray-400 italic font-sans"
+                                                    className="text-neutral-600 italic font-sans"
                                                     title={ROLE_HIDES_CLIENT_TITLE}
                                                 >
                                                     {ROLE_HIDES_CLIENT}
@@ -643,13 +643,13 @@ export default function AtRisk({
                                                 // LF-100307 — escondido pela regra: só há contacto
                                                 // com atraso, anulação ou recibo anulado.
                                                 <span
-                                                    className="text-gray-400 italic font-sans"
+                                                    className="text-neutral-600 italic font-sans"
                                                     title="O contacto do cliente só aparece em apólices com atraso de pagamento, em anulação ou com recibos anulados."
                                                 >
                                                     Só com atraso ou anulação
                                                 </span>
                                             ) : (
-                                                <span className="text-gray-400 italic font-sans">Sem contacto registado</span>
+                                                <span className="text-neutral-600 italic font-sans">Sem contacto registado</span>
                                             )}
                                         </td>
                                         <td className="p-2 border">{p.product || "—"}</td>
@@ -682,7 +682,7 @@ export default function AtRisk({
 
                         {pageWindow(currentPage, lastPage).map((page, i) =>
                             page === "…" ? (
-                                <span key={`gap-${i}`} className="px-2 text-gray-400">
+                                <span key={`gap-${i}`} className="px-2 text-neutral-600">
                                     …
                                 </span>
                             ) : (

@@ -160,7 +160,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Vida Habitação");
                                 }}
                             >
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Habitação
                                 </span>
@@ -175,7 +175,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Vida Pleno");
                                 }}
                             >
-                                <FaCloudRain className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaCloudRain className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Pleno
                                 </span>
@@ -196,7 +196,7 @@ export default function WelcomePage() {
                                         );
                                 }}
                             >
-                                <FaPersonFalling className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaPersonFalling className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Acidentes<br></br>Pessoais Global
                                 </span>
@@ -212,7 +212,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Seguro Saúde");
                                 }}
                             >
-                                <GiHealthNormal className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <GiHealthNormal className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Seguro<br></br>Saúde
                                 </span>
@@ -220,7 +220,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 2: Imobiliário */}
                             <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Imobiliário
                                 </span>
@@ -228,7 +228,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 3: Intermediação de Crédito */}
                             <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
-                                <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaEuroSign className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Intermediação de<br></br>Crédito
                                 </span>

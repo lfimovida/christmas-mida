@@ -2,7 +2,7 @@ import { Link } from "@inertiajs/react";
 
 export default function ResponsibilityCard({ title, Icon, onClick, invertColors }) {
     const cardColor = invertColors ? 'bg-white' : "bg-primary";
-    const iconColor = invertColors ? 'text-accent' : "text-white";
+    const iconColor = invertColors ? 'text-accent-ink' : "text-white";
     const textColor = invertColors ? 'text-black' : "text-primary";
 
     // Check if onClick is an external URL (different origin)

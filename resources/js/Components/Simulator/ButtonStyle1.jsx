@@ -1,4 +1,4 @@
-export default function ButtonStyle1({ label, value, disabled, active = false, click, styleDefault = 'bg-white text-gray-300 hover:text-primary' }) {
+export default function ButtonStyle1({ label, value, disabled, active = false, click, styleDefault = 'bg-white text-neutral-600 hover:text-primary' }) {
 
     const style = active ? 'bg-primary text-white' : styleDefault
 

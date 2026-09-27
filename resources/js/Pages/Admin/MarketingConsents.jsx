@@ -172,7 +172,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                                                 Retirar
                                                             </button>
                                                         ) : (
-                                                            <span className="text-gray-300">—</span>
+                                                            <span className="text-neutral-600">—</span>
                                                         )}
                                                     </td>
                                                 </tr>
@@ -199,7 +199,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                                 ? "bg-primary text-white"
                                                 : link.url
                                                 ? "bg-white text-gray-700 hover:bg-gray-100"
-                                                : "bg-white text-gray-300 cursor-not-allowed"
+                                                : "bg-white text-neutral-600 cursor-not-allowed"
                                         }`}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
                                     />

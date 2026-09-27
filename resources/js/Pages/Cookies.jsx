@@ -202,7 +202,7 @@ export default function CookiesPage() {
                                 </div>
 
                                 <p className="text-gray-700 leading-relaxed">
-                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores. O utilizador poderá igualmente gerir as suas preferências através do banner de cookies disponibilizado no website.
+                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores. O utilizador poderá igualmente gerir as suas preferências através do banner de cookies disponibilizado no website.
                                 </p>
                             </section>
 
@@ -235,8 +235,8 @@ export default function CookiesPage() {
                                     Para mais informações sobre cookies e como são utilizados, pode visitar:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a></li>
-                                    <li><a href="https://www.youronlinechoices.eu" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.youronlinechoices.eu</a></li>
+                                    <li><a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.allaboutcookies.org</a></li>
+                                    <li><a href="https://www.youronlinechoices.eu" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">www.youronlinechoices.eu</a></li>
                                 </ul>
                             </section>
 
@@ -247,7 +247,7 @@ export default function CookiesPage() {
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg">
                                     <p className="text-gray-700 mb-2"><strong>Grupo Liberdade Financeira, Unipessoal Lda.</strong></p>
-                                    <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
+                                    <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a></p>
                                     <p className="text-gray-700"><strong>Morada:</strong> Rua Padre Américo, nº 300 - 5000-761 Vila Cova, Vila Real, Portugal</p>
                                 </div>
                             </section>

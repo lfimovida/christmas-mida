@@ -169,7 +169,7 @@ export default function ShowSubmission({ auth, submission, questions, notes, isV
                                                 {question.answer.answer_text}
                                             </p>
                                         ) : (
-                                            <p className="text-sm text-gray-400 italic">Sem resposta</p>
+                                            <p className="text-sm text-neutral-600 italic">Sem resposta</p>
                                         )}
                                     </div>
                                 </div>

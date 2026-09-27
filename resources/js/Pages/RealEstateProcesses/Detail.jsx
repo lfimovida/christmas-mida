@@ -109,11 +109,11 @@ function StatusBand({ rgpd, contract, ownerName, canSendRgpd, canManageContract 
     return (
         <div className={`rounded-2xl border-l-8 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${ok ? "bg-green-50 border-green-600" : "bg-yellow-50 border-accent"}`}>
             <div>
-                <p className="flex items-center gap-2 font-extrabold text-black"><FaCircle className={`w-3 h-3 ${ok ? "text-green-600" : "text-accent"}`} />{title}</p>
+                <p className="flex items-center gap-2 font-extrabold text-black"><FaCircle className={`w-3 h-3 ${ok ? "text-green-600" : "text-accent-ink"}`} />{title}</p>
                 <p className="text-sm text-gray-800 mt-1 ml-5">{text}</p>
             </div>
             {action && (
-                <button type="button" onClick={() => focusOwnerSection(action.section)} className="self-start sm:self-center ml-5 sm:ml-0 shrink-0 text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">{action.label}</button>
+                <button type="button" onClick={() => focusOwnerSection(action.section)} className="self-start sm:self-center ml-5 sm:ml-0 shrink-0 text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">{action.label}</button>
             )}
         </div>
     );
@@ -136,19 +136,19 @@ function PendingSideCard({ pendingSide, isManual, canEdit, onSelect, onAuto }) {
             </div>
             <p className="text-gray-500 text-xs sm:text-sm mb-4 text-center">{isManual ? "Definida manualmente — não muda automaticamente com a etapa." : "Atualizada automaticamente conforme a etapa do processo."}</p>
             <div className="flex flex-col items-center flex-1">
-                <div className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center mb-3" title={active.full}><PersonIcon className="w-14 h-14 text-white" /></div>
+                <div className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center mb-3" title={active.full}><PersonIcon className="w-14 h-14 text-accent-foreground" /></div>
                 <p className="text-black font-bold text-lg mb-6">{active.id === "Proprietário" ? "Proprietário" : active.full}</p>
                 <div className="flex gap-6">
                     {SIDES.map((side) => {
                         const isActive = side.id === active.id;
-                        const inner = (<><div className={`rounded-full w-10 h-10 flex items-center justify-center ${isActive ? "bg-accent" : "bg-gray-400"}`}><PersonIcon className="w-6 h-6 text-white" /></div><span className={`mt-1 text-xs font-bold ${isActive ? "text-black" : "text-gray-500"}`}>{side.label}</span></>);
+                        const inner = (<><div className={`rounded-full w-10 h-10 flex items-center justify-center ${isActive ? "bg-accent" : "bg-gray-400"}`}><PersonIcon className={`w-6 h-6 ${isActive ? "text-accent-foreground" : "text-white"}`} /></div><span className={`mt-1 text-xs font-bold ${isActive ? "text-black" : "text-gray-500"}`}>{side.label}</span></>);
                         return canEdit && !isActive
                             ? <button key={side.id} type="button" onClick={() => onSelect(side.id)} className="flex flex-col items-center hover:opacity-100 opacity-70" title={`Definir manualmente: ${side.full}`}>{inner}</button>
                             : <div key={side.id} className="flex flex-col items-center" title={side.full}>{inner}</div>;
                     })}
                 </div>
                 {canEdit && isManual && <button type="button" onClick={onAuto} className="mt-5 text-xs font-semibold text-primary hover:underline">Voltar a automático</button>}
-                {canEdit && !isManual && <p className="mt-4 text-[11px] text-gray-400 text-center">Clica num lado para o definir manualmente.</p>}
+                {canEdit && !isManual && <p className="mt-4 text-[11px] text-neutral-600 text-center">Clica num lado para o definir manualmente.</p>}
             </div>
         </div>
     );
@@ -162,8 +162,8 @@ function StageCard({ constants, currentStage, selected, onSelect, onSave, saving
         return (
             <label key={stage} title={reason || undefined} className={`flex items-center gap-2 ${enabled ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
                 <input type="radio" name="stage" className="sr-only" checked={checked} disabled={!enabled} onChange={() => enabled && onSelect(stage)} />
-                <span className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${checked ? "bg-accent border-accent" : "border-gray-300"}`}>{checked && <FaCheck className="w-3 h-3 text-white" />}</span>
-                <span className={`text-sm ${checked ? "font-bold text-black" : "text-gray-700"}`}>{stage}{stage === currentStage && !checked ? <span className="text-gray-400 text-xs"> (atual)</span> : null}</span>
+                <span className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${checked ? "bg-accent border-accent" : "border-gray-300"}`}>{checked && <FaCheck className="w-3 h-3 text-accent-foreground" />}</span>
+                <span className={`text-sm ${checked ? "font-bold text-black" : "text-gray-700"}`}>{stage}{stage === currentStage && !checked ? <span className="text-neutral-600 text-xs"> (atual)</span> : null}</span>
             </label>
         );
     };
@@ -175,7 +175,7 @@ function StageCard({ constants, currentStage, selected, onSelect, onSave, saving
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 pt-4 border-t border-gray-100 flex-1">{(constants.terminalStages || []).map(option)}</div>
             {gateBlockReason && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 mb-4 flex items-start gap-2"><FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />{gateBlockReason}</p>}
             {canEdit && (
-                <button type="button" onClick={onSave} disabled={saving || selected === currentStage} className="self-start px-8 bg-accent text-white text-sm font-bold py-3 rounded-full hover:bg-accent-hover disabled:opacity-50 uppercase tracking-wide">{saving ? "A guardar..." : "Guardar"}</button>
+                <button type="button" onClick={onSave} disabled={saving || selected === currentStage} className="self-start px-8 bg-accent text-accent-foreground text-sm font-bold py-3 rounded-full hover:bg-accent-hover disabled:opacity-50 uppercase tracking-wide">{saving ? "A guardar..." : "Guardar"}</button>
             )}
         </div>
     );
@@ -194,8 +194,8 @@ function Input({ label, value, onChange, disabled, type = "text", ...props }) {
 function StatusBar({ ok, text, action, onAction, actionBusy = false, href = null }) {
     return (
         <div className="flex items-center gap-3">
-            {!ok && <FaExclamationTriangle className="w-7 h-7 text-accent flex-shrink-0" />}
-            <div className={`flex-1 flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-white text-xs sm:text-sm ${ok ? "bg-green-600" : "bg-accent"}`}>
+            {!ok && <FaExclamationTriangle className="w-7 h-7 text-accent-ink flex-shrink-0" />}
+            <div className={`flex-1 flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-accent-foreground text-xs sm:text-sm ${ok ? "bg-green-600" : "bg-accent"}`}>
                 <span>{text}</span>
                 {action && (href
                     ? <a href={href} target="_blank" rel="noopener noreferrer" className="font-bold whitespace-nowrap hover:underline">{action}</a>
@@ -356,9 +356,9 @@ function OwnerCard({ process, permissions, constants }) {
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Proprietário</h3>
                 <div className="flex items-center gap-2">
                     {permissions.canEditOwner && !collapsed && (editing
-                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={saveOwner} disabled={saving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
-                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={saveOwner} disabled={saving} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
+                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
                 </div>
             </div>
 
@@ -375,14 +375,14 @@ function OwnerCard({ process, permissions, constants }) {
                         <p className="text-sm font-bold text-black mb-2">RGPD</p>
                         <StatusBar ok={rgpd.status === "signed"} text={rgpdText} {...rgpdAction} />
                         {rgpd.status === "pending" && rgpd.public_url && (
-                            <p className="mt-1 ml-10 text-[11px] text-gray-500 break-all">Link enviado ao proprietário: <a href={rgpd.public_url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{rgpd.public_url}</a></p>
+                            <p className="mt-1 ml-10 text-[11px] text-gray-500 break-all">Link enviado ao proprietário: <a href={rgpd.public_url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{rgpd.public_url}</a></p>
                         )}
                     </div>
 
                     <div id="owner-section-contract" className={`mt-5 scroll-mt-24 ${highlightClass("contract")}`}>
                         <div className="flex items-center justify-between gap-2 mb-2">
                             <p className="text-sm font-bold text-black">Contrato de Angariação{contract.complete && contract.type_label && <span className={`ml-2 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${contract.type === "exclusivo" ? "bg-accent/15 text-accent-hover" : "bg-gray-100 text-gray-600"}`}>{contract.type_label}</span>}</p>
-                            {permissions.canManageContract && <button type="button" onClick={() => setContractOpen((v) => !v)} className="text-xs font-bold text-accent hover:underline">{contractOpen ? "Fechar" : contract.complete ? "Alterar" : "Registar contrato"}</button>}
+                            {permissions.canManageContract && <button type="button" onClick={() => setContractOpen((v) => !v)} className="text-xs font-bold text-accent-ink hover:underline">{contractOpen ? "Fechar" : contract.complete ? "Alterar" : "Registar contrato"}</button>}
                         </div>
                         <StatusBar
                             ok={contract.complete}
@@ -406,7 +406,7 @@ function OwnerCard({ process, permissions, constants }) {
                             </p>
                         )}
                         {contract.draft && !contract.complete && (
-                            <p className="mt-1 ml-10 text-[11px] text-gray-500">Contrato preparado para o proprietário: <a href={contract.draft.url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{contract.draft.name}</a></p>
+                            <p className="mt-1 ml-10 text-[11px] text-gray-500">Contrato preparado para o proprietário: <a href={contract.draft.url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline">{contract.draft.name}</a></p>
                         )}
                         {/* What is still missing for the link request to go out.
                             Only after the RGPD is signed — before that the
@@ -425,8 +425,8 @@ function OwnerCard({ process, permissions, constants }) {
                                 <p className="text-sm font-bold text-amber-900">Contrato recebido do proprietário — por validar</p>
                                 <p className="mt-1 text-xs text-amber-800">Enviado pelo proprietário em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                                    {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
-                                    {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-white px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
+                                    {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent-ink hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
+                                    {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
                                 </div>
                             </div>
                         )}
@@ -490,8 +490,8 @@ function OwnerCard({ process, permissions, constants }) {
                                 )}
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => { setContractForm(savedTerms); clearFiles(); setContractErrors({}); setContractOpen(false); }} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button>
-                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
-                                    <button type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</button>
+                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent-ink px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
+                                    <button type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</button>
                                 </div>
                             </form>
                         )}
@@ -532,9 +532,9 @@ function HouseCard({ process, permissions }) {
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Imóvel</h3>
                 <div className="flex items-center gap-2">
                     {permissions.canEditHouse && !collapsed && (editing
-                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={save} disabled={saving} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
-                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-gray-600 px-4 py-2 rounded-full bg-gray-100">Anular</button><button type="button" onClick={save} disabled={saving} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
+                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
                 </div>
             </div>
             {!collapsed && (
@@ -588,16 +588,16 @@ function NotesCard({ process, canAdd }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Notas sobre o processo</h3>
-                <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-sm font-bold text-white px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Histórico{notes.length ? ` (${notes.length})` : ""}</button>
+                <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Histórico{notes.length ? ` (${notes.length})` : ""}</button>
             </div>
             {canAdd && (
                 <>
                     <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={4} placeholder="Insere aqui as tuas observações..." className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:ring-2 focus:ring-accent" />
                     <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
-                        <span className="text-xs text-accent">{notes[0] ? `Atualizado no dia ${notes[0].created_at_formatted}` : "Ainda sem notas"}</span>
+                        <span className="text-xs text-accent-ink">{notes[0] ? `Atualizado no dia ${notes[0].created_at_formatted}` : "Ainda sem notas"}</span>
                         <div className="flex gap-3">
                             <button type="button" onClick={() => setNote("")} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                            <button type="button" onClick={save} disabled={!note.trim() || saving} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                            <button type="button" onClick={save} disabled={!note.trim() || saving} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
                         </div>
                     </div>
                 </>
@@ -660,21 +660,21 @@ function RemindersCard({ process, canManage }) {
             <div className="p-4 sm:p-6">
                 <div className="flex items-center justify-between gap-3 mb-4">
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">Gestão de Lembretes</h3>
-                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
                 </div>
                 {!collapsed && (
                     <>
                         <div className="flex items-center gap-3">
-                            <FaExclamationTriangle className={`w-7 h-7 flex-shrink-0 ${r.due ? "text-accent" : "text-gray-300"}`} />
-                            <div className={`flex-1 rounded-lg px-4 py-2.5 text-white text-xs sm:text-sm ${r.due && r.enabled ? "bg-accent" : "bg-gray-400"}`}>{bandText}</div>
+                            <FaExclamationTriangle className={`w-7 h-7 flex-shrink-0 ${r.due ? "text-accent-ink" : "text-neutral-600"}`} />
+                            <div className={`flex-1 rounded-lg px-4 py-2.5 text-accent-foreground text-xs sm:text-sm ${r.due && r.enabled ? "bg-accent" : "bg-gray-400"}`}>{bandText}</div>
                         </div>
                         {canManage && (
                             <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
                                 <span className="text-gray-700">Altera o horário do lembrete aqui:</span>
                                 <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg bg-gray-100 border-none text-sm px-3 py-1.5 focus:ring-2 focus:ring-accent" />
-                                <label className="flex items-center gap-2 text-gray-700 cursor-pointer"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="rounded text-accent focus:ring-accent" />Lembretes ativos</label>
-                                <button type="button" onClick={save} disabled={saving || (time === r.time && enabled === r.enabled)} className="text-sm font-bold text-accent hover:underline disabled:opacity-40">{saving ? "A guardar…" : "Alterar horário"}</button>
-                                <button type="button" onClick={sendNow} disabled={sending || !process.owner.email || !r.owner_pending_items?.length} title={!process.owner.email ? "Indica o email do proprietário" : !r.owner_pending_items?.length ? "Não há nada do lado do proprietário para lembrar" : undefined} className="ml-auto inline-flex items-center gap-2 bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"><FaPaperPlane />{sending ? "A enviar…" : "Dispara o email agora"}</button>
+                                <label className="flex items-center gap-2 text-gray-700 cursor-pointer"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="rounded text-accent-ink focus:ring-accent" />Lembretes ativos</label>
+                                <button type="button" onClick={save} disabled={saving || (time === r.time && enabled === r.enabled)} className="text-sm font-bold text-accent-ink hover:underline disabled:opacity-40">{saving ? "A guardar…" : "Alterar horário"}</button>
+                                <button type="button" onClick={sendNow} disabled={sending || !process.owner.email || !r.owner_pending_items?.length} title={!process.owner.email ? "Indica o email do proprietário" : !r.owner_pending_items?.length ? "Não há nada do lado do proprietário para lembrar" : undefined} className="ml-auto inline-flex items-center gap-2 bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"><FaPaperPlane />{sending ? "A enviar…" : "Dispara o email agora"}</button>
                             </div>
                         )}
                     </>
@@ -732,7 +732,7 @@ function AutoAdvanceBand({ process, canManage }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                     <p className="font-extrabold text-black flex items-center gap-2">
-                        <FaCircle className={`w-3 h-3 ${auto.enabled ? "text-blue-500" : "text-gray-400"}`} />
+                        <FaCircle className={`w-3 h-3 ${auto.enabled ? "text-blue-500" : "text-neutral-600"}`} />
                         {auto.enabled ? "Avanço automático ligado" : "Avanço automático desligado"}
                     </p>
                     <p className="text-sm text-gray-800 mt-1 ml-5">
@@ -757,8 +757,8 @@ function StageHistoryCard({ history }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between gap-3">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Histórico de etapas <span className="text-gray-400 text-sm font-normal">({history.length})</span></h3>
-                <FaChevronDown className={`text-accent transition-transform ${open ? "rotate-180" : ""}`} />
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Histórico de etapas <span className="text-neutral-600 text-sm font-normal">({history.length})</span></h3>
+                <FaChevronDown className={`text-accent-ink transition-transform ${open ? "rotate-180" : ""}`} />
             </button>
             {open && (
                 <ul className="mt-4 space-y-2 text-sm">
@@ -889,7 +889,7 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <section>
                             <div className="lg:hidden flex justify-between items-center mb-4">
                                 <button onClick={back} className="flex items-center gap-2 text-primary font-bold hover:underline"><FaArrowLeft className="w-4 h-4" />Voltar</button>
-                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent" /></button>
+                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent-ink" /></button>
                             </div>
                             <div className="flex items-center gap-3 flex-wrap">
                                 <PriorityIcon priority={process.priority} size="md" />

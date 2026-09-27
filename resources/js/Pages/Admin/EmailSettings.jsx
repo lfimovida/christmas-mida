@@ -270,7 +270,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         >
             <span className={`h-2 w-2 rounded-full ${whatsapp?.enabled ? "bg-emerald-500" : "bg-red-500"}`}></span>
             {whatsapp?.enabled ? "WhatsApp ligado" : "WhatsApp desligado"}
-            <span className="text-gray-400">·</span>
+            <span className="text-neutral-600">·</span>
             <span className="underline">Alterar</span>
         </button>
     );
@@ -530,7 +530,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
                                     <button
                                         onClick={() => toggleCategory(category)}
-                                        className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
+                                        className="w-full px-6 py-4 bg-primary text-accent-foreground font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
                                     >
                                         <span>{getCategoryLabel(category)}</span>
                                         <span>{expandedCategories[category] ? "−" : "+"}</span>
@@ -748,7 +748,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </div>
                                                                         <button
                                                                             onClick={() => addRecipientEmail(type.id)}
-                                                                            className="text-primary hover:text-accent text-sm font-medium"
+                                                                            className="text-primary hover:text-accent-ink text-sm font-medium"
                                                                         >
                                                                             + Adicionar Email
                                                                         </button>

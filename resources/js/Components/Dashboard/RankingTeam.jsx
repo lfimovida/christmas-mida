@@ -34,7 +34,7 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
                             <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 md:gap-3 overflow-hidden">
                                 <div className="text-primary text-xs sm:text-sm font-bold truncate min-w-0">{item.name}</div>
                                 {item.email && (
-                                    <div className="text-neutral-500 text-xs sm:text-sm truncate min-w-0 break-all sm:break-normal">{item.email}</div>
+                                    <div className="text-neutral-600 text-xs sm:text-sm truncate min-w-0 break-all sm:break-normal">{item.email}</div>
                                 )}
                             </div>
                             <div className="flex-shrink-0 text-primary text-xs sm:text-sm font-bold whitespace-nowrap">

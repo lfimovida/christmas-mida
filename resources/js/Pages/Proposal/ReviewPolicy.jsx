@@ -87,11 +87,11 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                     <div className="flex items-center gap-4">
                         <button
                             onClick={() => window.history.back()}
-                            className="text-accent hover:text-accent/80 text-sm font-medium"
+                            className="text-accent-ink hover:text-accent-ink/80 text-sm font-medium"
                         >
                             &larr; Voltar
                         </button>
-                        <h1 className="text-2xl font-bold text-accent">
+                        <h1 className="text-2xl font-bold text-accent-ink">
                             Detalhes da Apólice
                         </h1>
                     </div>
@@ -102,7 +102,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Policy info */}
                 <div className="bg-white rounded-xl shadow p-6 mb-6">
-                    <h2 className="text-lg font-semibold text-accent mb-4">Informação da Apólice</h2>
+                    <h2 className="text-lg font-semibold text-accent-ink mb-4">Informação da Apólice</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="flex items-end gap-2">
                             <div className="flex-1">
@@ -113,7 +113,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"
-                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                 >
                                     <Pencil size={14} />
                                     Editar número
@@ -140,7 +140,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* API values */}
                 <div className="bg-white rounded-xl shadow p-6 mb-6">
-                    <h2 className="text-lg font-semibold text-accent mb-4">Valores API</h2>
+                    <h2 className="text-lg font-semibold text-accent-ink mb-4">Valores API</h2>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <InputReadOnly title="API Base" value={formatCurrency(policy.base_api)} />
                         <InputReadOnly title="API Complementar" value={formatCurrency(policy.complementary_api)} />
@@ -156,7 +156,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 {/* Agent info */}
                 {agent && (
                     <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent mb-4">Consultor</h2>
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Consultor</h2>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <InputReadOnly title="Nome" value={agent.name || "—"} />
                             <InputReadOnly title="Email" value={agent.email || "—"} />
@@ -168,7 +168,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 {/* Price History */}
                 {policy.price_history && policy.price_history.length > 0 && (
                     <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent mb-4">Evolução de Preço</h2>
+                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
                     </div>
                 )}
@@ -199,7 +199,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar número da apólice</h3>
+                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
                         <p className="text-xs text-gray-500 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
@@ -245,7 +245,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                 <button
                                     type="submit"
                                     disabled={saving}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
+                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {saving ? "A guardar..." : "Guardar"}
                                 </button>

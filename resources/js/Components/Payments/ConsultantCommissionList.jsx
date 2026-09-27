@@ -166,7 +166,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
             ) : filteredCommissions.length === 0 ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
+                        <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
                         <p className="text-slate-600">Nenhuma comissão encontrada</p>
                     </CardContent>
                 </Card>
@@ -189,7 +189,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
                                     </div>
                                     <div className="text-right">
                                         <p className="text-sm text-gray-600">Valor Líquido</p>
-                                        <p className="text-lg font-bold text-green-600">
+                                        <p className="text-lg font-bold text-green-700">
                                             {formatarCurrency(commission.net_amount)}
                                         </p>
                                     </div>

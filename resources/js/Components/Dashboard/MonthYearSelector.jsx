@@ -87,7 +87,7 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
                                     onClick={() => handleSelect(month.value, year)}
                                     className={`cursor-pointer px-4 py-2 text-sm hover:bg-secondary ${
                                         selectedMonth === month.value && selectedYear === year
-                                            ? 'bg-accent text-white' 
+                                            ? 'bg-accent text-accent-foreground' 
                                             : 'text-gray-700'
                                     }`}
                                 >

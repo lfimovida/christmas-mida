@@ -171,7 +171,7 @@ export default function CCDocumentDisplay({
                 <div className="space-y-2">
                     <div className="flex items-center justify-between">
                         <span className="text-xs text-gray-600 truncate flex-1">{doc.name}</span>
-                        <span className="text-xs text-gray-400 ml-2">{formatFileSize(doc.size)}</span>
+                        <span className="text-xs text-neutral-600 ml-2">{formatFileSize(doc.size)}</span>
                     </div>
                     <div className="flex flex-col gap-2">
                         {doc.is_mock ? (
@@ -222,7 +222,7 @@ export default function CCDocumentDisplay({
             ) : canUpload && proposalId && titularId ? (
                 <UploadButton side={side} label={uploadLabel} />
             ) : (
-                <p className="text-xs text-gray-400">Não carregado</p>
+                <p className="text-xs text-neutral-600">Não carregado</p>
             )}
         </div>
     );

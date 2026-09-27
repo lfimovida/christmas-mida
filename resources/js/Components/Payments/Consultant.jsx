@@ -61,7 +61,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setSelectedUser(null)}
-                        className="flex items-center gap-2 text-primary hover:text-accent"
+                        className="flex items-center gap-2 text-primary hover:text-accent-ink"
                     >
                         <X size={20} />
                         <span>Voltar</span>
@@ -85,7 +85,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                 />
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 GRUPO
             </p>
@@ -99,7 +99,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                             onClick={() => setSelectedGroup(key)}
                             className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 ${
                                 selectedGroup === key
-                                    ? 'text-white bg-accent border-accent shadow-lg scale-105'
+                                    ? 'text-accent-foreground bg-accent border-accent shadow-lg scale-105'
                                     : 'text-primary bg-white border-gray-300 hover:border-accent hover:bg-accent/10 hover:scale-105'
                             }`}
                         >
@@ -108,7 +108,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                     ))}
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR PESSOAS DE</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR PESSOAS DE</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 {groupLabels[selectedGroup]}
             </p>

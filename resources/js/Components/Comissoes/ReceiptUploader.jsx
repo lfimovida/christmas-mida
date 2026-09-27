@@ -174,9 +174,9 @@ export default function ReceiptUploader({
         return (
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-green-100 rounded-lg">
-                    <MdCheckCircle className="text-green-600" size={18} />
+                    <MdCheckCircle className="text-green-700" size={18} />
                     <span className="text-sm font-medium text-green-700">Recibo carregado</span>
-                    <span className="text-xs text-green-600 truncate max-w-[150px]">{receiptFileName}</span>
+                    <span className="text-xs text-green-700 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
                 {canEdit && (
                     <Button
@@ -256,7 +256,7 @@ export default function ReceiptUploader({
                         <div className="flex flex-col items-center justify-center gap-2">
                             <MdOutlineFileUpload
                                 size={32}
-                                className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                                className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                             />
                             <p className="text-sm text-center text-gray-600">
                                 {isDragActive

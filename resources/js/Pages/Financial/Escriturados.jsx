@@ -388,7 +388,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             className="border border-gray-300 rounded px-2 py-1 text-sm"
                                                                         />
                                                                     ) : (
-                                                                        <span className="text-gray-400">—</span>
+                                                                        <span className="text-neutral-600">—</span>
                                                                     )}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
@@ -401,7 +401,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             title="Mês em que o crédito conta para comissões"
                                                                         />
                                                                     ) : (
-                                                                        <span className="text-gray-400">—</span>
+                                                                        <span className="text-neutral-600">—</span>
                                                                     )}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
@@ -443,7 +443,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                     className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50"
                                                 >
                                                     <div className="flex items-center gap-3">
-                                                        {isOpen ? <ChevronDown size={18} className="text-gray-400" /> : <ChevronRight size={18} className="text-gray-400" />}
+                                                        {isOpen ? <ChevronDown size={18} className="text-neutral-600" /> : <ChevronRight size={18} className="text-neutral-600" />}
                                                         {isOpen ? <FolderOpen size={20} className="text-primary" /> : <Folder size={20} className="text-primary" />}
                                                         <span className="font-medium capitalize">{monthLabel(folder.year, folder.month)}</span>
                                                         <span className="text-sm text-gray-500">
@@ -491,7 +491,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                                         {monthLabel(item.commission_year, item.commission_month)}
                                                                                     </span>
                                                                                 ) : (
-                                                                                    <span className="text-gray-400">—</span>
+                                                                                    <span className="text-neutral-600">—</span>
                                                                                 )}
                                                                             </td>
                                                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatCurrency(item.deed_amount)}</td>

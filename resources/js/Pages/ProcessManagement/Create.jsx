@@ -109,7 +109,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                 value={searchQuery}
                                                 onChange={(e) => setSearchQuery(e.target.value)}
                                             />
-                                            <FaSearch className="w-4 h-4 text-accent" />
+                                            <FaSearch className="w-4 h-4 text-accent-ink" />
                                         </div>
                                     </div>
 

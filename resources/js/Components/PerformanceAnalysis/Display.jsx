@@ -48,14 +48,14 @@ export default function PerformanceAnalysis({ team, teamObjectives }) {
                             <p>
                                 <b>QUAL O OBJETIVO, EM API, DA SUA EQUIPA</b>
                             </p>
-                            <p className="text-accent font-bold text-4xl">
+                            <p className="text-accent-ink font-bold text-4xl">
                                 {teamObjectives.api} APIs
                             </p>
                             <br />
                             <p>
                                 <b>QUAL O OBJETIVO, EM ROYALS, DA SUA EQUIPA</b>
                             </p>
-                            <p className="text-accent font-bold text-4xl">
+                            <p className="text-accent-ink font-bold text-4xl">
                                 {teamObjectives.rgpds} RGPDs
                             </p>
                             <br />

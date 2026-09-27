@@ -184,7 +184,7 @@ export default function BankChoice({
         highlighted === bank
             ? selectedBankName
                 ? "bg-green-100"
-                : "bg-[#E2A90C]/25"
+                : "bg-accent/25"
             : "";
 
     return (
@@ -199,8 +199,8 @@ export default function BankChoice({
                             <div className="mb-5">
                                 <ApplicationLogo className="h-10" />
                             </div>
-                            <div className="inline-block bg-[#E2A90C] px-5 py-2 rounded-r-full -ml-5 sm:-ml-10 pl-5 sm:pl-10">
-                                <h1 className="text-white font-black text-xl sm:text-2xl">Simulações e Comparações</h1>
+                            <div className="inline-block bg-accent px-5 py-2 rounded-r-full -ml-5 sm:-ml-10 pl-5 sm:pl-10">
+                                <h1 className="text-accent-foreground font-black text-xl sm:text-2xl">Simulações e Comparações</h1>
                             </div>
                             <h2 className="text-black font-black text-lg sm:text-2xl mt-4 max-w-md">
                                 Escolhe o banco onde preferes fazer o teu empréstimo:
@@ -208,23 +208,23 @@ export default function BankChoice({
                         </div>
                         <div className="flex flex-col items-start lg:items-end gap-2">
                             {financingType && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">{financingTypeLabel(financingType)}</span>
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">{financingTypeLabel(financingType)}</span>
                             )}
-                            <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                            <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                 Número do Processo: <strong>{processNumber}</strong>
                             </span>
                             {clientName && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Nome Completo: <strong>{clientName}</strong>
                                 </span>
                             )}
                             {sentAt && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Relatório enviado a: <strong>{sentAt}</strong>
                                 </span>
                             )}
                             {figuresAsOf && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                <span className="bg-accent text-black text-sm font-bold rounded-full px-4 py-2">
                                     Valores atualizados a: <strong>{figuresAsOf}</strong>
                                 </span>
                             )}
@@ -288,7 +288,7 @@ export default function BankChoice({
                                 único não aparece: o cliente vê a comparação diretamente. */}
                             {scenarioList.length > 1 && (
                                 <div className="mt-8">
-                                    <p className="text-xs font-bold uppercase tracking-wide text-gray-400 mb-2">Cenários</p>
+                                    <p className="text-xs font-bold uppercase tracking-wide text-neutral-600 mb-2">Cenários</p>
                                     <div className="flex flex-wrap gap-2">
                                         {scenarioList.map((sc, idx) => (
                                             <button
@@ -296,7 +296,7 @@ export default function BankChoice({
                                                 type="button"
                                                 onClick={() => selectScenario(idx)}
                                                 className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
-                                                    idx === activeScenarioIdx ? "bg-[#E2A90C] text-black" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                                    idx === activeScenarioIdx ? "bg-accent text-black" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                                                 }`}
                                             >
                                                 {sc.label || `Cenário ${idx + 1}`}
@@ -331,7 +331,7 @@ export default function BankChoice({
                                         preenchido — num processo de cenário único não há
                                         "cenários" a mostrar (LF-1090). */}
                                     {activeLabel && (
-                                        <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
+                                        <span className="text-xs font-bold text-[#7A5B00] bg-accent/20 rounded-full px-3 py-1">
                                             {activeLabel}
                                         </span>
                                     )}
@@ -356,11 +356,11 @@ export default function BankChoice({
                                                         className={`w-full rounded-lg px-3 py-2 text-sm font-black transition-colors ${
                                                             highlighted === bank
                                                                 ? selectedBankName
-                                                                    ? "bg-green-600 text-white"
-                                                                    : "bg-[#E2A90C] text-black"
+                                                                    ? "bg-green-600 text-accent-foreground"
+                                                                    : "bg-accent text-black"
                                                                 : isPseudoBank(bank)
                                                                     ? "bg-gray-200 text-gray-500"
-                                                                    : "bg-gray-100 text-gray-800 hover:bg-[#E2A90C]/40"
+                                                                    : "bg-gray-100 text-gray-800 hover:bg-accent/40"
                                                         } ${selectable(bank) ? "cursor-pointer" : "cursor-default"}`}
                                                     >
                                                         {displayBank(bank)}
@@ -388,7 +388,7 @@ export default function BankChoice({
                                                         key={j}
                                                         className={`text-center text-sm rounded-lg px-2 py-2 ${
                                                             row.highlight
-                                                                ? `font-black ${highlighted === banks[j] ? (selectedBankName ? "bg-green-600 text-white" : "bg-[#E2A90C] text-black") : "bg-[#E2A90C]/70 text-black"}`
+                                                                ? `font-black ${highlighted === banks[j] ? (selectedBankName ? "bg-green-600 text-white" : "bg-accent text-black") : "bg-accent/70 text-black"}`
                                                                 : `text-gray-800 bg-gray-100 ${colCls(banks[j])}`
                                                         }`}
                                                     >
@@ -437,7 +437,7 @@ export default function BankChoice({
                                                             Ver FINE
                                                         </a>
                                                     ) : isPseudoBank(bank) ? (
-                                                        <span className="text-sm text-gray-400">—</span>
+                                                        <span className="text-sm text-neutral-600">—</span>
                                                     ) : (
                                                         <span className="text-xs text-gray-500">Sem FINE</span>
                                                     )}
@@ -457,10 +457,10 @@ export default function BankChoice({
                                                                 aria-label={`Selecionar ${displayBank(bank)}`}
                                                                 className="inline-flex items-center justify-center w-10 h-8 rounded-md bg-black"
                                                             >
-                                                                <span className={`w-4 h-4 rounded-sm ${picked === bank ? "bg-[#E2A90C]" : "bg-white"}`} />
+                                                                <span className={`w-4 h-4 rounded-sm ${picked === bank ? "bg-accent" : "bg-white"}`} />
                                                             </button>
                                                         ) : (
-                                                            <span className="text-sm text-gray-400">—</span>
+                                                            <span className="text-sm text-neutral-600">—</span>
                                                         )}
                                                     </td>
                                                 ))}
@@ -498,7 +498,7 @@ export default function BankChoice({
                                         type="button"
                                         disabled={!picked || busy}
                                         onClick={() => setConfirmOpen(true)}
-                                        className="bg-[#E2A90C] text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
+                                        className="bg-accent text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
                                     >
                                         {/* Sem toUpperCase: o nome tem de sair como o design o escreve
                                             (Bankinter, Santander) — igual à coluna e ao diálogo. */}
@@ -548,7 +548,7 @@ export default function BankChoice({
                                 type="button"
                                 onClick={confirmChoice}
                                 disabled={busy}
-                                className="px-6 py-2 rounded-lg bg-[#E2A90C] text-black font-bold disabled:opacity-60"
+                                className="px-6 py-2 rounded-lg bg-accent text-black font-bold disabled:opacity-60"
                             >
                                 Confirmar escolha
                             </button>

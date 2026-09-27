@@ -59,7 +59,7 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
             return <span className="text-gray-700 font-medium">Eu</span>;
         }
         if (quiz.is_academy_director_quiz) {
-            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+            return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
         }
         return quiz.trainer?.user?.name || '-';
     };

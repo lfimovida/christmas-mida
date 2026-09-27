@@ -51,7 +51,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
             return <span className="text-gray-700 font-medium">Eu</span>;
         }
         if (classItem.is_academy_director_class) {
-            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+            return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
         }
         return classItem.trainer?.user?.name || '-';
     };

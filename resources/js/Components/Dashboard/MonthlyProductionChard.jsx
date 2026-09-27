@@ -48,7 +48,7 @@ export default function MonthlyProductionChart({
                     {hint && (
                         <InfoTip
                             label={`O que conta em "${title}"`}
-                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                         >
                             {hint}
                         </InfoTip>

@@ -151,7 +151,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
                     <Button
                         onClick={() => setIsGroupDialogOpen(true)}
-                        className="bg-accent hover:bg-accent-hover text-white"
+                        className="bg-accent hover:bg-accent-hover text-accent-foreground"
                     >
                         <FolderPlus size={16} className="mr-2" /> Agrupar Comissões
                     </Button>
@@ -218,19 +218,19 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         onChange={(e) => setSearchPolicy(e.target.value)}
                     />
                     <div className="px-8 bg-white rounded-full overflow-hidden  absolute h-full z-10 right-0 top-0 flex items-center">
-                        <FaSearch className=" text-accent" size={24} />
+                        <FaSearch className=" text-accent-ink" size={24} />
                     </div>
                 </div>
                 <div className="mt-7 flex flex-col gap-2">
                     <div className="flex items-end gap-2 ">
                         <div className="flex flex-col">
-                            <span className="text-xs uppercase text-accent">Comissões</span>
+                            <span className="text-xs uppercase text-accent-ink">Comissões</span>
                         </div>
                     </div>
 
                     {false && (
                         <div className="mt-2 flex items-center gap-2 text-slate-500 text-sm">
-                            <AlertCircle size={16} className="text-accent" />
+                            <AlertCircle size={16} className="text-accent-ink" />
                             <span>Estão a ser mostradas apenas comissões do mês atual.</span>
                         </div>
                     )}
@@ -312,7 +312,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         </Button>
                         <Button
                             type="button"
-                            className="bg-accent hover:bg-accent-hover text-white"
+                            className="bg-accent hover:bg-accent-hover text-accent-foreground"
                             onClick={handleSaveGroup}
                             disabled={isLoadingComission || selectedCommissionIds.length === 0}
                         >

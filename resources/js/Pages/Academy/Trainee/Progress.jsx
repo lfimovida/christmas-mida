@@ -65,14 +65,14 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                             <h2 className="font-extrabold text-lg text-primary">Formações</h2>
                             <Link
                                 href={route('academy.trainee.formacao')}
-                                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-white px-4 py-1.5 text-xs font-bold transition-colors"
+                                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-1.5 text-xs font-bold transition-colors"
                             >
                                 <FaPlayCircle /> Continuar a formação
                             </Link>
                         </div>
 
                         {modules.length === 0 ? (
-                            <p className="text-sm text-gray-400 italic">
+                            <p className="text-sm text-neutral-600 italic">
                                 Ainda não há módulos disponíveis para o teu perfil.
                             </p>
                         ) : (
@@ -88,7 +88,7 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                                             <p className="text-xs text-gray-500">
                                                 {mod.pct === null ? 'Sem conteúdo' : `${mod.pct}% concluído`}
                                             </p>
-                                            <div className="mt-2 space-y-0.5 text-xs text-gray-400">
+                                            <div className="mt-2 space-y-0.5 text-xs text-neutral-600">
                                                 {mod.total_videos > 0 && (
                                                     <p>{mod.completed_videos}/{mod.total_videos} vídeos vistos</p>
                                                 )}
@@ -118,14 +118,14 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                             <h2 className="font-extrabold text-lg text-primary">Testes de Avaliação Realizados</h2>
                             <Link
                                 href={route('academy.trainee.quizzes')}
-                                className="text-xs font-bold text-accent hover:text-accent-hover"
+                                className="text-xs font-bold text-accent-ink hover:text-accent-hover"
                             >
                                 Ver Todos
                             </Link>
                         </div>
 
                         {attempts.length === 0 ? (
-                            <p className="text-sm text-gray-400 italic">Ainda não realizaste testes de avaliação.</p>
+                            <p className="text-sm text-neutral-600 italic">Ainda não realizaste testes de avaliação.</p>
                         ) : (
                             <div className="space-y-3">
                                 {attempts.map((attempt) => {
@@ -152,7 +152,7 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                                                 {(attempt.status === 'graded' || attempt.status === 'completed') && (
                                                     <Link
                                                         href={route('academy.trainee.quiz-attempts.show', attempt.id)}
-                                                        className="text-xs font-bold text-primary underline hover:text-accent"
+                                                        className="text-xs font-bold text-primary underline hover:text-accent-ink"
                                                     >
                                                         Ver Detalhes
                                                     </Link>
@@ -170,7 +170,7 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                         <div className="bg-white rounded-2xl shadow-sm p-5 sm:p-6">
                             <h2 className="font-extrabold text-lg text-primary mb-3">As Minhas Turmas</h2>
                             {enrollments.length === 0 ? (
-                                <p className="text-sm text-gray-400 italic">Nenhuma turma inscrita.</p>
+                                <p className="text-sm text-neutral-600 italic">Nenhuma turma inscrita.</p>
                             ) : (
                                 <div className="space-y-3">
                                     {enrollments.map((e) => (
@@ -189,15 +189,15 @@ export default function Progress({ auth, formacao, modules = [], attempts = [], 
                             <h2 className="font-extrabold text-lg text-primary mb-3">Informações</h2>
                             <div className="space-y-2 text-sm">
                                 <div>
-                                    <p className="text-xs text-gray-400">Nome</p>
+                                    <p className="text-xs text-neutral-600">Nome</p>
                                     <p className="font-semibold text-gray-800">{traineeInfo?.nome || '-'}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-gray-400">Perfil</p>
+                                    <p className="text-xs text-neutral-600">Perfil</p>
                                     <p className="font-semibold text-gray-800">{formacao?.perfil || '-'}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-gray-400">Data de Registo</p>
+                                    <p className="text-xs text-neutral-600">Data de Registo</p>
                                     <p className="font-semibold text-gray-800">
                                         {traineeInfo?.registration_date
                                             ? new Date(traineeInfo.registration_date).toLocaleDateString('pt-PT')

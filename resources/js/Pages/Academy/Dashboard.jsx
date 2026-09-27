@@ -258,7 +258,7 @@ export default function Dashboard({
                                                     <div className="flex items-center gap-2 flex-wrap mb-1">
                                                         <p className="font-medium text-gray-900">{formation.nome}</p>
                                                         {formation.is_academy_director_class && (
-                                                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                 Turma Global
                                                             </span>
                                                         )}
@@ -431,7 +431,7 @@ export default function Dashboard({
                                                     <span className={`px-2 py-1 rounded-full text-xs font-semibold ${badge.cls}`}>
                                                         {badge.label}
                                                     </span>
-                                                    <span className="text-xs text-gray-400">{formatDate(a.created_at)}</span>
+                                                    <span className="text-xs text-neutral-600">{formatDate(a.created_at)}</span>
                                                 </div>
                                             </Link>
                                         );

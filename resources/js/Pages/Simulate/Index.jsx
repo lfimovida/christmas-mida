@@ -369,7 +369,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                             {" · "}
                             <a
                                 href={route("microsite.show", props.consultor.slug)}
-                                className="underline hover:text-accent"
+                                className="underline hover:text-accent-ink"
                             >
                                 Voltar à página do consultor
                             </a>

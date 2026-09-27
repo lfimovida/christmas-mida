@@ -26,7 +26,7 @@ export default function PaymentsInternal({ internos = [] }) {
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setSelectedUser(null)}
-                        className="flex items-center gap-2 text-primary hover:text-accent"
+                        className="flex items-center gap-2 text-primary hover:text-accent-ink"
                     >
                         <X size={20} />
                         <span>Voltar</span>
@@ -50,7 +50,7 @@ export default function PaymentsInternal({ internos = [] }) {
                 />
             </div>
             
-            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
+            <p className="text-accent-ink mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
             <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
                 INTERNOS
             </p>

@@ -13,7 +13,7 @@ const STAGE_BAR = {
 function StatCard({ label, value, hint }) {
     return (
         <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <div className="text-xs uppercase text-gray-400 font-bold">{label}</div>
+            <div className="text-xs uppercase text-neutral-600 font-bold">{label}</div>
             <div className="mt-1 text-3xl font-black text-primary">{value}</div>
             {hint && <div className="mt-1 text-xs text-gray-500">{hint}</div>}
         </div>
@@ -90,7 +90,7 @@ export default function Report({ auth, stageCounts, summary, period, byConsultan
                         <div className="mt-4 grid grid-cols-2 gap-3">
                             {["this_month", "last_30"].map((k) => (
                                 <div key={k} className="rounded-2xl bg-gray-50 border border-gray-100 p-4">
-                                    <div className="text-xs uppercase text-gray-400 font-bold">
+                                    <div className="text-xs uppercase text-neutral-600 font-bold">
                                         {period[k].label}
                                     </div>
                                     <div className="mt-1 text-2xl font-black text-primary">{period[k].total}</div>
@@ -108,7 +108,7 @@ export default function Report({ auth, stageCounts, summary, period, byConsultan
                     <span className="font-bold text-primary uppercase text-sm">Por consultor</span>
                     <div className="mt-4 overflow-x-auto">
                         <table className="min-w-full text-sm">
-                            <thead className="text-left text-gray-400 uppercase text-xs">
+                            <thead className="text-left text-neutral-600 uppercase text-xs">
                                 <tr>
                                     <th className="py-2 pr-4 font-bold">Consultor</th>
                                     <th className="py-2 pr-4 font-bold">Total</th>
@@ -127,7 +127,7 @@ export default function Report({ auth, stageCounts, summary, period, byConsultan
                                 ))}
                                 {byConsultant.length === 0 && (
                                     <tr>
-                                        <td colSpan={4} className="py-6 text-center text-gray-400">
+                                        <td colSpan={4} className="py-6 text-center text-neutral-600">
                                             Sem dados no período.
                                         </td>
                                     </tr>

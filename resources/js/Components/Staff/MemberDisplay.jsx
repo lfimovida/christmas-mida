@@ -40,7 +40,7 @@ export default function MemberDisplay({ user, currentUser }) {
                     <Link
                         href={route('dashboard.wallets', { user_id: user.id, mode: 'god' })}
                         onClick={handleWalletClick}
-                        className="mt-2 text-xs text-primary hover:text-accent font-semibold cursor-pointer hover:underline"
+                        className="mt-2 text-xs text-primary hover:text-accent-ink font-semibold cursor-pointer hover:underline"
                     >
                         Valor em Carteira: {walletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                     </Link>
@@ -48,7 +48,7 @@ export default function MemberDisplay({ user, currentUser }) {
                 {user?.candidate_id && (
                     <Link
                         href={route('academy.candidates.show', user.candidate_id)}
-                        className="mt-2 text-xs text-accent hover:text-primary font-semibold cursor-pointer hover:underline"
+                        className="mt-2 text-xs text-accent-ink hover:text-primary font-semibold cursor-pointer hover:underline"
                     >
                         Ver Candidatura
                     </Link>

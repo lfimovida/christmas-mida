@@ -589,7 +589,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                             <Button
                                 type="submit"
                                 disabled={(formData.version !== "29" && !selectedProfession) || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
-                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 Simular
                             </Button>
@@ -644,7 +644,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                         <h4 className="text-2xl md:text-3xl font-bold text-primary mb-2">
                                                             {plan.name}
                                                         </h4>
-                                                        <div className="text-3xl md:text-4xl font-bold text-accent">
+                                                        <div className="text-3xl md:text-4xl font-bold text-accent-ink">
                                                             {formatCurrency(plan.value)}
                                                             {paymentPeriodLabel && <span className="text-lg md:text-xl">{paymentPeriodLabel}</span>}
                                                         </div>
@@ -753,7 +753,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                     }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
-                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 NOVA SIMULAÇÃO
                             </Button>

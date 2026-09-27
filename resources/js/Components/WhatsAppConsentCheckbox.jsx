@@ -37,19 +37,19 @@ export default function WhatsAppConsentCheckbox({
     // keeps the look it already has.
     const STYLES = {
         light: {
-            input: "border-gray-300 text-accent focus:ring-accent",
+            input: "border-gray-300 text-accent-ink focus:ring-accent",
             label: "text-neutral-700",
-            note: "text-neutral-500",
+            note: "text-neutral-600",
         },
         dark: {
-            input: "border-white/30 bg-transparent text-accent focus:ring-accent",
+            input: "border-white/30 bg-transparent text-accent-ink focus:ring-accent",
             label: "text-white/80",
             note: "text-white/50",
         },
         rgpd: {
-            input: "border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]",
+            input: "border-neutral-400 text-accent-ink focus:ring-accent",
             label: "text-neutral-600",
-            note: "text-neutral-500",
+            note: "text-neutral-600",
         },
     };
     const style = STYLES[variant] ?? STYLES.light;

@@ -16,7 +16,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
             return <span className="text-gray-700 font-medium">Eu</span>;
         }
         if (quiz.is_academy_director_quiz) {
-            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+            return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
         }
         return quiz.trainer?.user?.name || '-';
     };
@@ -55,7 +55,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             <div className="flex items-center gap-3">
                                 <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Teste de Avaliação</h2>
                                 {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
-                                    <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent">
+                                    <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent-ink">
                                         Diretor Academia
                                     </span>
                                 )}

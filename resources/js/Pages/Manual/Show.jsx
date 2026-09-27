@@ -8,7 +8,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 // body (slightly larger spacing than a chat bubble).
 const markdownComponents = {
     a: ({ node, ...props }) => (
-        <a {...props} className="text-accent underline underline-offset-2" />
+        <a {...props} className="text-accent-ink underline underline-offset-2" />
     ),
     table: ({ node, ...props }) => (
         <div className="overflow-x-auto my-3">
@@ -64,7 +64,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                             {canManage && (
                                 <Link
                                     href={route("admin.manual.edit", article.id)}
-                                    className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                    className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                 >
                                     <Pencil className="w-4 h-4" />
                                     Editar
@@ -74,7 +74,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
 
                         <article className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8">
                             {article.category && (
-                                <span className="text-xs font-semibold uppercase tracking-wide text-accent">
+                                <span className="text-xs font-semibold uppercase tracking-wide text-accent-ink">
                                     {article.category}
                                 </span>
                             )}
@@ -97,7 +97,7 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                         </span>
                                     ))
                                 ) : (
-                                    <span className="text-gray-400 text-xs">—</span>
+                                    <span className="text-neutral-600 text-xs">—</span>
                                 )}
                             </div>
 

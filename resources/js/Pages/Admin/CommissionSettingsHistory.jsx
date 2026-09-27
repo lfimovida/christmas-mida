@@ -212,7 +212,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                     <tbody className="divide-y divide-gray-100">
                                         {audits.data.length === 0 ? (
                                             <tr>
-                                                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                                                <td colSpan={6} className="px-4 py-8 text-center text-neutral-600">
                                                     Nenhuma alteração registada.
                                                 </td>
                                             </tr>

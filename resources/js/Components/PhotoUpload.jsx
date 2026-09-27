@@ -87,7 +87,7 @@ export default function PhotoUpload({
                 <span className="text-primary uppercase font-bold">
                     {title}
                 </span>
-                <span className="text-accent uppercase font-bold ml-1">
+                <span className="text-accent-ink uppercase font-bold ml-1">
                     *
                 </span>
             </div>

@@ -58,7 +58,7 @@ export default function Create({ auth, users = [], houses = [] }) {
                 <section className="mb-6">
                     <button onClick={() => router.visit(route("real-estate.processes"))} className="flex items-center gap-2 text-primary hover:text-primary/80 mb-4"><FaArrowLeft /><span>Voltar</span></button>
                     <h1 className="font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Criar Processo</h1>
-                    <p className="text-accent font-bold text-lg mt-1">Imobiliário</p>
+                    <p className="text-accent-ink font-bold text-lg mt-1">Imobiliário</p>
                 </section>
 
                 <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-4xl mx-auto">
@@ -75,7 +75,7 @@ export default function Create({ auth, users = [], houses = [] }) {
                                 <p className="text-sm text-gray-600 mb-4">Opcionalmente, associa este processo a um consultor da tua estrutura. Sem escolha, fica em teu nome.</p>
                                 <div className="flex items-center rounded-full bg-white px-4 py-2 border border-gray-300 focus-within:border-primary mb-3">
                                     <input type="text" className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:ring-0" placeholder="Pesquisar por nome ou email..." value={userQuery} onChange={(e) => setUserQuery(e.target.value)} />
-                                    <FaSearch className="w-4 h-4 text-accent" />
+                                    <FaSearch className="w-4 h-4 text-accent-ink" />
                                 </div>
                                 <div className="max-h-56 overflow-y-auto border border-gray-200 rounded-lg p-3 space-y-1">
                                     <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
@@ -118,7 +118,7 @@ export default function Create({ auth, users = [], houses = [] }) {
                                 <div>
                                     <div className="flex items-center rounded-full bg-white px-4 py-2 border border-gray-300 focus-within:border-primary mb-3">
                                         <input type="text" className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:ring-0" placeholder="Pesquisar por morada ou tipologia..." value={houseQuery} onChange={(e) => setHouseQuery(e.target.value)} />
-                                        <FaSearch className="w-4 h-4 text-accent" />
+                                        <FaSearch className="w-4 h-4 text-accent-ink" />
                                     </div>
                                     <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-3 space-y-1">
                                         {filteredHouses.length === 0 && <p className="text-gray-500 text-sm text-center py-4">Nenhum imóvel disponível sem processo ativo.</p>}

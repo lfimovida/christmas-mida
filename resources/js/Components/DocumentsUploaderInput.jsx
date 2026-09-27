@@ -48,7 +48,7 @@ export default function DocumentsUploaderInput({
                     </span>
 
                     {required && (
-                        <span className="text-accent uppercase font-bold">
+                        <span className="text-accent-ink uppercase font-bold">
                             *
                         </span>
                     )}

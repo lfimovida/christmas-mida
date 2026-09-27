@@ -72,7 +72,7 @@ export default function MemberDropdown({
                 className={`px-4 py-2 bg-primary-light rounded-full text-neutral-900 font-medium text-sm flex items-center gap-2 hover:bg-secondary transition-colors focus:outline-none focus:ring-2 focus:ring-primary focus:ring-opacity-50 ${fullWidth ? 'w-full justify-between' : ''}`}
             >
                 <span className="truncate">{selectedMemberName}</span>
-                <FaUser className="w-4 h-4 text-accent flex-shrink-0" />
+                <FaUser className="w-4 h-4 text-accent-ink flex-shrink-0" />
             </button>
 
             {/* Member Dropdown */}

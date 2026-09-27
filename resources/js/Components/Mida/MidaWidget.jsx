@@ -819,7 +819,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 <div
                     ref={stageRef}
                     tabIndex={-1}
-                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-accent focus:outline-none"
                 >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>

@@ -7,7 +7,7 @@ export default function CheckBox({
         default: {
             color: "text-white",
             bgColor: "bg-primary-light",
-            bgChecked: "checked:bg-accent hover:bg-accent text-accent",
+            bgChecked: "checked:bg-accent hover:bg-accent text-accent-ink",
         },
         gray: {
             color: "text-black",

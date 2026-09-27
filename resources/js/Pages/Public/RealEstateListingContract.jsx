@@ -47,7 +47,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
     const downloadBlock = hasDocument ? (
         <div className="mt-8">
             <p className="font-bold text-black">1. Descarrega o contrato</p>
-            <p className="mt-1 text-sm text-neutral-500">Lê-o com calma, confirma que as condições são as de cima e assina todas as páginas onde for pedido.</p>
+            <p className="mt-1 text-sm text-neutral-600">Lê-o com calma, confirma que as condições são as de cima e assina todas as páginas onde for pedido.</p>
             <a href={route("public.real-estate-listing-contract.document", { token })} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-full bg-black px-6 py-2.5 text-sm font-bold text-white hover:bg-neutral-800">
                 Descarregar o contrato
             </a>
@@ -79,7 +79,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                                         </div>
                                     ))}
                                 </div>
-                                <p className="mt-2 text-sm text-neutral-500">Se alguma destas condições não corresponder ao que combinaste, fala com o teu consultor antes de enviares o documento.</p>
+                                <p className="mt-2 text-sm text-neutral-600">Se alguma destas condições não corresponder ao que combinaste, fala com o teu consultor antes de enviares o documento.</p>
                             </>
                         )}
 
@@ -87,7 +87,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
 
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">{hasDocument ? "2. Envia-nos o contrato assinado" : "O contrato assinado:"}</p>
-                            <p className="mt-1 text-sm text-neutral-500">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
+                            <p className="mt-1 text-sm text-neutral-600">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
                             <FileInput
                                 id="file"
                                 accept={accepted}
@@ -100,12 +100,12 @@ export default function RealEstateListingContract({ state, token, clientName, pr
 
                             {progress && (
                                 <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E6E6]">
-                                    <div className="h-full bg-[#E2A90C] transition-all" style={{ width: `${progress.percentage}%` }} />
+                                    <div className="h-full bg-accent transition-all" style={{ width: `${progress.percentage}%` }} />
                                 </div>
                             )}
 
                             <div className="mt-8 flex flex-wrap gap-3">
-                                <button type="submit" disabled={processing} className="rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                <button type="submit" disabled={processing} className="rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50">
                                     {processing ? "A enviar…" : "Enviar contrato assinado"}
                                 </button>
                             </div>
@@ -119,7 +119,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         <p className="mt-5 leading-relaxed text-neutral-700">
                             Obrigado{clientName ? `, ${clientName}` : ""}. Recebemos o documento{uploadedName ? <> <span className="font-bold text-black">{uploadedName}</span></> : ""}{uploadedAt ? ` em ${formatDate(uploadedAt)}` : ""}. O teu consultor vai confirmá-lo e damos seguimento ao processo.
                         </p>
-                        <p className="mt-4 text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o teu consultor não o confirmar.</p>
+                        <p className="mt-4 text-sm text-neutral-600">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o teu consultor não o confirmar.</p>
                         {downloadBlock}
 
                         <form onSubmit={submit} noValidate>

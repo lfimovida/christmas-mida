@@ -543,7 +543,7 @@ export default function TeamAnalysis({
                                             disabled={shouldDisableLeftArrow()}
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableLeftArrow()
-                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                             }`}
                                         >
@@ -560,7 +560,7 @@ export default function TeamAnalysis({
                                             disabled={shouldDisableRightArrow()}
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableRightArrow()
-                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                             }`}
                                         >

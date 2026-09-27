@@ -20,7 +20,7 @@ const CardSingle = ({ title, value, backgroundColor = 'bg-primary-light', textCo
             {hint && (
                 <InfoTip
                     label={`O que conta em "${title}"`}
-                    className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                    className="ml-1 align-middle text-neutral-600 hover:text-accent-ink transition-colors"
                     contentClassName="text-left font-normal"
                 >
                     {hint}

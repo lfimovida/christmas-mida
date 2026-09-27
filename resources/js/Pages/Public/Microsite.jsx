@@ -105,14 +105,14 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                     <nav className="flex items-center gap-4 sm:gap-6 text-[11px] sm:text-sm font-semibold uppercase tracking-wide text-neutral-800 flex-shrink-0">
                         <a
                             href="/inicio"
-                            className="hover:text-accent transition-colors hidden sm:inline"
+                            className="hover:text-accent-ink transition-colors hidden sm:inline"
                         >
                             Grupo L&F
                         </a>
                         <button
                             type="button"
                             onClick={scrollToForm}
-                            className="hover:text-accent transition-colors uppercase font-semibold"
+                            className="hover:text-accent-ink transition-colors uppercase font-semibold"
                         >
                             Contacte-me
                         </button>
@@ -220,15 +220,15 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                     {...cardProps}
                                     className={`flex flex-col items-center justify-center gap-3 rounded-lg px-3 py-6 sm:py-8 text-center transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent ${
                                         highlight || selected
-                                            ? "bg-accent text-white shadow-md"
+                                            ? "bg-accent text-accent-foreground shadow-md"
                                             : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
                                     }`}
                                 >
                                     <Icon
                                         className={`size-8 sm:size-10 ${
                                             highlight || selected
-                                                ? "text-white"
-                                                : "text-accent"
+                                                ? "text-accent-foreground"
+                                                : "text-accent-ink"
                                         }`}
                                     />
                                     <span className="text-xs sm:text-sm font-semibold leading-snug">

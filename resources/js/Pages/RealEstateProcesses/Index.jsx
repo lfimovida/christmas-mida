@@ -42,18 +42,18 @@ export default function Index({ auth, stages = [], priorities = {}, completed = 
                     <h1 className="font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Processos de Imobiliário</h1>
                     <form onSubmit={search} className="flex items-center rounded-full bg-white px-5 py-3 shadow-below w-full md:w-80">
                         <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Procura aqui um tópico..." className="flex-1 min-w-0 bg-transparent border-none outline-none text-sm text-gray-900 placeholder-gray-400 focus:ring-0" aria-label="Pesquisar processos" />
-                        <button type="submit" aria-label="Pesquisar"><FaSearch className="w-4 h-4 text-accent" /></button>
+                        <button type="submit" aria-label="Pesquisar"><FaSearch className="w-4 h-4 text-accent-ink" /></button>
                     </form>
                 </section>
 
                 <section className="mt-8 sm:mt-10 flex justify-center">
                     <SquareCard onClick={() => router.visit(route("real-estate.process.create"))} label="Criar Processo">
-                        <span className="text-accent text-7xl font-light leading-none" aria-hidden="true">+</span>
+                        <span className="text-accent-ink text-7xl font-light leading-none" aria-hidden="true">+</span>
                     </SquareCard>
                 </section>
 
                 <section className="mt-10 sm:mt-12">
-                    <h2 className="text-accent text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Prioridade</h2>
+                    <h2 className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Prioridade</h2>
                     <div className="mt-6 w-full max-w-4xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8 justify-items-center">
                         {PRIORITY_ORDER.map((p) => (
                             <div key={p} className="flex flex-col items-center w-full">
@@ -67,12 +67,12 @@ export default function Index({ auth, stages = [], priorities = {}, completed = 
                 </section>
 
                 <section className="mt-10 sm:mt-12">
-                    <h2 className="text-accent text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Etapa</h2>
+                    <h2 className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Etapa</h2>
                     <div className="mt-6 flex flex-wrap justify-center gap-4 md:gap-6">
                         {stages.map((stage) => (
                             <div key={stage.label} className="flex flex-col items-center w-[120px] sm:w-[140px]">
                                 <button type="button" onClick={() => router.visit(route("real-estate.process.stage", { stage: encodeURIComponent(stage.label) }))} className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center shadow-below hover:scale-105 transition-transform" aria-label={`${stage.label}: ${stage.count}`}>
-                                    <span className="text-white font-bold text-xl sm:text-2xl">{stage.count}</span>
+                                    <span className="text-accent-foreground font-bold text-xl sm:text-2xl">{stage.count}</span>
                                 </button>
                                 <span className="mt-3 text-black text-center text-xs sm:text-sm leading-tight">{stage.label}</span>
                             </div>
@@ -82,13 +82,13 @@ export default function Index({ auth, stages = [], priorities = {}, completed = 
 
                 {showConsultants && (
                     <section className="mt-10 sm:mt-12">
-                        <h2 className="text-accent text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Consultor</h2>
+                        <h2 className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Por Consultor</h2>
                         <p className="text-center text-xs text-gray-500 mt-1">*Apenas com processos ativos</p>
                         <div className="mt-6 w-full max-w-5xl mx-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-6 justify-items-center">
                             {consultants.length === 0 && <p className="col-span-full text-gray-500 text-sm">Nenhum consultor com processos ativos</p>}
                             {consultants.map((c) => (
                                 <SquareCard key={c.id} onClick={() => router.visit(route("real-estate.process.consultant", { userId: c.id }))} label={c.isMe ? `${c.name} (eu)` : c.name} sub={c.count ? `${c.count} ${c.count === 1 ? "processo" : "processos"}` : null}>
-                                    <PersonIcon className="w-14 h-14 text-accent" />
+                                    <PersonIcon className="w-14 h-14 text-accent-ink" />
                                 </SquareCard>
                             ))}
                         </div>
@@ -96,7 +96,7 @@ export default function Index({ auth, stages = [], priorities = {}, completed = 
                 )}
 
                 <section className="mt-10 sm:mt-12">
-                    <h2 className="text-accent text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Concluídas</h2>
+                    <h2 className="text-accent-ink text-base lg:text-2xl font-bold uppercase text-center tracking-wide">Concluídas</h2>
                     {/* Mesma forma da secção «Por Prioridade» acima e dos alvos do
                         arrastar: o quadrado de cor É o cartão. Sem o `SquareCard`
                         branco à volta, que punha uma caixa dentro de outra — e, no

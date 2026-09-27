@@ -156,9 +156,9 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                                 addFiles(Array.from(e.dataTransfer.files));
                             }}
                         >
-                            <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
+                            <FiUploadCloud size={48} className="text-neutral-600 mx-auto mb-3" />
                             <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
-                            <p className="text-xs text-gray-400 mt-1">Aceita .xls, .xlsx e .csv (máx. 16 MB por ficheiro)</p>
+                            <p className="text-xs text-neutral-600 mt-1">Aceita .xls, .xlsx e .csv (máx. 16 MB por ficheiro)</p>
                             <input
                                 type="file"
                                 id="rvs_sync_input"
@@ -176,12 +176,12 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                                     <div key={fileKey(file)} className="flex items-center justify-between px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg">
                                         <span className="text-gray-700 text-sm">
                                             {file.name}
-                                            <span className="text-gray-400"> — {(file.size / 1024).toFixed(0)} KB</span>
+                                            <span className="text-neutral-600"> — {(file.size / 1024).toFixed(0)} KB</span>
                                         </span>
                                         <button
                                             type="button"
                                             onClick={() => removeFile(fileKey(file))}
-                                            className="text-gray-400 hover:text-red-500 text-lg"
+                                            className="text-neutral-600 hover:text-red-500 text-lg"
                                             aria-label={`Remover ${file.name} (${(file.size / 1024).toFixed(0)} KB)`}
                                         >
                                             &times;

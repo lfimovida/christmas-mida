@@ -14,17 +14,17 @@ export default function ComissaoLast() {
 
     return (
         <>
-            <p className="text-accent">FAZER DOWNLOAD DE RECIBO DE</p>
+            <p className="text-accent-ink">FAZER DOWNLOAD DE RECIBO DE</p>
             <div
                 onClick={() => lastPayments()}
                 className="float-end text-primary cursor-pointer"
             >
                 <b>ÚLTIMOS LEVANTAMENTOS EFETUADOS</b>
-                <FaAngleDoubleRight className="text-accent mt-1 ml-2 float-right" />
+                <FaAngleDoubleRight className="text-accent-ink mt-1 ml-2 float-right" />
             </div>
             <p className="text-primary font-bold text-4xl cursor-pointer flex">
                 <b>JANEIRO - SEMANA 1</b>{" "}
-                <FaCaretDown className="text-accent text-2xl mt-2 ml-2" />
+                <FaCaretDown className="text-accent-ink text-2xl mt-2 ml-2" />
             </p>
             <br />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -36,7 +36,7 @@ export default function ComissaoLast() {
                     <div className="flex justify-between">
                         <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
                             <div>
-                                <FaFileAlt className="text-accent text-4xl mt-1 mr-2" />
+                                <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                             </div>
                             <div className="text-white pr-4">
                                 <b>Ficha de Pagam...</b>
@@ -50,7 +50,7 @@ export default function ComissaoLast() {
                             </div>
                         </div>
                         <div>
-                            <MdOutlineFileDownload className="text-accent text-4xl float-right mt-4 mr-2" />
+                            <MdOutlineFileDownload className="text-accent-ink text-4xl float-right mt-4 mr-2" />
                         </div>
                     </div>
                 </div>
@@ -66,7 +66,7 @@ export default function ComissaoLast() {
                         <div className="flex mb-4 justify-between">
                             <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
                                 <div>
-                                    <FaFileAlt className="text-accent text-4xl mt-1 mr-2" />
+                                    <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
                                 <div className="text-primary pr-2">
                                     <b>Ficha de Pagam...</b>
@@ -82,13 +82,13 @@ export default function ComissaoLast() {
                                 </div>
                             </div>
                             <div>
-                                <MdOutlineFileDownload className="text-accent text-4xl float-right mt-4 mr-2" />
+                                <MdOutlineFileDownload className="text-accent-ink text-4xl float-right mt-4 mr-2" />
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
                             <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
                                 <div>
-                                    <FaFileAlt className="text-accent text-4xl mt-1 mr-2" />
+                                    <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
                                 <div className="text-primary pr-2">
                                     <b>Ficha de Pagam...</b>
@@ -104,13 +104,13 @@ export default function ComissaoLast() {
                                 </div>
                             </div>
                             <div>
-                                <MdOutlineFileDownload className="text-accent text-4xl float-right mt-4 mr-2" />
+                                <MdOutlineFileDownload className="text-accent-ink text-4xl float-right mt-4 mr-2" />
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
                             <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
                                 <div>
-                                    <FaFileAlt className="text-accent text-4xl mt-1 mr-2" />
+                                    <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
                                 <div className="text-primary pr-2">
                                     <b>Ficha de Pagam...</b>
@@ -126,13 +126,13 @@ export default function ComissaoLast() {
                                 </div>
                             </div>
                             <div>
-                                <MdOutlineFileDownload className="text-accent text-4xl float-right mt-4 mr-2" />
+                                <MdOutlineFileDownload className="text-accent-ink text-4xl float-right mt-4 mr-2" />
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
                             <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
                                 <div>
-                                    <FaFileAlt className="text-accent text-4xl mt-1 mr-2" />
+                                    <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
                                 <div className="text-primary pr-2">
                                     <b>Ficha de Pagam...</b>
@@ -148,14 +148,14 @@ export default function ComissaoLast() {
                                 </div>
                             </div>
                             <div>
-                                <MdOutlineFileDownload className="text-accent text-4xl float-right mt-4 mr-2" />
+                                <MdOutlineFileDownload className="text-accent-ink text-4xl float-right mt-4 mr-2" />
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <p onClick={() => prevPage()} className="text-right pt-8 pb-8 text-accent uppercase font-bold cursor-pointer">
+            <p onClick={() => prevPage()} className="text-right pt-8 pb-8 text-accent-ink uppercase font-bold cursor-pointer">
                 Voltar ao Anterior
             </p>
         </>

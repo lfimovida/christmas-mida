@@ -36,7 +36,7 @@ const WeeklyDoughnutChart = ({ title, weeks, data, colors, hint = null, note = n
                     {hint && (
                         <InfoTip
                             label={`O que conta em "${title}"`}
-                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                             contentClassName="text-left font-normal"
                         >
                             {hint}
@@ -47,7 +47,7 @@ const WeeklyDoughnutChart = ({ title, weeks, data, colors, hint = null, note = n
             </div>
             {/* See Chart2: zeros with a cause say the cause. */}
             {note && (
-                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-500">{note}</p>
+                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-600">{note}</p>
             )}
             <div className="flex flex-wrap justify-center sm:justify-between gap-3 sm:gap-4 overflow-x-auto pb-2">
                 {data.map((value, index) => (

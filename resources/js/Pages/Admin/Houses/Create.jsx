@@ -389,7 +389,7 @@ export default function HousesCreate({ auth, agents }) {
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6">
                             <Link href={route("admin.houses.index")}>
-                                <button className="text-primary hover:text-accent font-medium flex items-center gap-2">
+                                <button className="text-primary hover:text-accent-ink font-medium flex items-center gap-2">
                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                                     </svg>

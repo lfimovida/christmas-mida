@@ -35,7 +35,7 @@ export default function RgpdProofModal({ rgpd, onClose }) {
             <div className="bg-white rounded-xl w-full max-w-3xl shadow-xl my-4" onClick={(e) => e.stopPropagation()} id="re-rgpd-proof">
                 <div className="flex justify-end gap-2 p-4 border-b border-gray-100 print:hidden">
                     <button type="button" onClick={() => window.print()} className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90">Imprimir / Guardar PDF</button>
-                    <button type="button" onClick={onClose} className="ml-1 text-gray-400 hover:text-gray-600" aria-label="Fechar"><FaTimes className="w-4 h-4" /></button>
+                    <button type="button" onClick={onClose} className="ml-1 text-neutral-600 hover:text-gray-600" aria-label="Fechar"><FaTimes className="w-4 h-4" /></button>
                 </div>
 
                 <div className="px-8 sm:px-12 pt-10 pb-8 text-gray-900">
@@ -45,8 +45,8 @@ export default function RgpdProofModal({ rgpd, onClose }) {
                     </div>
 
                     <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
-                        <span className="text-white text-xl font-extrabold">Prova de consentimento – </span>
-                        <span className="text-white text-xl font-medium">Processo N° {proof.process_number ?? "—"}</span>
+                        <span className="text-accent-foreground text-xl font-extrabold">Prova de consentimento – </span>
+                        <span className="text-accent-foreground text-xl font-medium">Processo N° {proof.process_number ?? "—"}</span>
                     </div>
 
                     <p className="mt-4 text-sm text-gray-500">
@@ -64,7 +64,7 @@ export default function RgpdProofModal({ rgpd, onClose }) {
 
                     <h4 className="mt-5 text-base font-bold">2. Identificação do Titular dos Dados Consentidos:</h4>
                     <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">Proprietário do Imóvel</div>
+                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">Proprietário do Imóvel</div>
                         <dl>
                             <Row label="Nome" value={proof.client_name} />
                             <Row label="NIF" value={proof.client_nif} />
@@ -75,7 +75,7 @@ export default function RgpdProofModal({ rgpd, onClose }) {
 
                     <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
                     <div className="mt-3 overflow-hidden rounded-xl border border-gray-100">
-                        <div className="flex bg-accent text-white text-sm font-bold">
+                        <div className="flex bg-accent text-accent-foreground text-sm font-bold">
                             <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
                             <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
                             <div className="w-1/4 px-4 py-3">Fundamento</div>
@@ -115,7 +115,7 @@ export default function RgpdProofModal({ rgpd, onClose }) {
 
                 <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl">
                     <p>Este registo serve como prova do consentimento dado pelo proprietário ao abrigo do RGPD</p>
-                    {processUrl && <p className="mt-1 text-[10px] text-gray-300 break-all">{processUrl}</p>}
+                    {processUrl && <p className="mt-1 text-[10px] text-neutral-600 break-all">{processUrl}</p>}
                 </div>
             </div>
         </div>,

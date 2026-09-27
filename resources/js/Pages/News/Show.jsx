@@ -20,7 +20,7 @@ export default function NewsShow({ auth, news }) {
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
                         <Link
                             href={route("homepage")}
-                            className="inline-flex items-center text-primary hover:text-accent mb-6"
+                            className="inline-flex items-center text-primary hover:text-accent-ink mb-6"
                         >
                             <FaArrowLeft className="mr-2" />
                             Voltar

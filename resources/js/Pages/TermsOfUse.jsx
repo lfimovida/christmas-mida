@@ -183,10 +183,10 @@ export default function TermsOfUsePage() {
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">9. Protecção de Dados</h2>
                                 <p className="text-gray-700 leading-relaxed mb-4">
-                                    O tratamento dos seus dados pessoais é realizado em conformidade com o Regulamento Geral sobre a Protecção de Dados (RGPD) e a legislação portuguesa aplicável. Para mais informações, consulte a nossa <Link href={route("privacy-policy")} className="text-accent hover:underline">Política de Privacidade</Link>.
+                                    O tratamento dos seus dados pessoais é realizado em conformidade com o Regulamento Geral sobre a Protecção de Dados (RGPD) e a legislação portuguesa aplicável. Para mais informações, consulte a nossa <Link href={route("privacy-policy")} className="text-accent-ink hover:underline">Política de Privacidade</Link>.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
-                                    A utilização de cookies e tecnologias semelhantes encontra-se regulada na <Link href={route("cookies")} className="text-accent hover:underline">Política de Cookies</Link> disponível no website.
+                                    A utilização de cookies e tecnologias semelhantes encontra-se regulada na <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link> disponível no website.
                                 </p>
                             </section>
 
@@ -244,10 +244,10 @@ export default function TermsOfUsePage() {
                                     Nos termos da legislação aplicável, em caso de litígio, pode recorrer aos seguintes mecanismos:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><strong>Centro Nacional de Informação e Arbitragem de Conflitos de Consumo (CNIACC):</strong> pode apresentar reclamações através do <a href="https://www.arbitragemdeconsumo.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Centro de Arbitragem de Conflitos de Consumo</a></li>
-                                    <li><strong>Livro de Reclamações Eletrónico:</strong> pode apresentar reclamações através do <a href="https://www.livroreclamacoes.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Livro de Reclamações Online</a></li>
-                                    <li><strong>Autoridade de Supervisão de Seguros e Fundos de Pensões (ASF):</strong> pode contactar a <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Autoridade de Supervisão de Seguros e Fundos de Pensões</a> (quando aplicável)</li>
-                                    <li><strong>Banco de Portugal:</strong> <a href="https://www.bportugal.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Banco de Portugal</a>, no âmbito dos serviços de intermediação de crédito (quando aplicável)</li>
+                                    <li><strong>Centro Nacional de Informação e Arbitragem de Conflitos de Consumo (CNIACC):</strong> pode apresentar reclamações através do <a href="https://www.arbitragemdeconsumo.org" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">Centro de Arbitragem de Conflitos de Consumo</a></li>
+                                    <li><strong>Livro de Reclamações Eletrónico:</strong> pode apresentar reclamações através do <a href="https://www.livroreclamacoes.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">Livro de Reclamações Online</a></li>
+                                    <li><strong>Autoridade de Supervisão de Seguros e Fundos de Pensões (ASF):</strong> pode contactar a <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">Autoridade de Supervisão de Seguros e Fundos de Pensões</a> (quando aplicável)</li>
+                                    <li><strong>Banco de Portugal:</strong> <a href="https://www.bportugal.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">Banco de Portugal</a>, no âmbito dos serviços de intermediação de crédito (quando aplicável)</li>
                                 </ul>
                             </section>
 
@@ -273,7 +273,7 @@ export default function TermsOfUsePage() {
                                     <p className="text-gray-700 mb-2"><strong>GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA</strong></p>
                                     <p className="text-gray-700 mb-2"><strong>NIPC:</strong> 515326720</p>
                                     <p className="text-gray-700 mb-2"><strong>Morada:</strong> Rua Padre Américo, nº 300 - 5000-761 Vila Cova, Vila Real, Portugal</p>
-                                    <p className="text-gray-700"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
+                                    <p className="text-gray-700"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a></p>
                                 </div>
                             </section>
                         </div>

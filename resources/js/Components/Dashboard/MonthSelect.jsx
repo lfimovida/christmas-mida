@@ -74,7 +74,7 @@ const MonthSelect = ({ onRangeSelect, className }) => {
             {show && (
                 <div className="absolute z-50 bg-white p-4">
                     {months.map((item) => (
-                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent">
+                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent-ink">
                             {item.label}
                         </p>
                     ))}

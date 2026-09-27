@@ -66,7 +66,7 @@ export default function Schedule({ auth, schedules }) {
                                                         schedule.status === 'completed' 
                                                             ? 'text-green-700' 
                                                             : schedule.status === 'cancelled' 
-                                                            ? 'text-gray-400 line-through' 
+                                                            ? 'text-neutral-600 line-through' 
                                                             : 'text-gray-900'
                                                     }`}>
                                                         {schedule.title}
@@ -146,7 +146,7 @@ export default function Schedule({ auth, schedules }) {
                         ) : (
                             <div className="text-center py-12">
                                 <p className="text-gray-500 text-lg mb-2">Nenhum agendamento disponível</p>
-                                <p className="text-gray-400 text-sm">Os seus agendamentos aparecerão aqui quando forem criados.</p>
+                                <p className="text-neutral-600 text-sm">Os seus agendamentos aparecerão aqui quando forem criados.</p>
                             </div>
                         )}
                     </div>

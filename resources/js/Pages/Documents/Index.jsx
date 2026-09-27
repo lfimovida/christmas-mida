@@ -152,7 +152,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                         </a>
                                                         <Link
                                                             href={route("documents.edit", item.id)}
-                                                            className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                            className="bg-accent text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Editar
                                                         </Link>
@@ -190,7 +190,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                 <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="text-gray-400 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-gray-600"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />

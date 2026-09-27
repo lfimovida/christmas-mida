@@ -279,7 +279,7 @@ export default function AboutUsPage() {
                 {/* Contact Form Section */}
                 <section id="contact" ref={contactFormRef} className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 bg-secondary">
                     <div className="max-w-2xl mx-auto">
-                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-accent mb-8 sm:mb-10 md:mb-12 text-center">
+                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-accent-ink mb-8 sm:mb-10 md:mb-12 text-center">
                             Fale Connosco
                         </h2>
 
@@ -412,17 +412,17 @@ export default function AboutUsPage() {
                             </p>
                             <p>
                                 <span className="font-semibold">Email:</span>{" "}
-                                <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a>
+                                <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>
                             </p>
                             <p>
                                 <span className="font-semibold">Telefone:</span>{" "}
-                                <a href="tel:+351912653866" className="text-accent hover:underline">+351 912 653 866</a>
+                                <a href="tel:+351912653866" className="text-accent-ink hover:underline">+351 912 653 866</a>
                             </p>
                         </div>
                         <div className="mt-6 sm:mt-8 pt-6 border-t border-neutral-300 space-y-3 text-xs sm:text-sm text-neutral-600 leading-relaxed">
                             <p>
                                 O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
-                                <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">https://www.asf.com.pt</a>
+                                <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent-ink hover:underline">https://www.asf.com.pt</a>
                             </p>
                             <p>O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.</p>
                             <p className="italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>

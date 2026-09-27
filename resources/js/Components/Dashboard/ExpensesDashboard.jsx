@@ -68,7 +68,7 @@ export default function ExpensesDashboard({ resultados }) {
                         <span className="flex text-xs mr-1 text-primary whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Entradas
                         </span>
-                        <span className="flex text-xs mr-1 text-accent whitespace-nowrap">
+                        <span className="flex text-xs mr-1 text-accent-ink whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Despesas
                         </span>
                     </div>
@@ -104,7 +104,7 @@ export default function ExpensesDashboard({ resultados }) {
                         <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                             Total de Gastos deste Mês
                         </p>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent-ink break-words">
                             {totalGastos.toLocaleString("de-DE")}€
                         </p>
                         {variacaoGastos !== 0 && (
@@ -118,7 +118,7 @@ export default function ExpensesDashboard({ resultados }) {
                         <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                             Total de Entradas deste Mês
                         </p>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent-ink break-words">
                             {totalEntradas.toLocaleString("de-DE")}€
                         </p>
                         {variacaoEntradas !== 0 && (
@@ -139,7 +139,7 @@ export default function ExpensesDashboard({ resultados }) {
                                         key={index + 1}
                                         className="pt-0 pl-0 p-2 sm:p-4 fill-white"
                                     >
-                                        <div className="bg-accent text-center text-white shadow-md p-2 sm:p-3">
+                                        <div className="bg-accent text-center text-accent-foreground shadow-md p-2 sm:p-3">
                                             <p className="flex justify-center">
                                                 {item.icon}
                                             </p>

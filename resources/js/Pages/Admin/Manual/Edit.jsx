@@ -21,7 +21,7 @@ export default function ManualEdit({ auth, article, categories, roles }) {
                         <div className="mb-6">
                             <Link
                                 href={route("admin.manual.index")}
-                                className="text-primary hover:text-accent font-medium flex items-center gap-2"
+                                className="text-primary hover:text-accent-ink font-medium flex items-center gap-2"
                             >
                                 <ArrowLeft className="w-5 h-5" />
                                 Voltar

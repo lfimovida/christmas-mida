@@ -283,7 +283,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                         <div className="flex justify-center p-4 pb-14">
                             <button
                                 onClick={onClose}
-                                className="px-6 uppercase py-2 bg-accent text-white font-bold rounded-full hover:bg-accent-hover transition"
+                                className="px-6 uppercase py-2 bg-accent text-accent-foreground font-bold rounded-full hover:bg-accent-hover transition"
                             >
                                 Voltar
                             </button>

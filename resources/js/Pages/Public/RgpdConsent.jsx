@@ -160,7 +160,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     algum em falta — o NIF, tipicamente, que é o que o titular vem
                                     cá dar. Dizê-lo aqui evita que o campo vazio seja descoberto só
                                     ao carregar no botão. */}
-                                <p className="mt-1 text-sm text-neutral-500">
+                                <p className="mt-1 text-sm text-neutral-600">
                                     Confirma os teus dados e preenche o que estiver em falta.
                                 </p>
 
@@ -179,7 +179,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
                                                 {missing && (
-                                                    <span className="rounded-full bg-[#E2A90C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                                    <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-foreground">
                                                         Em falta
                                                     </span>
                                                 )}
@@ -208,8 +208,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 placeholder={field.placeholder}
                                                 className={
                                                     missing
-                                                        ? "w-3/5 rounded-md border border-[#E2A90C] bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]"
-                                                        : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"
+                                                        ? "w-3/5 rounded-md border border-accent bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent"
+                                                        : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-accent focus:text-black focus:outline-none focus:ring-0"
                                                 }
                                             />
                                         </div>
@@ -232,7 +232,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Lista de documentos que vais consentir que tratemos:
                                 </p>
                                 <div className="mt-3">
-                                    <span className="inline-block rounded-t-lg bg-[#E2A90C] px-4 py-1.5 text-xs font-bold text-white">
+                                    <span className="inline-block rounded-t-lg bg-accent px-4 py-1.5 text-xs font-bold text-accent-foreground">
                                         Documentos Abrangidos
                                     </span>
                                     {scopeDocuments.length > 0 ? (
@@ -247,7 +247,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             ))}
                                         </ul>
                                     ) : (
-                                        <div className="rounded-b-xl rounded-tr-xl bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-500">
+                                        <div className="rounded-b-xl rounded-tr-xl bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-600">
                                             Os documentos necessários serão indicados no pedido de documentação.
                                         </div>
                                     )}
@@ -255,7 +255,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         num ecrã de autorização lê-se como uma lista de coisas em
                                         falta — e o cliente não pode ter falhado nada: o pedido só
                                         sai depois de todos os titulares assinarem. */}
-                                    <p className="mt-2 text-sm text-neutral-500">
+                                    <p className="mt-2 text-sm text-neutral-600">
                                         Vamos pedir-te estes documentos depois de autorizares.
                                     </p>
                                 </div>
@@ -270,7 +270,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="checkbox"
                                             checked={data.terms_accepted}
                                             onChange={(e) => setData("terms_accepted", e.target.checked)}
-                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent"
                                         />
                                         <span className="text-sm leading-relaxed text-neutral-600">
                                             Li e aceito as{" "}
@@ -278,7 +278,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 href={route("terms-of-use")}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="font-bold text-[#E2A90C] underline"
+                                                className="font-bold text-accent-ink underline"
                                             >
                                                 Condições gerais de utilização
                                             </a>{" "}
@@ -287,7 +287,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 href={route("privacy-policy")}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="font-bold text-[#E2A90C] underline"
+                                                className="font-bold text-accent-ink underline"
                                             >
                                                 Política de Privacidade
                                             </a>{" "}
@@ -302,7 +302,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="checkbox"
                                             checked={data.marketing_consent}
                                             onChange={(e) => setData("marketing_consent", e.target.checked)}
-                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent"
                                         />
                                         <span className="text-sm leading-relaxed text-neutral-600">
                                             Autorizo o Grupo L&amp;F a utilizar as minhas informações de contacto
@@ -343,7 +343,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Não há ligação de cancelamento em rodapé de email nenhum. */}
                                 <p className="mt-4 text-sm text-neutral-600">
                                     Poderás{" "}
-                                    <span className="font-bold text-[#E2A90C]">retirar o teu consentimento</span>{" "}
+                                    <span className="font-bold text-accent-ink">retirar o teu consentimento</span>{" "}
                                     através do email de confirmação ou contactando o consultor responsável pelo
                                     teu processo.
                                 </p>
@@ -353,14 +353,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         type="button"
                                         onClick={handleReject}
                                         disabled={processing}
-                                        className="text-base text-[#E2A90C] underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="text-base text-accent-ink underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         Não autorizo
                                     </button>
                                     <button
                                         type="submit"
                                         disabled={processing || !data.terms_accepted}
-                                        className="rounded-full bg-[#E2A90C] px-9 py-3 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="rounded-full bg-accent px-9 py-3 text-base font-bold text-black transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {processing ? "A registar…" : "Autorizar e avançar"}
                                     </button>
@@ -468,7 +468,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
 
                             {/* Retirada do consentimento (RGPD Art. 7.3) */}
                             <div className="mx-auto mt-7 max-w-xl text-center">
-                                <p className="text-xs leading-relaxed text-neutral-500">
+                                <p className="text-xs leading-relaxed text-neutral-600">
                                     Já não pretendes que tratemos os teus dados? Podes retirar
                                     o teu consentimento. Esta ação é irreversível e cancela o
                                     processo de financiamento.
@@ -476,14 +476,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 <button
                                     type="button"
                                     onClick={() => setWithdrawModalOpen(true)}
-                                    className="mt-4 inline-block rounded-full border border-[#E2A90C] px-6 py-2 text-sm font-bold text-[#E2A90C] hover:bg-[#E2A90C] hover:text-black transition-colors"
+                                    className="mt-4 inline-block rounded-full border border-accent px-6 py-2 text-sm font-bold text-accent-ink hover:bg-accent hover:text-black transition-colors"
                                 >
                                     Retirar consentimento
                                 </button>
                             </div>
 
                             {signedAt && (
-                                <p className="mt-10 text-sm text-neutral-400">
+                                <p className="mt-10 text-sm text-neutral-600">
                                     Registado em {formatDate(signedAt)}
                                 </p>
                             )}
@@ -509,7 +509,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 consultor para iniciar um novo processo.</>)}
                             </p>
                             {rejectedAt && (
-                                <p className="mt-6 text-sm text-neutral-400">
+                                <p className="mt-6 text-sm text-neutral-600">
                                     Recusada em {formatDate(rejectedAt)}
                                 </p>
                             )}
@@ -553,7 +553,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             processo de financiamento será cancelado e os teus dados pessoais e
                             documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
                         </p>
-                        <p className="mb-4 text-xs leading-relaxed text-neutral-500">
+                        <p className="mb-4 text-xs leading-relaxed text-neutral-600">
                             Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento).
                         </p>
                         <form onSubmit={submitWithdrawal}>
@@ -564,7 +564,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 placeholder="NIF (9 dígitos)"
                                 value={withdrawForm.data.nif}
                                 onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
-                                className="w-full rounded-full bg-[#E6E6E6] px-6 py-3 text-center text-sm text-black placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]"
+                                className="w-full rounded-full bg-[#E6E6E6] px-6 py-3 text-center text-sm text-black placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent"
                                 required
                                 autoFocus
                             />

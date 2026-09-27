@@ -97,7 +97,7 @@ export default function CEODebugCommissionList({
             {/* Quick Actions */}
             <div className="flex justify-end">
                 <a href={route('cancellation-debt.import')}>
-                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                    <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                         <AlertCircle size={14} className="mr-1" />
                         Importar Dívida de Cancelados
                     </Button>
@@ -125,7 +125,7 @@ export default function CEODebugCommissionList({
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm text-green-600 font-medium">Comissão Líquida Total</p>
+                                    <p className="text-sm text-green-700 font-medium">Comissão Líquida Total</p>
                                     <p className="text-2xl font-bold text-green-900 mt-1">
                                         {formatarCurrency(aggregatedTotals.total_net_amount || 0)}
                                     </p>
@@ -153,7 +153,7 @@ export default function CEODebugCommissionList({
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <p className="text-sm text-orange-600 font-medium">Total API</p>
+                                    <p className="text-sm text-orange-700 font-medium">Total API</p>
                                     <p className="text-2xl font-bold text-orange-900 mt-1">
                                         {formatarCurrency(aggregatedTotals.total_api || 0)}
                                     </p>
@@ -208,7 +208,7 @@ export default function CEODebugCommissionList({
 
                         {/* Search */}
                         <div className="relative">
-                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
+                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-600" size={18} />
                             <input
                                 type="text"
                                 placeholder="Pesquisar por nome, email ou mês/ano..."
@@ -261,7 +261,7 @@ export default function CEODebugCommissionList({
                 {filteredCommissions.length === 0 ? (
                     <Card className="border-0 shadow-xl rounded-3xl">
                         <CardContent className="p-12 text-center">
-                            <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
+                            <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
                             <p className="text-slate-600">Nenhuma comissão encontrada</p>
                         </CardContent>
                     </Card>
@@ -312,7 +312,7 @@ export default function CEODebugCommissionList({
                                             </div>
                                             <div>
                                                 <p className="text-xs text-gray-600">Valor Líquido</p>
-                                                <p className="font-bold text-green-600">
+                                                <p className="font-bold text-green-700">
                                                     {formatarCurrency(commission.net_amount)}
                                                 </p>
                                             </div>
@@ -336,7 +336,7 @@ export default function CEODebugCommissionList({
                                             </div>
                                             <div>
                                                 <p className="text-xs text-gray-600">Bónus a Receber</p>
-                                                <p className="font-bold text-green-600">
+                                                <p className="font-bold text-green-700">
                                                     {formatarCurrency(commission.bonus_receivable)}
                                                 </p>
                                             </div>
@@ -358,7 +358,7 @@ export default function CEODebugCommissionList({
                                                 </Button>
                                             </ViewMoreCommission>
                                             <a href={route('cancellation-debt.page', commission.user_id)}>
-                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                                                <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                                                     <AlertCircle size={14} className="mr-1" />
                                                     Gestão de cancelados
                                                 </Button>
@@ -384,7 +384,7 @@ export default function CEODebugCommissionList({
                                         ? 'bg-primary text-white'
                                         : link.url
                                             ? 'bg-white border border-gray-300 hover:bg-gray-100'
-                                            : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                            : 'bg-gray-100 text-neutral-600 cursor-not-allowed'
                                 }`}
                                 dangerouslySetInnerHTML={{ __html: link.label }}
                             />

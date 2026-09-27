@@ -166,7 +166,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                         to. */}
                     <button
                         onClick={openHistory}
-                        className="text-sm font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+                        className="text-sm font-medium text-accent-ink hover:underline whitespace-nowrap shrink-0"
                     >
                         Meses anteriores »
                     </button>
@@ -322,14 +322,14 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                     never rolled up, so there it changes nothing. */}
                                 {showBasis && (
                                     <p className="text-xs font-medium text-primary mt-1 inline-flex items-center gap-1">
-                                        <BasisIcon size={10} className="text-accent" />
+                                        <BasisIcon size={10} className="text-accent-ink" />
                                         {basisLabel}
                                     </p>
                                 )}
                             </div>
                             <button
                                 onClick={() => setHistoryOpen(false)}
-                                className="text-gray-400 hover:text-gray-700 text-2xl leading-none"
+                                className="text-neutral-600 hover:text-gray-700 text-2xl leading-none"
                                 aria-label="Fechar"
                             >
                                 ×
@@ -338,9 +338,9 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
 
                         <div className="px-5 py-4 max-h-[70vh] overflow-y-auto">
                             {historyLoading || history === null ? (
-                                <div className="py-12 text-center text-sm text-gray-400">A carregar histórico…</div>
+                                <div className="py-12 text-center text-sm text-neutral-600">A carregar histórico…</div>
                             ) : history.length === 0 ? (
-                                <div className="py-12 text-center text-sm text-gray-400">Sem histórico disponível.</div>
+                                <div className="py-12 text-center text-sm text-neutral-600">Sem histórico disponível.</div>
                             ) : (
                                 <div className="flex flex-col gap-5">
                                     {history.map((m) => {
@@ -349,7 +349,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                             <div key={`${m.year}-${m.month}`}>
                                                 <h3 className="text-sm font-bold text-primary mb-2">{m.label}</h3>
                                                 {top3.length === 0 ? (
-                                                    <p className="text-xs text-gray-400 pl-1">Sem produção registada.</p>
+                                                    <p className="text-xs text-neutral-600 pl-1">Sem produção registada.</p>
                                                 ) : (
                                                     <div className="flex flex-col gap-1.5">
                                                         {top3.map((item) => (

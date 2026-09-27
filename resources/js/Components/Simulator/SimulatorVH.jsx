@@ -223,7 +223,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     className={`cursor-pointer font-bold ${
                                         numPessoas == 2
                                             ? "bg-primary text-white"
-                                            : "bg-gray-100 text-gray-400"
+                                            : "bg-gray-100 text-neutral-600"
                                     } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
                                 >
                                     2 Pessoas Seguras
@@ -233,13 +233,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 className={`${
                                     numPessoas == 2
                                         ? "bg-primary  text-white"
-                                        : "bg-gray-100 text-gray-400"
+                                        : "bg-gray-100 text-neutral-600"
                                 } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
                             >
                                 <DateInput
                                     name="dataNascimento2"
                                     title="Data de nascimento da 2º Pessoa Segura"
-                                    titleColor={numPessoas == 2 ? "text-white" : "text-gray-300"}
+                                    titleColor={numPessoas == 2 ? "text-white" : "text-neutral-600"}
                                     className={`!bg-white !text-primary p-4 uppercase border-2 border-white ${
                                         formData.dataNascimento2 !== "" && "font-semibold"
                                     }`}
@@ -251,7 +251,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <TextInput
                                     name="nome2"
                                     title="Nome da 2º Pessoa Segura"
-                                    titleColor={numPessoas == 2 ? "text-white" : "text-gray-300"}
+                                    titleColor={numPessoas == 2 ? "text-white" : "text-neutral-600"}
                                     className={`!bg-white !text-primary p-4 uppercase border-2 border-white font-semibold`}
                                     value={formData.nome2}
                                     onChange={handleInputChange}
@@ -276,7 +276,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                                 styleDefault={`bg-gray-200 ${
                                                     isActive
                                                         ? "bg-lf-blue text-white"
-                                                        : "text-gray-400"
+                                                        : "text-neutral-600"
                                                 }`}
                                                 label={label}
                                                 value={label === "Sim"}
@@ -467,7 +467,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     </div>
                                 );
                             })}
-                            <div className="w-full mt-4 pb-2 text-accent flex justify-between ">
+                            <div className="w-full mt-4 pb-2 text-accent-ink flex justify-between ">
                                 <div>
                                     <span>
                                         Para uma maior proteção aconselhamos que subscreva a
@@ -672,7 +672,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                 setLoading(false);
                             }}
-                            className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-lf-blue text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             Simular
                         </Button>

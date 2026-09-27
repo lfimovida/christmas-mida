@@ -18,7 +18,7 @@ const markdownComponents = {
             <a
                 {...props}
                 {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                className="text-accent underline underline-offset-2"
+                className="text-accent-ink underline underline-offset-2"
             />
         );
     },

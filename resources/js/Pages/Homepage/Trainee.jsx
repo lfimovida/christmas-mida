@@ -7,7 +7,7 @@ export default function TraineeHomepage({ auth }) {
         <HomepageLayout auth={auth}>
             {/* Section 1: Academy Features (XD: "NAVEGA AQUI") */}
             <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
-                <span className="text-xs font-normal text-accent">
+                <span className="text-xs font-normal text-accent-ink">
                     Bem-vindo à Academia da L&F
                 </span>
                 <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[42px] text-primary">
@@ -28,7 +28,7 @@ export default function TraineeHomepage({ auth }) {
 
             {/* Section 2: Mock Consultant Features */}
             <section className="py-10 flex flex-col items-center rounded-lg">
-                <span className="text-xs font-normal text-accent">
+                <span className="text-xs font-normal text-accent-ink">
                     Praticar como Consultor
                 </span>
                 <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[42px] text-primary">

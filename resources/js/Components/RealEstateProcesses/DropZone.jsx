@@ -47,7 +47,7 @@ export default function DropZone({ onDrop, draggedOverZone, setDraggedOverZone, 
                 {canClose && COMPLETED_TARGETS.map((t) => (
                     <Target key={t.type} type={t.type} label={t.label} onDrop={onDrop} onDragOver={(over) => setDraggedOverZone(over ? t.type : null)} isDraggingOver={draggedOverZone === t.type}>
                         <div className={`w-full aspect-square rounded-3xl flex items-center justify-center ${t.type === "escriturado" ? "bg-white shadow-below" : "bg-black"}`}>
-                            {t.type === "escriturado" && <FaStar className="w-10 h-10 text-accent" />}
+                            {t.type === "escriturado" && <FaStar className="w-10 h-10 text-accent-ink" />}
                             {t.type === "recusado" && <FaTimes className="w-10 h-10 text-white" />}
                             {t.type === "nao-qualificado" && <FaExclamationTriangle className="w-10 h-10 text-white" />}
                         </div>

@@ -123,7 +123,11 @@ createInertiaApp({
 
             ;
     },
+    // Dourado da marca: é a única indicação de carregamento das listas (os
+    // dados vêm por props) e o cinzento #4B5563 dava 2,1:1 sobre o cabeçalho
+    // escuro. showSpinner dá um segundo sinal em ligações lentas (LF-100369).
     progress: {
-        color: '#4B5563',
+        color: '#EAB849',
+        showSpinner: true,
     },
 });

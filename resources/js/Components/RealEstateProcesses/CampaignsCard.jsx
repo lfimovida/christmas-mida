@@ -140,9 +140,9 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
-                    Campanhas <span className="text-gray-400 font-normal text-base">({campaigns.length})</span>
+                    Campanhas <span className="text-neutral-600 font-normal text-base">({campaigns.length})</span>
                 </h3>
-                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
             </div>
@@ -165,7 +165,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                         <button
                             type="button"
                             onClick={startCreate}
-                            className="w-full sm:w-auto text-xs font-bold text-white px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
+                            className="w-full sm:w-auto text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                         >
                             <FaPlus className="w-3 h-3" />
                             Registar campanha
@@ -243,7 +243,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                             </label>
                             <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
                                 <button type="button" onClick={() => setForm(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                <button type="button" onClick={save} disabled={busy} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                <button type="button" onClick={save} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
                                     {busy ? "A guardar…" : "Guardar"}
                                 </button>
                             </div>
@@ -268,10 +268,10 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             </span>
                                             {canWrite && (
                                                 <>
-                                                    <button type="button" onClick={() => startEdit(c)} className="text-gray-400 hover:text-accent p-1" title="Editar campanha" aria-label={`Editar a campanha ${c.name}`}>
+                                                    <button type="button" onClick={() => startEdit(c)} className="text-neutral-600 hover:text-accent-ink p-1" title="Editar campanha" aria-label={`Editar a campanha ${c.name}`}>
                                                         <FaPen className="w-3.5 h-3.5" />
                                                     </button>
-                                                    <button type="button" onClick={() => remove(c)} className="text-gray-400 hover:text-red-600 p-1" title="Remover campanha" aria-label={`Remover a campanha ${c.name}`}>
+                                                    <button type="button" onClick={() => remove(c)} className="text-neutral-600 hover:text-red-600 p-1" title="Remover campanha" aria-label={`Remover a campanha ${c.name}`}>
                                                         <FaTrash className="w-3.5 h-3.5" />
                                                     </button>
                                                 </>
@@ -281,19 +281,19 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
 
                                     <dl className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2 text-sm">
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-gray-400">Investimento</dt>
+                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Investimento</dt>
                                             <dd className="font-bold text-black">{c.investment_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-gray-400">Início</dt>
+                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Início</dt>
                                             <dd className="text-gray-700">{c.starts_at_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-gray-400">Fim</dt>
+                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Fim</dt>
                                             <dd className="text-gray-700">{c.ends_at_formatted || "—"}</dd>
                                         </div>
                                         <div>
-                                            <dt className="text-[11px] uppercase tracking-wide text-gray-400">Leads</dt>
+                                            <dt className="text-[11px] uppercase tracking-wide text-neutral-600">Leads</dt>
                                             <dd className="font-bold text-black">{c.leads_count}</dd>
                                         </div>
                                     </dl>
@@ -310,7 +310,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                     <li key={l.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                                                         <span className="font-bold text-black break-words">{l.name}</span>
                                                         <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">{l.status_label}</span>
-                                                        <span className="text-xs text-gray-400">{l.created_at_formatted}</span>
+                                                        <span className="text-xs text-neutral-600">{l.created_at_formatted}</span>
                                                     </li>
                                                 ))}
                                             </ul>
@@ -332,7 +332,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 <button
                                                     type="button"
                                                     onClick={() => setLeadFor(c.id)}
-                                                    className="text-xs font-bold text-white px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
+                                                    className="text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                                                 >
                                                     <FaUserPlus className="w-3 h-3" />
                                                     Registar lead desta campanha
@@ -354,7 +354,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 <textarea rows={2} value={lead.notes} onChange={(e) => setLead({ ...lead, notes: e.target.value })} placeholder="Notas (opcional)" className="w-full rounded-xl bg-white border-none text-sm resize-y focus:ring-2 focus:ring-accent" />
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
                                                     <button type="button" onClick={() => setLeadFor(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                                    <button type="button" onClick={() => saveLead(c.id)} disabled={busy} className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                                    <button type="button" onClick={() => saveLead(c.id)} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
                                                         {busy ? "A registar…" : "Registar lead"}
                                                     </button>
                                                 </div>
