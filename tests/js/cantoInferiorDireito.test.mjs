@@ -51,8 +51,28 @@ writeFileSync(
     `import { createRoot } from 'react-dom/client';
      import Page from '${join(root, 'tests/js/fixtures/cookieNoticeFixedPage.jsx')}';
      window.route = (name) => '/__route__/' + name;
+     const q = new URLSearchParams(location.search);
+     // LF-1424 — \`?conversas\`: um histórico CHEIO (25 conversas, e cada uma
+     // abre com 60 mensagens), servido por um axios falso. Sem utilizador a
+     // Mida não pede a lista e a gaveta ficava vazia — e o que se mede é
+     // justamente que uma lista (ou conversa) comprida não empurra o compositor.
+     if (q.has('conversas')) {
+         const conversas = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, title: 'Conversa de teste ' + (i + 1) }));
+         const mensagens = Array.from({ length: 60 }, (_, i) => ({
+             id: 'm' + i,
+             role: i % 2 ? 'assistant' : 'user',
+             content: 'Mensagem ' + (i + 1) + ' ' + 'texto '.repeat(5 + (i % 7) * 6),
+         }));
+         const ok = (data) => Promise.resolve({ data });
+         window.axios = {
+             get: (url) => (Number.isInteger(Number(url.split('/').pop()))
+                 ? ok({ conversation: { id: Number(url.split('/').pop()) }, messages: mensagens })
+                 : ok({ conversations: conversas })),
+             post: () => ok({ conversation: { id: 99 } }),
+         };
+     }
      createRoot(document.getElementById('app')).render(
-         <Page comToast={new URLSearchParams(location.search).has('toast')} />
+         <Page comToast={q.has('toast')} utilizador={q.has('conversas') ? 1 : undefined} />
      );`,
 );
 
@@ -116,9 +136,10 @@ const MIDA = 'button[aria-label="Abrir assistente Mida"]';
 const TOAST = '[data-sonner-toast]';
 const COMPOSITOR = 'textarea[placeholder="Escreva a sua mensagem…"]';
 
-async function abrir(largura, altura, { comToast = false, semAviso = false } = {}) {
+async function abrir(largura, altura, { comToast = false, semAviso = false, conversas = false } = {}) {
     const page = await browser.newPage({ viewport: { width: largura, height: altura } });
-    await page.goto(comToast ? `${urlBase}?toast=1` : urlBase, { waitUntil: 'load' });
+    const query = [comToast && 'toast=1', conversas && 'conversas=1'].filter(Boolean).join('&');
+    await page.goto(query ? `${urlBase}?${query}` : urlBase, { waitUntil: 'load' });
     await page.waitForSelector(AVISO);
     await page.waitForSelector(MIDA);
     if (semAviso) {
@@ -289,17 +310,41 @@ const CASOS_SHEET = [
     // LADO das mensagens e do compositor, não por cima): a gaveta não pode
     // roubar altura ao compositor nem ao piso das mensagens.
     { largura: 844, altura: 390, personalizar: false, piso: true, historico: true },
+    // LF-1424 (revisão) — o mesmo, com o histórico CHEIO: 25 conversas na
+    // gaveta e uma conversa de 60 mensagens aberta. Sem `contain: size` na
+    // gaveta, o mínimo do invólucro passava a ser a lista inteira e o
+    // compositor ia parar a 1037–1102 px, fora do ecrã. A 1366×768 também
+    // (acima do piso: a Sheet acaba no aviso).
+    { largura: 844, altura: 390, personalizar: false, piso: true, historico: true, conversas: true },
+    { largura: 1366, altura: 768, personalizar: false, piso: false, historico: true, conversas: true, avisoBaixo: true },
 ];
 
-for (const { largura, altura, personalizar, piso, historico = false } of CASOS_SHEET) {
-    const nome = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}${historico ? ' com o histórico aberto' : ''}`;
+for (const { largura, altura, personalizar, piso, historico = false, conversas = false, avisoBaixo = false } of CASOS_SHEET) {
+    const nome = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}${historico ? ' com o histórico aberto' : ''}${conversas ? ' (25 conversas, 60 mensagens)' : ''}`;
     await test(`${nome}: a Sheet da Mida guarda ≥ 40 % para mensagens e o compositor fica por cima do aviso`, async () => {
-        const page = await abrir(largura, altura);
+        const page = await abrir(largura, altura, { conversas });
         await abrirSheet(page, personalizar);
         if (historico) {
             await page.getByRole('button', { name: 'Ver histórico de conversas' }).click();
             await page.getByRole('complementary', { name: 'Histórico de conversas' }).waitFor();
             await page.waitForTimeout(300);
+        }
+        if (conversas) {
+            const gaveta = page.getByRole('complementary', { name: 'Histórico de conversas' });
+            await gaveta.getByRole('button', { name: 'Conversa de teste 3', exact: true }).click();
+            await page.getByText('Mensagem 60 ', { exact: false }).waitFor({ state: 'attached' });
+            await page.waitForTimeout(300);
+            // Âncora positiva: a gaveta está aberta com a lista inteira e a
+            // conversa longa carregou — senão o caso mediria uma gaveta vazia.
+            const cheio = await page.evaluate((COMPOSITOR) => {
+                const ta = document.querySelector(COMPOSITOR);
+                const aside = document.querySelector('aside[aria-label="Histórico de conversas"]');
+                return {
+                    conversas: aside ? aside.querySelectorAll('button[title]').length : 0,
+                    mensagens: ta.closest('form').previousElementSibling.children.length,
+                };
+            }, COMPOSITOR);
+            assert.deepStrictEqual(cheio, { conversas: 25, mensagens: 60 }, 'o histórico cheio está carregado');
         }
         const m = await medirSheet(page);
         console.log(
@@ -310,7 +355,13 @@ for (const { largura, altura, personalizar, piso, historico = false } of CASOS_S
 
         // Âncora positiva: o aviso está à vista e é grande o bastante para
         // apertar a Sheet (tira-lhe mais de um terço da janela).
-        assert.ok(m.avisoAltura > m.janela / 3, `o aviso está à vista e aperta (altura ${m.avisoAltura})`);
+        // Num ecrã largo o aviso é baixo (~110 px a 1366×768): aí a âncora é
+        // ele estar à vista e a Sheet ser mais curta que a janela por causa dele.
+        if (avisoBaixo) {
+            assert.ok(m.avisoAltura > 50 && m.sheetAltura < m.janela - 50, `o aviso está à vista e encurta a Sheet (aviso ${m.avisoAltura}, Sheet ${m.sheetAltura})`);
+        } else {
+            assert.ok(m.avisoAltura > m.janela / 3, `o aviso está à vista e aperta (altura ${m.avisoAltura})`);
+        }
 
         assert.ok(
             m.mensagens >= 0.4 * m.sheetAltura - 1,
