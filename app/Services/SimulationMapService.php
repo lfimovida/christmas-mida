@@ -301,9 +301,15 @@ class SimulationMapService
         $exact = [];
         $untyped = [];
         $byId = [];
+        // Banks (canonical) that have a live extra offer fitting this tab.
+        $hasExtraOffer = [];
         foreach ($fines as $fine) {
             $byId[$fine->id] = $fine;
-            $key = $fine->offer_label !== null && trim($fine->offer_label) !== ''
+            $isOffer = $fine->offer_label !== null && trim($fine->offer_label) !== '';
+            if ($isOffer && $fits($fine)) {
+                $hasExtraOffer[BankNameMatcher::canonical($fine->bank_name)] = true;
+            }
+            $key = $isOffer
                 ? 'offer:' . BankNameMatcher::normalize($fine->offer_label)
                 : BankNameMatcher::canonical($fine->bank_name);
             if ($key === '' || $key === 'offer:') {
@@ -323,37 +329,45 @@ class SimulationMapService
             if ($key === '' || $key === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
+            $bare = self::isBareBankHeader($column);
 
             // LF-100380: a column that records WHICH FINE filled it (LF-100233)
             // shows that FINE — this is what keeps two offers of the same bank
-            // apart. A recorded FINE that is gone (deleted, purged) leaves the
-            // column without one: the Mida draft already excludes it, and
-            // falling back by name would hand the client the OTHER offer's FINE.
-            // One of another scenario (a FINE applied to several tabs) is not
-            // this tab's FINE; that column falls back to the name, as before.
+            // apart. Only while that FINE is still of this column's bank and of
+            // this tab's scenario. A recorded FINE that is gone (deleted, purged)
+            // or was moved to another bank leaves an OFFER header («CGD – Obras»)
+            // without one — by name it would get the other offer's FINE (the
+            // Mida draft excludes a deleted one too); a header that is just the
+            // bank falls back by name, as before.
             $source = null;
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId !== null && $sourceId !== '') {
                 $source = $byId[(int) $sourceId] ?? null;
-                if ($source === null) {
+                // Moved to another bank since: for this column, as good as gone.
+                if ($source !== null && ! self::fineBelongsToColumn($source, $column)) {
+                    $source = null;
+                }
+                if ($source === null && ! $bare) {
                     continue;
                 }
-                if ($fits($source)) {
+                if ($source !== null && $fits($source)) {
                     $out[$column] = $source->id;
                     continue;
                 }
             }
 
-            // By name. The bank's own FINE (the main offer) only answers a
-            // column whose header is JUST the bank («CGD», «Caixa Geral de
-            // Depósitos»): a header with more («CGD – Obras») is an extra offer
-            // and only its own FINE, matched by the whole header, may fill it —
-            // with that FINE gone, or recorded under another scenario, the
-            // column has none, never the other offer's.
+            // By name: an extra offer's FINE by the whole header. The bank's
+            // main FINE answers a header that is just the bank, and — when the
+            // bank has no extra offer in this tab — any header of that bank, as
+            // before (hand-made «CGD/125.000» columns keep their FINE). With an
+            // extra offer in play, «CGD – Terreno» is not the main column, and
+            // the column of an extra offer recorded under another scenario
+            // never takes the main one.
             $offerKey = 'offer:' . BankNameMatcher::normalize($column);
             $isExtraOffer = $source !== null && $source->offer_label !== null;
+            $mainAllowed = ! $isExtraOffer && ($bare || empty($hasExtraOffer[$key]));
             $id = $exact[$offerKey] ?? $untyped[$offerKey]
-                ?? (! $isExtraOffer && self::isBareBankHeader($column) ? ($exact[$key] ?? $untyped[$key] ?? null) : null);
+                ?? ($mainAllowed ? ($exact[$key] ?? $untyped[$key] ?? null) : null);
             if ($id !== null) {
                 $out[$column] = $id;
             }
@@ -368,6 +382,26 @@ class SimulationMapService
      * Depósitos»), or — for a bank outside the alias table — a header whose whole
      * name is its identity.
      */
+    /**
+     * LF-100380 — whether a FINE still belongs to a map column: the same bank
+     * (canonically, or the header starting with the FINE's bank name — an
+     * extra offer of a bank outside the alias table), or the column of its own
+     * extra offer.
+     */
+    public static function fineBelongsToColumn(BankFine $fine, string $column): bool
+    {
+        if (BankNameMatcher::matches($fine->bank_name, $column)) {
+            return true;
+        }
+        $norm = BankNameMatcher::normalize($column);
+        if ($fine->offer_label !== null && BankNameMatcher::normalize($fine->offer_label) === $norm) {
+            return true;
+        }
+        $bank = BankNameMatcher::normalize($fine->bank_name);
+
+        return $bank !== '' && str_starts_with($norm, $bank . ' ');
+    }
+
     public static function isBareBankHeader(string $column): bool
     {
         $norm = BankNameMatcher::normalize($column);

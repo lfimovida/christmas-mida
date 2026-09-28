@@ -197,13 +197,16 @@ class FineReportWriter
         $excludedBanks = [];
         // Uma FINE expurgada (RGPD) já não sustenta nada: conta como apagada,
         // como no finesForScenario e na lista «FINEs submetidas».
-        $liveFineIds = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->pluck('id')->all();
-        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFineIds, &$excludedBanks) {
+        // LF-100380: e uma FINE que a GC passou para outro banco já não é a
+        // desta coluna (como no finesForScenario).
+        $liveFines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->get(['id', 'bank_name', 'offer_label'])->keyBy('id');
+        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFines, &$excludedBanks) {
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId === null || $sourceId === '') {
                 return true; // nunca teve FINE rastreada (mapa preenchido à mão) — não é um órfão
             }
-            if (in_array((int) $sourceId, $liveFineIds, true)) {
+            $source = $liveFines->get((int) $sourceId);
+            if ($source && SimulationMapService::fineBelongsToColumn($source, (string) ($bank['bank_name'] ?? ''))) {
                 return true;
             }
             $excludedBanks[] = (string) ($bank['bank_name'] ?? '');
@@ -728,7 +731,9 @@ PROMPT;
         }
         foreach ($byBank as $code => $names) {
             if ($code !== '' && count($names) > 1) {
-                $lines[] = 'Atenção: há ' . count($names) . ' propostas do mesmo banco (' . implode(' e ', array_map(fn ($n) => "«{$n}»", $names)) . '). Refere cada uma SEMPRE pelo nome exato da coluna.';
+                // Sem algarismos próprios: um número na linha passava a ser um
+                // número «do mapa» para o assertNumericProvenance (revisão r3 N3).
+                $lines[] = 'Atenção: há mais do que uma proposta do mesmo banco (' . implode(' e ', array_map(fn ($n) => "«{$n}»", $names)) . '). Refere cada uma SEMPRE pelo nome exato da coluna.';
             }
         }
         foreach ($banks as $bank) {

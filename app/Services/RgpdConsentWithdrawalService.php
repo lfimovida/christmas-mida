@@ -473,6 +473,18 @@ class RgpdConsentWithdrawalService
         // one delete covers both tables plus any file whose row is already gone.
         \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
 
+        // LF-100380: os nomes das ofertas a mais, lidos antes de serem
+        // apagados — para reduzir o banco escolhido pelo cliente, lá em baixo.
+        $offerBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereNotNull('offer_label')
+            ->get(['bank_name', 'offer_label'])
+            ->mapWithKeys(fn ($f) => [\App\Support\BankNameMatcher::normalize($f->offer_label) => $f->bank_name])
+            ->all();
+        $fineBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->pluck('bank_name')
+            ->map(fn ($name) => \App\Support\BankNameMatcher::normalize($name))
+            ->all();
+
         // `whereNull('purged_at')` as in purgeDocuments(): a second withdrawal
         // must not restamp a row that was already expurged.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -509,11 +521,23 @@ class RgpdConsentWithdrawalService
 
         // LF-100380: o banco escolhido pelo cliente é o cabeçalho da coluna, e
         // o de uma oferta a mais é texto livre da GC («CGD – obras da casa da
-        // Maria»). Fica só o banco — é esse o facto que se guarda.
+        // Maria»). Fica só o banco — é esse o facto que se guarda: o nome da
+        // FINE dessa oferta, o código de um banco conhecido, ou o marcador.
         $chosen = trim((string) $proposal->selected_bank_name);
-        if ($chosen !== '' && ! \App\Services\SimulationMapService::isBareBankHeader($chosen)) {
+        if ($chosen !== '' && ! isset(\App\Support\BankNameMatcher::lookup()[\App\Support\BankNameMatcher::normalize($chosen)])) {
+            $norm = \App\Support\BankNameMatcher::normalize($chosen);
+            $offerBank = collect($offerBanks)->first(fn ($bank, $label) => $label === $norm);
             $code = \App\Support\BankNameMatcher::canonical($chosen);
-            Proposal::whereKey($proposal->id)->update(['selected_bank_name' => $code !== '' ? $code : self::PURGED_PLACEHOLDER]);
+            $known = array_key_exists($code, \App\Support\BankNameMatcher::ALIASES);
+            $reduced = $offerBank ?: ($known ? $code : null);
+            // Um banco fora da tabela: fica quando é o nome de um banco de
+            // uma FINE do processo (o cabeçalho era o próprio banco).
+            if ($reduced === null && in_array($norm, $fineBanks, true)) {
+                $reduced = $chosen;
+            }
+            if ($reduced !== $chosen) {
+                Proposal::whereKey($proposal->id)->update(['selected_bank_name' => $reduced ?? self::PURGED_PLACEHOLDER]);
+            }
         }
     }
 

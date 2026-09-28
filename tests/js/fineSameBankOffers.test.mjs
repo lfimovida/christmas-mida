@@ -17,7 +17,7 @@ import { loadModule, loadPage, renderPage } from './renderPage.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
-    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex,
+    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex, fineBankOptions,
 } = await loadModule('lib/fineReview.js');
 const { simDraftFineNotice } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
@@ -72,11 +72,28 @@ test('coluna de destino: a FINE principal nunca escreve na coluna da outra ofert
     // Nova oferta cuja coluna já existe (sem proveniência): pelo cabeçalho.
     const manual = { banks: ['CGD', 'cgd – aquisição + obras'], expenses: {} };
     assert.equal(fineTargetColumnIndex(manual, 'CGD', { offerLabel: 'CGD – Aquisição + obras', fines }), 1);
-    // Revisão r2 L2: uma coluna de oferta que ficou sem FINE viva (apagada)
-    // continua a não ser a coluna principal — cria-se uma «CGD».
-    assert.equal(fineTargetColumnIndex({ banks: ['CGD – OBRAS'], expenses: {} }, 'CGD', { fines: [fines[0]] }), -1);
+    // Revisão r2 L2: com uma oferta a mais viva, uma coluna de outra oferta
+    // (sem FINE viva) não é a coluna principal — cria-se uma «CGD».
+    assert.equal(fineTargetColumnIndex({ banks: ['CGD – TERRENO'], expenses: {} }, 'CGD', { fines }), -1);
+    // Revisão r4 F7: a coluna de uma oferta renomeada para «CGD» continua a ser
+    // da oferta (proveniência) — a FINE principal vai para a outra.
+    assert.equal(fineTargetColumnIndex({ banks: ['CGD', 'CGD'], expenses: { sourceBankFineId: ['11', ''] } }, 'CGD', { fines }), 1);
+    // Revisão r3 N1 / r4 F2: sem ofertas a mais, uma coluna feita à mão
+    // («CGD/125.000», «CGD Habitação») continua a ser a do banco — nada de
+    // colunas duplicadas.
+    assert.equal(fineTargetColumnIndex({ banks: ['ATUAL', 'CGD/125.000', 'BPI'], expenses: {} }, 'CGD/125.000', { fines: [fines[0]] }), 1);
+    assert.equal(fineTargetColumnIndex({ banks: ['ATUAL', 'CGD Habitação', 'BPI'], expenses: {} }, 'CGD Habitação', { fines: [] }), 1);
+    // E a coluna escolhida no dropdown é a certa mesmo com uma oferta viva.
+    assert.equal(fineTargetColumnIndex({ banks: ['CGD Habitação', 'CGD – Aquisição + obras'], expenses: { sourceBankFineId: ['', '11'] } }, 'CGD Habitação', { fines }), 0);
     // Sem ofertas a mais, continua a ser a coluna do banco (comportamento de antes).
     assert.equal(fineTargetColumnIndex({ banks: ['BPI', 'Caixa Geral'], expenses: {} }, 'CGD', { fines: [] }), 1);
+});
+
+test('o dropdown do banco mostra o cabeçalho que é só o banco, não o de uma oferta', () => {
+    // Revisão r3 N1: a oferta vinha primeiro no separador ativo e passava a ser «a CGD».
+    assert.deepEqual(fineBankOptions([{ banks: ['BPI', 'CGD – OBRAS'] }, { banks: ['CGD', 'BPI'] }], 0), ['BPI', 'CGD']);
+    // Sem cabeçalho só do banco, fica o que há (como antes).
+    assert.deepEqual(fineBankOptions([{ banks: ['CGD/125.000', 'CGD/160.000'] }], 0), ['CGD/125.000']);
 });
 
 test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {

@@ -245,6 +245,47 @@ class FineSameBankOffersTest extends TestCase
         Storage::disk('private')->assertExists($theirs->path);
     }
 
+    public function test_a_stale_replace_gets_the_current_slot_back(): void
+    {
+        // Revisão r1 F6: outra GC apagou a FINE entretanto — o 422 traz o lugar
+        // tal como está, para o diálogo voltar a perguntar.
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        $gone = (int) $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras'])->json('bank_fine.id');
+        BankFine::whereKey($gone)->delete();
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-obras-v2.pdf'), ['fine_action' => 'replace', 'replace_fine_id' => $gone]);
+
+        $res->assertStatus(422)->assertJsonPath('code', 'fine_conflict');
+        $this->assertSame([$first->id], array_column($res->json('existing'), 'id'));
+    }
+
+    public function test_the_offer_name_starts_from_the_column_the_gc_chose(): void
+    {
+        // Revisão r1 F7: o diálogo mostra «CGD – Obras»; o servidor gravava
+        // «Caixa Geral de Depósitos – Obras». E um cabeçalho de OUTRO banco
+        // nunca serve de prefixo (revisão r4 F6).
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['bank_name' => 'CGD', 'fine_action' => 'new_offer', 'offer_label' => 'Obras']);
+        $this->assertSame('CGD – Obras', $res->assertOk()->json('bank_fine.offer_label'));
+
+        $odd = $this->submit($p, $this->extraction($p, 'cgd-terreno.pdf'), ['bank_name' => 'BPI', 'fine_action' => 'new_offer', 'offer_label' => 'Terreno']);
+        $this->assertSame('Caixa Geral de Depósitos – Terreno', $odd->assertOk()->json('bank_fine.offer_label'));
+    }
+
+    public function test_the_extracted_purpose_is_returned_short_and_clean(): void
+    {
+        $purpose = new \ReflectionMethod(\App\Http\Controllers\ProcessManagementController::class, 'finePurpose');
+        $purpose->setAccessible(true);
+
+        $this->assertSame('Aquisição e obras', $purpose->invoke(null, ['finalidade' => ['value' => "  Aquisição \n e obras ", 'raw' => null]]));
+        $this->assertNull($purpose->invoke(null, ['finalidade' => ['value' => null]]));
+        $this->assertNull($purpose->invoke(null, []));
+        $this->assertSame(80, mb_strlen($purpose->invoke(null, ['finalidade' => str_repeat('á', 200)])));
+    }
+
     public function test_a_first_fine_in_an_empty_slot_needs_no_choice(): void
     {
         $p = $this->makeProposal();
@@ -344,21 +385,71 @@ class FineSameBankOffersTest extends TestCase
 
     public function test_an_extra_offer_column_never_gets_the_main_offer_fine_by_name(): void
     {
-        // Revisão r2 M1/M2. (a) A coluna da oferta carimbada com uma FINE de
-        // OUTRO cenário (a FINE foi aplicada a dois separadores) e (b) uma coluna
-        // de oferta sem proveniência cuja FINE foi apagada: nenhuma das duas
-        // pode ficar com a FINE principal da CGD.
+        // Revisão r2 M1: a coluna da oferta carimbada com a FINE da oferta, mas
+        // num separador de OUTRO cenário (a FINE foi aplicada a dois
+        // separadores): não fica com a FINE principal desse separador.
         $p = $this->makeProposal();
         $fixaMain = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'fixa', 'path' => 'x/a.pdf']);
+        $mistaMain = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/c.pdf']);
         $mistaOffer = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'offer_label' => 'CGD – Obras', 'path' => 'x/b.pdf']);
         FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'fixa'] + $this->filled('CGD', ['source_bank_fine_id' => $fixaMain->id]));
         FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'fixa'] + $this->filled('CGD – OBRAS', ['source_bank_fine_id' => $mistaOffer->id]));
-        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'fixa'] + $this->filled('CGD – TERRENO'));
+        // E, com uma oferta a mais viva no separador, um cabeçalho de oferta
+        // escrito à mão sem FINE própria não é a coluna principal (revisão r2 M2).
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 1, 'scenario_type' => 'mista'] + $this->filled('CGD'));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 1, 'scenario_type' => 'mista'] + $this->filled('CGD – OBRAS'));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 1, 'scenario_type' => 'mista'] + $this->filled('CGD – TERRENO'));
 
-        $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+        [$fixa, $mista] = SimulationMapService::scenariosFor($p);
 
         // Âncora: a coluna principal tem a sua.
-        $this->assertSame(['CGD' => $fixaMain->id], $fines);
+        $this->assertSame(['CGD' => $fixaMain->id], SimulationMapService::finesForScenario($p, $fixa));
+        $this->assertSame(['CGD' => $mistaMain->id, 'CGD – OBRAS' => $mistaOffer->id], SimulationMapService::finesForScenario($p, $mista));
+    }
+
+    public function test_hand_made_columns_of_a_bank_without_extra_offers_keep_their_fine(): void
+    {
+        // Revisão r4 F2: o dump de produção tem colunas «CGD/125.000» e
+        // «CGD/160.000» feitas à mão, sem proveniência. Sem ofertas a mais,
+        // continuam a resolver a FINE da CGD pelo nome, como em main.
+        $p = $this->makeProposal();
+        $fine = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/a.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD/125.000'));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD/160.000'));
+
+        $scenario = SimulationMapService::clientScenarios($p, 0)['scenarios'][0];
+
+        $this->assertSame(['CGD/125.000' => $fine->id, 'CGD/160.000' => $fine->id], $scenario['finesByBank']);
+        $this->assertSame(['CGD/125.000', 'CGD/160.000'], SimulationMapService::selectableBanksInScenario($scenario));
+    }
+
+    public function test_a_stamped_column_whose_fine_moved_to_another_bank_loses_it(): void
+    {
+        // Revisão r3 N2 / r4 F1: a coluna da CGD carimbada com uma FINE que a
+        // GC depois associou ao BPI não pode mostrar ao cliente a FINE do BPI.
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('BPI'));
+        $bpi = BankContact::firstOrCreate(['bank_name' => 'BPI']);
+
+        $this->actingAs($this->gc)->patch(route('process.fines.assign-bank', ['id' => $p->id, 'fineId' => $offer->id]), ['bank_contact_id' => $bpi->id])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+        $this->assertSame(['CGD' => $main->id, 'BPI' => $offer->id], $fines);
+    }
+
+    public function test_a_bare_column_whose_recorded_fine_was_deleted_finds_the_new_one_by_name(): void
+    {
+        // Revisão r3 N5 / r4 F3: CGD carimbada com a FINE 1 → apagada → nova
+        // FINE da CGD pelo carregamento manual (que não carimba colunas).
+        $p = $this->makeProposal();
+        $old = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/a.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD', ['source_bank_fine_id' => $old->id]));
+        $old->delete();
+        $new = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/b.pdf']);
+
+        $this->assertSame(['CGD' => $new->id], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
     }
 
     public function test_moving_an_offer_fine_to_another_bank_drops_its_offer_name(): void
@@ -444,7 +535,16 @@ class FineSameBankOffersTest extends TestCase
         $ok = (new FineReportWriter($this->fakeProvider('Na CGD, para aquisição e obras, com um valor de aquisição de 235.000€, a prestação mensal é de 950,00€.', $captured)))->writeFor($make(), 0);
         $this->assertStringContainsString('235.000€', $ok['draft']);
         // O prompt pede o nome exato de cada coluna.
-        $this->assertStringContainsString('há 2 propostas do mesmo banco («CGD» e «CGD – Aquisição + obras»)', $captured->user);
+        $this->assertStringContainsString('há mais do que uma proposta do mesmo banco («CGD» e «CGD – Aquisição + obras»)', $captured->user);
+
+        // Revisão r3 N3: a linha não traz algarismos — um «2%» inventado continua recusado.
+        $invented = null;
+        try {
+            (new FineReportWriter($this->fakeProvider('Na CGD a TAN é de 2% e a prestação mensal é de 800,00€.', new \stdClass())))->writeFor($make(), 0);
+        } catch (\RuntimeException $e) {
+            $invented = $e->getMessage();
+        }
+        $this->assertStringContainsString('(2%)', (string) $invented);
 
         $message = null;
         try {
@@ -491,13 +591,20 @@ class FineSameBankOffersTest extends TestCase
         $row = BankFine::where('proposal_id', $p->id)->whereNotNull('purged_at')->where('scenario_type', 'mista')->orderByDesc('id')->first();
         $this->assertNotNull($row?->purged_at);
         $this->assertSame(0, BankFine::where('proposal_id', $p->id)->whereNotNull('offer_label')->count());
-        // Fica só o banco escolhido.
-        $this->assertSame('CGD', $p->fresh()->selected_bank_name);
+        // Fica só o banco escolhido (o da FINE dessa oferta).
+        $this->assertSame('Caixa Geral de Depósitos', $p->fresh()->selected_bank_name);
         // O processo vizinho fica intacto.
         $this->assertSame('Caixa Geral de Depósitos – Obras vizinho', BankFine::where('proposal_id', $neighbour->id)->whereNotNull('offer_label')->value('offer_label'));
         $this->assertSame('BPI', $neighbour->fresh()->selected_bank_name);
         // E um nome que já é só o banco fica como está.
         $purge->invoke(null, $neighbour->fresh());
         $this->assertSame('BPI', $neighbour->fresh()->selected_bank_name);
+        // Revisão r3 N4 / r4 F4: um banco fora da tabela de aliases também
+        // não guarda o texto livre da oferta.
+        $third = $this->makeProposal();
+        $third->forceFill(['selected_bank_name' => 'Banco CTT – obras da casa da Maria'])->save();
+        $purge->invoke(null, $third->fresh());
+        $this->assertStringNotContainsString('Maria', (string) $third->fresh()->selected_bank_name);
+        $this->assertNotSame('', (string) $third->fresh()->selected_bank_name);
     }
 }

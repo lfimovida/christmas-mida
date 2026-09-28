@@ -10482,7 +10482,10 @@ class ProcessManagementController extends Controller
         // O nome da oferta parte do cabeçalho da coluna que a GC escolheu
         // («CGD»), o mesmo que o diálogo mostra — não do nome registado do
         // contacto («Caixa Geral de Depósitos»).
-        $labelBank = trim((string) ($validated['bank_name'] ?? '')) !== '' ? $validated['bank_name'] : $bankName;
+        // Só quando esse cabeçalho é mesmo do banco resolvido (revisão r4 F6).
+        $labelBank = trim((string) ($validated['bank_name'] ?? '')) !== ''
+            && \App\Support\BankNameMatcher::matches($validated['bank_name'], $bankName)
+            ? $validated['bank_name'] : $bankName;
         $existingPayload = fn ($slot) => $slot->map(fn ($f) => [
             'id' => $f->id,
             'offer_label' => $f->offer_label,

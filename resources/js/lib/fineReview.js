@@ -53,12 +53,22 @@ export function fineBankOptions(scenarios = [], activeIdx = 0) {
     const ordered = [scenarios[activeIdx], ...scenarios.filter((_, i) => i !== activeIdx)];
     const seen = new Set();
     const names = [];
+    const at = new Map();
     for (const scenario of ordered) {
         for (const name of (scenario?.banks || [])) {
             const code = simBankCanonical(name);
             const key = `${code}|${simBankIsCurrentLoan(name)}`;
-            if (code === "" || seen.has(key)) continue;
+            if (code === "") continue;
+            if (seen.has(key)) {
+                // LF-100380: o banco é representado pelo cabeçalho que é SÓ o
+                // banco («CGD»), não pelo de uma oferta a mais («CGD – Obras»)
+                // que calhou vir primeiro.
+                const i = at.get(key);
+                if (!fineIsBareBankHeader(names[i]) && fineIsBareBankHeader(name)) names[i] = name;
+                continue;
+            }
             seen.add(key);
+            at.set(key, names.length);
             names.push(name);
         }
     }
@@ -214,11 +224,15 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
     const extra = (fines || []).filter((f) => f?.offer_label);
     const extraNames = new Set(extra.map((f) => simBankNormalize(f.offer_label)));
     const extraIds = new Set(extra.map((f) => String(f.id)));
+    // O banco tem uma oferta a mais viva? Só então um cabeçalho que não é SÓ
+    // o banco («CGD – Terreno») deixa de ser a coluna principal. Sem ofertas a
+    // mais, qualquer coluna do banco serve, como antes («CGD/125.000» feita à
+    // mão, «CGD Habitação»).
+    const bankHasExtra = extra.some((f) => simBankCanonical(f.bank_name) === target);
+    const chosen = simBankNormalize(bankName);
     return banks.findIndex((b, i) => simBankCanonical(b) === target
         && simBankIsCurrentLoan(b) === isCurrent
-        // Só um cabeçalho que é SÓ o banco: «CGD – Obras» sem FINE viva (foi
-        // apagada) continua a ser a coluna de outra oferta.
-        && (isCurrent || fineIsBareBankHeader(b))
+        && (isCurrent || !bankHasExtra || fineIsBareBankHeader(b) || simBankNormalize(b) === chosen)
         && !extraNames.has(simBankNormalize(b))
         && !(ids[i] && extraIds.has(String(ids[i]))));
 }
