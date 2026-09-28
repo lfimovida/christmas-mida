@@ -645,6 +645,7 @@ Route::middleware('auth')->group(function () {
         // documentação: reabre o ciclo pelo caminho sancionado do serviço e
         // devolve o processo a "Documentos requisitados".
         Route::post('/{proposalId}/docs/invalidar', [\App\Http\Controllers\ProcessManagementController::class, 'invalidateValidatedDoc'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.invalidate');
         Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
             ->name('process.docs.download-selected');
