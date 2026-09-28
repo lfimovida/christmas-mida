@@ -215,6 +215,34 @@ class RealEstateStageAutoAdvanceF5Test extends TestCase
         $this->assertSame('Propostas Recebidas', $this->process->fresh()->stage);
     }
 
+    public function test_moving_forward_into_anuncio_does_not_count_offers_sent_in_an_earlier_round(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $this->sendToOwner([$offer->id]);
+        $this->assertSame('Propostas Recebidas', $this->process->fresh()->stage);
+
+        // Back to «Marketing» to redo the listing, then forward into «Anúncio»
+        // again: the earlier round of offers must not skip the new one.
+        $manager = $this->userWithRole('RealEstateManager');
+        $this->travel(5)->minutes();
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $this->process->id]), ['stage' => 'Marketing do Imóvel'])
+            ->assertSessionHasNoErrors();
+        $this->travel(5)->minutes();
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-auto-advance', ['id' => $this->process->id]), ['auto_advance_enabled' => true])
+            ->assertSessionHasNoErrors();
+        $this->travel(5)->minutes();
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $this->process->id]), ['stage' => 'Anúncio do Imóvel'])
+            ->assertSessionHasNoErrors();
+
+        $process = $this->process->fresh();
+        $this->assertSame('Anúncio do Imóvel', $process->stage);
+        $this->assertTrue((bool) $process->auto_advance_enabled);
+        $this->assertFalse($process->offersSentToOwner());
+    }
+
     // ---------------------------------------------------- what the card says
 
     public function test_the_card_says_what_is_automatic_and_what_is_manual_at_every_stage(): void
