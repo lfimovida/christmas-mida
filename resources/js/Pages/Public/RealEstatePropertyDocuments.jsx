@@ -79,7 +79,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
     };
 
     const remove = (doc, file) => {
-        if (!window.confirm(`Remover «${file.name}»?`)) return;
+        if (!window.confirm(`Remover «${file.name}»?\n\nO ficheiro é apagado e não pode ser recuperado. Se precisares dele, envia-o outra vez.`)) return;
         setBusyId(doc.id);
         router.delete(route("public.real-estate-property-docs.delete", { token, documentId: file.id }), {
             preserveScroll: true,

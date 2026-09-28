@@ -9,7 +9,7 @@
 //
 // Run: `node tests/js/realEstatePropertyDocsFlow.test.mjs`.
 import assert from 'node:assert';
-import { loadPage, renderPage, plain } from './renderPage.mjs';
+import { loadPage, loadModule, renderPage, plain } from './renderPage.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -127,6 +127,32 @@ test('cartão: «Invalidar» só num ficheiro do proprietário aprovado', () => 
     assert.ok(cardText(proc([file({ status: 'approved' })])).includes('Invalidar'));
     assert.ok(!cardText(proc([file({ status: 'approved', staff_upload: true })])).includes('Invalidar'));
     assert.ok(!cardText(proc([file({ status: 'approved' })], { can_invalidate: false })).includes('Invalidar'));
+});
+
+// ------------------------------------------------ 3. what «Remover» warns
+const { removalWarning } = await loadModule('Components/RealEstateProcesses/PropertyDocumentsCard.jsx');
+
+test('remover: o único aprovado de um obrigatório avisa que volta a faltar, reabre a ronda e não recua', () => {
+    const f = file({ id: 1, name: 'c.pdf', status: 'approved', staff_upload: true });
+    const item = { title: 'Caderneta Predial', is_required: true, files: [f] };
+    const text = removalWarning(item, f, { approvedRound: true, stage: 'Marketing do Imóvel' });
+    assert.ok(text.includes('volta a ficar em falta'), text);
+    assert.ok(text.includes('voltar a «Concluir e aprovar»'), text);
+    assert.ok(text.includes('não recua de etapa'), text);
+    assert.ok(text.includes('não pode ser recuperado'), text);
+});
+
+test('remover: com outro aprovado, o documento continua aceite', () => {
+    const a = file({ id: 1, status: 'approved' }), b = file({ id: 2, status: 'approved', staff_upload: true });
+    const text = removalWarning({ title: 'Caderneta Predial', is_required: true, files: [a, b] }, a, { approvedRound: true });
+    assert.ok(text.includes('continua aceite'), text);
+    assert.ok(!text.includes('volta a ficar em falta'), text);
+});
+
+test('remover: ficheiro do proprietário por validar diz que ele não é avisado', () => {
+    const f = file({ id: 3, status: 'pending' });
+    const text = removalWarning({ title: 'Certidão', is_required: true, files: [f] }, f, {});
+    assert.ok(text.includes('não é avisado'), text);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

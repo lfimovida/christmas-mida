@@ -24,6 +24,39 @@ const STATUS = {
     rejected: { label: "Rejeitado", cls: "bg-red-100 text-red-700" },
 };
 
+/**
+ * What removing a file does, said in the confirmation before it happens
+ * (Ricardo, 28/09/2026) — the same rules the server applies in
+ * deletePropertyDocument: the only approved file of a required document puts
+ * it back to missing and reopens a concluded round; the stage never moves back.
+ */
+export function removalWarning(item, file, { approvedRound = false, stage = "" } = {}) {
+    const lines = [`Remover «${file.name}» de «${item.title}»?`];
+    const approvedFiles = (item.files || []).filter((f) => f.status === "approved");
+    const lastApproved = file.status === "approved" && approvedFiles.length === 1;
+
+    if (lastApproved && item.is_required) {
+        lines.push(`«${item.title}» volta a ficar em falta.`);
+        if (approvedRound) {
+            lines.push("Os documentos deixam de estar concluídos: vais ter de voltar a «Concluir e aprovar».");
+        }
+        if (stage && stage !== "Requisição de Documentos do Imóvel") {
+            lines.push("O processo não recua de etapa.");
+        }
+    } else if (lastApproved) {
+        lines.push(`«${item.title}» fica sem ficheiro aprovado (é opcional).`);
+    } else if (file.status === "approved") {
+        lines.push(`«${item.title}» continua aceite pelo outro ficheiro aprovado.`);
+    } else if (!file.staff_upload) {
+        lines.push(file.status === "rejected"
+            ? "É um ficheiro rejeitado do proprietário. Ele não é avisado de que o removeste."
+            : "O proprietário enviou-o e está por validar. Ele não é avisado de que o removeste.");
+    }
+
+    lines.push("O ficheiro é apagado e não pode ser recuperado.");
+    return lines.join("\n\n");
+}
+
 const toastError = (e, fallback) => handleToast({ message: Object.values(e || {})[0] || fallback, type: "error" });
 
 /** One file on a row, as the consultant sees it. */
@@ -152,7 +185,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
     };
 
     const remove = (item, file) => {
-        if (!window.confirm(`Remover «${file.name}» de «${item.title}»?`)) return;
+        if (!window.confirm(removalWarning(item, file, { approvedRound: !!round.approved, stage: process.stage }))) return;
         setBusy(true);
         router.delete(route("real-estate.process.delete-property-document", { id: process.id, documentId: file.id }), {
             preserveScroll: true,
