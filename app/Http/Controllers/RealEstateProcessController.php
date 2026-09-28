@@ -5,7 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\House;
 use App\Models\HouseImage;
+use App\Models\Lead;
 use App\Models\PropertyRequiredDocument;
+use App\Models\RealEstateCampaign;
+use App\Models\RealEstateFlyer;
 use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessNote;
@@ -143,6 +146,10 @@ class RealEstateProcessController extends Controller
             // avanço automático seguem a mesma permissão de edição do processo.
             'canManagePropertyDocuments' => $edit,
             'canManageMarketing' => $edit,
+            // LF-100243 — campanhas e flyers seguem a mesma permissão do
+            // marketing: quem trabalha o imóvel anuncia-o.
+            'canManageCampaigns' => $edit,
+            'canManageFlyers' => $edit,
             'canManageAutoAdvance' => $edit,
         ];
     }
@@ -197,6 +204,21 @@ class RealEstateProcessController extends Controller
             // LF-100242 — a etapa onde o avanço automático para.
             'autoAdvanceStopStage' => RealEstateStageAutoAdvance::STOP_STAGE,
             'listingTextSourceLabels' => RealEstateProcess::LISTING_TEXT_SOURCE_LABELS,
+            // LF-100243 — o funil de anúncio e o vocabulário das campanhas e
+            // dos flyers vive no servidor; o frontend recebe-o em vez de o
+            // repetir (é o que evita duas listas a divergir).
+            'advertisingStage' => RealEstateProcess::ADVERTISING_STAGE,
+            'advertisedStages' => RealEstateProcess::ADVERTISED_STAGES,
+            'advertisingExitReasons' => RealEstateProcess::ADVERTISING_EXIT_REASONS,
+            'campaignChannels' => RealEstateCampaign::CHANNELS,
+            'campaignChannelLabels' => RealEstateCampaign::CHANNEL_LABELS,
+            'campaignStatusLabels' => RealEstateCampaign::STATUS_LABELS,
+            'flyerTemplates' => RealEstateFlyer::TEMPLATES,
+            'flyerTemplateLabels' => RealEstateFlyer::TEMPLATE_LABELS,
+            'flyerTemplateDescriptions' => RealEstateFlyer::TEMPLATE_DESCRIPTIONS,
+            'flyerTextFields' => RealEstateFlyer::TEXT_FIELDS,
+            'flyerFieldMax' => RealEstateFlyer::FIELD_MAX,
+            'flyerMaxSpecs' => RealEstateFlyer::MAX_SPECS,
         ];
     }
 
@@ -309,7 +331,7 @@ class RealEstateProcessController extends Controller
                 'area' => $house->area !== null ? (float) $house->area : null,
                 'bedrooms' => $house->bedrooms,
                 'bathrooms' => $house->bathrooms,
-                'image' => $house->relationLoaded('images') ? $house->images->first()?->image_path : null,
+                'image' => $house->relationLoaded('images') ? $house->images->first()?->url : null,
             ] : null,
         ];
     }
@@ -472,7 +494,7 @@ class RealEstateProcessController extends Controller
      * Que imóveis se podem ligar a um processo novo (H2 da revisão): nunca um
      * imóvel com processo activo (um processo por imóvel), e — para quem só vê
      * os seus / a sua estrutura — só os seus (agent_id) ou os ainda não
-     * publicados. Quem vê tudo liga qualquer um. A mesma regra serve a lista
+     * publicados SEM dono (LF-100348). Quem vê tudo liga qualquer um. A mesma regra serve a lista
      * do formulário e a validação do store(), para não haver dois critérios.
      */
     private function attachableHousesQuery()
@@ -490,9 +512,12 @@ class RealEstateProcessController extends Controller
             ? $user->getTeamMembers()->pluck('id')->push($user->id)->all()
             : [$user->id];
 
+        // LF-100348: «por publicar» só vale para um imóvel SEM dono. A casa
+        // não aprovada de outro agente ficava ligável, e o processo dava a
+        // quem a ligou a edição e as fotografias dela.
         return $query->where(function ($q) use ($ownerIds) {
             $q->whereIn('agent_id', $ownerIds)
-                ->orWhere('status', '!=', 'approved');
+                ->orWhere(fn ($free) => $free->whereNull('agent_id')->where('status', '!=', 'approved'));
         });
     }
 
@@ -795,6 +820,13 @@ class RealEstateProcessController extends Controller
                 'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
                 'listingContractDocument.creator', 'listingContractDraftDocument', 'listingContractRegistrar',
                 'marketingTextAuthor', 'marketingDocuments.creator',
+                // LF-100243 — anúncio, campanhas (com as leads do Centro de
+                // Leads) e flyers.
+                // `campaigns.leads` de propósito NÃO vai aqui: as leads são
+                // lidas com o escopo de visibilidade do Centro de Leads dentro
+                // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
+                // depois era a maneira de a regra se perder numa refactorização.
+                'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
                 // .roles: os autores das notas passam por getRoleNames() e a
                 // guarda de lazy loading (fora de produção) não perdoa.
                 'notes.user.roles', 'stageHistories.user', 'reminderLogs.sender',
@@ -851,7 +883,7 @@ class RealEstateProcessController extends Controller
                     'bathrooms' => $house->bathrooms,
                     'listing_type' => $house->listing_type,
                     'description' => $house->description,
-                    'images' => $house->images->map(fn ($i) => $i->image_path)->values(),
+                    'images' => $house->images->map(fn ($i) => $i->url)->values(),
                 ] : null,
                 'consultant' => $this->personCard($consultant),
                 'supervisor' => $this->personCard($supervisor),
@@ -886,6 +918,16 @@ class RealEstateProcessController extends Controller
                 // L&F editar a lista.
                 'property_documents_initial_list' => \App\Models\PropertyChecklistConfirmation::shouldWarnInitialList(),
                 'marketing' => $this->marketingPayload($process),
+                // LF-100243 — o anúncio no site público, as campanhas em
+                // registo manual e os flyers.
+                'advertising' => $this->advertisingPayload($process),
+                'campaigns' => $this->campaignsPayload($process),
+                // Cada bloco diz por palavras suas porque é que está fechado.
+                'campaigns_locked_reason' => $this->gateLockedReason($process, 'As campanhas deste imóvel só abrem'),
+                // The date pickers cannot go before the process existed.
+                'campaigns_min_date' => $this->campaignMinDate($process),
+                'flyers' => $this->flyersPayload($process),
+                'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -1004,8 +1046,9 @@ class RealEstateProcessController extends Controller
         // seguinte, e quem recuou não conseguia lá chegar. Quem recua tem uma
         // razão; volta a ligar-se no detalhe, num clique.
         $wentBackwards = self::isBackwardsMove($old, $new);
+        $housePublished = false;
 
-        DB::transaction(function () use ($process, $old, $new, $validated, $wentBackwards) {
+        DB::transaction(function () use ($process, $old, $new, $validated, $wentBackwards, &$housePublished) {
             // Reabrir um processo que o proprietário recusou: o consentimento
             // recusado deixa de contar, senão nunca mais se podia pedir outro e
             // o portão ficava fechado para sempre (M2 da revisão).
@@ -1033,6 +1076,12 @@ class RealEstateProcessController extends Controller
                 'trigger_type' => RealEstateStageAutoAdvance::TRIGGER_MANUAL,
                 'description' => $validated['notes'] ?? null,
             ]);
+
+            // LF-100243 — entering «Anúncio do Imóvel» publishes a house that
+            // was never reviewed (see House::approveForAdvertising).
+            if (RealEstateProcess::stageAdvertises($new) && ! RealEstateProcess::stageAdvertises($old)) {
+                $housePublished = (bool) $process->resolvedHouse()?->approveForAdvertising();
+            }
         });
 
         // Entering the documents stage by hand asks the owner for them, as
@@ -1050,6 +1099,9 @@ class RealEstateProcessController extends Controller
             $message = 'Etapa atualizada. O avanço automático deste processo ficou desligado — volta a ligá-lo quando quiseres.';
         } elseif ($auto) {
             $message = 'Etapa atualizada. O processo avançou sozinho até «' . end($auto) . '».';
+        }
+        if ($housePublished) {
+            $message .= ' O imóvel foi aprovado e publicado no site.';
         }
 
         if ($request->header('X-Inertia')) {
@@ -1861,7 +1913,7 @@ class RealEstateProcessController extends Controller
             'listing_text_updated_by' => $process->marketingTextAuthor?->name,
             'listing_text_updated_at_formatted' => $process->marketing_listing_text_updated_at?->format('d-m-Y H:i'),
             'images' => $house
-                ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->image_path, 'order' => $i->order])->values()
+                ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->url, 'order' => $i->order])->values()
                 : collect(),
             'materials' => $process->marketingDocuments->map(fn ($d) => [
                 'id' => $d->id,
@@ -1874,22 +1926,33 @@ class RealEstateProcessController extends Controller
             // (decisão de 06/09). Sem backend, de propósito.
             'drone_available' => false,
             // M3 — o marketing só abre depois do RGPD e do contrato. Null = aberto.
-            'locked_reason' => $process->gateBlockReason(),
+            // A frase é a DO MARKETING (ver gateLockedReason), não a do cartão
+            // de etapa: a regra é a mesma, a prosa não se empresta.
+            'locked_reason' => $this->gateLockedReason($process, 'O marketing deste imóvel só abre'),
+            // LF-1421 — as fotografias estão à vista de toda a gente? É a
+            // mesma pergunta que o site e a rota das fotografias fazem, para a
+            // frase do cartão não poder discordar delas.
+            'publicly_visible' => (bool) $house?->isPubliclyAdvertised(),
         ];
     }
 
     /**
      * O marketing só abre depois do portão (M3).
      *
-     * As fotografias do anúncio vão para o disco **público** — carregá-las é,
-     * na prática, publicá-las. Aceitar fotografias, texto ou material de um
-     * imóvel para o qual a L&F ainda não tem consentimento RGPD nem contrato de
-     * angariação assinado é fazer marketing de uma casa que ninguém nos
-     * autorizou a vender. É a mesma regra que já trava o avanço de etapa
-     * (`gateBlockReason`), aplicada ao mesmo sítio — não uma regra nova.
+     * Aceitar fotografias, texto ou material de um imóvel para o qual a L&F
+     * ainda não tem consentimento RGPD nem contrato de angariação assinado é
+     * fazer marketing de uma casa que ninguém nos autorizou a vender. É a mesma
+     * regra que já trava o avanço de etapa (`gateBlockReason`), aplicada ao
+     * mesmo sítio — não uma regra nova.
      *
-     * **Apagar nunca é travado**: tirar do ar uma fotografia que não devia ter
-     * entrado tem de funcionar sempre, e com mais razão quando ela é pública.
+     * **Já não é por serem públicas.** Até à F3 as fotografias iam para o disco
+     * público e carregá-las era, na prática, publicá-las; desde a LF-1421 ficam
+     * no disco privado e só são servidas ao público enquanto o imóvel estiver
+     * anunciado. O portão fica na mesma, agora pelo motivo certo: sem
+     * autorização do proprietário não se trabalha o anúncio dele.
+     *
+     * **Apagar nunca é travado**: tirar uma fotografia que não devia ter
+     * entrado tem de funcionar sempre.
      */
     private function assertMarketingUnlocked(RealEstateProcess $process): void
     {
@@ -1904,11 +1967,10 @@ class RealEstateProcessController extends Controller
      * Fotografias do imóvel — na LF-1166 eram só de leitura a partir do
      * processo; é aqui que passam a editáveis.
      *
-     * Ficam onde as fotografias de imóveis sempre ficaram (`house_images`,
-     * disco público, a mesma convenção de Gestão de Imóveis): são as fotos do
-     * anúncio, feitas para serem vistas por toda a gente em /imobiliario. Não
-     * confundir com os documentos do imóvel, que são do proprietário e vão para
-     * o disco privado.
+     * Ficam em `house_images`, a mesma convenção da Gestão de Imóveis, mas
+     * desde a LF-1421 **no disco privado**: são as fotos do anúncio e ficam
+     * visíveis a toda a gente enquanto o imóvel estiver anunciado — nem antes
+     * nem depois. Ver HouseImage e HouseImageController.
      */
     public function uploadHouseImages(Request $request, $id)
     {
@@ -1922,10 +1984,10 @@ class RealEstateProcessController extends Controller
 
         // `mimes` and not `image` alone (LF-1422): Laravel's `image` rule is
         // jpg, jpeg, png, gif, bmp, SVG, webp — and an SVG is XML that can
-        // carry a <script>. These files land on the PUBLIC disk and are served
-        // straight off our own origin, unauthenticated, under the content type
-        // the extension implies, so an accepted SVG is stored XSS. The message
-        // below already promised three formats; the rule now matches it.
+        // carry a <script>. These files are served off our own origin under the
+        // content type the extension implies, and an advertised property serves
+        // them to anonymous visitors, so an accepted SVG is stored XSS. The
+        // message below already promised three formats; the rule matches it.
         $request->validate([
             'images' => 'required|array|min:1|max:20',
             'images.*' => 'image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . self::CONTRACT_MAX_KB,
@@ -1939,12 +2001,7 @@ class RealEstateProcessController extends Controller
         $maxOrder = $house->images()->max('order') ?? -1;
 
         foreach ($request->file('images') as $index => $image) {
-            $path = $image->store('houses/' . $house->id, 'public');
-            HouseImage::create([
-                'house_id' => $house->id,
-                'image_path' => Storage::url($path),
-                'order' => $maxOrder + $index + 1,
-            ]);
+            HouseImage::storeFor($house, $image, $maxOrder + $index + 1);
         }
 
         return redirect()->back()->with('success', 'Fotografias adicionadas.');
@@ -1960,8 +2017,7 @@ class RealEstateProcessController extends Controller
 
         $image = HouseImage::where('house_id', $process->house_id)->whereKey($imageId)->firstOrFail();
 
-        Storage::disk('public')->delete(str_replace('/storage/', '', (string) $image->image_path));
-        $image->delete();
+        $image->deleteWithFile();
 
         return redirect()->back()->with('success', 'Fotografia removida.');
     }
@@ -2094,5 +2150,646 @@ class RealEstateProcessController extends Controller
         }
 
         return redirect()->back()->with('success', 'Material removido.');
+    }
+
+    // ============================================ anúncio do imóvel (LF-100243)
+
+    /**
+     * Estado da publicação no site público.
+     *
+     * **Tudo aqui é derivado.** Não há coluna «publicado»: a etapa do processo
+     * e o interruptor da Gestão de Imóveis são a única fonte, lidos pela mesma
+     * função que serve o site (`House::isPubliclyAdvertised`) e a mesma que
+     * serve as fotografias. O ecrã não pode dizer «publicado» sobre um imóvel
+     * que o site não mostra, porque é a mesma pergunta.
+     *
+     * `public_url` só existe quando o imóvel está mesmo publicado — um «Ver no
+     * site» que abrisse um 404 seria o «Ver» sem destino da F3 outra vez.
+     */
+    /**
+     * Porque é que ESTE bloco está fechado, nas palavras dele.
+     *
+     * Todos derivam do mesmo portão — é por isso que passam a estar abertos no
+     * mesmo instante, e é isso que se deve reutilizar. O que não se reutiliza é
+     * a frase escrita para outra pergunta: o cartão de etapa fala de avançar no
+     * funil, e colar essa frase ao cartão de campanhas dava duas metades sobre
+     * assuntos diferentes, gramaticais, que ninguém escreveu juntas.
+     *
+     * A causa entra **ligada** («… : falta X»), não justaposta, e a moldura —
+     * a parte antes dos dois pontos — não depende de qual das condições do
+     * portão falhou: a regra das campanhas não muda quando o processo avança,
+     * por isso a frase sobre as campanhas também não deve mudar de assunto.
+     *
+     * @param string $lead o sujeito e o verbo, já concordados
+     *                     («As campanhas deste imóvel só abrem»)
+     */
+    private function gateLockedReason(RealEstateProcess $process, string $lead): ?string
+    {
+        $missing = $process->gateMissingItem();
+
+        if ($missing === null) {
+            return null;
+        }
+
+        // «a L&F ter autorização» e não «o proprietário autorizar»: a causa
+        // que se encaixa a seguir já nomeia o proprietário, e as duas juntas
+        // davam a mesma palavra duas vezes na mesma frase.
+        return $lead . ' depois de a L&F ter autorização para anunciar o imóvel: falta ' . $missing . '.';
+    }
+
+    private function advertisingPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $state = $house
+            ? $house->publicationState()
+            : ['published' => false, 'reason' => null, 'advertising_process' => null];
+
+        $published = $state['published'];
+        $thisOne = $process->advertises();
+
+        // O imóvel está no site por causa de OUTRO processo deste imóvel.
+        //
+        // Acontece a sério: assim que um processo deixa de estar activo, o
+        // imóvel volta a poder ser ligado a um processo novo (re-angariação),
+        // e passam a existir dois. Antes, o cartão lia só o estado do IMÓVEL e
+        // mostrava a faixa verde «O imóvel está publicado no site público» com
+        // link, aberta a partir de um processo **escriturado**. Verdade sobre o
+        // imóvel, e falsa sobre o processo que se estava a ver.
+        $otherProcess = null;
+        if ($published && ! $thisOne && $state['advertising_process']) {
+            $other = $state['advertising_process'];
+            $otherProcess = ['number' => $other->number, 'stage' => $other->stage];
+        }
+
+        $since = null;
+        if ($published && $thisOne && ($entered = $process->advertisingStartedAt())) {
+            $since = ['at' => $entered, 'kind' => 'entered_stage'];
+            $resumed = RealEstateProcessNote::where('real_estate_process_id', $process->id)
+                ->where('note', self::ADVERTISING_RESUMED_NOTE)
+                ->where('created_at', '>=', $entered)
+                ->latest('id')
+                ->value('created_at');
+            if ($resumed) {
+                $since = ['at' => \Illuminate\Support\Carbon::parse($resumed), 'kind' => 'resumed'];
+            }
+        }
+
+        return [
+            'advertising_stage' => RealEstateProcess::ADVERTISING_STAGE,
+            'advertised_stages' => RealEstateProcess::ADVERTISED_STAGES,
+            'exit_reasons' => RealEstateProcess::ADVERTISING_EXIT_REASONS,
+            // A etapa DESTE processo manda publicar?
+            'stage_advertises' => $thisOne,
+            // O imóvel está no site (por este processo ou por outro)?
+            'published' => $published,
+            // É ESTE processo que o lá põe. É esta a chave que o cartão lê
+            // antes de dizer «publicado».
+            'published_by_this_process' => $published && $thisOne,
+            'published_by_other_process' => $otherProcess,
+            'property_missing' => $process->propertyMissing(),
+            'blocked_reason' => $this->propertyReason($process) ?? $state['reason'],
+            'since_formatted' => $since ? $since['at']->format('d-m-Y H:i') : null,
+            // «entered_stage» or «resumed»: a resumed ad has NOT been on the site
+            // since the stage began, and the card must not say it was.
+            'since_kind' => $since['kind'] ?? null,
+            'public_url' => $published && $house ? route('property-details', ['id' => $house->id]) : null,
+            'photo_count' => $house ? $house->images->count() : 0,
+            'has_listing_text' => (bool) $process->marketing_listing_text,
+            // A palavra com que saiu (vendido / reservado / cancelado), quando já saiu.
+            'exit_reason' => $process->advertisingExitReason(),
+            // Suspend / resume without changing the stage (Ricardo, 25/09).
+            // Only the process that is putting the house on the site can take
+            // it off; only a process in an advertising stage can put it back.
+            'can_suspend' => $published && $thisOne,
+            'can_resume' => $thisOne && $house && ! $house->is_active,
+            // What entering the advertising stage will do to the site, for the
+            // confirmation before the move (see Detail.jsx saveStage).
+            'house_vetoed' => (bool) ($house && ! $house->is_active && ! ($house->status === 'pending' && ! $house->hasPendingChanges())),
+        ];
+    }
+
+    /**
+     * Take the house off the public site without leaving the advertising stage
+     * (owner asked for a pause, price or photos about to change, legal hold).
+     *
+     * It flips the same switch as Gestão de Imóveis — `is_active`, the veto
+     * `House::publicationState()` already honours — so there is one rule, not
+     * a second «suspended» flag to keep in sync. The reason goes to the
+     * process notes, which is where the team reads what happened and when.
+     */
+    public function suspendAdvertising(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir o anúncio deste processo.');
+        }
+
+        $validated = $request->validate(
+            ['reason' => 'required|string|max:500'],
+            ['reason.required' => 'Diz porque é que o anúncio fica suspenso.']
+        );
+
+        $house = $process->resolvedHouse();
+        $state = $house?->publicationState();
+        if (! $house || ! $process->advertises() || ! $state['published']
+            || (int) $state['advertising_process']?->id !== (int) $process->id) {
+            throw ValidationException::withMessages([
+                'reason' => 'Este processo não tem o imóvel publicado no site, por isso não há anúncio para suspender.',
+            ]);
+        }
+
+        DB::transaction(function () use ($process, $house, $validated) {
+            $house->update(['is_active' => false]);
+            RealEstateProcessNote::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => Auth::id(),
+                'note' => 'Anúncio suspenso — o imóvel saiu do site público. Motivo: ' . $validated['reason'],
+            ]);
+        });
+
+        return redirect()->back()->with('success', 'Anúncio suspenso. O imóvel saiu do site público.');
+    }
+
+    /** The note «Voltar a publicar» writes; the card's «Desde …» reads it back. */
+    public const ADVERTISING_RESUMED_NOTE = 'Anúncio retomado — o imóvel voltou ao site público.';
+
+    /** Put a suspended advertisement back on the site (same switch). */
+    public function resumeAdvertising(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir o anúncio deste processo.');
+        }
+
+        $house = $process->resolvedHouse();
+        if (! $house || ! $process->advertises() || $house->is_active) {
+            throw ValidationException::withMessages([
+                'reason' => 'Só se volta a publicar um anúncio suspenso de um processo em «' . RealEstateProcess::ADVERTISING_STAGE . '».',
+            ]);
+        }
+
+        DB::transaction(function () use ($process, $house) {
+            // A never-reviewed house is approved on the way, like entering the
+            // stage does; otherwise only the switch goes back on.
+            if (! $house->approveForAdvertising()) {
+                $house->update(['is_active' => true]);
+            }
+            RealEstateProcessNote::create([
+                'real_estate_process_id' => $process->id,
+                'user_id' => Auth::id(),
+                'note' => self::ADVERTISING_RESUMED_NOTE,
+            ]);
+        });
+
+        return redirect()->back()->with('success', 'Anúncio retomado. O imóvel voltou ao site público.');
+    }
+
+    /**
+     * «Não há imóvel» tem duas causas e elas não são a mesma coisa: o processo
+     * nunca teve imóvel, ou tinha e ele foi apagado. Dizer a segunda com a
+     * frase da primeira é afirmar um passado que não aconteceu.
+     */
+    private function propertyReason(RealEstateProcess $process): ?string
+    {
+        if ($process->propertyMissing()) {
+            return 'O imóvel deste processo foi apagado na Gestão de Imóveis, '
+                . 'por isso não há nada publicado nem nada para publicar.';
+        }
+
+        if (! $process->house_id) {
+            return 'O processo não tem imóvel associado, por isso não há nada para publicar.';
+        }
+
+        return null;
+    }
+
+    // ================================================ campanhas (LF-100243)
+
+    /** `leads.capture_channel` das leads registadas a partir de uma campanha. */
+    public const CAMPAIGN_LEAD_CHANNEL = 'campanha_imobiliario';
+
+    /**
+     * Quantas leads desta campanha é que QUEM ESTÁ A OLHAR vê no Centro de
+     * Leads — a única contagem que o módulo mostra.
+     *
+     * Uma função só, usada pelo cartão e pela frase do apagar: era assim que
+     * as duas deixavam de poder discordar.
+     */
+    private function visibleLeadCount(RealEstateCampaign $campaign): int
+    {
+        return $campaign->leads()->visibleTo(Auth::user())->count();
+    }
+
+    private function campaignsPayload(RealEstateProcess $process): array
+    {
+        // A MESMA regra de visibilidade do Centro de Leads (Lead::visibleTo).
+        // Sem isto o cartão mostrava leads que o Centro de Leads esconde ao
+        // mesmo utilizador — medido: Gestor(a) de Imobiliário via 1 aqui e 0
+        // lá. Dois ecrãs a discordar sobre o que um papel pode ver é como se
+        // contorna uma regra de visibilidade sem ninguém dar por isso, e é
+        // também o que fazia o «Analisar leads» levar de uma lista com gente
+        // para uma faixa a dizer «(0)».
+        $scopeIds = Lead::visibleScopeIds(Auth::user());
+
+        return $process->campaigns->map(function (RealEstateCampaign $c) use ($scopeIds) {
+            $leads = $c->leads()->visibleToScopeIds($scopeIds)->get();
+
+            return [
+                'id' => $c->id,
+                'name' => $c->name,
+                'channel' => $c->channel,
+                'channel_label' => $c->channelLabel(),
+                'investment' => $c->investment !== null ? (float) $c->investment : null,
+                'investment_formatted' => $c->investment !== null
+                    ? number_format((float) $c->investment, 2, ',', '.') . ' €'
+                    : null,
+                'starts_at' => $c->starts_at?->toDateString(),
+                'ends_at' => $c->ends_at?->toDateString(),
+                'starts_at_formatted' => $c->starts_at?->format('d-m-Y'),
+                'ends_at_formatted' => $c->ends_at?->format('d-m-Y'),
+                'notes' => $c->notes,
+                // Estado e contagem DERIVADOS — ver RealEstateCampaign.
+                'status' => $c->status(),
+                'status_label' => $c->statusLabel(),
+                'created_by' => $c->creator?->name,
+                'created_at_formatted' => $c->created_at?->format('d-m-Y H:i'),
+                'leads' => $leads->map(fn (Lead $l) => [
+                    'id' => $l->id,
+                    'name' => $l->name,
+                    'status' => $l->status,
+                    'status_label' => Lead::statusLabel($l->status),
+                    'created_at_formatted' => $l->created_at?->format('d-m-Y'),
+                ])->values(),
+                'leads_count' => $leads->count(),
+                'leads_url' => route('leads.index', ['campanha' => $c->id]),
+            ];
+        })->values()->all();
+    }
+
+    /** Regista uma campanha à mão — sem integração nenhuma (André, 06/09). */
+    public function storeCampaign(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir campanhas neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $process->campaigns()->create($this->validateCampaign($request, $process) + ['created_by' => Auth::id()]);
+
+        return redirect()->back()->with('success', 'Campanha registada.');
+    }
+
+    public function updateCampaign(Request $request, $id, $campaignId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir campanhas neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
+        $campaign->update($this->validateCampaign($request, $process));
+
+        return redirect()->back()->with('success', 'Campanha actualizada.');
+    }
+
+    public function deleteCampaign(Request $request, $id, $campaignId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para gerir campanhas neste processo.');
+        }
+
+        $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
+        // Apagar a campanha NUNCA apaga leads (nullOnDelete): uma lead é uma
+        // pessoa que pediu contacto e não desaparece porque o registo da
+        // campanha foi corrigido.
+        //
+        // A contagem é a MESMA que o cartão mostrou — `visibleLeadCount()`, com
+        // o escopo do Centro de Leads. A caixa de confirmação do browser usa o
+        // `leads_count` do payload, que já era escopado desde o M4, e esta
+        // frase contava sem escopo: a mesma frase, duas aritméticas. Medido
+        // com um Gestor(a) de Imobiliário, a caixa não dizia nada sobre leads e
+        // o flash a seguir dizia «A lead que tinha fica no Centro de Leads».
+        //
+        // Escopado e não o total, porque é o número que quem está a ler pode
+        // verificar: mandá-lo procurar uma lead que o Centro de Leads lhe
+        // esconde seria um beco sem saída, e é a regra do M4 outra vez.
+        $leads = $this->visibleLeadCount($campaign);
+        $campaign->delete();
+
+        return redirect()->back()->with('success', 'Campanha removida.' . match (true) {
+            $leads === 0 => '',
+            $leads === 1 => ' A lead que tinha fica no Centro de Leads, sem campanha associada.',
+            default => ' As ' . $leads . ' leads que tinha ficam no Centro de Leads, sem campanha associada.',
+        });
+    }
+
+    /**
+     * The earliest date a campaign of this process can carry: the day the
+     * process was created (Ricardo, 25/09). A campaign for this house cannot
+     * predate the process that took the house on — but it CAN predate today,
+     * because campaigns are registered by hand and often after they start.
+     */
+    private function campaignMinDate(RealEstateProcess $process): string
+    {
+        return $process->created_at->toDateString();
+    }
+
+    private function validateCampaign(Request $request, RealEstateProcess $process): array
+    {
+        $min = $this->campaignMinDate($process);
+        $minLabel = $process->created_at->format('d-m-Y');
+
+        return $request->validate([
+            'name' => 'required|string|max:160',
+            'channel' => 'required|in:' . implode(',', RealEstateCampaign::CHANNELS),
+            'investment' => 'nullable|numeric|min:0|max:9999999.99',
+            'starts_at' => 'nullable|date|after_or_equal:' . $min,
+            'ends_at' => 'nullable|date|after_or_equal:' . $min . '|after_or_equal:starts_at',
+            'notes' => 'nullable|string|max:2000',
+        ], [
+            'name.required' => 'Dá um nome à campanha.',
+            'channel.required' => 'Escolhe o canal da campanha.',
+            'channel.in' => 'Canal desconhecido.',
+            'investment.numeric' => 'O investimento tem de ser um número.',
+            'starts_at.after_or_equal' => 'O início não pode ser anterior à abertura do processo (' . $minLabel . ').',
+            'ends_at.after_or_equal' => 'A data de fim não pode ser anterior à de início nem à abertura do processo (' . $minLabel . ').',
+            'notes.max' => 'As notas não podem exceder 2000 caracteres.',
+        ]);
+    }
+
+    /**
+     * Uma lead que chegou por esta campanha.
+     *
+     * **Vai para o Centro de Leads** (LF-311) e não para uma tabela nova — é o
+     * que o cartão pede. Fica uma `leads` como qualquer outra, com o mesmo
+     * funil, a mesma visibilidade e o mesmo histórico; a campanha é só a
+     * origem (`real_estate_campaign_id`).
+     */
+    public function storeCampaignLead(Request $request, $id, $campaignId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para registar leads neste processo.');
+        }
+
+        // Registar uma lead é uma ESCRITA no marketing do imóvel, e segue o
+        // mesmo portão que registar a campanha: sem RGPD e contrato não se
+        // trabalha o anúncio deste imóvel. (Apagar continua isento, como no
+        // resto do cartão — tirar do ar tem de funcionar sempre.)
+        $this->assertMarketingUnlocked($process);
+
+        $campaign = $process->campaigns()->whereKey($campaignId)->firstOrFail();
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:160',
+            'email' => 'nullable|email|max:190',
+            // A Portuguese number: 9 digits once spaces and a 00351 / +351
+            // prefix are removed (Ricardo, 25/09 — an 8-digit number went in
+            // and was stored as «+91111111»).
+            'phone' => ['nullable', 'string', 'max:40', function ($attribute, $value, $fail) {
+                $digits = Lead::normalisePhone($value);
+                if ($digits !== null && ! preg_match('/^\d{9}$/', $digits)) {
+                    $fail('O telefone tem de ter 9 dígitos (ex.: 912 345 678).');
+                }
+            }],
+            'notes' => 'nullable|string|max:2000',
+        ], [
+            'name.required' => 'Escreve o nome da pessoa.',
+            'email.email' => 'O email não parece válido.',
+        ]);
+
+        if (! ($validated['email'] ?? null) && ! ($validated['phone'] ?? null)) {
+            throw ValidationException::withMessages([
+                'email' => 'Dá pelo menos um contacto — email ou telefone —, senão a lead não é contactável.',
+            ]);
+        }
+
+        $consultant = $process->responsibleConsultant();
+
+        $lead = Lead::create([
+            'source' => 'pessoal',
+            'capture_channel' => self::CAMPAIGN_LEAD_CHANNEL,
+            'name' => $validated['name'],
+            'email' => $validated['email'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'phone_normalized' => Lead::normalisePhone($validated['phone'] ?? null),
+            'interest' => 'imobiliario',
+            'status' => 'novo',
+            'owner_id' => $consultant?->id,
+            'assigned_consultant_id' => $consultant?->id,
+            'created_by_id' => Auth::id(),
+            'notes' => $validated['notes'] ?? null,
+            'real_estate_campaign_id' => $campaign->id,
+        ]);
+
+        // The lead is the consultant's now; if someone else registered it,
+        // the consultant would otherwise only find it by chance.
+        if ($consultant && (int) $consultant->id !== (int) Auth::id()) {
+            $consultant->notify(new \App\Notifications\RealEstateCampaignLeadNotification([
+                'lead_id' => $lead->id,
+                'lead_name' => $lead->name,
+                'campaign_name' => $campaign->name,
+                'process_number' => $process->number,
+            ], $lead));
+        }
+
+        return redirect()->back()->with('success', 'Lead registada no Centro de Leads.');
+    }
+
+    // =================================================== flyers (LF-100243)
+
+    private function flyersPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
+
+        return $process->flyers->map(function (RealEstateFlyer $f) use ($process, $house, $missing) {
+            $hero = $f->heroImage;
+
+            return [
+                'id' => $f->id,
+                'template' => $f->template,
+                'template_label' => RealEstateFlyer::TEMPLATE_LABELS[$f->template] ?? $f->template,
+                'fields' => $f->fields,
+                'hero_house_image_id' => $f->hero_house_image_id,
+                'hero_src' => $hero?->url,
+                // Porque é que o flyer não tem fotografia, quando não tem.
+                // NÃO se diz «a fotografia escolhida foi removida»: apagar uma
+                // fotografia põe esta coluna a null (nullOnDelete) e o flyer
+                // deixa de ter maneira de saber se alguma vez teve uma. Seria
+                // uma frase que não se consegue sustentar. O que se diz é o que
+                // se sabe — não há fotografia — e o que fazer a seguir.
+                'hero_status' => $hero
+                    ? 'ok'
+                    : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
+                // O que mudou no imóvel desde que este flyer foi gravado.
+                // Vazio = está de acordo. Nunca se AFIRMA que está.
+                'changes' => $f->changesSinceSnapshot($house),
+                // E «não há imóvel» não é «mudou tudo»: o ecrã diz que o
+                // imóvel foi apagado, em vez de listar sete campos a «—».
+                'property_missing' => $missing,
+                'created_by' => $f->creator?->name,
+                'updated_by' => $f->editor?->name,
+                'updated_at_formatted' => $f->updated_at?->format('d-m-Y H:i'),
+                'print_url' => route('real-estate.process.print-flyer', ['id' => $process->id, 'flyerId' => $f->id]),
+            ];
+        })->values()->all();
+    }
+
+    public function storeFlyer(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para criar flyers neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'template' => 'required|in:' . implode(',', RealEstateFlyer::TEMPLATES),
+        ], ['template.in' => 'Modelo de flyer desconhecido.']);
+
+        $house = $process->resolvedHouse();
+
+        if (! $house) {
+            throw ValidationException::withMessages([
+                'template' => 'O processo não tem imóvel associado, por isso não há dados para preencher o flyer.',
+            ]);
+        }
+
+        // O flyer nasce PREENCHIDO a partir do imóvel (decisão do André,
+        // 22/09) — o consultor edita o criativo por cima, não começa em branco.
+        $flyer = $process->flyers()->create([
+            'template' => $validated['template'],
+            'fields' => RealEstateFlyer::defaultFields($process, $house),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $house->images->first()?->id,
+            'created_by' => Auth::id(),
+            // No `updated_by` yet: the card reads it as «Editado por», and a
+            // flyer nobody has edited must say «Criado por».
+        ]);
+
+        return redirect()->back()->with('success',
+            'Flyer «' . (RealEstateFlyer::TEMPLATE_LABELS[$flyer->template] ?? $flyer->template)
+            . '» criado com os dados do imóvel. Edita o criativo à vontade.');
+    }
+
+    public function updateFlyer(Request $request, $id, $flyerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para editar flyers neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $flyer = $process->flyers()->whereKey($flyerId)->firstOrFail();
+        $house = $process->resolvedHouse();
+
+        $rules = [
+            'template' => 'required|in:' . implode(',', RealEstateFlyer::TEMPLATES),
+            'hero_house_image_id' => 'nullable|integer',
+            'specs' => 'nullable|array|max:' . RealEstateFlyer::MAX_SPECS,
+            'specs.*.label' => 'nullable|string|max:40',
+            'specs.*.value' => 'nullable|string|max:40',
+        ];
+        foreach (RealEstateFlyer::FIELD_MAX as $field => $max) {
+            $rules[$field] = 'nullable|string|max:' . $max;
+        }
+
+        $validated = $request->validate($rules, [
+            'template.in' => 'Modelo de flyer desconhecido.',
+            'specs.max' => 'O flyer leva no máximo ' . RealEstateFlyer::MAX_SPECS . ' características.',
+        ]);
+
+        $heroId = $validated['hero_house_image_id'] ?? null;
+        if ($heroId !== null) {
+            // A fotografia tem de ser DESTE imóvel — senão um id qualquer punha
+            // a fotografia de outra casa no flyer.
+            $belongs = $house && $house->images->contains(fn ($i) => (int) $i->id === (int) $heroId);
+            if (! $belongs) {
+                throw ValidationException::withMessages([
+                    'hero_house_image_id' => 'Essa fotografia não é deste imóvel.',
+                ]);
+            }
+        }
+
+        $fields = [];
+        foreach (array_keys(RealEstateFlyer::FIELD_MAX) as $field) {
+            $fields[$field] = (string) ($validated[$field] ?? '');
+        }
+        $fields['specs'] = collect($validated['specs'] ?? [])
+            ->map(fn ($s) => ['label' => trim((string) ($s['label'] ?? '')), 'value' => trim((string) ($s['value'] ?? ''))])
+            ->filter(fn ($s) => $s['label'] !== '' || $s['value'] !== '')
+            ->values()
+            ->all();
+
+        $flyer->update([
+            'template' => $validated['template'],
+            'fields' => $fields,
+            // A fotografia dos dados é refeita ao gravar: o consultor acabou de
+            // olhar para o imóvel e decidir. É a MESMA função que a comparação
+            // usa (RealEstateFlyer::snapshotOf) — duas seriam o H2 da F3.
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $heroId,
+            'updated_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Flyer guardado.');
+    }
+
+    public function deleteFlyer(Request $request, $id, $flyerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para apagar flyers neste processo.');
+        }
+
+        $process->flyers()->whereKey($flyerId)->firstOrFail()->delete();
+
+        return redirect()->back()->with('success', 'Flyer removido.');
+    }
+
+    /**
+     * A página do flyer, sozinha e pronta a imprimir.
+     *
+     * O «formato à escolha do consultor» (Margarida, 09/09) é, nesta fatia, o
+     * que o browser já sabe fazer: imprimir ou guardar como PDF. Não há
+     * gerador de imagem do lado do servidor, e não se finge que há.
+     */
+    public function printFlyer(Request $request, $id, $flyerId): Response
+    {
+        $this->checkAccess();
+        $process = $this->scopedQuery()->with(['house.images'])->findOrFail($id);
+        $flyer = $process->flyers()->whereKey($flyerId)->firstOrFail();
+        $house = $process->resolvedHouse();
+        $hero = $flyer->heroImage;
+
+        return Inertia::render('RealEstateProcesses/FlyerPrint', [
+            'flyer' => [
+                'id' => $flyer->id,
+                'template' => $flyer->template,
+                'template_label' => RealEstateFlyer::TEMPLATE_LABELS[$flyer->template] ?? $flyer->template,
+                'fields' => $flyer->fields,
+                'hero_src' => $hero?->url,
+                'hero_status' => $hero
+                    ? 'ok'
+                    : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
+                'changes' => $flyer->changesSinceSnapshot($house),
+                'property_missing' => $process->propertyMissing(),
+            ],
+            'photos' => $house ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->url])->values() : [],
+            'process' => ['id' => $process->id, 'number' => $process->number],
+        ]);
     }
 }

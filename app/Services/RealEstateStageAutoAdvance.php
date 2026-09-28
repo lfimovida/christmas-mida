@@ -187,6 +187,13 @@ class RealEstateStageAutoAdvance
                 'trigger_type' => self::TRIGGER_AUTO,
                 'description' => $reason,
             ]);
+
+            // Same rule as the manual move (RealEstateProcessController::
+            // updateStage). The automatism stops before the advertising stage
+            // today; this keeps the two paths from diverging if that changes.
+            if (RealEstateProcess::stageAdvertises($stage) && ! RealEstateProcess::stageAdvertises($from)) {
+                $process->resolvedHouse()?->approveForAdvertising();
+            }
         });
     }
 

@@ -312,17 +312,24 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     {/* Canal WhatsApp (LF-152). Opcional, e
                                         deliberadamente fora da condição que
                                         activa o botão — nunca pode condicionar
-                                        a assinatura do RGPD. Aparece para
-                                        AMBOS os titulares: o pedido e os
-                                        lembretes de RGPD são por titular, e a
-                                        equipa já pode picar a caixa de qualquer
-                                        um no backoffice. */}
-                                    <WhatsAppConsentCheckbox
-                                        variant="rgpd"
-                                        checked={data.whatsapp_opt_in}
-                                        onChange={(value) => setData("whatsapp_opt_in", value)}
-                                        priorSource={whatsappOptIn?.granted ? whatsappOptIn?.source : null}
-                                    />
+                                        a assinatura do RGPD. Só ao 1.º titular:
+                                        o canal é dele. Todas as mensagens ao
+                                        cliente menos o pedido de RGPD são
+                                        dirigidas ao 1.º titular (o pedido de
+                                        documentos é único e cobre os dois), e o
+                                        próprio pedido de RGPD sai antes de
+                                        existir consentimento, por email. Pedir
+                                        esta autorização ao 2.º titular era
+                                        recolher um consentimento que nunca
+                                        chegaríamos a usar. */}
+                                    {whatsappOptIn?.offered && (
+                                        <WhatsAppConsentCheckbox
+                                            variant="rgpd"
+                                            checked={data.whatsapp_opt_in}
+                                            onChange={(value) => setData("whatsapp_opt_in", value)}
+                                            priorSource={whatsappOptIn?.granted ? whatsappOptIn?.source : null}
+                                        />
+                                    )}
                                 </div>
 
                                 {errors.terms_accepted && (
@@ -412,6 +419,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     dar; cancelar a candidatura para deixar de receber
                                     mensagens não é uma forma de retirar, é um
                                     dissuasor. */}
+                                {whatsappOptIn?.offered && (
                                 <div className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
                                     <span className="font-bold">Contacto por WhatsApp: </span>
                                     {whatsappOptIn?.granted ? "autorizado" : "não autorizado"}.
@@ -439,6 +447,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         mantêm-se, e continuas a receber tudo por email.
                                     </span>
                                 </div>
+                                )}
 
                                 {/* Documentos como item explícito da prova — fica claro
                                     que o consentimento abrange também os documentos. */}

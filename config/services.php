@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -60,8 +62,14 @@ return [
     ],
 
     'pdf_compression' => [
+        // LF-100120 (revisão HIGH-3) — env() de propósito: vazia continua DESLIGADA,
+        // como hoje. O serviço reescreve o PDF carregado NO SÍTIO (8 chamadores,
+        // incluindo documentos de clientes): o /ebook reamostra digitalizações a
+        // 150 dpi e o pdfwrite invalida assinaturas digitais. Ligar a compressão é
+        // uma decisão própria — define-se PDF_COMPRESSION_ENABLED explicitamente.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
         'enabled' => env('PDF_COMPRESSION_ENABLED', true),
-        'gs_binary' => env('GS_BINARY', '/bin/gs'),
+        'gs_binary' => EnvDefault::get('GS_BINARY', '/bin/gs'),
         'gs_preset' => env('GS_PRESET', '/ebook'),
     ],
 
@@ -69,9 +77,9 @@ return [
     // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
     // the widget never renders in environments that aren't wired up.
     'mida' => [
-        'enabled' => env('MIDA_ENABLED', false),
-        'visual_assets_enabled' => env('MIDA_VISUAL_ASSETS_ENABLED', false),
-        'provider' => env('MIDA_PROVIDER', 'azure'),
+        'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
@@ -147,8 +155,8 @@ return [
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),
-            'deployment' => env('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
-            'api_version' => env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
+            'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -391,7 +399,7 @@ return [
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
     'fine' => [
-        'enabled' => env('FINE_EXTRACTION_ENABLED', false),
+        'enabled' => EnvDefault::get('FINE_EXTRACTION_ENABLED', false),
         // Confidence below this threshold flags a field for GC review in the UI.
         // `?:` (not the env default) so a present-but-empty env — docker-compose
         // passing `FINE_LOW_CONFIDENCE_THRESHOLD: ${...}` when unset expands to

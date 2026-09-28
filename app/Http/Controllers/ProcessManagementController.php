@@ -193,8 +193,9 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos.
+        // LF-100326 — os regionais: a sua estrutura, como o Coordenador.
+        $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
         $teamMemberIds[] = $user->id; // Include themselves
 
         return $baseQuery->where(function ($q) use ($teamMemberIds) {
@@ -324,7 +325,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles can edit their own + team's processos
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
         $teamMemberIds[] = $user->id;
 
         if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
@@ -332,7 +333,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles have some restrictions
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
             // Can't mark as final states (only CreditManager/CEO can)
             if ($action === 'stage') {
                 // This will be checked in the update method itself
@@ -589,7 +590,9 @@ class ProcessManagementController extends Controller
         // at least one consent email has gone out.
         if ($proposal->stage === 'Novo') {
             $proposal->stage = 'RGPD enviado';
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
+        });
         }
 
         // 'sent' and not merely "a row came back": sendToHolder returns the
@@ -699,7 +702,9 @@ class ProcessManagementController extends Controller
         if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
             $proposal->docs_submitted_at = null;
             $proposal->docs_approved_at = null;
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
+        });
         }
 
         // The type changed: discard the documents uploaded for the PREVIOUS type.
@@ -777,6 +782,12 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
 
+        // Escreve o `docs_last_rejection_note` (coluna expurgada) e notifica o
+        // cliente. A guarda fica aqui, pré-bloqueio: a escrita do serviço é
+        // seguida do email, e não se prende a linha do processo durante uma
+        // conversa SMTP — o mesmo limite que o corpo do PR já assume.
+        $this->assertNotRgpdWithdrawn($proposal);
+
         $proposal->loadProposalDetails();
         $summary = $proposal->fundingValidationSummary();
 
@@ -815,10 +826,12 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Put the last "documentação devolvida" email back in the client's inbox,
-     * unchanged. Clients lose emails and that message carries the only
-     * explanation of what has to be corrected; re-sending it must not touch the
-     * proposal state, so the deadline and history stay as they were.
+     * Put the last "documentação devolvida" email back in the client's inbox.
+     * Clients lose emails and that message carries the only explanation of what
+     * has to be corrected; re-sending it does not touch the deadline or the
+     * history. The one write: the note is rebuilt from what is rejected NOW
+     * (LF-1097), under the process lock (LF-100200), and the email goes out
+     * after the commit.
      */
     public function resendDocsRejection(Request $request, $proposalId)
     {
@@ -829,11 +842,31 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
 
+        // Sem isto, reenviava-se ao titular a nota de devolução DEPOIS de ele
+        // ter pedido o apagamento — e num processo já expurgado o que seguia
+        // era o «Removido» que o LF-1158 lá deixa, que passa o teste do campo
+        // preenchido. Pré-bloqueio, pela mesma razão do finalizeDocsValidation.
+        $this->assertNotRgpdWithdrawn($proposal);
+
         if (!$proposal->docs_last_rejection_at || !trim((string) $proposal->docs_last_rejection_note)) {
             return back()->withErrors(['docs_validate' => 'Não há nenhuma devolução registada para reenviar.']);
         }
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada.']);
+        }
+
+        // Documents can be rejected after the devolution went out — e.g. a
+        // second outdated file found after a post-approval invalidation
+        // (LF-1097). "Rejeitar Seleção" only records the verdict and, with no
+        // submission on file, there is nothing to devolve again, so this resend
+        // is the only way the client hears about them. Rebuild the note from
+        // what is rejected now instead of replaying the stored one.
+        $note = $this->currentRejectionNote($proposal);
+        if ($note !== '' && $note !== $proposal->docs_last_rejection_note) {
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $note) {
+                $proposal->docs_last_rejection_note = $note;
+                $proposal->save();
+            });
         }
 
         $ok = \App\Services\FundingDocumentRequestService::notifyRejection(
@@ -1053,14 +1086,16 @@ class ProcessManagementController extends Controller
             'document_ids.*' => 'integer',
         ]);
 
-        Document::where('proposal_id', $proposal->id)
-            ->whereIn('id', $data['document_ids'])
-            ->update([
-                'review_status' => 'approved',
-                'reviewed_at' => now(),
-                'reviewed_by' => Auth::id(),
-                'review_note' => null,
-            ]);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($data, $proposal) {
+            Document::where('proposal_id', $proposal->id)
+                ->whereIn('id', $data['document_ids'])
+                ->update([
+                    'review_status' => 'approved',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'review_note' => null,
+                ]);
+        });
 
         return back()->with('success', 'Documentos aprovados.');
     }
@@ -1096,18 +1131,326 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['notes' => 'Todos os documentos selecionados precisam de justificação.']);
         }
 
-        foreach ($data['document_ids'] as $documentId) {
-            Document::where('proposal_id', $proposal->id)
-                ->where('id', $documentId)
-                ->update([
-                    'review_status' => 'rejected',
-                    'reviewed_at' => now(),
-                    'reviewed_by' => Auth::id(),
-                    'review_note' => trim($data['notes'][$documentId]),
-                ]);
-        }
+        // O `review_note` é uma das colunas que a retirada expurga: escrever
+        // «CC da Joana caducado» num processo erradicado repõe exatamente o
+        // texto que o LF-1158 apaga. Debaixo do bloqueio da linha do processo.
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($data, $proposal) {
+            foreach ($data['document_ids'] as $documentId) {
+                Document::where('proposal_id', $proposal->id)
+                    ->where('id', $documentId)
+                    ->update([
+                        'review_status' => 'rejected',
+                        'reviewed_at' => now(),
+                        'reviewed_by' => Auth::id(),
+                        'review_note' => trim($data['notes'][$documentId]),
+                    ]);
+            }
+        });
 
         return back()->with('success', 'Documentos marcados como rejeitados.');
+    }
+
+    /**
+     * LF-1097 — invalidar um documento JÁ VALIDADO com a documentação aprovada
+     * e o processo em etapa avançada (ex.: Simulação de Bancos Enviada).
+     * Reutiliza o caminho reject() através de
+     * FundingDocumentRequestService::invalidateApproved(): limpa
+     * docs_approved_at (desbloqueia os uploads do cliente), reabre a janela de
+     * 30 dias, devolve o processo a "Documentos requisitados" e envia o mesmo
+     * email agregado de devolução (gated por funding_documents_rejected). As
+     * etapas de docs são AUTO_MANAGED — este é o caminho sancionado interno.
+     * Disponível até às etapas terminais, exclusive.
+     *
+     * A etapa descartada é guardada (docs_stage_before_invalidation): tira o
+     * processo da pista do cancelamento automático — sem isso o cron
+     * docs:check-expired cancelava ao dia 31 um crédito que o banco já tinha
+     * aprovado — e é reposta por approve() quando a documentação corrigida
+     * voltar a ser validada.
+     */
+    public function invalidateValidatedDoc(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode invalidar documentos validados.');
+        }
+
+        $data = $request->validate([
+            'document_id' => 'required|integer',
+            'note'        => 'required|string|min:5|max:1000',
+        ], [
+            'note.required' => 'A justificação é obrigatória — é o que o cliente recebe para saber o que corrigir.',
+            'note.min'      => 'A justificação é demasiado curta (mínimo 5 caracteres).',
+            'note.max'      => 'A justificação não pode exceder 1000 caracteres.',
+        ]);
+
+        $note = trim($data['note']);
+        $actor = Auth::user();
+
+        // Tudo o que decide E muda estado corre sob o mesmo lock de linha: dois
+        // POSTs concorrentes (duplo clique, dois separadores) liam ambos
+        // docs_approved_at preenchido e mandavam DOIS emails de devolução ao
+        // cliente. Com o lockForUpdate o segundo só entra depois do commit do
+        // primeiro, já com docs_approved_at a null, e sai pela recusa.
+        //
+        // O email de devolução sai de dentro da transação (reject() envia-o).
+        // Nada falível corre depois dele — o registo de histórico está em
+        // try/catch —, por isso não há caminho em que o cliente receba o email
+        // de um estado que acabe por reverter.
+        $outcome = DB::transaction(function () use ($proposal, $data, $note, $actor) {
+            // Retirada de consentimento (LF-100200): relida debaixo do bloqueio,
+            // como todas as escritas de dados do cliente. Reabrir o ciclo
+            // reescreveria o review_note e mandaria a nota ao titular de um
+            // processo já expurgado.
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
+            $locked = Proposal::where('business_sector_id', 2)
+                ->lockForUpdate()
+                ->find($proposal->id);
+
+            if (!$locked) {
+                return ['error' => 'Documento não encontrado neste processo.'];
+            }
+            // A devolution is already with the client (after an invalidation, or
+            // a normal return) and another approved document turns out wrong: it
+            // joins the correction list and the devolution email goes out again.
+            // Without this path nothing on the page let the GC tell the client
+            // about a second document before the next round.
+            $devolutionOpen = !$locked->docs_approved_at
+                && !$locked->docs_submitted_at
+                && $locked->docs_last_rejection_at !== null;
+            // Antes da aprovação, com uma submissão por validar, o caminho normal
+            // é "Rejeitar Seleção" + finalizar.
+            if (!$locked->docs_approved_at && !$devolutionOpen) {
+                return ['error' => 'A documentação ainda não está aprovada — usa «Rejeitar Seleção» e «Devolver ao cliente».'];
+            }
+            // Num processo terminado já não há ciclo documental para reabrir.
+            if (in_array($locked->stage, self::COMPLETED_STAGES, true)) {
+                return ['error' => 'O processo está concluído — já não é possível invalidar documentos.'];
+            }
+
+            $document = Document::where('proposal_id', $locked->id)
+                ->where('id', $data['document_id'])
+                ->whereNull('purged_at')
+                ->lockForUpdate()
+                ->first();
+            if (!$document) {
+                return ['error' => 'Documento não encontrado neste processo.'];
+            }
+            if ($document->review_status !== 'approved') {
+                return ['error' => 'Só um documento validado pode ser invalidado.'];
+            }
+
+            // A etapa que a reabertura vai descartar — é isto que o histórico
+            // tem de nomear e que approve() vai repor.
+            $stageBefore = $locked->stage;
+
+            // Veredicto por documento, com autor e nota — o mesmo rasto que a
+            // rejeição normal deixa.
+            $document->forceFill([
+                'review_status' => 'rejected',
+                'reviewed_at'   => now(),
+                'reviewed_by'   => $actor->id,
+                'review_note'   => $note,
+            ])->save();
+
+            if ($devolutionOpen) {
+                // The note now lists every rejected document, so the client
+                // receives one complete list instead of a second partial email.
+                // Stage, 30-day window and the stored stage stay as they are:
+                // the cycle is already reopened.
+                $aggregatedNote = $this->currentRejectionNote($locked);
+                $locked->forceFill([
+                    'docs_last_rejection_note'       => $aggregatedNote,
+                    'docs_last_rejection_at'         => now(),
+                    'docs_last_rejection_by_user_id' => $actor->id,
+                ])->save();
+
+                $clientNotified = \App\Services\FundingDocumentRequestService::notifyRejection($locked, $aggregatedNote);
+                $cancelledSends = $this->cancelPendingBankSends($locked);
+
+                $label = \App\Models\FundingRequiredDocument::find($document->funding_required_document_id)?->title
+                    ?? $document->name;
+                try {
+                    // Same row reject() writes: the panel's devolution history
+                    // (and its "por <GC>" line) is built from it, so the resent
+                    // devolution must appear there too.
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $locked->id,
+                        'proposal_status_id' => $locked->proposal_status_id,
+                        'user_id'            => $actor->id,
+                        'description'        => 'Documentação rejeitada. Nota: ' . $aggregatedNote,
+                    ]);
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $locked->id,
+                        'proposal_status_id' => $locked->proposal_status_id,
+                        'user_id'            => $actor->id,
+                        'description'        => 'Documento validado invalidado com a devolução em curso: ' . $label
+                            . ($cancelledSends > 0 ? '. Envios agendados aos bancos cancelados: ' . $cancelledSends : '')
+                            . '. Nota: ' . $note,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write doc invalidation history', [
+                        'proposal_id' => $locked->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
+
+                return [
+                    'devolution_open' => true,
+                    'stage_before'    => $stageBefore,
+                    'restored_stage'  => null,
+                    'client_notified' => $clientNotified,
+                    'cancelled_sends' => $cancelledSends,
+                ];
+            }
+
+            // O documento agora rejeitado é o único item rejeitado do processo
+            // (a aprovação exigiu zero rejeições), por isso a nota agregada sai
+            // exatamente como na devolução normal.
+            $locked->loadProposalDetails();
+            $summary = $locked->fundingValidationSummary();
+            $aggregatedNote = count($summary['rejected_items']) > 0
+                ? $this->buildRejectionNote($summary['rejected_items'])
+                : $note;
+            $invalidatedLabels = count($summary['rejected_items']) > 0
+                ? implode(', ', array_unique(array_column($summary['rejected_items'], 'label')))
+                : $document->name;
+
+            $clientNotified = false;
+            $ok = \App\Services\FundingDocumentRequestService::invalidateApproved(
+                $locked,
+                $actor,
+                $aggregatedNote,
+                $clientNotified
+            );
+
+            if (!$ok) {
+                // Repor o veredicto: nada mudou no processo.
+                $document->forceFill([
+                    'review_status' => 'approved',
+                    'review_note'   => null,
+                ])->save();
+
+                return ['error' => 'Não foi possível invalidar o documento.'];
+            }
+
+            $cancelledSends = $this->cancelPendingBankSends($locked);
+
+            $restoredStage = $locked->docs_stage_before_invalidation;
+
+            // Auditoria dedicada: quem invalidou, quando, que documento — e de
+            // que etapa o processo caiu. Sem a etapa, depois da reaprovação
+            // ninguém consegue provar que o processo estava em «Crédito
+            // Aprovado». A linha de reject() ("Documentação rejeitada…")
+            // alimenta o histórico de devoluções; esta identifica o ato de
+            // invalidação pós-aprovação.
+            try {
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $locked->id,
+                    'proposal_status_id' => $locked->proposal_status_id,
+                    'user_id'            => $actor->id,
+                    'description'        => 'Documento validado invalidado após aprovação: ' . $invalidatedLabels
+                        . '. Etapa no momento da invalidação: «' . $stageBefore . '»'
+                        . ($restoredStage ? ' — será reposta quando a documentação voltar a ser aprovada' : '')
+                        . ($cancelledSends > 0 ? '. Envios agendados aos bancos cancelados: ' . $cancelledSends : '')
+                        . '. Nota: ' . $note,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write doc invalidation history', [
+                    'proposal_id' => $locked->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+
+            return [
+                'stage_before'    => $stageBefore,
+                'restored_stage'  => $restoredStage,
+                'client_notified' => $clientNotified,
+                'cancelled_sends' => $cancelledSends,
+            ];
+        });
+
+        if (isset($outcome['error'])) {
+            return back()->withErrors(['docs_invalidate' => $outcome['error']]);
+        }
+
+        // Mensagem honesta: o email pode não ter saído (titular sem email, ou
+        // com um endereço inválido — a coluna é NOT NULL, lixo lá dentro é
+        // realista), e prometer "o cliente foi notificado" nesse caso faria a
+        // GC deixar o processo à espera de uma resposta que nunca vem.
+        if (!empty($outcome['devolution_open'])) {
+            $message = $outcome['client_notified']
+                ? 'Documento invalidado. O cliente recebeu de novo o email de devolução, agora com todas as correções pedidas.'
+                : 'Documento invalidado e junto às correções pedidas. ATENÇÃO: não foi possível notificar o cliente por email — confirma o endereço do titular e avisa-o por outra via.';
+        } else {
+            $message = 'Documento invalidado. O processo regressou a «Documentos requisitados»';
+            if ($outcome['restored_stage']) {
+                $message .= ' — a etapa «' . $outcome['restored_stage'] . '» será reposta quando a documentação voltar a ser aprovada';
+            }
+            $message .= $outcome['client_notified']
+                ? ' e o cliente foi notificado por email.'
+                : '. ATENÇÃO: não foi possível notificar o cliente por email — confirma o endereço do titular e avisa-o por outra via.';
+        }
+        if ($outcome['cancelled_sends'] > 0) {
+            $message .= ' '
+                . ($outcome['cancelled_sends'] === 1
+                    ? 'O envio agendado aos bancos foi cancelado'
+                    : 'Os ' . $outcome['cancelled_sends'] . ' envios agendados aos bancos foram cancelados')
+                . ' — levariam o documento invalidado. Volta a agendar depois de aprovares a documentação corrigida.';
+        }
+
+        return back()->with('success', $message);
+    }
+
+    /**
+     * The devolution note as it stands now: every document currently rejected,
+     * folded the same way finalizeDocsValidation() folds them. Falls back to the
+     * stored note when nothing is rejected (e.g. the client already replaced the
+     * files).
+     */
+    private function currentRejectionNote(Proposal $proposal): string
+    {
+        $proposal->loadProposalDetails();
+        $rejectedItems = $proposal->fundingValidationSummary()['rejected_items'];
+
+        return count($rejectedItems) > 0
+            ? $this->buildRejectionNote($rejectedItems)
+            : (string) $proposal->docs_last_rejection_note;
+    }
+
+    /**
+     * Cancels the process's pending scheduled bank sends and returns how many.
+     *
+     * Used when a document is invalidated (LF-1097): a send scheduled while the
+     * documentation was approved still carries that document, and neither the
+     * cron (banks:send-scheduled) nor dispatchBankDocuments() looks at the
+     * approval. The card that offered the cancel button is hidden once the
+     * stage is back in the docs phase, so the GC could no longer stop it
+     * herself. Same gesture as cancelScheduledBankSend().
+     */
+    private function cancelPendingBankSends(Proposal $proposal): int
+    {
+        $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->lockForUpdate()
+            ->get();
+        if ($pending->isEmpty()) {
+            return 0;
+        }
+
+        foreach ($pending as $send) {
+            self::deleteBankEmailAttachments($send->attachments);
+        }
+        \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
+            'status'      => 'cancelled',
+            'attachments' => null,
+            'error'       => 'Cancelado automaticamente: um documento do processo foi invalidado.',
+        ]);
+
+        return $pending->count();
     }
 
     /**
@@ -1804,7 +2147,7 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $unassignedCount,
             'completed' => $completed,
             'userRole' => $user_role,
-            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'mockProcesses' => $mockProcesses,
             // Um quadro estreitado em silêncio lê-se como o retrato completo —
@@ -2222,7 +2565,7 @@ class ProcessManagementController extends Controller
         // page to processes she can see, so an issuer outside that scope just
         // yields an empty list.
         if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'CreditTeamManager'])) {
-            $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+            $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
@@ -3861,6 +4204,10 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // The stage the approval will leave the process in, so the
+                    // confirmation dialog names it (LF-1097: a post-approval
+                    // invalidation restores the stage it took the process from).
+                    'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
                     // What the client still owes, in the exact words the
                     // reminder email uses — the panel shows the same list in
                     // the confirmation dialog so nobody sends blind.
@@ -4011,6 +4358,16 @@ class ProcessManagementController extends Controller
                     ->reverse();
                 $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->filter()->unique())
                     ->pluck('name', 'key');
+
+                // Which titular each message belongs to. "Cliente" alone is not
+                // an answer on a two-holder process: both titulares can write to
+                // the same number, and the team reads the thread to decide what
+                // to do next. Saying who wrote it is also what makes the reply
+                // rules legible — only the 1st titular has a WhatsApp channel.
+                $holders = \App\Models\AccountHolder::whereIn(
+                    'id',
+                    $messages->pluck('account_holder_id')->filter()->unique()
+                )->get()->keyBy('id');
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4040,6 +4397,12 @@ class ProcessManagementController extends Controller
                         : $m->body,
                     'status'            => $m->status,
                     'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
+                    // Null when the phone matched nobody on this process — an
+                    // unlabelled message is honest there, and the panel says so.
+                    'holder_label'      => ($h = $holders->get($m->account_holder_id))
+                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        : null,
+                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
                 ])->values()->all();
             })(),
             // Reply-box state for the WhatsApp panel: whether free text may be
@@ -4059,24 +4422,42 @@ class ProcessManagementController extends Controller
                 // nothing on the screen said a choice had been made. Answering
                 // about the wrong credit is a real way to lose a client's trust,
                 // and the person reading the thread is the one who can tell.
-                // Not whereHas('proposalDetails…'): proposalDetails is loaded by a
-                // method of its own, not an eager-loadable relation, and a
-                // whereHas on it throws. Walk the chain by ids instead.
                 //
-                // Matching on the stored string, not on E164: the same number
-                // typed differently in two processes will not be caught here.
-                // This is a hint for the person reading the thread, not a
-                // guarantee — the attribution itself is decided server-side.
-                $phones = $proposal->proposalDetails?->accountHolders
-                    ?->pluck('phone_number')->filter()->unique()->values()->all() ?? [];
-
+                // Only once the 1st titular has actually written in. The warning
+                // is about WHICH process a client message belongs to; with no
+                // message there is nothing to attribute and nothing to answer,
+                // and a banner saying "confirm before replying" on a thread the
+                // client never opened is noise the team learns to ignore.
+                //
+                // Only the 1st titular's number: the WhatsApp channel is his
+                // (see WhatsAppService::lastReplyableInboundFor), so a 2nd
+                // titular sharing a phone with some other process says nothing
+                // about this conversation.
+                //
+                // Compared as E.164, the same way the webhook attributes an
+                // inbound message (WhatsAppWebhookController::matchHolderByPhone):
+                // "912 345 678" and "+351912345678" are one handset, and a
+                // warning that misses the case the webhook catches is the
+                // warning that is missing when it matters.
                 $others = [];
-                if ($phones !== []) {
-                    $otherIds = \App\Models\AccountHolder::whereIn('phone_number', $phones)
-                        ->with('fundingProposal')
-                        ->get()
-                        ->pluck('fundingProposal.proposal_id')
-                        ->filter()
+                $firstHolderPhone = \App\Support\PhoneNumber::toE164(
+                    $proposal->proposalDetails?->accountHolders
+                        ?->firstWhere('first_holder', true)?->phone_number
+                );
+
+                if ($firstHolderPhone !== null && \App\Services\WhatsAppService::lastReplyableInboundFor($proposal)) {
+                    $otherIds = collect();
+                    \App\Models\AccountHolder::with('fundingProposal')
+                        ->whereNotNull('phone_number')
+                        ->where('phone_number', '!=', '')
+                        ->chunk(500, function ($holders) use (&$otherIds, $firstHolderPhone) {
+                            foreach ($holders as $holder) {
+                                if (\App\Support\PhoneNumber::toE164($holder->phone_number) === $firstHolderPhone) {
+                                    $otherIds->push($holder->fundingProposal?->proposal_id);
+                                }
+                            }
+                        });
+                    $otherIds = $otherIds->filter()
                         ->unique()
                         ->reject(fn ($id) => (int) $id === (int) $proposal->id)
                         ->values();
@@ -4422,6 +4803,11 @@ class ProcessManagementController extends Controller
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
             'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+                // Uma FINE expurgada (LF-100183) já não tem ficheiro nem nome:
+                // listá-la seria uma linha "Removido" com um link para bytes
+                // que já não existem. A linha fica na base de dados para a
+                // auditoria, fora da lista de trabalho.
+                ->whereNull('purged_at')
                 ->orderBy('created_at')
                 ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
@@ -4740,7 +5126,9 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->stage = $newStage;
-        $proposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $proposal->save();
+        });
 
         // Send email notification
         try {
@@ -4938,7 +5326,9 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->stage = $newStage;
-        $proposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $proposal->save();
+        });
 
         // Send email notification
         try {
@@ -5186,7 +5576,9 @@ class ProcessManagementController extends Controller
             );
         }
         $holder->birth_date = $birthDate;
-        $holder->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder) {
+            $holder->save();
+        });
 
         // If the email changed AND there's a pending consent for this holder,
         // invalidate it. The old token still resolves but the previous consent
@@ -5457,35 +5849,37 @@ class ProcessManagementController extends Controller
             $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
-            try {
-                $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
-                    $request->file('file'),
-                    $proposal,
-                    $requiredDoc,
-                    $holderId
-                );
-                // Upload feito pela staff → publica-o de imediato (submitted_at)
-                // para aparecer no painel "Documentos Submetidos pelo Cliente" e
-                // na página pública do cliente. Sem isto, o documento ficava
-                // invisível (o painel só mostra submitted_at). created_by marca-o
-                // como carregado pela staff (via "Outros Documentos"), para o
-                // distinguir dos submetidos pelo cliente — é também o que o
-                // exclui do botão "Submeter" do cliente e, fora da janela de
-                // validação, do contador de categorias validadas.
-                $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
-            } catch (\Throwable $e) {
-                Log::error('Failed to store staff slot document', [
-                    'proposal_id'  => $proposal->id,
-                    'required_doc' => $requiredDoc->id,
-                    'error'        => $e->getMessage(),
-                ]);
-                // ValidationException (not back()->withErrors): the card posts via
-                // axios with Accept: application/json — a 302 redirect would be
-                // followed silently and read as success (the §13.7 false-positive).
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'file' => 'Falha ao guardar o ficheiro. Tenta novamente.',
-                ]);
-            }
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($request, $proposal, $requiredDoc, $holderId) {
+                try {
+                    $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
+                        $request->file('file'),
+                        $proposal,
+                        $requiredDoc,
+                        $holderId
+                    );
+                    // Upload feito pela staff → publica-o de imediato (submitted_at)
+                    // para aparecer no painel "Documentos Submetidos pelo Cliente" e
+                    // na página pública do cliente. Sem isto, o documento ficava
+                    // invisível (o painel só mostra submitted_at). created_by marca-o
+                    // como carregado pela staff (via "Outros Documentos"), para o
+                    // distinguir dos submetidos pelo cliente — é também o que o
+                    // exclui do botão "Submeter" do cliente e, fora da janela de
+                    // validação, do contador de categorias validadas.
+                    $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
+                } catch (\Throwable $e) {
+                    Log::error('Failed to store staff slot document', [
+                        'proposal_id'  => $proposal->id,
+                        'required_doc' => $requiredDoc->id,
+                        'error'        => $e->getMessage(),
+                    ]);
+                    // ValidationException (not back()->withErrors): the card posts via
+                    // axios with Accept: application/json — a 302 redirect would be
+                    // followed silently and read as success (the §13.7 false-positive).
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'file' => 'Falha ao guardar o ficheiro. Tenta novamente.',
+                    ]);
+                }
+            });
 
             if ($request->header('X-Inertia')) {
                 return redirect()->back();
@@ -5520,19 +5914,23 @@ class ProcessManagementController extends Controller
         // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
         // both handed to the frontend and stored in the row. Reads go through
         // documents.view / documents.download, which authorize first.
-        $path = DocumentStorageService::storePersonalFile($file, 'documents');
+        $document = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $fileSize, $proposal, $validated) {
+            $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
-        $document = Document::create([
-            'name' => $file->getClientOriginalName(),
-            'path' => $path,
-            'size' => $fileSize,
-            // Not web-served any more; payloads emit the authenticated route.
-            'url' => null,
-            'proposal_id' => $proposal->id,
-            'account_holder_id' => $validated['holder_id'] ?? null,
-            'created_by' => Auth::id(),
-            'document_type' => $validated['document_type'] ?? 'other',
-        ]);
+            $document = Document::create([
+                'name' => $file->getClientOriginalName(),
+                'path' => $path,
+                'size' => $fileSize,
+                // Not web-served any more; payloads emit the authenticated route.
+                'url' => null,
+                'proposal_id' => $proposal->id,
+                'account_holder_id' => $validated['holder_id'] ?? null,
+                'created_by' => Auth::id(),
+                'document_type' => $validated['document_type'] ?? 'other',
+            ]);
+
+            return $document;
+        });
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -6323,10 +6721,18 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
-        $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
+        // Os anexos só entram no disco debaixo do bloqueio do processo. O envio
+        // que se segue já não fica dentro dele (não se prende uma linha durante
+        // uma conversa SMTP): uma retirada que termine a meio do envio deixa sair
+        // esse email, como deixaria um já enviado.
+        $attachments = $this->writeUnlessRgpdWithdrawn(
+            $proposal,
+            fn () => $this->storeBankEmailAttachments($proposal, $request->file('attachments', []))
+        );
 
         try {
             [$sent, $failed, $noDocs, $blocked, $failureReasons] = $this->dispatchBankDocuments(
@@ -6494,11 +6900,25 @@ class ProcessManagementController extends Controller
      */
     public static function purgeBankEmailAttachments(Proposal|int $proposal): void
     {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::bankAttachmentsDirectory($proposal);
+
         try {
-            Storage::disk('private')->deleteDirectory(self::bankAttachmentsDirectory($proposal));
+            // A mesma armadilha do purgeFines() (LF-100200): o disco tem
+            // `throw => false`, por isso um apagamento falhado devolve `false`
+            // em vez de lançar, e o expurgo seguia como se nada fosse.
+            $deleted = Storage::disk('private')->deleteDirectory($directory);
+
+            if (! $deleted || ! Storage::disk('private')->directoryMissing($directory)) {
+                Log::error('Expurgo RGPD: os anexos de email aos bancos NÃO saíram do disco', [
+                    'proposal_id' => $proposalId,
+                    'directory'   => $directory,
+                ]);
+            }
         } catch (\Throwable $e) {
-            Log::warning('Falha ao expurgar os anexos de email aos bancos', [
-                'proposal_id' => $proposal instanceof Proposal ? $proposal->id : $proposal,
+            Log::error('Falha ao expurgar os anexos de email aos bancos', [
+                'proposal_id' => $proposalId,
+                'directory'   => $directory,
                 'error'       => $e->getMessage(),
             ]);
         }
@@ -6933,6 +7353,22 @@ class ProcessManagementController extends Controller
      */
     public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null, string $emailTypeKey = 'documents_sent_to_bank'): void
     {
+        // Uma retirada que termine a MEIO do envio (ver sendDocumentsToBanks): o
+        // email já saiu — isso não se desfaz —, mas esta linha é um registo
+        // durável, escrito depois de o purgeLateNotificationLogs() já ter corrido.
+        // Escreve-se na mesma, porque o envio aconteceu e o histórico é o que a
+        // cadência de lembretes lê, mas com o que o anonymiseEmailLogs() deixaria
+        // de pé: que banco, quando, se levava documentos. Fora ficam o assunto
+        // (nome + NIF desde o LF-100095), a pré-visualização da nota da GC e os
+        // nomes dos ficheiros do cliente.
+        if ($proposal->fresh()?->rgpdWithdrawn()) {
+            $row['subject'] = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+            $row['context'] = array_intersect_key(
+                $row['context'] ?? [],
+                array_flip(\App\Services\RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS)
+            );
+        }
+
         $id = null;
 
         try {
@@ -6975,21 +7411,38 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * The first line of an email, for the process's email history.
+     * The text of an email, for the process's email history.
      *
      * Every row used to read "email enviado ao BPI" and nothing else, which
      * made a week of reminders and custom messages indistinguishable — both for
      * the GC scrolling the box and for the Mida reading the ledger to know what
      * has already been said to whom (LF-1085).
+     *
+     * It started as the first 160 characters on one line. That was enough to
+     * tell rows apart and not enough to read back what was said (LF-100174):
+     * a normal email to a bank runs to a few hundred characters and a couple
+     * of paragraphs. The limit is now 1000 and the paragraph breaks survive —
+     * horizontal whitespace still collapses, and a run of blank lines becomes
+     * one. Rows written before this keep their 160 characters.
+     *
+     * The body is PLAIN TEXT — what the GC typed in the box, sent to the bank
+     * escaped inside a pre-wrap cell — so it is not passed through
+     * strip_tags(): that treated "spread <1,2%" or "<joao@banco.pt>" as an
+     * unterminated tag and dropped everything after the "<". The limit is
+     * a display width (Str::limit → mb_strimwidth): a wide glyph counts 2.
      */
-    public static function emailBodyPreview(?string $body, int $limit = 160): ?string
+    public static function emailBodyPreview(?string $body, int $limit = 1000): ?string
     {
-        $stripped = strip_tags((string) $body);
+        $normalised = str_replace(["\r\n", "\r"], "\n", (string) $body);
         // preg_replace returns null on malformed UTF-8 (the /u modifier makes
         // the subject fail to compile as a string of code points). Falling
         // through with null lost the preview AND raised a deprecation inside
         // trim() — on the one email most likely to be worth reading back.
-        $collapsed = preg_replace('/\s+/u', ' ', $stripped) ?? preg_replace('/\s+/', ' ', $stripped) ?? $stripped;
+        $patterns = ['/[^\S\n]+/', '/ *\n */', '/\n{3,}/'];
+        $replacements = [' ', "\n", "\n\n"];
+        $collapsed = preg_replace(array_map(fn ($p) => $p . 'u', $patterns), $replacements, $normalised)
+            ?? preg_replace($patterns, $replacements, $normalised)
+            ?? $normalised;
         $text = trim($collapsed);
 
         if ($text === '') {
@@ -7047,17 +7500,20 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
-        \App\Models\BankSendDraft::updateOrCreate(
-            ['proposal_id' => $proposal->id],
-            [
-                'note' => $data['note'] ?? null,
-                'recipients' => $data['recipients'] ?? [],
-                'document_ids' => $data['document_ids'] ?? [],
-                'scheduled_at' => $data['scheduled_at'] ?? null,
-                'updated_by' => Auth::id(),
-            ]
-        );
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data) {
+            \App\Models\BankSendDraft::updateOrCreate(
+                ['proposal_id' => $proposal->id],
+                [
+                    'note' => $data['note'] ?? null,
+                    'recipients' => $data['recipients'] ?? [],
+                    'document_ids' => $data['document_ids'] ?? [],
+                    'scheduled_at' => $data['scheduled_at'] ?? null,
+                    'updated_by' => Auth::id(),
+                ]
+            );
+        });
 
         return redirect()->back()->with('success', 'Rascunho guardado.');
     }
@@ -7099,6 +7555,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
 
@@ -7114,22 +7571,24 @@ class ProcessManagementController extends Controller
             );
         }
 
-        \App\Models\ScheduledBankSend::create([
-            'proposal_id' => $proposal->id,
-            'note' => $data['note'],
-            // The GC's subject has to survive the wait. It used to be dropped
-            // by validate() and forgotten, so a scheduled custom email went out
-            // hours later under the generic subject she had replaced.
-            'subject' => $data['subject'] ?? null,
-            'recipients' => $data['recipients'],
-            'document_ids' => $data['document_ids'] ?? [],
-            // Parked on the private disk now so they are still there when the
-            // scheduled hour arrives (LF-356).
-            'attachments' => $this->storeBankEmailAttachments($proposal, $request->file('attachments', [])),
-            'scheduled_at' => $data['scheduled_at'],
-            'status' => 'pending',
-            'created_by' => Auth::id(),
-        ]);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data, $request) {
+            \App\Models\ScheduledBankSend::create([
+                'proposal_id' => $proposal->id,
+                'note' => $data['note'],
+                // The GC's subject has to survive the wait. It used to be dropped
+                // by validate() and forgotten, so a scheduled custom email went out
+                // hours later under the generic subject she had replaced.
+                'subject' => $data['subject'] ?? null,
+                'recipients' => $data['recipients'],
+                'document_ids' => $data['document_ids'] ?? [],
+                // Parked on the private disk now so they are still there when the
+                // scheduled hour arrives (LF-356).
+                'attachments' => $this->storeBankEmailAttachments($proposal, $request->file('attachments', [])),
+                'scheduled_at' => $data['scheduled_at'],
+                'status' => 'pending',
+                'created_by' => Auth::id(),
+            ]);
+        });
 
         // Limpa o rascunho depois de agendado.
         \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
@@ -7442,25 +7901,37 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
         }
 
-        $previous = $proposal->selected_bank_name;
-        $proposal->selected_bank_name = null;
-        $proposal->bank_selected_at = null;
-        $proposal->bank_selected_confirmed_ip = null;
-        $proposal->save();
+        // Limpar é inofensivo, mas isto não limpa apenas: escreve uma linha de
+        // histórico a NOMEAR o banco que o cliente escolheu, num processo que foi
+        // erradicado a pedido dele — um registo NOVO da escolha do cliente, feito
+        // depois do expurgo, da mesma família das linhas do histórico de emails.
+        // E reabre um fluxo virado ao cliente num processo morto.
+        $this->assertNotRgpdWithdrawn($proposal);
 
-        try {
-            \App\Models\ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id() ?? $proposal->creator_id,
-                'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write bank-choice reopen history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
-        }
+        // E a leitura acima é pré-bloqueio: uma retirada que termine entre ela e
+        // a escrita deixava a linha de histórico passar à mesma. A escrita relê a
+        // etapa debaixo do bloqueio da linha do processo, como os irmãos.
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
+            $previous = $proposal->selected_bank_name;
+            $proposal->selected_bank_name = null;
+            $proposal->bank_selected_at = null;
+            $proposal->bank_selected_confirmed_ip = null;
+            $proposal->save();
+
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write bank-choice reopen history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        });
 
         return redirect()->back()->with('success', 'Escolha do banco reaberta — o cliente pode escolher de novo.');
     }
@@ -7481,6 +7952,67 @@ class ProcessManagementController extends Controller
         if (!Auth::user()?->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO'])) {
             abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
         }
+    }
+
+    /**
+     * «Recusado RGPD» é terminal e o processo já foi expurgado (LF-100200): nada
+     * pode voltar a trazer dados do cliente para lá. O canEditProposal() já o
+     * garante nas edições gerais; os endpoints dos Bancos Mutuantes têm o seu
+     * próprio portão de papéis e passavam-lhe ao lado — dava para carregar uma
+     * FINE nova, com nome, NIF e taxas, que nenhum expurgo voltava a apanhar.
+     *
+     * Vale também para o rascunho da nota aos bancos (validação do #291): o
+     * expurgo apaga os rascunhos, mas um modal deixado aberto voltava a gravar
+     * o texto da GC sobre o cliente por cima de um processo já erradicado.
+     */
+    /**
+     * A recusa por retirada de consentimento, e o cabeçalho que a marca como
+     * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
+     *
+     * A passagem da mensagem é por ADESÃO e não por omissão: o handler apanha
+     * todos os 403 da aplicação, e 51 das 118 mensagens distintas de `abort(403,
+     * …)` ainda estão em inglês (LF-100226). Sem o cabeçalho, uma dessas
+     * chegava a um ecrã pt-PT — e era o contrário do que esta mudança quer.
+     * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
+     * decidiu.
+     */
+    private const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+
+    private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
+
+    private function assertNotRgpdWithdrawn(Proposal $proposal): void
+    {
+        if ($proposal->stage === 'Recusado RGPD') {
+            abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+        }
+    }
+
+    /**
+     * A mesma guarda, mas DENTRO da escrita e debaixo do bloqueio da linha do
+     * processo (revisão de 11/09).
+     *
+     * O assertNotRgpdWithdrawn() lê o processo no início do pedido. O withdraw()
+     * é uma transação: expurga as FINEs, os relatórios, os rascunhos… e só no fim
+     * põe a etapa em «Recusado RGPD». Um pedido que leu o processo antes desse
+     * commit passava a guarda e escrevia DEPOIS — uma FineExtraction nascida já
+     * depois da varredura não tem purged_at, e o nome, o NIF e as taxas ficavam
+     * gravados num processo erradicado, sem expurgo nenhum à frente.
+     *
+     * O withdraw() bloqueia a linha do processo logo à entrada; aqui bloqueia-se
+     * a mesma linha antes de escrever e relê-se a etapa. Leitura e escrita ficam
+     * ordenadas pelo mesmo bloqueio, e não pela sorte do relógio: ou a escrita
+     * acaba antes e o expurgo apanha a linha, ou a retirada acaba antes e a
+     * escrita é recusada.
+     */
+    private function writeUnlessRgpdWithdrawn(Proposal $proposal, callable $write): mixed
+    {
+        return DB::transaction(function () use ($proposal, $write) {
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
+            return $write();
+        });
     }
 
     /**
@@ -7577,6 +8109,135 @@ class ProcessManagementController extends Controller
     public const FINE_DISK = 'private';
 
     /**
+     * The one directory every FINE of a process lives in — the submitted ones
+     * (`bank_fines.path`) and the ones a GC only analysed
+     * (`fine_extractions.stored_path`), because analysing stores the PDF where
+     * submitting would promote it to, with no second copy.
+     */
+    public static function finesDirectory(Proposal|int $proposal): string
+    {
+        return 'fines/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Where `fines:move-to-private` parks the public FINE files that had no
+     * `bank_fines` row: `fines-quarantine/{proposal_id}/…` on the private disk.
+     */
+    public const FINES_QUARANTINE_DIRECTORY = 'fines-quarantine';
+
+    /**
+     * Every FINE PDF this process ever stored. Used by the RGPD purge, which
+     * walks the `documents` table and would otherwise leave these behind — a
+     * FINE carries the client's name, NIF, loan amount, term and rates
+     * (LF-100183).
+     *
+     * The whole directory goes, on BOTH disks: the private one where FINEs
+     * live since LF-100074, and the public one, where installations that have
+     * not run `fines:move-to-private` may still hold a copy — the same pair
+     * `deleteFine` deletes from. Deleting the directory (rather than walking
+     * the rows) also catches an analysed FINE whose extraction row was already
+     * gone, and a file whose row was hard-deleted.
+     *
+     * Two other places hold this process's FINE bytes outside that directory,
+     * and both are reached too: the private quarantine folder
+     * `fines:move-to-private` fills with orphaned public copies, and any file a
+     * row still points at elsewhere — between 11/08 and 23/08 "Analisar FINE"
+     * stored under a flat `fine/` folder, and `submitAnalysedFine` promotes that
+     * same path into `bank_fines.path`. Callers must run this BEFORE clearing
+     * the rows: for those files the row is the only pointer.
+     */
+    public static function purgeFines(Proposal|int $proposal): void
+    {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::finesDirectory($proposal);
+
+        $targets = [
+            [self::FINE_DISK, $directory],
+            ['public', $directory],
+            [self::FINE_DISK, self::FINES_QUARANTINE_DIRECTORY . '/' . $proposalId],
+        ];
+
+        foreach ($targets as [$disk, $directory]) {
+            try {
+                // Os discos locais estão configurados com `throw => false`
+                // (config/filesystems.php), por isso um deleteDirectory que
+                // falha NÃO lança: devolve `false`. Sem olhar para o valor de
+                // retorno, um expurgo falhado era MUDO — a linha da FINE ficava
+                // carimbada com purged_at, a FINE saía do detalhe e do Mapa, e o
+                // PDF com o nome, o NIF e as taxas do cliente continuava no
+                // disco sem uma única linha de log. Numa erradicação RGPD,
+                // falhar em silêncio é pior do que falhar.
+                $deleted = Storage::disk($disk)->deleteDirectory($directory);
+
+                if ($deleted && Storage::disk($disk)->directoryMissing($directory)) {
+                    continue;
+                }
+
+                Log::error('Expurgo RGPD: as FINEs do processo NÃO saíram do disco', [
+                    'proposal_id' => $proposalId,
+                    'disk'        => $disk,
+                    'directory'   => $directory,
+                ]);
+            } catch (\Throwable $e) {
+                // Continua alcançável: um symlink dentro da pasta faz o
+                // Flysystem lançar SymbolicLinkEncountered, que não é o
+                // UnableToDeleteDirectory que o `throw => false` engole.
+                Log::error('Falha ao expurgar as FINEs do processo', [
+                    'proposal_id' => $proposalId,
+                    'disk'        => $disk,
+                    'directory'   => $directory,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        self::purgeFileFinesOutsideDirectory($proposalId, self::finesDirectory($proposal));
+    }
+
+    /**
+     * Deletes, one by one and on both disks, the FINE files this process's rows
+     * point at outside its own directory (the legacy flat `fine/{hash}.pdf`).
+     * Same failure handling as the directory delete: a file that stays on disk
+     * is logged as an error, never swallowed.
+     */
+    private static function purgeFileFinesOutsideDirectory(int $proposalId, string $directory): void
+    {
+        $paths = \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
+            ->merge(FineExtraction::where('proposal_id', $proposalId)->whereNotNull('stored_path')->pluck('stored_path'))
+            // Inside the directory they are already gone, and a path that
+            // climbs out of the disk root is never followed.
+            ->reject(fn (string $path) => str_starts_with($path, $directory . '/') || str_contains($path, '..'))
+            ->unique();
+
+        foreach ($paths as $path) {
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                try {
+                    if (Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    if (Storage::disk($disk)->delete($path) && Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    Log::error('Expurgo RGPD: uma FINE do processo NÃO saiu do disco', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('Falha ao expurgar uma FINE do processo', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
+            }
+        }
+    }
+
+    /**
      * Upload a FINE PDF submitted to a specific bank for this process.
      */
     public function uploadFine(Request $request, $id)
@@ -7600,6 +8261,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         // Sem contacto escolhido mas com um nome de banco, procura o cadastro
@@ -7615,21 +8277,23 @@ class ProcessManagementController extends Controller
         // and rates. On the public disk it was reachable by anyone who knew (or
         // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
         // Reads go through the authenticated stream routes instead.
-        $path = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $bank, $data) {
+            $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
-        \App\Models\BankFine::create([
-            'proposal_id' => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
-            // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
-            // guardar o cenário é o que torna as duas FINEs do mesmo banco
-            // distinguíveis no mapa e na página do cliente (LF-100181).
-            'scenario_type' => $data['scenario_type'] ?? null,
-            'path' => $path,
-            'original_name' => $file->getClientOriginalName(),
-            'size' => $file->getSize(),
-            'uploaded_by' => Auth::id(),
-        ]);
+            \App\Models\BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_contact_id' => $bank?->id,
+                'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
+                // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
+                // guardar o cenário é o que torna as duas FINEs do mesmo banco
+                // distinguíveis no mapa e na página do cliente (LF-100181).
+                'scenario_type' => $data['scenario_type'] ?? null,
+                'path' => $path,
+                'original_name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'uploaded_by' => Auth::id(),
+            ]);
+        });
 
         return redirect()->back()->with('success', 'FINE submetida.');
     }
@@ -7652,6 +8316,14 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // O portão de papéis sozinho deixava uma Gestora de Crédito corrigir o
+        // banco (ou o cenário) de uma FINE de QUALQUER processo: a FINE é
+        // procurada dentro do processo do URL, o que trava um id de FINE de
+        // outro processo mas não um id de PROCESSO de outra equipa. Mesma guarda
+        // dos endpoints irmãos, e antes da do estado terminal, para quem está
+        // fora do âmbito não ficar a saber que houve aqui uma retirada.
+        $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         // Scoped to the process in the URL: a fine id from another process is a
         // 404, not a silent cross-process edit.
@@ -7682,7 +8354,9 @@ class ProcessManagementController extends Controller
         }
 
         if ($bank || $scenarioChanged) {
-            $fine->save();
+            // A guarda acima é pré-bloqueio como as outras: relê a etapa debaixo
+            // do bloqueio da linha do processo antes de gravar.
+            $this->writeUnlessRgpdWithdrawn($proposal, fn () => $fine->save());
         }
 
         $scenarioLabel = \App\Support\SimulationScenarioType::label($fine->scenario_type) ?? 'sem cenário';
@@ -7710,7 +8384,9 @@ class ProcessManagementController extends Controller
     {
         $this->checkBankManagerAccess();
 
-        $fine = \App\Models\BankFine::findOrFail($fineId);
+        // Uma FINE expurgada é o rasto de que o banco apresentou uma oferta e
+        // de que ela foi apagada por RGPD (LF-100200): apagar a linha desfazia-o.
+        $fine = \App\Models\BankFine::whereNull('purged_at')->findOrFail($fineId);
         // firstOrFail (not find + if), so the scope guard fails CLOSED: an orphan
         // FINE whose process was hard-deleted (bank_fines.proposal_id has no FK)
         // 404s instead of skipping the check and letting an out-of-scope GC delete it.
@@ -7758,6 +8434,8 @@ class ProcessManagementController extends Controller
 
         $fine = \App\Models\BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)
+            // Uma FINE expurgada não se serve: a linha fica, os bytes não.
+            ->whereNull('purged_at')
             ->firstOrFail();
 
         return $this->streamFine($fine);
@@ -7911,36 +8589,45 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $file = $request->file('file');
-        $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
-        if (! $path) {
+        $stored = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal) {
+            $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
+            if (! $path) {
+                return null;
+            }
+
+            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+            $previous = $report->insurance_pdf_path;
+
+            $report->fill([
+                // basename(): o nome é escolhido pelo browser e é usado como nome do
+                // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
+                // caracteres para caber na coluna (o anexo recebe sempre .pdf em
+                // insuranceAttachmentName, por isso o corte não perde a extensão útil).
+                'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
+                    basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
+                    200,
+                    ''
+                ),
+                'insurance_pdf_path'        => $path,
+                'insurance_pdf_size'        => $file->getSize(),
+                'insurance_pdf_uploaded_by' => Auth::id(),
+                'insurance_pdf_uploaded_at' => now(),
+            ]);
+            if (! $report->exists) {
+                $report->status = 'draft';
+                $report->updated_by = Auth::id();
+            }
+            $report->save();
+
+            return [$path, $previous, $report];
+        });
+        if ($stored === null) {
             return redirect()->back()->withErrors(['file' => 'Não foi possível guardar a simulação de seguro. Tenta novamente.']);
         }
-
-        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
-        $previous = $report->insurance_pdf_path;
-
-        $report->fill([
-            // basename(): o nome é escolhido pelo browser e é usado como nome do
-            // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
-            // caracteres para caber na coluna (o anexo recebe sempre .pdf em
-            // insuranceAttachmentName, por isso o corte não perde a extensão útil).
-            'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
-                basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
-                200,
-                ''
-            ),
-            'insurance_pdf_path'        => $path,
-            'insurance_pdf_size'        => $file->getSize(),
-            'insurance_pdf_uploaded_by' => Auth::id(),
-            'insurance_pdf_uploaded_at' => now(),
-        ]);
-        if (! $report->exists) {
-            $report->status = 'draft';
-            $report->updated_by = Auth::id();
-        }
-        $report->save();
+        [$path, $previous, $report] = $stored;
 
         // Uma por processo: o ficheiro anterior deixa de ter dono, e é papelada
         // do cliente — não fica a acumular no disco.
@@ -8040,9 +8727,21 @@ class ProcessManagementController extends Controller
     {
         $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
 
+        $directory = self::clientReportInsuranceDirectory($proposal);
+        $disk      = Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK);
+
         try {
-            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)
-                ->deleteDirectory(self::clientReportInsuranceDirectory($proposal));
+            // `throw => false` (LF-100200): sem olhar para o retorno, um
+            // apagamento falhado deixava o PDF no disco sem uma linha de log.
+            $deleted = $disk->deleteDirectory($directory);
+
+            if (! $deleted || ! $disk->directoryMissing($directory)) {
+                Log::error('Expurgo RGPD: a simulação de seguro do relatório NÃO saiu do disco', [
+                    'proposal_id' => $proposalId,
+                    'directory'   => $directory,
+                ]);
+            }
+
             // O ponteiro vai com os bytes: o nome do ficheiro é escolhido pela
             // GC e costuma trazer o nome do cliente.
             \App\Models\ProposalClientReport::where('proposal_id', $proposalId)
@@ -8054,7 +8753,7 @@ class ProcessManagementController extends Controller
                     'insurance_pdf_uploaded_at' => null,
                 ]);
         } catch (\Throwable $e) {
-            Log::warning('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
+            Log::error('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
                 'proposal_id' => $proposalId,
                 'error'       => $e->getMessage(),
             ]);
@@ -8080,6 +8779,7 @@ class ProcessManagementController extends Controller
         // the client report of any process in the system, including another
         // team's client.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
@@ -8089,7 +8789,7 @@ class ProcessManagementController extends Controller
             if (!$report->status) {
                 $report->status = 'draft';
             }
-            $report->save();
+            $this->writeUnlessRgpdWithdrawn($proposal, fn () => $report->save());
             return redirect()->back()->with('success', 'Rascunho guardado.');
         }
 
@@ -8405,9 +9105,14 @@ class ProcessManagementController extends Controller
             Storage::disk('local')->delete($tempInsurancePath);
         }
 
-        $report->status = 'sent';
-        $report->sent_at = now();
-        $report->save();
+        // Os emails já saíram; o que ainda se pode impedir é gravar o texto do
+        // relatório por cima de um processo retirado entretanto (o modelo foi
+        // lido antes da retirada e o save() reescrevia o «Removido»).
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($report) {
+            $report->status = 'sent';
+            $report->sent_at = now();
+            $report->save();
+        });
 
         try {
             \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
@@ -8492,6 +9197,7 @@ class ProcessManagementController extends Controller
         // Without it the role gate alone let any Gestora de Crédito generate
         // (and read back) the AI draft of ANY process in the system.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         try {
             $writer = app(\App\Services\Fine\FineReportWriter::class);
@@ -8500,16 +9206,25 @@ class ProcessManagementController extends Controller
             // Write ONLY the separate ai_draft column — the human `body` is never
             // touched here. firstOrNew keeps any existing draft/body intact. Kept
             // inside the try/catch so an oversized draft is a 422, not a 500.
-            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
-            if (! $report->status) {
-                $report->status = 'draft';
-            }
-            $report->ai_draft = $result['draft'];
-            $report->ai_draft_generated_at = now();
-            $report->ai_draft_model = $result['model'] ?? null;
-            $report->ai_draft_recommendation = $result['recommendation'] ?? null;
-            $report->updated_by = Auth::id();
-            $report->save();
+            $report = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $result) {
+                $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+                if (! $report->status) {
+                    $report->status = 'draft';
+                }
+                $report->ai_draft = $result['draft'];
+                $report->ai_draft_generated_at = now();
+                $report->ai_draft_model = $result['model'] ?? null;
+                $report->ai_draft_recommendation = $result['recommendation'] ?? null;
+                $report->updated_by = Auth::id();
+                $report->save();
+
+                return $report;
+            });
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // A recusa de dentro do bloqueio (abort 403 do writeUnlessRgpdWithdrawn)
+            // é uma HttpException — que é RuntimeException — e não um erro do
+            // modelo: tem de sair como 403, não como o 422 abaixo.
+            throw $e;
         } catch (\RuntimeException $e) {
             // Domain errors carry a message meant for the GC (empty map, model
             // recommended a different bank, etc.).
@@ -8858,48 +9573,51 @@ class ProcessManagementController extends Controller
             ? $validated['acquisition_value']
             : $fundingProposal->acquisition_value;
         $fundingProposal->acquisition_value = $newAcquisition;
-        $fundingProposal->save();
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fundingProposal, $request, $oldType, $oldAcquisition, $newAcquisition) {
+            $fundingProposal->save();
 
-        // Log a Valor de Aquisição change to the process history.
-        if ((float) $oldAcquisition !== (float) $newAcquisition) {
-            try {
-                $fmt = fn ($v) => $v !== null && $v !== '' ? number_format((float) $v, 2, ',', '.') . ' €' : '—';
-                ProposalStatusHistory::create([
-                    'proposal_id'        => $proposal->id,
-                    'proposal_status_id' => $proposal->proposal_status_id,
-                    'user_id'            => Auth::id(),
-                    'description'        => 'Valor de Aquisição alterado de «' . $fmt($oldAcquisition) . '» para «' . $fmt($newAcquisition) . '».',
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Failed to write acquisition-value-change history', [
-                    'proposal_id' => $proposal->id,
-                    'error'       => $e->getMessage(),
-                ]);
+            // Log a Valor de Aquisição change to the process history.
+            if ((float) $oldAcquisition !== (float) $newAcquisition) {
+                try {
+                    $fmt = fn ($v) => $v !== null && $v !== '' ? number_format((float) $v, 2, ',', '.') . ' €' : '—';
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => Auth::id(),
+                        'description'        => 'Valor de Aquisição alterado de «' . $fmt($oldAcquisition) . '» para «' . $fmt($newAcquisition) . '».',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write acquisition-value-change history', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
-        }
 
-        // Log a final financing_type change to the process history (visible on the
-        // detail page). Skipped when the change will be followed by the resend flow
-        // (which logs its own entry) or when it's a cancel/revert — the frontend
-        // controls this via log_type_change.
-        if ($request->boolean('log_type_change') && $oldType !== $fundingProposal->financing_type) {
-            try {
-                ProposalStatusHistory::create([
-                    'proposal_id'        => $proposal->id,
-                    'proposal_status_id' => $proposal->proposal_status_id,
-                    'user_id'            => Auth::id(),
-                    'description'        => 'Tipo de financiamento alterado de «' . ($oldType ?: '—')
-                        . '» para «' . ($fundingProposal->financing_type ?: '—') . '».',
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('Failed to write financing-type-change history', [
-                    'proposal_id' => $proposal->id,
-                    'error'       => $e->getMessage(),
-                ]);
+            // Log a final financing_type change to the process history (visible on the
+            // detail page). Skipped when the change will be followed by the resend flow
+            // (which logs its own entry) or when it's a cancel/revert — the frontend
+            // controls this via log_type_change.
+            if ($request->boolean('log_type_change') && $oldType !== $fundingProposal->financing_type) {
+                try {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => Auth::id(),
+                        'description'        => 'Tipo de financiamento alterado de «' . ($oldType ?: '—')
+                            . '» para «' . ($fundingProposal->financing_type ?: '—') . '».',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write financing-type-change history', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
-        }
 
-        // If this is an Inertia request, redirect back to reload the page
+            // If this is an Inertia request, redirect back to reload the page
+        });
+
         if ($request->header('X-Inertia')) {
             return redirect()->back();
         }
@@ -8986,6 +9704,13 @@ class ProcessManagementController extends Controller
         // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
         // auto-save that fails mid-way can never leave a half-destroyed map.
         $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+            // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
+            // mapa: o canEditProposal() acima é uma leitura feita no início do
+            // pedido e a retirada pode ter terminado entretanto (LF-100200).
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
             foreach ($scenarios as $scenarioIndex => $scenario) {
@@ -9094,6 +9819,7 @@ class ProcessManagementController extends Controller
         // ...but the role gate alone is not enough: a GC may only act on HER
         // processes (#185, LF-100071). Same per-process scope as uploadFine.
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
@@ -9130,31 +9856,70 @@ class ProcessManagementController extends Controller
         // — the exact place a submitted FINE lives — so that submitAnalysedFine can
         // promote it into a BankFine with no second copy. Until that promotion the
         // file is unreferenced by any BankFine, so no route can stream it.
-        $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        [$storedPath, $extraction] = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $validated) {
+            $storedPath = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
-        $extraction = FineExtraction::create([
-            'proposal_id' => $proposal->id,
-            'scenario_index' => $validated['scenario_index'] ?? 0,
-            'bank_name' => $validated['bank_name'] ?? null,
-            'original_filename' => $file->getClientOriginalName(),
-            'stored_path' => $storedPath,
-            'status' => 'processing',
-            'created_by' => Auth::id(),
-        ]);
+            $extraction = FineExtraction::create([
+                'proposal_id' => $proposal->id,
+                'scenario_index' => $validated['scenario_index'] ?? 0,
+                'bank_name' => $validated['bank_name'] ?? null,
+                'original_filename' => $file->getClientOriginalName(),
+                'stored_path' => $storedPath,
+                'status' => 'processing',
+                'created_by' => Auth::id(),
+            ]);
+
+            return [$storedPath, $extraction];
+        });
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
             $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
 
-            $extraction->update([
-                'status' => 'completed',
-                'extracted' => $result['extracted'],
-                'confidence' => $result['confidence'],
-                'mapped' => $result['mapped'],
-                // Um bloco por cenário descrito na FINE (LF-343).
-                'scenarios' => $result['scenarios'] ?? [],
-                'raw_response' => $result['raw_response'],
-            ]);
+            // The client can withdraw consent while the model is still reading
+            // the PDF (LF-100183). The purge then clears this row and stamps
+            // purged_at, and every later purge skips a stamped row — so writing
+            // the result blindly would put the client's name, NIF and rates back
+            // for good. The row lock orders this write against the purge's
+            // update: whichever commits second sees the other's result.
+            $written = \Illuminate\Support\Facades\DB::transaction(function () use ($extraction, $result, $proposal) {
+                // Primeiro o processo, na mesma ordem do withdraw(): uma linha
+                // criada depois da varredura não tem purged_at, e só a etapa
+                // relida debaixo deste bloqueio diz que o processo foi retirado.
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    return false;
+                }
+
+                $row = FineExtraction::whereKey($extraction->id)->lockForUpdate()->first();
+                if (! $row || $row->purged_at) {
+                    return false;
+                }
+
+                $row->update([
+                    'status' => 'completed',
+                    'extracted' => $result['extracted'],
+                    'confidence' => $result['confidence'],
+                    'mapped' => $result['mapped'],
+                    // Um bloco por cenário descrito na FINE (LF-343).
+                    'scenarios' => $result['scenarios'] ?? [],
+                    'raw_response' => $result['raw_response'],
+                ]);
+
+                return true;
+            });
+
+            if (! $written) {
+                if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+                    Storage::disk(self::FINE_DISK)->delete($storedPath);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'O consentimento RGPD deste processo foi retirado: a FINE analisada foi apagada.',
+                ], 422);
+            }
+
+            $extraction->refresh();
 
             return response()->json([
                 'success' => true,
@@ -9185,11 +9950,15 @@ class ProcessManagementController extends Controller
             if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
                 Storage::disk(self::FINE_DISK)->delete($storedPath);
             }
-            $extraction->update([
-                'status' => 'failed',
-                'error_message' => $e->getMessage(),
-                'stored_path' => null,
-            ]);
+            // Guarded like the success path: the error message can cite the
+            // client's file name, and a purged row must stay empty.
+            FineExtraction::whereKey($extraction->id)
+                ->whereNull('purged_at')
+                ->update([
+                    'status' => 'failed',
+                    'error_message' => $e->getMessage(),
+                    'stored_path' => null,
+                ]);
 
             return response()->json([
                 'success' => false,
@@ -9427,6 +10196,7 @@ class ProcessManagementController extends Controller
         // Publishing a FINE to the client is scoped to the GC's own processes,
         // exactly like uploadFine (#185).
         $this->assertBankManagerProcessScope($proposal);
+        $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
             'extraction_id'   => ['required', 'integer'],
@@ -9484,33 +10254,40 @@ class ProcessManagementController extends Controller
         // replaces it — and dropping its file (private + any legacy public copy)
         // leaves no orphan and no stale client link — but the SAME bank's other
         // scenarios are a different offer and are left alone.
-        \App\Models\BankFine::where('proposal_id', $proposal->id)
-            ->forBankAndScenario($bank, $bankName, $scenarioType)
-            ->get()
-            ->each(function ($old) {
-                foreach ([self::FINE_DISK, 'public'] as $disk) {
-                    if ($old->path && Storage::disk($disk)->exists($old->path)) {
-                        Storage::disk($disk)->delete($old->path);
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction) {
+            \App\Models\BankFine::where('proposal_id', $proposal->id)
+                ->forBankAndScenario($bank, $bankName, $scenarioType)
+                // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
+                // que já foi apagada por RGPD, e fica (LF-100200).
+                ->whereNull('purged_at')
+                ->get()
+                ->each(function ($old) {
+                    foreach ([self::FINE_DISK, 'public'] as $disk) {
+                        if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                            Storage::disk($disk)->delete($old->path);
+                        }
                     }
-                }
-                // Same as deleteFine: the extraction that produced the replaced
-                // FINE must not keep pointing at a file that no longer exists.
-                if ($old->path) {
-                    FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
-                }
-                $old->delete();
-            });
+                    // Same as deleteFine: the extraction that produced the replaced
+                    // FINE must not keep pointing at a file that no longer exists.
+                    if ($old->path) {
+                        FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
+                    }
+                    $old->delete();
+                });
 
-        $bankFine = \App\Models\BankFine::create([
-            'proposal_id'     => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name'       => $bankName,
-            'scenario_type'   => $scenarioType,
-            'path'            => $storedPath,
-            'original_name'   => $extraction->original_filename,
-            'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
-            'uploaded_by'     => Auth::id(),
-        ]);
+            $bankFine = \App\Models\BankFine::create([
+                'proposal_id'     => $proposal->id,
+                'bank_contact_id' => $bank?->id,
+                'bank_name'       => $bankName,
+                'scenario_type'   => $scenarioType,
+                'path'            => $storedPath,
+                'original_name'   => $extraction->original_filename,
+                'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
+                'uploaded_by'     => Auth::id(),
+            ]);
+
+            return $bankFine;
+        });
 
         return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
     }
@@ -9609,12 +10386,12 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
         if ($canCreateProcesso) {
-            if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->where('id', '!=', $user->id)
@@ -9672,7 +10449,7 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
             abort(403, 'You do not have permission to create credit processes');
@@ -9754,7 +10531,7 @@ class ProcessManagementController extends Controller
 
                 if ($selectedUser) {
                     // Validate based on user role hierarchy
-                    if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
+                    if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
                         // Top roles can assign to all eligible roles
                         $isValidCreator = $selectedUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
                     } elseif ($userRole === 'JuniorDistrictDirector') {

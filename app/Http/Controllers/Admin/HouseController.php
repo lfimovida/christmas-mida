@@ -12,6 +12,7 @@ use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 
 class HouseController extends Controller
@@ -49,7 +50,7 @@ class HouseController extends Controller
                     'is_active' => $house->is_active,
                     'is_highlighted' => $house->is_highlighted,
                     'highlight_message' => $house->highlight_message,
-                    'main_image' => $house->images->first()?->image_path,
+                    'main_image' => $house->images->first()?->url,
                     'agent_id' => $house->agent_id,
                     'agent_name' => $house->agent_name,
                     'status' => $house->status ?? 'approved', // Default to approved for existing houses
@@ -161,15 +162,12 @@ class HouseController extends Controller
             ]);
         }
 
-        // Handle image uploads
+        // Handle image uploads. LF-1421: HouseImage::storeFor e o UNICO sitio
+        // que escreve fotografias de imoveis — disco privado, servidas pela
+        // rota que so as mostra enquanto o imovel estiver anunciado.
         if ($request->hasFile('images')) {
             foreach ($request->file('images') as $index => $image) {
-                $path = $image->store('houses/' . $house->id, 'public');
-                HouseImage::create([
-                    'house_id' => $house->id,
-                    'image_path' => Storage::url($path),
-                    'order' => $index,
-                ]);
+                HouseImage::storeFor($house, $image, $index);
             }
         }
 
@@ -221,6 +219,7 @@ class HouseController extends Controller
     public function edit($id)
     {
         $house = House::with(['images', 'agent', 'documents'])->findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348: só o agente dono ou a gestão
 
         $agents = User::role('RealEstateAgent')->get()->map(function ($user) {
             return [
@@ -262,7 +261,7 @@ class HouseController extends Controller
                 'images' => $house->images->map(function ($image) {
                     return [
                         'id' => $image->id,
-                        'image_path' => $image->image_path,
+                        'image_path' => $image->url,
                         'order' => $image->order,
                     ];
                 })->sortBy('order')->values(),
@@ -290,6 +289,7 @@ class HouseController extends Controller
     public function update(Request $request, $id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
 
         // Ensure listing_type is present, default to existing value if not provided
         if (!$request->has('listing_type') || $request->listing_type === '') {
@@ -348,9 +348,21 @@ class HouseController extends Controller
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
         $isRealEstateAgent = $userRole === 'RealEstateAgent';
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
+        $isManager = \App\Policies\HousePolicy::isManager($user);
 
         $houseData = $validated;
+
+        // LF-100348: o agente não reatribui a casa (nem directamente, nem por
+        // uma alteração pendente que a gestão aprovaria sem ver) e não a põe
+        // no ar — numa casa ainda não aprovada o update abaixo gravava o
+        // `is_active` do pedido directamente, sem aprovação. Numa casa
+        // aprovada, desactivar continua a ser uma alteração para aprovação.
+        if (! $isManager) {
+            unset($houseData['agent_id']);
+            if ($house->status !== 'approved') {
+                unset($houseData['is_active']);
+            }
+        }
         // Only managers and the agent who owns the house can update private_notes
         if (!($isManager || ($isRealEstateAgent && $house->agent_id === $user->id))) {
             unset($houseData['private_notes']);
@@ -467,10 +479,22 @@ class HouseController extends Controller
             }
         }
 
-        // For RealEstateAgent: if house is approved, store changes in pending_changes
-        if ($isRealEstateAgent && $house->status === 'approved') {
-            // Store current values and new values in pending_changes
-            $pendingChanges = [];
+        // LF-100348 (revisão do PR #419): as alterações do agente vão para
+        // aprovação sempre que a casa já foi revista OU está no ar. O site
+        // público só olha para `is_active` (House::publicationState), não para
+        // `status`: depois da primeira edição a casa fica `pending` e continua
+        // no ar, e uma segunda edição caía no «não aprovada → grava
+        // directamente». O mesmo com as casas anteriores à aprovação
+        // (30/12/2025), que ficaram `pending` + activas. Directo só numa casa
+        // que nunca foi revista e está fora do site (rascunho ou rejeitada).
+        $needsApproval = ! $isManager
+            && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
+
+        if ($needsApproval) {
+            // Junta às pendentes que já existam: o formulário mostra os valores
+            // publicados, por isso um campo igual ao publicado não desfaz uma
+            // alteração pendente anterior.
+            $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
                 if ($house->$key != $value) {
                     $pendingChanges[$key] = [
@@ -487,16 +511,8 @@ class HouseController extends Controller
                 ]);
                 return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
             }
-        }
-
-        // For managers or if house is not approved, apply changes directly
-        if ($isManager || $house->status !== 'approved') {
-            $house->update($houseData);
         } else {
-            // RealEstateAgent can only update pending houses directly
-            if ($house->status === 'pending' && $house->agent_id === $user->id) {
-                $house->update($houseData);
-            }
+            $house->update($houseData);
         }
 
         // Handle agent photo removal
@@ -526,12 +542,11 @@ class HouseController extends Controller
         // Handle deleted images
         if ($request->has('deleted_images')) {
             foreach ($request->deleted_images as $imageId) {
-                $image = HouseImage::find($imageId);
+                // Scoped to this house, like image_orders below: an id from
+                // another house must not delete that house's photo.
+                $image = HouseImage::where('house_id', $house->id)->find($imageId);
                 if ($image) {
-                    // Delete file from storage
-                    $path = str_replace('/storage/', '', $image->image_path);
-                    Storage::disk('public')->delete($path);
-                    $image->delete();
+                    $image->deleteWithFile();
                 }
             }
         }
@@ -546,16 +561,11 @@ class HouseController extends Controller
             }
         }
 
-        // Handle new image uploads
+        // Handle new image uploads (LF-1421 — ver acima).
         if ($request->hasFile('images')) {
             $maxOrder = $house->images()->max('order') ?? -1;
             foreach ($request->file('images') as $index => $image) {
-                $path = $image->store('houses/' . $house->id, 'public');
-                HouseImage::create([
-                    'house_id' => $house->id,
-                    'image_path' => Storage::url($path),
-                    'order' => $maxOrder + $index + 1,
-                ]);
+                HouseImage::storeFor($house, $image, $maxOrder + $index + 1);
             }
         }
 
@@ -568,11 +578,11 @@ class HouseController extends Controller
     public function destroy($id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('delete', $house); // LF-100348: só a gestão apaga
 
         // Delete images
         foreach ($house->images as $image) {
-            $path = str_replace('/storage/', '', $image->image_path);
-            Storage::disk('public')->delete($path);
+            $image->deleteWithFile();
         }
 
         // Delete documents
@@ -580,8 +590,9 @@ class HouseController extends Controller
             DocumentStorageService::deleteFile($document->path);
         }
 
-        // Delete the directory on BOTH disks: the images are still public, the
-        // documents moved to the private one (LF-100089).
+        // Delete the directory on BOTH disks: nothing should be left behind on
+        // the public one either (the images moved to the private disk in
+        // LF-1421, the documents in LF-100089).
         Storage::disk('public')->deleteDirectory('houses/' . $house->id);
         Storage::disk(DocumentStorageService::DISK)->deleteDirectory('houses/' . $house->id);
 
@@ -596,6 +607,8 @@ class HouseController extends Controller
     public function toggleActive($id)
     {
         $house = House::findOrFail($id);
+        // LF-100348: o agente dono pode tirar do ar; pôr no ar é da gestão.
+        Gate::authorize('toggleActive', $house);
         $house->is_active = !$house->is_active;
         $house->save();
 
@@ -608,6 +621,7 @@ class HouseController extends Controller
     public function uploadDocument(Request $request, $id)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
 
         $validated = $request->validate([
             'file' => 'required|file|max:16384', // 16MB max
@@ -665,6 +679,7 @@ class HouseController extends Controller
     public function deleteDocument(Request $request, $id, $documentId)
     {
         $house = House::findOrFail($id);
+        Gate::authorize('update', $house); // LF-100348
         $document = Document::findOrFail($documentId);
 
         if ($document->house_id !== $house->id) {
@@ -690,15 +705,8 @@ class HouseController extends Controller
      */
     public function approve(Request $request, $id)
     {
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
-
-        if (!$isManager) {
-            abort(403, 'Apenas gestores podem aprovar casas.');
-        }
-
         $house = House::findOrFail($id);
+        Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
         // If there are pending changes, apply them
         if ($house->hasPendingChanges()) {
@@ -729,15 +737,8 @@ class HouseController extends Controller
      */
     public function reject(Request $request, $id)
     {
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
-
-        if (!$isManager) {
-            abort(403, 'Apenas gestores podem rejeitar casas.');
-        }
-
         $house = House::findOrFail($id);
+        Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
         $validated = $request->validate([
             'rejection_reason' => 'nullable|string|max:500',

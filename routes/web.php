@@ -92,6 +92,15 @@ Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadC
 Route::get('/documentos-publicos/{id}/ver', [\App\Http\Controllers\DocumentsController::class, 'publicView'])->name('documents.public.view');
 Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\DocumentsController::class, 'publicDownload'])->name('documents.public.download');
 
+// Fotografias dos imoveis (LF-1421). Rota publica SEM autenticacao de raiz,
+// porque um visitante anonimo tem de ver as fotografias de um imovel anunciado
+// — mas a autorizacao esta no controlador e e a regra de negocio da LF-100243:
+// a fotografia e publica exactamente enquanto o imovel estiver anunciado. Fora
+// disso exige sessao com acesso ao processo, e recusa com 404.
+Route::get('/fotografias-imovel/{id}', [\App\Http\Controllers\HouseImageController::class, 'show'])
+    ->whereNumber('id')
+    ->name('house-images.show');
+
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
@@ -368,7 +377,13 @@ Route::middleware('auth')->group(function () {
 
     Route::group([
         'prefix' => 'painel',
-        'middleware' => [function ($request, $next) {
+        // LF-100124 — o gate de papel vem PRIMEIRO, e é ele que decide o
+        // acesso (App\Http\Middleware\DashboardAccess: mapa rota→papéis, com
+        // recusa por omissão). O closure a seguir é o interruptor "em breve"
+        // (DASHBOARDS_AVAILABLE), que nunca foi controlo de acesso; com esta
+        // ordem, quem não pode ver um painel leva 403 seja qual for o valor
+        // dessa variável de ambiente.
+        'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
             $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
@@ -378,7 +393,7 @@ Route::middleware('auth')->group(function () {
                 ->intersect($topRoles)
                 ->isNotEmpty();
 
-            if (! $isTopUser && ! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+            if (! $isTopUser && ! config('lf.dashboards_available')) {
                 return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
             }
             return $next($request);
@@ -604,6 +619,11 @@ Route::middleware('auth')->group(function () {
             ->name('process.docs.approve-selected');
         Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
             ->name('process.docs.reject-selected');
+        // LF-1097 — invalidar um documento já validado após a aprovação da
+        // documentação: reabre o ciclo pelo caminho sancionado do serviço e
+        // devolve o processo a "Documentos requisitados".
+        Route::post('/{proposalId}/docs/invalidar', [\App\Http\Controllers\ProcessManagementController::class, 'invalidateValidatedDoc'])
+            ->name('process.docs.invalidate');
         Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
             ->name('process.docs.download-selected');
 
@@ -788,6 +808,21 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->whereNumber('id')->name('upload-marketing-material');
         Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
         Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->whereNumber('id')->name('update-auto-advance');
+
+        // LF-100243 — suspend / resume the public advertisement without changing the stage.
+        Route::patch('/{id}/anuncio/suspender', [\App\Http\Controllers\RealEstateProcessController::class, 'suspendAdvertising'])->whereNumber('id')->name('suspend-advertising');
+        Route::patch('/{id}/anuncio/retomar', [\App\Http\Controllers\RealEstateProcessController::class, 'resumeAdvertising'])->whereNumber('id')->name('resume-advertising');
+
+        // LF-100243 — campanhas em registo manual, leads do Centro de Leads e flyers.
+        Route::post('/{id}/campanhas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaign'])->whereNumber('id')->name('store-campaign');
+        Route::patch('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('update-campaign');
+        Route::delete('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('delete-campaign');
+        Route::post('/{id}/campanhas/{campaignId}/leads', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaignLead'])->whereNumber('id')->whereNumber('campaignId')->name('store-campaign-lead');
+
+        Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->whereNumber('id')->name('store-flyer');
+        Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
+        Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
     });
 
     // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).

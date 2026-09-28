@@ -7,6 +7,7 @@ use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -58,7 +59,7 @@ class MidaChatService
 
     private function converse(MidaConversation $conversation, User $user, string $userText, ?callable $emit): MidaMessage
     {
-        $conversation->messages()->create([
+        $question = $conversation->messages()->create([
             'role' => 'user',
             'content' => $userText,
         ]);
@@ -111,6 +112,7 @@ class MidaChatService
 
         $totalTokens = 0;
         $final = null;
+        $processIds = [];
         $navigation = null;
 
         for ($i = 0; $i < $maxIterations; $i++) {
@@ -152,6 +154,9 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
+                foreach (MidaToolRegistry::proposalsTouched($tc['name'], is_array($args) ? $args : [], $result) as $processId) {
+                    $processIds[$processId] = true;
+                }
                 if ($tc['name'] === 'navigate_platform' && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
                     $final = ['content' => 'A abrir ' . $navigation['label'] . '…'];
@@ -267,6 +272,22 @@ class MidaChatService
             'tokens_used' => $totalTokens,
         ]);
 
+        // Também os processos que esta CONVERSA já tocou antes. O histórico é
+        // devolvido ao modelo a cada turno (ver $history acima), por isso um
+        // "e o que achas?" sem ferramenta nenhuma continua a repetir as notas do
+        // processo lido há dois turnos — e, sem isto, essa resposta não ficava
+        // ligada a nada e escapava ao expurgo.
+        $carried = DB::table('mida_message_proposals')
+            ->join('mida_messages', 'mida_messages.id', '=', 'mida_message_proposals.mida_message_id')
+            ->where('mida_messages.conversation_id', $conversation->id)
+            ->pluck('mida_message_proposals.proposal_id')
+            ->all();
+
+        $this->linkToProcesses(
+            [$question->id, $assistant->id],
+            array_values(array_unique(array_merge(array_keys($processIds), $carried)))
+        );
+
         $this->maybeAutoTitle($conversation, $userText);
 
         $assistant->navigation = $navigation;
@@ -330,11 +351,37 @@ class MidaChatService
         }
     }
 
+    /**
+     * A pergunta e a resposta de um turno que tocou num processo ficam ligadas a
+     * ele, para a retirada de consentimento as encontrar (LF-100199). A pergunta
+     * também: é onde o utilizador escreve sobre o cliente.
+     *
+     * @param array<int, int> $messageIds
+     * @param array<int, int> $processIds
+     */
+    private function linkToProcesses(array $messageIds, array $processIds): void
+    {
+        $rows = [];
+        foreach ($processIds as $processId) {
+            foreach ($messageIds as $messageId) {
+                $rows[] = ['mida_message_id' => $messageId, 'proposal_id' => $processId];
+            }
+        }
+
+        if ($rows !== []) {
+            DB::table('mida_message_proposals')->insertOrIgnore($rows);
+        }
+    }
+
     private function maybeAutoTitle(MidaConversation $conversation, string $userText): void
     {
         $defaults = ['Nova conversa', 'New Conversation'];
         if (in_array($conversation->title, $defaults, true)) {
-            $conversation->update(['title' => Str::limit(trim($userText), 48)]);
+            $title = trim($userText);
+            if (str_starts_with($title, '[Contexto:') && str_contains($title, '] ')) {
+                $title = Str::after($title, '] ');
+            }
+            $conversation->update(['title' => Str::limit($title, 48)]);
         } else {
             $conversation->touch();
         }

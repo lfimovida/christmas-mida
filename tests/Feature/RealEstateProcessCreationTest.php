@@ -149,6 +149,40 @@ class RealEstateProcessCreationTest extends TestCase
             ->assertSessionHasNoErrors();
     }
 
+    /**
+     * LF-100348 (revisão do PR #419): «por publicar» só vale para um imóvel
+     * SEM dono. A casa não aprovada de outro agente não se liga a um processo
+     * meu — senão passava a editá-la e a carregar-lhe fotografias pelo
+     * processo, o mesmo buraco que a HousePolicy fecha em /admin/imoveis.
+     */
+    public function test_another_agents_unpublished_house_cannot_be_attached(): void
+    {
+        $agentA = $this->userWithRole('RealEstateAgent');
+        $agentB = $this->userWithRole('RealEstateAgent');
+        $ofB = $this->makeHouse(['agent_id' => $agentB->id, 'location' => 'Rua do Agente B 1']);
+        $ofA = $this->makeHouse(['agent_id' => $agentA->id, 'location' => 'Rua do Agente A 1']);
+
+        $attach = fn ($house) => $this->actingAs($agentA)
+            ->from(route('real-estate.process.create'))
+            ->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $house->id, 'house' => []]));
+
+        // Âncora: a sua própria casa por publicar liga-se.
+        $attach($ofA)->assertSessionHasNoErrors();
+        $this->assertSame(1, RealEstateProcess::where('house_id', $ofA->id)->count());
+
+        $attach($ofB)->assertSessionHasErrors('house_id');
+        $this->assertSame(0, RealEstateProcess::where('house_id', $ofB->id)->count());
+
+        $this->actingAs($agentA)->get(route('real-estate.process.create'))
+            ->assertInertia(fn ($page) => $page->where('houses', fn ($houses) => ! collect($houses)->pluck('id')->contains($ofB->id)));
+
+        // A gestão continua a ligar a casa de qualquer agente.
+        $this->actingAs($this->userWithRole('RealEstateManager'))
+            ->post(route('real-estate.process.store'), $this->newHousePayload(['house_mode' => 'existing', 'house_id' => $ofB->id, 'house' => []]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, RealEstateProcess::where('house_id', $ofB->id)->count());
+    }
+
     public function test_one_active_process_per_house(): void
     {
         $house = $this->makeHouse(['agent_id' => $this->consultant->id]);

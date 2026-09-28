@@ -4,7 +4,7 @@ import { FaArrowsAlt, FaCalendarAlt, FaEllipsisV, FaEnvelope, FaStar, FaTimes, F
 import { PersonIcon } from "@/Components/Icons";
 import { BedIcon, HouseIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import PriorityIcon from "./PriorityIcon";
-import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_TARGETS, PENDING_SIDE_LABELS, formatPrice, formatArea, formatShortDate } from "@/lib/realEstateProcess";
+import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_TARGETS, PENDING_SIDE_LABELS, formatPrice, formatArea, formatRoomCount, formatShortDate } from "@/lib/realEstateProcess";
 
 /**
  * Cartão de processo (XD ecrã 48): avatar, nome do proprietário, nº do
@@ -125,8 +125,8 @@ export default function ProcessCard({ process, from = "stage", filter = "", canD
                             <span className="font-bold text-sm truncate">{house.propertyType}</span>
                             <span className="flex items-center gap-3 text-[11px] text-gray-200 flex-shrink-0">
                                 <span className="inline-flex items-center gap-1"><HouseIcon className="w-3 h-3" />{formatArea(house.area)}</span>
-                                <span className="inline-flex items-center gap-1"><BedIcon className="w-3 h-3" />{house.bedrooms ?? "—"}</span>
-                                <span className="inline-flex items-center gap-1"><ShowerIcon className="w-3 h-3" />{house.bathrooms ?? "—"}</span>
+                                <span className="inline-flex items-center gap-1"><BedIcon className="w-3 h-3" />{formatRoomCount(house.bedrooms)}</span>
+                                <span className="inline-flex items-center gap-1"><ShowerIcon className="w-3 h-3" />{formatRoomCount(house.bathrooms)}</span>
                             </span>
                         </div>
                     </>

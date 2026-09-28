@@ -18,18 +18,9 @@ class HomepageController extends Controller
         // Simulação DEV dos pop-ups: quem os vê e em que data. Null em produção.
         $sim = $this->devSim();
 
-        // LF-100326 — um colaborador arquivado (StaffController::archive →
-        // syncRoles(['Inactive'])) com a sessão ainda aberta chegava aqui e
-        // levava um 500 (não há Homepage/Inactive.jsx). O login já recusa quem
-        // tem Inactive; aqui faz-se o mesmo, com a mesma mensagem.
-        if (Auth::user()->hasRole('Inactive')) {
-            Auth::logout();
-            request()->session()->invalidate();
-            request()->session()->regenerateToken();
-
-            return redirect()->route('login')
-                ->withErrors(['email' => self::INACTIVE_MESSAGE]);
-        }
+        // LF-100326/LF-100349 — um colaborador arquivado (Inactive) com a
+        // sessão ainda aberta já não chega aqui: o middleware EnsureUserIsActive
+        // (grupo web) desliga-o antes, com a mesma frase do login.
 
         $user_role = Auth::user()->roles->first()?->name;
 
@@ -74,7 +65,7 @@ class HomepageController extends Controller
     }
 
     /** A mesma frase que LoginRequest::authenticate() mostra a quem tem Inactive. */
-    public const INACTIVE_MESSAGE = 'O seu user está inativo, contate o suporte';
+    public const INACTIVE_MESSAGE = \App\Http\Middleware\EnsureUserIsActive::MESSAGE;
 
     /** Página usada quando o papel não tem Homepage/<Papel>.jsx. */
     public const FALLBACK_PAGE = 'Default';

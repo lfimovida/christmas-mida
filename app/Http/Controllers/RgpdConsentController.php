@@ -81,9 +81,16 @@ class RgpdConsentController extends Controller
             // uma autorização viva. A `source` escolhe a nota por baixo: dizer
             // «autorizaste nesta página» a quem nunca a abriu seria uma
             // afirmação que ele consegue desmentir.
+            //
+            // `offered` is false for a 2nd titular: the channel is the 1st
+            // titular's, so asking the 2nd for a consent we would never act on
+            // collects it for a purpose that does not exist. The rule is
+            // enforced in AccountHolder::recordWhatsAppOptIn(); this prop is
+            // what keeps the page from showing a box the server would ignore.
             'whatsappOptIn' => [
                 'granted' => (bool) $holder?->whatsapp_opt_in,
                 'source'  => $holder?->whatsapp_opt_in_source,
+                'offered' => (bool) $holder?->first_holder,
             ],
         ]);
     }
@@ -91,6 +98,13 @@ class RgpdConsentController extends Controller
     public function accept(Request $request, string $token)
     {
         $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+
+        // Um processo retirado já foi expurgado e o withdraw() não volta a
+        // correr: aceitar aqui o consentimento pendente de um co-titular
+        // reescrevia nome, NIF e telefone no processo erradicado (LF-100200).
+        if ($consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         if ($consent->isPending()) {
             $validated = $request->validate([
@@ -544,6 +558,15 @@ class RgpdConsentController extends Controller
         $validated = $request->validate([
             'whatsapp_opt_in' => 'required|boolean',
         ]);
+
+        // Assinado não chega para DAR a permissão: num processo retirado (pelo
+        // outro titular, por exemplo) o opt-in gravava a prova — IP incluído —
+        // depois do expurgo. RETIRÁ-LA continua sempre possível (Art. 7(3)): só
+        // limpa as colunas, e um processo recusado sem expurgo (prazo, recusa
+        // antes de assinar) ainda pode ter o canal ligado.
+        if ($validated['whatsapp_opt_in'] && $consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         $holder = $consent->accountHolder;
         if ($holder) {

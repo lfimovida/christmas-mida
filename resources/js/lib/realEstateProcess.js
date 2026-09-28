@@ -78,10 +78,20 @@ export function processCountLabel(n) {
     return `${n} ${n === 1 ? "Processo" : "Processos"}`;
 }
 
-/** 240000 → "240.000€" (como House::formatted_price). */
+/**
+ * 240000 → "240.000€"; sem preço → "—".
+ *
+ * **Zero conta como «não há»**, pela mesma razão que já leva
+ * `RealEstateFlyer::formatPrice()` a devolver null: `houses.price` é NOT NULL
+ * e a validação aceita `min:0`, por isso 0 é a única forma que a ausência tem
+ * de ser guardada — não há um «zero genuíno» de que isto se distinga. O ramo
+ * do null que aqui estava nunca chegava a correr num imóvel real, e um terreno
+ * por orçamentar saía com **«0€» como preço em destaque no cartão do
+ * processo**.
+ */
 export function formatPrice(value) {
-    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
     const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
     return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
 }
 
@@ -96,10 +106,25 @@ export function formatPercent(value) {
     return `${String(n).replace(".", ",")}%`;
 }
 
-/** 108 → "108 m²". */
+/** 108 → "108 m²", ou "—" quando não há área. Mesma razão do preço. */
 export function formatArea(value) {
-    if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "—";
-    return `${Math.round(Number(value))} m²`;
+    const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
+    return `${n} m²`;
+}
+
+/**
+ * Quartos / casas de banho: 3 → "3", sem valor → "—".
+ *
+ * `bedrooms` e `bathrooms` também são NOT NULL e o controlador escreve 0
+ * quando o campo vem vazio, por isso o `?? "—"` que estava no cartão era o
+ * mesmo ramo morto do preço: mostrava «0» como se fosse um facto sobre a casa
+ * em vez de uma lacuna nos dados.
+ */
+export function formatRoomCount(value) {
+    const n = Math.round(Number(value));
+    if (!(n > 0)) return "—";
+    return String(n);
 }
 
 /** ISO → "14/02/2026". */
