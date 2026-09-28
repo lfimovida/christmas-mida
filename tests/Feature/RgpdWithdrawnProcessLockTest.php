@@ -639,6 +639,8 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $proposal = $this->makeProcess('Simulação banco');
         \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-2']);
         $this->plantPublishableScenario($proposal);
+        // LF-100234 (main): um banco sem FINE deixou de ser uma opção selecionável.
+        BankFine::create(['proposal_id' => $proposal->id, 'bank_name' => 'BPI', 'path' => "fines/{$proposal->id}/fine-bpi.pdf"]);
 
         return $proposal;
     }

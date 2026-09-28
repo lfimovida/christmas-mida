@@ -241,7 +241,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.note'                => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.recipients'          => 'mantida: contactos profissionais dos bancos',
         'whatsapp_messages.body'                   => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages)',
-        'whatsapp_messages.error'                  => 'mantida: resposta de erro da API da Meta (código/título), não o corpo nem o número da mensagem',
+        'whatsapp_messages.error'                  => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages: fica só o código do erro da Meta; o texto da resposta pode citar o número e os parâmetros do template)',
         'whatsapp_unmatched_messages.body'         => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---

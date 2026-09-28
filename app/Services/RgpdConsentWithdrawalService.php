@@ -1097,6 +1097,20 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        // `error` guarda até 2000 caracteres da resposta da Meta, ou a mensagem
+        // de uma exceção: texto que não controlamos e que pode citar o número ou
+        // os parâmetros do template (nome do cliente). Fica só o código do erro
+        // — o facto de o envio ter falhado e porquê — e nada do texto.
+        DB::table('whatsapp_messages')
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('error')
+            ->get(['id', 'error'])
+            ->each(function ($row) {
+                DB::table('whatsapp_messages')->where('id', $row->id)->update([
+                    'error' => self::whatsAppErrorCode((string) $row->error),
+                ]);
+            });
+
         // Held messages from any of this proposal's holders' numbers. Compared
         // in normalised E.164, which is the form the webhook writes.
         $proposal->loadProposalDetails();
@@ -1116,6 +1130,23 @@ class RgpdConsentWithdrawalService
                     'updated_at' => now(),
                 ]);
         }
+    }
+
+    /**
+     * O código de um erro da Meta («Meta #131030»), lido do JSON da resposta ou
+     * do «(#131030)» de uma mensagem; sem código, o marcador de expurgo.
+     */
+    private static function whatsAppErrorCode(string $error): string
+    {
+        $code = data_get(json_decode($error, true), 'error.code');
+        if (is_int($code) || (is_string($code) && ctype_digit($code))) {
+            return 'Meta #' . $code;
+        }
+        if (preg_match('/\(#(\d+)\)/', $error, $m)) {
+            return 'Meta #' . $m[1];
+        }
+
+        return self::PURGED_PLACEHOLDER;
     }
 
     private static function anonymiseProcessNotes(?Proposal $proposal): void
