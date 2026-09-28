@@ -1,5 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import FileInput from "@/Components/FileInput";
 import { formatPercent } from "@/lib/realEstateProcess";
 
 const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
@@ -14,7 +15,7 @@ const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
  * ficheiro — não para as negociar.
  */
 export default function RealEstateListingContract({ state, token, clientName, propertyLabel, propertyCity, terms, hasDocument = false, uploadedAt, uploadedName, acceptedFormats }) {
-    const { setData, post, processing, errors, progress } = useForm({ file: null });
+    const { data, setData, post, processing, errors, progress } = useForm({ file: null });
 
     const submit = (e) => {
         e.preventDefault();
@@ -82,12 +83,13 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">{hasDocument ? "2. Envia-nos o contrato assinado" : "O contrato assinado:"}</p>
                             <p className="mt-1 text-sm text-neutral-500">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
-                            <input
+                            <FileInput
                                 id="file"
-                                type="file"
                                 accept={accepted}
+                                file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
-                                className="mt-3 block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-[#E2A90C] file:px-5 file:py-2.5 file:text-sm file:font-bold file:text-black hover:file:bg-[#c9970b]"
+                                className="mt-3"
+                                buttonClassName="py-2.5 bg-[#E2A90C] text-black hover:bg-[#c9970b]"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
@@ -116,12 +118,13 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         {downloadBlock}
 
                         <form onSubmit={submit} noValidate>
-                            <input
+                            <FileInput
                                 id="file"
-                                type="file"
                                 accept={accepted}
+                                file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
-                                className="mt-4 block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-[#E6E6E6] file:px-5 file:py-2.5 file:text-sm file:font-bold file:text-black hover:file:bg-[#d9d9d9]"
+                                className="mt-4"
+                                buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
                             <button type="submit" disabled={processing} className="mt-4 rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9] disabled:opacity-50">
