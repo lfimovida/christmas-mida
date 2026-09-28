@@ -26,6 +26,7 @@ function test(name, fn) {
 
 const OwnerPage = await loadPage('Public/RealEstatePropertyDocuments.jsx');
 const Card = await loadPage('../Components/RealEstateProcesses/PropertyDocumentsCard.jsx');
+const { concludeBlockedReason } = await loadModule('Components/RealEstateProcesses/PropertyDocumentsCard.jsx');
 
 // ------------------------------------------------ 1. the owner's page
 const ownerProps = (documents, extra = {}) => ({
@@ -121,6 +122,34 @@ test('cartão: botão de fecho segue o `ready`', () => {
     assert.strictEqual(ret.split('Devolver ao proprietário').length - 1, 1, 'um só botão, no aviso de cima');
     assert.strictEqual(ret.split('rejeitado por devolver').length - 1, 1, 'a frase não se repete no fundo');
     assert.ok(!ret.includes('Concluir e aprovar'), 'com rejeições por devolver não há «Concluir»');
+});
+
+// The owner always goes through the link (Ricardo, 28/09/2026): outside the
+// documents stage, or before the link went out, the round cannot be closed.
+test('cartão: «Concluir e aprovar» desativado fora da etapa ou sem o link enviado', () => {
+    const concludeDisabled = (html) => /<button[^>]*disabled=""[^>]*>Concluir e aprovar<\/button>/.test(html);
+    const ready = { ready: 'approve', missing_required: 0 };
+
+    const inStage = cardHtml(proc([file({ status: 'approved', staff_upload: true })], { ...ready, can_conclude: true }));
+    assert.ok(!concludeDisabled(inStage), 'na etapa, com o link enviado, tem de estar ativo');
+    assert.ok(plain(inStage).includes('Tudo validado.'));
+
+    // Before the stage the card starts collapsed, so the reason is checked on
+    // the helper the card uses.
+    assert.strictEqual(concludeBlockedReason({ can_conclude: false }, false),
+        'Podes adiantar documentos. O pedido ao proprietário sai quando o processo chegar a «Requisição de Documentos do Imóvel», e só aí se concluem.');
+    assert.strictEqual(concludeBlockedReason({ can_conclude: true }, false), null);
+
+    const noLink = cardHtml(proc([file({ status: 'approved', staff_upload: true })], { ...ready, can_conclude: false }));
+    assert.ok(concludeDisabled(noLink));
+    assert.ok(plain(noLink).includes('O pedido ao proprietário ainda não saiu'), plain(noLink).slice(0, 700));
+});
+
+test('cartão: «Seleciona-o» com um documento por validar, «Seleciona-os» com vários', () => {
+    const one = cardText({ ...proc([file({ id: 7 })], { pending: 1 }), property_documents_awaiting_review: 1 });
+    assert.ok(one.includes('1 documento recebido do proprietário por validar. Seleciona-o e aprova ou rejeita.'), one.slice(0, 900));
+    const two = cardText({ ...proc([file({ id: 7 }), file({ id: 8 })], { pending: 2 }), property_documents_awaiting_review: 2 });
+    assert.ok(two.includes('2 documentos recebidos do proprietário por validar. Seleciona-os e aprova ou rejeita.'), two.slice(0, 900));
 });
 
 test('cartão: «Invalidar» só num ficheiro do proprietário aprovado', () => {

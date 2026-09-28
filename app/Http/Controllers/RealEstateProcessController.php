@@ -946,6 +946,8 @@ class RealEstateProcessController extends Controller
                     // «Invalidar» only until «Marketing do Imóvel» (see invalidatePropertyDocument).
                     'can_invalidate' => in_array($process->stage, [RealEstatePropertyDocsRequest::STAGE, 'Marketing do Imóvel'], true),
                     'can_return' => $process->stage === RealEstatePropertyDocsRequest::STAGE,
+                    'can_conclude' => $process->canConcludePropertyDocuments(),
+                    'request_sent' => RealEstatePropertyDocsRequest::activeFor($process)?->sent_at !== null,
                 ]),
                 // The link that asks the owner for the documents (23/09/2026).
                 'property_documents_request' => ($docsRequest = RealEstatePropertyDocsRequest::activeFor($process)) ? [
@@ -1958,6 +1960,17 @@ class RealEstateProcessController extends Controller
         $summary = $process->propertyDocumentsValidationSummary();
 
         if ($summary['ready'] === 'approve') {
+            // The owner always goes through the link (Ricardo, 28/09/2026):
+            // staff may upload ahead, but the round only closes from the
+            // documents stage on, once the link was sent. Concluding earlier
+            // emailed him «aprovados» before the RGPD and later skipped the
+            // stage, so the link he got was already closed.
+            if (! $process->canConcludePropertyDocuments()) {
+                throw ValidationException::withMessages([
+                    'property_documents' => 'Só se concluem os documentos na etapa «' . RealEstatePropertyDocsRequest::STAGE . '», depois de o proprietário receber o link.',
+                ]);
+            }
+
             $process->forceFill([
                 'property_docs_approved_at' => now(),
                 'property_docs_approved_by' => Auth::id(),
