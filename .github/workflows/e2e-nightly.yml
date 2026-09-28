@@ -32,6 +32,11 @@ jobs:
       E2E_BACKOFFICE_URL: ${{ vars.E2E_BACKOFFICE_URL || 'https://lf.outsmartis.dev' }}
       E2E_WRITE_URL: ${{ vars.E2E_WRITE_URL || 'https://lf-staging-authz.outsmartis.dev' }}
       E2E_MICROSITE_SLUG: ${{ vars.E2E_MICROSITE_SLUG }}
+      # Papéis obrigatórios: sem credenciais, o teste/setup FALHA em vez de
+      # saltar — uma corrida sem segredos nunca fica verde (revisão B, F3).
+      E2E_REQUIRED_ROLES: ${{ vars.E2E_REQUIRED_ROLES || 'all' }}
+      E2E_WRITE_DEACTIVATION_TARGET_EMAIL: ${{ secrets.E2E_WRITE_DEACTIVATION_TARGET_EMAIL }}
+      E2E_WRITE_DEACTIVATION_TARGET_PASSWORD: ${{ secrets.E2E_WRITE_DEACTIVATION_TARGET_PASSWORD }}
       E2E_CEO_EMAIL: ${{ secrets.E2E_CEO_EMAIL }}
       E2E_CEO_PASSWORD: ${{ secrets.E2E_CEO_PASSWORD }}
       E2E_SUPERADMIN_EMAIL: ${{ secrets.E2E_SUPERADMIN_EMAIL }}

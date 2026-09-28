@@ -41,7 +41,7 @@ test.describe('telemóvel — backoffice do Consultor', () => {
     expect(await fontSizePx(page, 'input[placeholder="Procurar nome/contacto"]')).toBeGreaterThanOrEqual(16);
   });
 
-  test.fixme('E3 — a pesquisa das Comissões tem ≥16 px em ecrãs de toque', async ({ page }) => {
+  test.fail('E3 — a pesquisa das Comissões tem ≥16 px em ecrãs de toque', async ({ page }) => {
     // Hoje: 14 px — o iOS faz zoom ao tocar no campo.
     await gotoReady(page, backofficeUrl('/comissoes'));
     const search = page.getByPlaceholder('Procura um título de recibo...');
@@ -49,7 +49,7 @@ test.describe('telemóvel — backoffice do Consultor', () => {
     expect(await fontSizePx(page, 'input[placeholder="Procura um título de recibo..."]')).toBeGreaterThanOrEqual(16);
   });
 
-  test.fixme('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
+  test.fail('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
     await gotoReady(page, backofficeUrl('/pagina-inicial'));
     const box = await page.locator('header a[href$="/notificacoes"] + div').locator('visible=true').boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(44);

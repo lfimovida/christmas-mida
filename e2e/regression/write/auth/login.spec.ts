@@ -124,7 +124,7 @@ test.describe('Autenticação', () => {
 
   // ---- Problemas conhecidos (KNOWN-BUGS.md). Ficam verdes quando corrigidos. ----
 
-  test.fixme('B2 — o menu da conta abre com o teclado', async ({ page }) => {
+  test.fail('B2 — o menu da conta abre com o teclado', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await login.login(consultant!.email, consultant!.password);
@@ -138,20 +138,20 @@ test.describe('Autenticação', () => {
     await expect(page.getByRole('button', { name: 'Terminar Sessão' })).toBeHidden();
   });
 
-  test.fixme('C1 — os campos do login têm nome acessível', async ({ page }) => {
+  test.fail('C1 — os campos do login têm nome acessível', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await expect(page.getByLabel('Email')).toBeVisible();
     await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
   });
 
-  test.fixme('C3 — o botão de mostrar a password tem nome em pt-PT', async ({ page }) => {
+  test.fail('C3 — o botão de mostrar a password tem nome em pt-PT', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     await expect(page.getByRole('button', { name: /mostrar/i })).toBeVisible();
   });
 
-  test.fixme('B1 — o campo com foco tem indicador visível', async ({ page }) => {
+  test.fail('B1 — o campo com foco tem indicador visível', async ({ page }) => {
     const login = new LoginPage(page);
     await login.open();
     // Hoje o foco muda a cor de uma borda que não existe (border-none) e
@@ -173,7 +173,7 @@ test.describe('Autenticação', () => {
     expect(await indicatorVisible()).toBe(true);
   });
 
-  test.fixme('G9 — recuperar password não revela se a conta existe', async ({ page }) => {
+  test.fail('G9 — recuperar password não revela se a conta existe', async ({ page }) => {
     await gotoReady(page, '/recuperar-password');
     await page.locator('#email').fill(e2eEmail('nao-existe'));
     await page.getByRole('button', { name: 'Enviar Email' }).click();

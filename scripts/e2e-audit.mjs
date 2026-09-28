@@ -25,6 +25,8 @@
  *   catch          expect(…) com .catch( — afirmação engolida
  *   heading        locator('h1…').first() / getByRole('heading').first() sem visible=true
  *   timeout        page.waitForTimeout(…)
+ *   fixme          test.fixme — não corre, por isso nunca avisa que um defeito
+ *                  foi corrigido; um defeito conhecido é `test.fail` (revisão B, F1)
  *
  * Zonas de escrita: e2e/regression/write/, e2e/helpers/write/,
  * e2e/regression/public/ (simular no DEV foi autorizado) e a própria guarda
@@ -83,6 +85,7 @@ const SPEC = [
     allowTag: /@audit-allowed/,
   },
   { id: 'timeout', re: /\.waitForTimeout\(/, allowTag: /@audit-allowed/ },
+  { id: 'fixme', re: /\btest\.fixme\(/, allowTag: /@audit-allowed/ },
 ];
 
 /** Linhas com `return` no corpo de um teste (fora de funções aninhadas). */

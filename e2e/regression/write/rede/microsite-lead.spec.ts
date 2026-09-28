@@ -66,7 +66,7 @@ test.describe('Microsite do consultor → lead do consultor', () => {
   });
 
   // D10 — os campos obrigatórios do microsite não têm `required`.
-  test.fixme('D10 — os campos obrigatórios do formulário têm `required`', async ({ browser }) => {
+  test.fail('D10 — os campos obrigatórios do formulário têm `required`', async ({ browser }) => {
     const ctx = await anonymousContext(browser, WRITE_URL);
     const page = await ctx.newPage();
     await gotoReady(page, `/consultor/${MICROSITE_SLUG}`);

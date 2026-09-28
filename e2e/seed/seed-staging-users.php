@@ -81,12 +81,21 @@ const SUPERVISOR_OF = [
     'RealEstateAgent' => 'RealEstateManager',
 ];
 
+// Contas extra, com papel e email próprios (não um por papel):
+//   DeactivationTarget — Consultor que o teste de arquivo a meio da sessão
+//   (e2e/regression/write/auth/deactivation.spec.ts) arquiva e repõe. Correr
+//   o seed também o repõe como Consultor, se um teste falhar a meio.
+const EXTRA_ACCOUNTS = [
+    'DeactivationTarget' => ['role' => 'Consultant', 'email' => 'e2e+desactivar@invalid.example'],
+];
+
 $rolesEnv = trim((string) getenv('E2E_SEED_ROLES'));
 $wanted = $rolesEnv === 'all'
     ? ALL_ROLES
     : array_values(array_filter(array_map('trim', explode(',', $rolesEnv ?: 'CEO,NorthCoordinator,SouthCoordinator,RealEstateManager,RealEstateAgent'))));
 // Supervisores primeiro, seja qual for a ordem pedida.
-usort($wanted, fn ($a, $b) => array_search($a, ALL_ROLES) <=> array_search($b, ALL_ROLES));
+usort($wanted, fn ($a, $b) => (array_search($a, ALL_ROLES) === false ? 99 : array_search($a, ALL_ROLES))
+    <=> (array_search($b, ALL_ROLES) === false ? 99 : array_search($b, ALL_ROLES)));
 $dry = getenv('E2E_SEED_DRY_RUN') === '1';
 
 echo "[seed-e2e] alvo: {$appUrl} (env={$appEnv}, db={$dbName}, recurso={$resource})" . ($dry ? ' [DRY RUN]' : '') . "\n";
@@ -94,22 +103,24 @@ echo "[seed-e2e] alvo: {$appUrl} (env={$appEnv}, db={$dbName}, recurso={$resourc
 $roles = DB::table('roles')->where('guard_name', 'web')->pluck('id', 'name');
 $hash = Hash::make($password);
 
-foreach ($wanted as $roleName) {
+foreach ($wanted as $wantedName) {
+    $extra = EXTRA_ACCOUNTS[$wantedName] ?? null;
+    $roleName = $extra['role'] ?? $wantedName;
     if (! isset($roles[$roleName])) {
         refuse("papel desconhecido: {$roleName}");
     }
-    $email = e2eEmail($roleName);
-    $name = "E2E {$roleName}";
+    $email = $extra['email'] ?? e2eEmail($roleName);
+    $name = "E2E {$wantedName}";
 
     $user = DB::table('users')->where('email', $email)->first();
 
     if ($dry) {
-        echo "[seed-e2e] {$roleName}: " . ($user ? "existe (id {$user->id}) — actualizaria password e papel" : "criaria {$email}") . "\n";
+        echo "[seed-e2e] {$wantedName}: " . ($user ? "existe (id {$user->id}) — actualizaria password e papel" : "criaria {$email}") . "\n";
         continue;
     }
 
     $supervisorId = null;
-    if (isset(SUPERVISOR_OF[$roleName])) {
+    if (! $extra && isset(SUPERVISOR_OF[$roleName])) {
         $supervisorId = DB::table('users')->where('email', e2eEmail(SUPERVISOR_OF[$roleName]))->value('id');
         if (! $supervisorId) {
             refuse("{$roleName} precisa de " . e2eEmail(SUPERVISOR_OF[$roleName]) . ' (inclui ' . SUPERVISOR_OF[$roleName] . ' em E2E_SEED_ROLES)');
@@ -141,7 +152,7 @@ foreach ($wanted as $roleName) {
         ]);
     });
 
-    echo "[seed-e2e] {$roleName}: {$email} (id {$id}) " . ($user ? 'actualizado' : 'criado') . "\n";
+    echo "[seed-e2e] {$wantedName}: {$email} (id {$id}) " . ($user ? 'actualizado' : 'criado') . "\n";
 }
 
 // O spatie/permission guarda os papéis em cache.

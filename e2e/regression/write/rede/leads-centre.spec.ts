@@ -47,7 +47,7 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     await expect(page.getByText(leadEmail).first()).toBeVisible();
   });
 
-  // E2E-2 — o SuperAdmin está em LeadController::LEAD_ADMIN_ROLES (pode apagar
+  // E2E-2 (card LF-100378) — o SuperAdmin está em LeadController::LEAD_ADMIN_ROLES (pode apagar
   // leads, e o detalhe mostra-lhe «Apagar lead»), mas NÃO em
   // Lead::COMPANY_WIDE_ROLES: Lead::visibleScopeIds() dá-lhe só a própria
   // estrutura (getAllSubordinates) — vazia — e findScopedLead() responde 403
@@ -55,16 +55,19 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
   // Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede.
   // Resultado: a permissão de apagar existe mas nunca se pode usar numa lead
   // da rede. Decidir: SuperAdmin passa a empresa-toda, ou sai de LEAD_ADMIN_ROLES.
-  test.fixme('E2E-2 — o SuperAdmin, que pode apagar leads, abre a lead de um Consultor', async ({ browser }) => {
-    test.skip(!credentials('superAdmin', 'write'), 'Sem credenciais de SuperAdmin');
-    expect(leadPath).toMatch(/^\/leads\/\d+$/);
-    const ctx = await browser.newContext({ storageState: authFile('superAdmin', 'write') });
-    const page = await ctx.newPage();
-    const res = await page.goto(leadPath);
-    expect(res?.status()).toBe(200);
-    await expect(page.getByText(leadName).first()).toBeVisible();
-    await ctx.close();
-  });
+  test.fail(
+    'E2E-2 (LF-100378) — o SuperAdmin, que pode apagar leads, abre a lead de um Consultor',
+    async ({ browser }) => {
+      test.skip(!credentials('superAdmin', 'write'), 'Sem credenciais de SuperAdmin');
+      expect(leadPath).toMatch(/^\/leads\/\d+$/);
+      const ctx = await browser.newContext({ storageState: authFile('superAdmin', 'write') });
+      const page = await ctx.newPage();
+      const res = await page.goto(leadPath);
+      expect(res?.status()).toBe(200);
+      await expect(page.getByText(leadName).first()).toBeVisible();
+      await ctx.close();
+    },
+  );
 
   test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', async ({ browser }) => {
     test.skip(!canDeleteLeads(), 'Sem credenciais de Gestor(a) de Crédito: a lead fica na staging com o prefixo E2E');

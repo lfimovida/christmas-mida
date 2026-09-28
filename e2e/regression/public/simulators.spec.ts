@@ -305,7 +305,7 @@ test.describe('Simuladores públicos', () => {
     expectNoPageErrors(pageErrors);
   });
 
-  test.fixme('D7 — Vida Habitação mostra os erros junto aos campos e foca o primeiro', async ({ page }) => {
+  test.fail('D7 — Vida Habitação mostra os erros junto aos campos e foca o primeiro', async ({ page }) => {
     // D7: o simulador VH valida um campo de cada vez, por toast. Deve mostrar
     // todos os erros junto aos campos (como o VP, LF-100259) e focar o primeiro.
     await gotoReady(page, '/publico/simular/vida-habitacao');
@@ -317,7 +317,7 @@ test.describe('Simuladores públicos', () => {
     await expect(page.locator('input[name="prazo"]')).toBeFocused();
   });
 
-  test.fixme('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
+  test.fail('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
     // D4: quando a seguradora falha o visitante fica num beco sem saída e a
     // lead perde-se; o painel de erro devia oferecer contacto, como o crédito.
     await mockApiError(

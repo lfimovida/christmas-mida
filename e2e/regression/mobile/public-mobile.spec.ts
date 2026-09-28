@@ -29,7 +29,7 @@ test.describe('telemóvel — site público', () => {
     await expect(page.locator('#client_email')).toHaveAttribute('type', 'email');
   });
 
-  test.fixme('E7 — o aviso de cookies ocupa no máximo 30% do ecrã', async ({ page, context }) => {
+  test.fail('E7 — o aviso de cookies ocupa no máximo 30% do ecrã', async ({ page, context }) => {
     await context.clearCookies({ name: 'lf_cookie_consent' });
     await gotoReady(page, '/inicio');
     const banner = page

@@ -13,8 +13,18 @@ export const KNOWN_NOISE: { id: string; pattern: RegExp; why: string }[] = [
   },
   {
     id: 'H5',
-    pattern: /\/(images|img|storage)\/[^ ]*\.(png|jpe?g|webp|svg)(\?|$| )/i,
+    // Só 404, e só as imagens da página inicial (revisão B, F9): um 500 ou
+    // uma foto de casa/perfil partida não fica escondido.
+    pattern: /(HTTP 404 GET \S*|status of 404 \(\) @ \S*)\/storage\/homepage\/[^ ]+\.(png|jpe?g|webp|svg)/i,
     why: 'imagens da página inicial do backoffice dão 404 em dev e staging',
+  },
+  {
+    id: 'H5-bancos',
+    // Mesma família de H5: os logótipos dos bancos (storage/bancos) não vêm
+    // no dump da staging. Só 404, só esse caminho — escondido pelo H5 largo
+    // até à revisão B (F9).
+    pattern: /(HTTP 404 GET \S*|status of 404 \(\) @ \S*)\/storage\/bancos\/[^ ]+\.(png|jpe?g|webp|svg)/i,
+    why: 'logótipos dos bancos em /bancos-mutuantes não existem na staging (ficheiros não copiados)',
   },
   {
     id: 'H5-academia',

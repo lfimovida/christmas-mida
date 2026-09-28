@@ -29,7 +29,8 @@ export type RoleKey =
   | 'trainer'
   | 'realEstateAgent'
   | 'realEstateManager'
-  | 'inactive';
+  | 'inactive'
+  | 'deactivationTarget';
 
 export interface RoleDef {
   key: RoleKey;
@@ -151,6 +152,15 @@ export const ROLES: readonly RoleDef[] = [
     group: 'imobiliario',
   },
   { key: 'inactive', role: 'Inactive', env: 'INACTIVE', label: 'Conta inactiva', group: null },
+  // Não é um papel: um Consultor (e2e+desactivar@, criado por e2e/seed) que o
+  // teste write/auth/deactivation.spec.ts arquiva a meio da sessão e repõe.
+  {
+    key: 'deactivationTarget',
+    role: 'Consultant',
+    env: 'DEACTIVATION_TARGET',
+    label: 'Conta a arquivar (teste)',
+    group: null,
+  },
 ] as const;
 
 export function rolesInGroup(group: NonNullable<RoleDef['group']>): RoleKey[] {
@@ -176,12 +186,35 @@ export function roleDef(key: RoleKey): RoleDef {
  */
 export type Side = 'read' | 'write';
 
+/**
+ * Papéis OBRIGATÓRIOS (revisão B do #425, F3): `E2E_REQUIRED_ROLES` = `all`
+ * ou chaves separadas por vírgulas. Um papel obrigatório sem credenciais faz
+ * FALHAR o teste/setup que as pede, em vez de o saltar — sem isto, uma corrida
+ * nocturna sem segredos ficava verde sem testar o backoffice. Com a lista
+ * definida, as URLs do backoffice e o slug do microsite também são exigidos.
+ */
+export function requiredRoles(): Set<string> {
+  const raw = (process.env.E2E_REQUIRED_ROLES ?? '').trim();
+  if (!raw) return new Set();
+  if (raw === 'all') return new Set(ROLES.map((r) => r.key));
+  return new Set(
+    raw
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+}
+
 export function credentials(key: RoleKey, side: Side = 'read'): { email: string; password: string } | null {
   const def = roleDef(key);
   const prefix = side === 'write' ? 'E2E_WRITE_' : 'E2E_';
   const email = process.env[`${prefix}${def.env}_EMAIL`]?.trim();
   const password = process.env[`${prefix}${def.env}_PASSWORD`];
-  return email && password ? { email, password } : null;
+  if (email && password) return { email, password };
+  if (requiredRoles().has(key)) {
+    throw new Error(`E2E_REQUIRED_ROLES: o papel «${key}» é obrigatório e falta ${prefix}${def.env}_EMAIL/_PASSWORD`);
+  }
+  return null;
 }
 
 export function authFile(key: RoleKey, side: Side = 'read'): string {
@@ -224,5 +257,10 @@ export function backofficeUrl(p = '/'): string {
  */
 export function assertSafeTargets(): void {
   const errors = checkTargets({ publicUrl: PUBLIC_URL, backofficeUrl: BACKOFFICE_URL, writeUrl: WRITE_URL });
+  if (requiredRoles().size > 0) {
+    if (!BACKOFFICE_URL) errors.push('E2E_REQUIRED_ROLES definido mas falta E2E_BACKOFFICE_URL');
+    if (!WRITE_URL) errors.push('E2E_REQUIRED_ROLES definido mas falta E2E_WRITE_URL');
+    if (!MICROSITE_SLUG) errors.push('E2E_REQUIRED_ROLES definido mas falta E2E_MICROSITE_SLUG');
+  }
   if (errors.length > 0) throw new Error(`Alvos recusados: ${errors.join('; ')}`);
 }

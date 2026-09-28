@@ -26,6 +26,53 @@ export interface Access {
 }
 
 /** Links da página inicial que o smoke não abre, com a razão. */
+/**
+ * A forma de cada recusa (revisão B do #425, F4): 403, 404, ou o destino do
+ * redireccionamento. Medida na staging a 28/09/2026 — a mesma para todos os
+ * papéis recusados. Uma recusa com outra forma (em especial /iniciar-sessao,
+ * que é sessão perdida e não guarda) faz falhar o teste.
+ */
+export type RefusalShape = '403' | '404' | '/pagina-inicial' | '/painel';
+export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
+  // `role:` / RoleMiddleware e as guardas de gestão → página inicial
+  '/painel/consulta-contratos': '/pagina-inicial',
+  '/comissoes/em-atraso': '/pagina-inicial',
+  '/registar': '/pagina-inicial',
+  '/rvs/sincronizacao': '/pagina-inicial',
+  '/comissoes/gerar': '/pagina-inicial',
+  '/admin/documentos': '/pagina-inicial',
+  '/academia/modulos': '/pagina-inicial',
+  '/academia/dashboard': '/pagina-inicial',
+  '/financeira/escriturados': '/pagina-inicial',
+  '/admin/vales': '/pagina-inicial',
+  '/admin/definicoes-email': '/pagina-inicial',
+  '/admin/consentimentos-marketing': '/pagina-inicial',
+  '/admin/definicoes-simulador-credito': '/pagina-inicial',
+  '/admin/documentos-exigidos': '/pagina-inicial',
+  '/admin/manual': '/pagina-inicial',
+  '/admin/noticias': '/pagina-inicial',
+  '/admin/imoveis': '/pagina-inicial',
+  '/admin/imobiliario/definicoes': '/pagina-inicial',
+  // BlockNationalCoordinator → página inicial
+  '/documentos': '/pagina-inicial',
+  '/ranking': '/pagina-inicial',
+  '/calendario': '/pagina-inicial',
+  '/painel/leads': '/pagina-inicial',
+  '/painel/analisar': '/pagina-inicial',
+  '/painel/contratos': '/pagina-inicial',
+  // abort(403)
+  '/admin/definicoes-comissoes': '403',
+  '/admin/definicoes-gerais': '403',
+  '/admin/conteudo-homepage': '403',
+  '/comissoes/financeira': '403',
+  '/imobiliario/processos': '403',
+  '/equipa/criar': '403',
+  // ProcessManagementAccess (404 para quem não tem o módulo)
+  '/processos': '404',
+  // StaffManagementAccess → painel
+  '/equipa': '/painel',
+};
+
 export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
   { pattern: /^\/em-breve$/, why: 'G7: página «Em breve»' },
   { pattern: /^\/calendario$/, why: 'G7: abre «Em breve»' },
@@ -107,7 +154,17 @@ export const ACCESS: Record<RoleKey, Access> = {
   nationalCoordinator: {
     measured: true,
     allowed: [...BASE, '/painel', '/leads', '/processos', '/equipa', '/academia/modulos', '/imobiliario/processos'],
-    refused: except('/academia/modulos'),
+    // BlockNationalCoordinator: estas páginas mandam o Coordenador Nacional para a
+    // página inicial (NationalCoordinatorBlockedRoutes).
+    refused: [
+      ...except('/academia/modulos'),
+      '/documentos',
+      '/ranking',
+      '/calendario',
+      '/painel/leads',
+      '/painel/analisar',
+      '/painel/contratos',
+    ],
   },
   coordinator: {
     measured: true,
@@ -120,7 +177,7 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/imobiliario/processos',
       '/organograma',
     ],
-    refused: except('/academia/modulos'),
+    refused: [...except('/academia/modulos'), '/equipa'],
   },
   northCoordinator: {
     measured: true,
@@ -140,7 +197,11 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/analise-performance/pessoal',
       '/acompanhamento-pos-formacao',
     ],
-    refused: [...except('/academia/modulos'), '/imobiliario/processos'],
+    // /imobiliario/processos recusado aos regionais é o comportamento de HOJE
+    // (RealEstateProcess::STRUCTURE_ROLES não os tem). A decisão do André no
+    // LF-100326 fala de processos e academia, não de imobiliário: está em
+    // aberto. Se o imobiliário lhes for aberto, mover para `allowed`.
+    refused: [...except('/academia/modulos'), '/imobiliario/processos', '/equipa'],
   },
   southCoordinator: {
     measured: true,
@@ -160,7 +221,11 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/analise-performance/pessoal',
       '/acompanhamento-pos-formacao',
     ],
-    refused: [...except('/academia/modulos'), '/imobiliario/processos'],
+    // /imobiliario/processos recusado aos regionais é o comportamento de HOJE
+    // (RealEstateProcess::STRUCTURE_ROLES não os tem). A decisão do André no
+    // LF-100326 fala de processos e academia, não de imobiliário: está em
+    // aberto. Se o imobiliário lhes for aberto, mover para `allowed`.
+    refused: [...except('/academia/modulos'), '/imobiliario/processos', '/equipa'],
   },
   marketingDirector: {
     measured: true,
@@ -265,7 +330,7 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/ranking',
       '/documentos',
     ],
-    refused: [...GUARDED, '/imobiliario/processos'],
+    refused: [...GUARDED, '/imobiliario/processos', '/equipa/criar'],
   },
   teamDirector: {
     measured: true,
@@ -289,7 +354,8 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/acompanhamento-pos-formacao',
       '/equipa',
     ],
-    refused: GUARDED,
+    // LF-100308: DE e DDJ não criam colaboradores (StaffManagementAccess::REGISTER_ROLES).
+    refused: [...GUARDED, '/equipa/criar'],
   },
   districtDirector: {
     measured: true,
@@ -312,7 +378,7 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/acompanhamento-pos-formacao',
       '/equipa',
     ],
-    refused: GUARDED,
+    refused: [...GUARDED, '/equipa/criar'],
   },
   consultant: {
     measured: true,
@@ -412,6 +478,7 @@ export const ACCESS: Record<RoleKey, Access> = {
     refused: [...GUARDED, '/processos', '/academia/dashboard'],
   },
   inactive: { measured: true, allowed: [], refused: [] },
+  deactivationTarget: { measured: true, allowed: [], refused: [] },
 };
 
 /**
@@ -439,7 +506,7 @@ export const SETTINGS_PAGES = [
   '/comissoes/financeira',
 ];
 
-export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive'>, string[]> = {
+export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTarget'>, string[]> = {
   ceo: [
     '/admin/definicoes-gerais',
     '/admin/definicoes-email',
@@ -505,4 +572,143 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive'>, string[]> = {
   trainer: [],
   realEstateAgent: ['/admin/imoveis', '/admin/imobiliario/definicoes'],
   realEstateManager: ['/admin/imoveis', '/admin/imobiliario/definicoes'],
+};
+
+/**
+ * Cartões que a página inicial oferece e que só aparecem com as secções
+ * abertas ou como cartões-div (revisão B do #425, F2) — medidos com
+ * homepageTargets() na staging a 28/09/2026: todos abrem com 200 para o
+ * próprio papel. Somam-se a `allowed` no smoke (cada um é aberto) e na
+ * coerência.
+ */
+export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
+  ceo: [
+    '/academia/calendario',
+    '/academia/candidatos',
+    '/academia/documentos',
+    '/academia/formador/perguntas',
+    '/academia/formandos',
+    '/academia/quizzes',
+    '/academia/turmas',
+    '/acompanhamento-pos-formacao',
+    '/admin/consentimentos-marketing',
+    '/admin/conteudo-homepage',
+    '/admin/definicoes-email',
+    '/admin/definicoes-gerais',
+    '/admin/definicoes-simulador-credito',
+    '/admin/documentos-exigidos',
+    '/admin/imobiliario/definicoes',
+    '/admin/imobiliario/estatisticas',
+    '/admin/noticias',
+    '/analise-performance/equipa',
+    '/bancos-mutuantes',
+    '/comissoes/financeira',
+    '/financeira/pdeads-elegiveis',
+    '/lembretes/aniversarios',
+    '/lembretes/apolices-em-risco',
+    '/pagamentos/consultor',
+    '/pagamentos/interno',
+    '/painel/analisar',
+    '/painel/carteiras',
+    '/painel/contratos',
+    '/painel/credito',
+    '/painel/despesas',
+    '/painel/equipa',
+    '/painel/leads',
+    '/painel/pagamentos',
+    '/proposta/revisao',
+    '/proposta/sector-de-negocio',
+    '/ranking',
+    '/simulacoes',
+    '/simular',
+  ],
+  superAdmin: [
+    '/academia/calendario',
+    '/academia/candidatos',
+    '/academia/dashboard',
+    '/academia/documentos',
+    '/academia/formandos',
+    '/academia/quizzes',
+    '/academia/turmas',
+    '/acompanhamento-pos-formacao',
+    '/admin/consentimentos-marketing',
+    '/admin/conteudo-homepage',
+    '/admin/definicoes-email',
+    '/admin/definicoes-gerais',
+    '/admin/definicoes-simulador-credito',
+    '/admin/documentos-exigidos',
+    '/admin/imobiliario/definicoes',
+    '/admin/imobiliario/estatisticas',
+    '/admin/imoveis',
+    '/admin/noticias',
+    '/analise-performance/equipa',
+    '/documentos',
+    '/imobiliario/processos',
+    '/leads',
+    '/lembretes/aniversarios',
+    '/lembretes/apolices-em-risco',
+    '/organograma',
+    '/pagamentos/consultor',
+    '/pagamentos/interno',
+    '/painel/analisar',
+    '/painel/carteiras',
+    '/painel/contratos',
+    '/painel/credito',
+    '/painel/despesas',
+    '/painel/pagamentos',
+    '/proposta/sector-de-negocio',
+    '/ranking',
+    '/simulacoes',
+    '/simular',
+  ],
+  operationsDirector: [
+    '/academia/calendario',
+    '/academia/candidatos',
+    '/academia/dashboard',
+    '/academia/documentos',
+    '/academia/formandos',
+    '/academia/quizzes',
+    '/academia/turmas',
+    '/admin/imobiliario/definicoes',
+    '/admin/imobiliario/estatisticas',
+    '/admin/imoveis',
+    '/admin/noticias',
+    '/analise-performance/pessoal',
+    '/documentos',
+    '/financeira/pdeads-elegiveis',
+    '/organograma',
+    '/proposta/sector-de-negocio',
+    '/ranking',
+    '/simulacoes',
+    '/simular',
+  ],
+  nationalCoordinator: [
+    '/academia/candidatos',
+    '/academia/dashboard',
+    '/academia/formandos',
+    '/academia/quizzes',
+    '/academia/turmas',
+    '/analise-performance/pessoal',
+    '/organograma',
+    '/proposta/sector-de-negocio',
+    '/simulacoes',
+    '/simular',
+  ],
+  coordinator: [
+    '/academia/calendario',
+    '/academia/candidatos',
+    '/academia/dashboard',
+    '/academia/documentos',
+    '/academia/formandos',
+    '/academia/quizzes',
+    '/academia/turmas',
+    '/analise-performance/pessoal',
+    '/documentos',
+    '/proposta/revisao',
+    '/proposta/sector-de-negocio',
+    '/ranking',
+    '/simulacoes',
+    '/simular',
+  ],
+  realEstateAgent: ['/agente-imobiliario/estatisticas', '/agente-imobiliario/leads'],
 };

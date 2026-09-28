@@ -148,22 +148,3 @@ for (const [role, persists] of [
     });
   });
 }
-
-// E2E-1 — o formulário /processos/criar NÃO é oferecido ao Consultor (sem
-// botão em /processos), mas abre por URL directo: o GET dá 200 com o
-// formulário, o POST dá 403 (ProcessManagementController::store só aceita
-// CreditManager, CEO, DE, DDJ, coordenadores…) e o ecrã não diz nada.
-// Não é falta de estrutura da conta: a decisão é só pelo papel
-// (`$canCreateProcesso`), igual no create() e no store() — só que o create()
-// não recusa. Correcção esperada: o GET recusar como o POST.
-test.describe('E2E-1 — /processos/criar e o Consultor', () => {
-  test.use({ role: 'consultant' });
-
-  test.fixme('E2E-1 — o formulário /processos/criar é recusado ao Consultor, como o POST', async ({ page }) => {
-    const res = await page.goto('/processos/criar');
-    // Âncora: o servidor respondeu com uma página.
-    await expect(page.locator('body')).not.toBeEmpty();
-    expect(res?.status()).toBe(403);
-    await expect(page.getByRole('button', { name: 'Criar Processo' })).toHaveCount(0);
-  });
-});

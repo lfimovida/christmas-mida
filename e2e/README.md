@@ -121,7 +121,7 @@ e2e/
 │   ├── write/                TUDO o que grava (staging): auth/, rede/, escritorio/, imobiliario/
 │   └── mobile/
 ├── COVERAGE.md               o que está coberto, por rota e por papel
-└── KNOWN-BUGS.md             `test.fixme` activos, um por problema conhecido
+└── KNOWN-BUGS.md             `test.fail` activos, um por problema conhecido
 ```
 
 ## A fasquia (regras obrigatórias)
@@ -206,13 +206,14 @@ descompactados): 0 ocorrências da password e 0 do host do DEV.
   conta como erro da página.
 - **Passwords com `#` no `.env.e2e`**: entre aspas.
 
-## Problemas conhecidos → `test.fixme`
+## Problemas conhecidos → `test.fail`
 
 Quando um teste encontra um defeito real da app, **não se corrige a app no
-mesmo PR**: o teste fica `test.fixme('<id> — …')` com o id do problema e uma
-entrada em `KNOWN-BUGS.md`. Quando o problema for corrigido, troca-se
-`test.fixme` por `test` — e ele passa a guardar a correcção. O objectivo é a
-lista encolher até zero.
+mesmo PR**: o teste fica `test.fail('<id> — …')` com o id do problema e uma
+entrada em `KNOWN-BUGS.md`. O `test.fail` corre sempre e passa enquanto o
+defeito existir; quando for corrigido fica vermelho («expected to fail, but
+passed») — troca-se então por `test`, e ele passa a guardar a correcção.
+`test.fixme` é proibido pela auditoria: não corre, logo nunca avisaria.
 
 O ruído de consola já registado (fonte cdnfonts partida, imagens em falta na
 staging) está em `KNOWN_NOISE` (`helpers/page-errors.helper.ts`), cada um com
@@ -226,6 +227,17 @@ um teste por caminho permitido (smoke: 200, fica na morada, sem erros), um
 por caminho recusado (403/404 ou redireccionado para fora), e um teste de
 coerência: todos os links da página inicial do papel têm de estar na matriz —
 um cartão novo obriga a actualizar `access.ts` e `COVERAGE.md`.
+
+Os destinos da página inicial recolhem-se com `homepageTargets()`: abre
+cada secção fechada (CEO, Diretor de Operações, Coordenadores) e clica os
+cartões que não são links (`<div onClick>`), capturando e cancelando a visita
+Inertia; os medidos estão em `HOMEPAGE_EXTRA`. Cada recusa tem a sua forma em
+`REFUSAL_SHAPE` (403, 404 ou o destino do redireccionamento); ir parar ao
+login nunca conta como recusa, e no fim confirma-se que a sessão continua
+viva.
+
+Com `E2E_REQUIRED_ROLES` (`all` na corrida nocturna), um papel sem
+credenciais — ou URL/slug em falta — FALHA em vez de ser saltado.
 
 Além disso, `SETTINGS_OPEN` (mesmo ficheiro) diz, para os 20 papéis com
 sessão, quais das 15 páginas de administração/definições abrem; as outras têm

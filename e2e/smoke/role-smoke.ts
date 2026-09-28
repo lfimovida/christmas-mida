@@ -1,8 +1,9 @@
 import { test, expect } from '../fixtures/test';
 import { RoleDef, ROLES, roleDef, RoleKey } from '../helpers/env';
-import { expectPageLoads, expectRefused, internalLinks } from '../helpers/smoke.helper';
+import { expectPageLoads, expectRefused, homepageTargets } from '../helpers/smoke.helper';
+import { dismissHomepagePopups } from '../helpers/homepage.helper';
 import { gotoReady } from '../helpers/wait.helper';
-import { ACCESS, IGNORED_HOME_LINKS, SETTINGS_OPEN, SETTINGS_PAGES } from './access';
+import { ACCESS, HOMEPAGE_EXTRA, IGNORED_HOME_LINKS, REFUSAL_SHAPE, SETTINGS_OPEN, SETTINGS_PAGES } from './access';
 
 /**
  * Gera o smoke de um grupo de papéis (um ficheiro `<grupo>.smoke.spec.ts`
@@ -16,7 +17,8 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
   const roles: RoleKey[] = ROLES.filter((r) => r.group === group).map((r) => r.key);
 
   for (const role of roles) {
-    const access = ACCESS[role];
+    const base = ACCESS[role];
+    const access = { ...base, allowed: [...new Set([...base.allowed, ...(HOMEPAGE_EXTRA[role] ?? [])])] };
     test.describe(`${roleDef(role).label}${access.measured ? '' : ' (matriz não medida)'}`, () => {
       test.use({ role });
 
@@ -34,7 +36,7 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
 
       for (const path of access.refused) {
         test(`recusa ${path}`, async ({ page }) => {
-          await expectRefused(page, path);
+          await expectRefused(page, path, REFUSAL_SHAPE[path]);
         });
       }
 
@@ -45,17 +47,23 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
             if (opens) {
               await expectPageLoads(page, pageErrors, path);
             } else {
-              await expectRefused(page, path);
+              await expectRefused(page, path, REFUSAL_SHAPE[path]);
             }
           });
         }
       }
 
-      test('todos os links da página inicial estão na matriz', async ({ page }) => {
+      test('todos os cartões e links da página inicial estão na matriz', async ({ page }) => {
         await gotoReady(page, '/pagina-inicial');
-        // Âncora: a página inicial desenhou pelo menos o link para ela própria.
-        const links = await internalLinks(page);
-        expect(links).toContain('/pagina-inicial');
+        await dismissHomepagePopups(page);
+        // Secções abertas uma a uma; cartões-link e cartões-div (visita
+        // capturada e cancelada) — ver homepageTargets.
+        const links = await homepageTargets(page);
+        // Âncora: além da barra de topo (início, manual, notificações), a
+        // página ofereceu pelo menos um cartão.
+        expect(
+          links.filter((l) => !['/pagina-inicial', '/manual', '/notificacoes'].includes(l)).length,
+        ).toBeGreaterThan(0);
         const outside = links.filter(
           (l) =>
             !access.allowed.includes(l) &&

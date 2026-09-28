@@ -1,15 +1,21 @@
-# Problemas conhecidos — `test.fixme` activos
+# Problemas conhecidos — `test.fail` activos
 
-Cada entrada é um defeito real da app, já registado, com um teste
-`test.fixme('<id> — …')` que o descreve. **Não se corrige a app neste PR.**
-Quando o defeito for corrigido: troca `test.fixme` por `test`, confirma que
-passa, e apaga a entrada daqui. O objectivo é esta lista chegar a zero.
+Cada entrada é um defeito real da app com um teste `test.fail('<id> — …')`
+que o descreve. **Não se corrige a app neste PR.**
+
+`test.fail` CORRE em todas as corridas e PASSA enquanto o defeito existir.
+Quando alguém o corrigir, o teste fica VERMELHO («expected to fail, but
+passed») — é o aviso: troca `test.fail` por `test` e apaga a entrada daqui.
+(`test.fixme` não corre e nunca avisaria; a auditoria proíbe-o.) O
+objectivo é esta lista chegar a zero.
 
 Ids A–H: auditoria de UI LF-100369 (`/root/Shared/lf-seguros-estado/ui-audit/LISTA-CONSOLIDADA.md`,
 27/09/2026, main `ccf67d2b5`). Ids `E2E-n`: encontrados por esta suite.
 
-Todos os `fixme` abaixo foram corridos como `test` normal (27–28/09/2026) e
-**falham hoje** (prova de que descrevem o defeito e não passam por acaso).
+Todos foram corridos como `test` normal (27–28/09/2026) e falhavam; desde
+28/09 são `test.fail`, por isso cada corrida volta a confirmar que o defeito
+continua lá. Um `test.fail` que falhe por outra razão (ex.: staging em baixo)
+também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 
 ## Site público
 
@@ -45,10 +51,10 @@ Todos os `fixme` abaixo foram corridos como `test` normal (27–28/09/2026) e
 | G7 | `regression/rede/known-ui-bugs.spec.ts` — menu sem «Em breve» | a página inicial oferece /calendario, que abre «Em breve» |
 | D10 | `regression/write/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
 | E3 | `regression/mobile/backoffice-mobile.spec.ts` — pesquisa das Comissões ≥ 16 px | 14 px (o iOS faz zoom) |
-| E2E-1 | `regression/write/rede/credit-process.spec.ts` — /processos/criar recusado ao Consultor | o hub não lhe mostra «Criar Novo Processo», mas o GET por URL abre o formulário (200); o POST dá 403 (`ProcessManagementController::store`, `$canCreateProcesso` por papel) e o ecrã não diz nada. Não é falta de estrutura: a decisão é só pelo papel, igual no `create()` e no `store()` — o `create()` é que não recusa. |
-| E2E-2 | `regression/write/rede/leads-centre.spec.ts` — SuperAdmin abre a lead de um Consultor | SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode apagar) mas não em `Lead::COMPANY_WIDE_ROLES`; `visibleScopeIds()` dá-lhe a estrutura dele (vazia) e o detalhe responde 403 «Esta lead não pertence à sua estrutura.». Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede. Decidir: empresa-toda, ou sair de LEAD_ADMIN_ROLES. |
+| E2E-1 (LF-100377) | `regression/rede/known-ui-bugs.spec.ts` (só-leitura: é um GET) — /processos/criar recusado ao Consultor | o hub não lhe mostra «Criar Novo Processo», mas o GET por URL abre o formulário (200); o POST dá 403 (`ProcessManagementController::store`, `$canCreateProcesso` por papel) e o ecrã não diz nada. Não é falta de estrutura: a decisão é só pelo papel, igual no `create()` e no `store()` — o `create()` é que não recusa. |
+| E2E-2 (LF-100378) | `regression/write/rede/leads-centre.spec.ts` — SuperAdmin abre a lead de um Consultor | SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode apagar) mas não em `Lead::COMPANY_WIDE_ROLES`; `visibleScopeIds()` dá-lhe a estrutura dele (vazia) e o detalhe responde 403 «Esta lead não pertence à sua estrutura.». Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede. Decidir: empresa-toda, ou sair de LEAD_ADMIN_ROLES. |
 
-## Ruído de consola tolerado (não é `fixme`)
+## Ruído de consola tolerado (não é `test.fail`)
 
 Em `KNOWN_NOISE` (`e2e/helpers/page-errors.helper.ts`), cada um com id. O smoke
 ignora estas mensagens; apaga a entrada quando o problema for corrigido.
@@ -56,7 +62,8 @@ ignora estas mensagens; apaga a entrada quando o problema for corrigido.
 | Id | Padrão | Porquê |
 |---|---|---|
 | G10 | `fonts.cdnfonts.com`, `ERR_BLOCKED_BY_RESPONSE.NotSameOrigin` | ligação partida à fonte cdnfonts em todas as páginas |
-| H5 | imagens em `/storage/…` com 404 | imagens da página inicial do backoffice em falta em dev e staging |
+| H5 | 404 de imagens em `/storage/homepage/…` (só 404, só esse caminho) | imagens da página inicial do backoffice em falta em dev e staging |
+| H5-bancos | 404 de `/storage/bancos/…` | logótipos dos bancos em `/bancos-mutuantes` não existem na staging (apareceu quando o H5 foi estreitado) |
 | H5-academia | `/academia/modulos/videos/<id>` com 404 | vídeos dos módulos não existem na staging (ficheiros não vêm no dump) |
 | media-abort | `.mp4` abortado | o browser interrompe o vídeo da página inicial ao navegar |
 | env-network | `net::ERR_NETWORK_CHANGED` | ambiente, não app: numa máquina com Docker o Chromium cancela pedidos quando as interfaces de rede mudam |

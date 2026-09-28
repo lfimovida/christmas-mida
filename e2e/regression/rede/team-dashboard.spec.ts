@@ -4,9 +4,12 @@ import { expectNoPageErrors } from '../../helpers/page-errors.helper';
 import { credentials } from '../../helpers/env';
 import { displayNameOf, escapeRegExp } from '../../helpers/session.helper';
 
-// Estrutura das contas de teste na staging: o Consultor (dev+54) está na
-// equipa do DDJ (dev+7); o DE (dev+14) tem outra equipa. A visibilidade vem
-// da estrutura (VisibilityScope, PR #384): cada director vê a SUA equipa.
+// Estrutura que estes testes pressupõem nas contas só-leitura: o Consultor
+// está na equipa do DDJ; o DE tem OUTRA equipa, com pelo menos um membro, sem
+// o Consultor. Na staging (hoje): dev+54 sob dev+7; dev+14 com a sua equipa.
+// No DEV, as contas e2e+ têm de ter a mesma forma — o seed põe o Consultor
+// sob o DDJ e o Formando sob o DE (revisão B, F12). A visibilidade vem da
+// estrutura (VisibilityScope, PR #384): cada director vê a SUA equipa.
 
 test.describe('DE — painel da equipa', () => {
   test.use({ role: 'teamDirector' });

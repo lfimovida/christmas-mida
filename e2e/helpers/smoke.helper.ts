@@ -26,21 +26,27 @@ export async function expectPageLoads(
 }
 
 /**
- * O papel é recusado em `path`: 403/404, ou redireccionado para fora da
- * morada. Âncora positiva primeiro: houve resposta do servidor e desenhou-se
- * alguma coisa (página de erro ou a página para onde foi mandado) — um 500
- * ou um ecrã em branco NÃO contam como recusa.
+ * O papel é recusado em `path` com a forma que a guarda desse caminho produz
+ * (`shape`: 403, 404, ou o destino do redireccionamento — ver REFUSAL_SHAPE em
+ * smoke/access.ts). Nunca aceita ir parar ao /iniciar-sessao: isso é sessão
+ * perdida, não guarda (revisão B do #425, F4). No fim prova que a sessão
+ * continua viva (/perfil responde 200 sem redireccionar).
  */
-export async function expectRefused(page: Page, path: string): Promise<void> {
+export async function expectRefused(page: Page, path: string, shape: string | undefined): Promise<void> {
+  expect(shape, `forma da recusa de ${path} por medir (acrescenta a REFUSAL_SHAPE)`).toBeDefined();
   const response = await retryOnNetworkBlip(() => page.goto(path, { waitUntil: 'domcontentloaded' }));
   const status = response?.status() ?? 0;
-  expect(status, `resposta a ${path}`).toBeGreaterThanOrEqual(200);
-  expect(status, `${path} não pode rebentar`).toBeLessThan(500);
-  await expect(page.locator('body')).not.toBeEmpty();
-
   const finalPath = new URL(page.url()).pathname;
-  const refused = status === 403 || status === 404 || finalPath !== path;
-  expect(refused, `${path} devia ser recusado (HTTP ${status}, ficou em ${finalPath})`).toBe(true);
+  expect(finalPath, `${path}: foi parar ao login — sessão perdida, não é recusa`).not.toBe('/iniciar-sessao');
+  if (shape === '403' || shape === '404') {
+    expect(status, `${path} devia responder ${shape}`).toBe(Number(shape));
+  } else {
+    expect(status, `resposta a ${path}`).toBe(200);
+    expect(finalPath, `${path} devia redireccionar para ${shape}`).toBe(shape);
+  }
+  await expect(page.locator('body')).not.toBeEmpty();
+  const alive = await page.request.get('/perfil', { maxRedirects: 0 });
+  expect(alive.status(), 'a sessão continua viva depois da recusa').toBe(200);
 }
 
 /** Links internos (pathname) da página actual. */
@@ -52,4 +58,63 @@ export async function internalLinks(page: Page): Promise<string[]> {
         .map((a) => a.pathname),
     ),
   ]);
+}
+
+/** Botões das secções da página inicial (ResponsibilitiesContainer). */
+const HOMEPAGE_SECTIONS = [
+  'Área Administrativa',
+  'Área Comercial',
+  'Área da Academia',
+  'Área de Marketing',
+  'Gestão de Crédito',
+  'Gestão Imobiliário',
+  'Gestão Financeira',
+  'Geral',
+];
+
+/**
+ * Todos os destinos que a página inicial oferece (revisão B do #425, F2):
+ *   - links `<a href>` internos;
+ *   - cartões que são `<div onClick={() => router.visit(…)}>` (sem link): cada
+ *     um é clicado e a visita Inertia é CAPTURADA e cancelada no evento
+ *     `inertia:before` — nada navega, nada é pedido ao servidor;
+ *   - as secções fechadas (CEO, Diretor de Operações, Coordenadores): cada
+ *     botão de secção é aberto antes de recolher.
+ * A página tem de estar aberta e sem pop-ups.
+ */
+export async function homepageTargets(page: Page): Promise<string[]> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __e2eVisits: string[] };
+    w.__e2eVisits = [];
+    document.addEventListener('inertia:before', (event) => {
+      const detail = (event as CustomEvent).detail as { visit: { url: URL } };
+      w.__e2eVisits.push(detail.visit.url.pathname);
+      event.preventDefault();
+    });
+  });
+
+  const found = new Set<string>(await internalLinks(page));
+  const collectClickable = async () => {
+    // Clica, no próprio browser, cada elemento clicável que não é nem está
+    // dentro de um link/botão; as visitas ficam em __e2eVisits (canceladas).
+    await page.evaluate(() => {
+      const cards = [...document.querySelectorAll<HTMLElement>('main [class*="cursor-pointer"]')].filter(
+        (el) => !el.closest('a, button') && !el.querySelector('a') && el.offsetParent !== null,
+      );
+      for (const el of cards) el.click();
+    });
+    for (const p of await page.evaluate(() => (window as unknown as { __e2eVisits: string[] }).__e2eVisits)) {
+      found.add(p);
+    }
+    for (const l of await internalLinks(page)) found.add(l);
+  };
+
+  await collectClickable();
+  for (const title of HOMEPAGE_SECTIONS) {
+    const button = page.getByRole('button', { name: title, exact: true });
+    if ((await button.count()) === 0) continue;
+    await button.click();
+    await collectClickable();
+  }
+  return [...found].sort();
 }
