@@ -3,6 +3,7 @@ import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
@@ -324,18 +325,26 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                 </div>
             </div>
 
-            {/* Create Modal */}
-            {showCreateModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Criar Novo Lead</h3>
+            {/* Create Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={showCreateModal}
+                onClose={() => {
+                    setShowCreateModal(false);
+                    resetCreate();
+                }}
+                closeable={!creating}
+                maxWidth="md"
+                labelledBy="create-lead-title"
+                panelClassName="mb-0 p-6 max-h-[calc(100dvh-3rem)] overflow-y-auto"
+            >
+                            <h3 id="create-lead-title" className="text-lg font-bold text-primary mb-4">Criar Novo Lead</h3>
                             <form onSubmit={handleCreate}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-1" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Casa *
                                     </label>
                                     <SelectInput
+                                        id="create-lead-field-1"
                                         value={createData.house_id}
                                         onChange={(e) => setCreateData('house_id', e.target.value)}
                                         options={houseOptions.filter(h => h.id !== '')}
@@ -343,20 +352,22 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-2" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Nome *
                                     </label>
                                     <TextInput
+                                        id="create-lead-field-2"
                                         value={createData.name}
                                         onChange={(e) => setCreateData('name', e.target.value)}
                                         error={createErrors.name}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-3" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Email *
                                     </label>
                                     <TextInput
+                                        id="create-lead-field-3"
                                         type="email"
                                         value={createData.email}
                                         onChange={(e) => setCreateData('email', e.target.value)}
@@ -364,20 +375,22 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-4" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Telefone *
                                     </label>
                                     <TextInput
+                                        id="create-lead-field-4"
                                         value={createData.phone}
                                         onChange={(e) => setCreateData('phone', e.target.value)}
                                         error={createErrors.phone}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-5" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Data do Inquérito *
                                     </label>
                                     <TextInput
+                                        id="create-lead-field-5"
                                         type="date"
                                         value={createData.inquiry_date}
                                         onChange={(e) => setCreateData('inquiry_date', e.target.value)}
@@ -385,10 +398,11 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-6" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Estado
                                     </label>
                                     <SelectInput
+                                        id="create-lead-field-6"
                                         value={createData.status}
                                         onChange={(e) => setCreateData('status', e.target.value)}
                                         options={statusOptions.filter(s => s.id !== '')}
@@ -396,20 +410,22 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-7" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Notas
                                     </label>
                                     <TextAreaInput
+                                        id="create-lead-field-7"
                                         value={createData.notes}
                                         onChange={(e) => setCreateData('notes', e.target.value)}
                                         error={createErrors.notes}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="create-lead-field-8" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Data de Seguimento
                                     </label>
                                     <TextInput
+                                        id="create-lead-field-8"
                                         type="date"
                                         value={createData.follow_up_date}
                                         onChange={(e) => setCreateData('follow_up_date', e.target.value)}
@@ -431,33 +447,39 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
-            {/* Edit Modal */}
-            {editingLead && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Editar Lead</h3>
+            {/* Edit Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={!!editingLead}
+                onClose={() => {
+                    setEditingLead(null);
+                    resetEdit();
+                }}
+                closeable={!updating}
+                maxWidth="md"
+                labelledBy="edit-lead-title"
+                panelClassName="mb-0 p-6 max-h-[calc(100dvh-3rem)] overflow-y-auto"
+            >
+                            <h3 id="edit-lead-title" className="text-lg font-bold text-primary mb-4">Editar Lead</h3>
                             <form onSubmit={handleUpdate}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-1" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Nome *
                                     </label>
                                     <TextInput
+                                        id="edit-lead-field-1"
                                         value={editData.name}
                                         onChange={(e) => setEditData('name', e.target.value)}
                                         error={editErrors.name}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-2" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Email *
                                     </label>
                                     <TextInput
+                                        id="edit-lead-field-2"
                                         type="email"
                                         value={editData.email}
                                         onChange={(e) => setEditData('email', e.target.value)}
@@ -465,20 +487,22 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-3" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Telefone *
                                     </label>
                                     <TextInput
+                                        id="edit-lead-field-3"
                                         value={editData.phone}
                                         onChange={(e) => setEditData('phone', e.target.value)}
                                         error={editErrors.phone}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-4" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Data do Inquérito *
                                     </label>
                                     <TextInput
+                                        id="edit-lead-field-4"
                                         type="date"
                                         value={editData.inquiry_date}
                                         onChange={(e) => setEditData('inquiry_date', e.target.value)}
@@ -486,10 +510,11 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-5" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Estado *
                                     </label>
                                     <SelectInput
+                                        id="edit-lead-field-5"
                                         value={editData.status}
                                         onChange={(e) => setEditData('status', e.target.value)}
                                         options={statusOptions.filter(s => s.id !== '')}
@@ -497,20 +522,22 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-6" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Notas
                                     </label>
                                     <TextAreaInput
+                                        id="edit-lead-field-6"
                                         value={editData.notes}
                                         onChange={(e) => setEditData('notes', e.target.value)}
                                         error={editErrors.notes}
                                     />
                                 </div>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="edit-lead-field-7" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Data de Seguimento
                                     </label>
                                     <TextInput
+                                        id="edit-lead-field-7"
                                         type="date"
                                         value={editData.follow_up_date}
                                         onChange={(e) => setEditData('follow_up_date', e.target.value)}
@@ -532,10 +559,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

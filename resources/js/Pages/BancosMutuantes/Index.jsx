@@ -1,6 +1,10 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, useForm } from "@inertiajs/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { FaPlus, FaTrash, FaArrowLeft, FaChevronDown } from "react-icons/fa";
 
 const DIAS = [
@@ -325,6 +329,7 @@ function BankDetail({ bank, onBack }) {
 export default function BancosMutuantesIndex({ auth, banks = [] }) {
     const [selectedId, setSelectedId] = useState(null);
     const [adding, setAdding] = useState(false);
+    const newNameRef = useRef(null);
     const [newName, setNewName] = useState("");
     const [newLogo, setNewLogo] = useState(null);
     const [newLogoPreview, setNewLogoPreview] = useState(null);
@@ -397,41 +402,46 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                 )}
             </div>
 
-            {/* Add-bank modal */}
-            {adding && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={closeAdd}>
-                    <form onClick={(e) => e.stopPropagation()} onSubmit={addBank} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
-                        <h3 className="text-lg font-black text-primary uppercase mb-4">Adicionar banco</h3>
+            {/* Add-bank modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={adding}
+                onClose={closeAdd}
+                maxWidth="md"
+                labelledBy="add-bank-title"
+                initialFocus={newNameRef}
+                panelClassName="mb-0"
+            >
+                    <form onSubmit={addBank} className="p-6">
+                        <h3 id="add-bank-title" className="text-lg font-black text-primary uppercase mb-4">Adicionar banco</h3>
 
-                        <label className="block text-sm font-semibold text-gray-600 mb-1">Nome do banco</label>
-                        <input autoFocus type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ex.: Caixa Geral de Depósitos" className="w-full rounded-lg border-gray-300 focus:border-accent focus:ring-accent mb-5" />
+                        <label htmlFor="add-bank-name" className="block text-sm font-semibold text-neutral-600 mb-1">Nome do banco</label>
+                        <input id="add-bank-name" ref={newNameRef} type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ex.: Caixa Geral de Depósitos" className={cn(fieldClass(), "w-full mb-5")} />
 
-                        <label className="block text-sm font-semibold text-gray-600 mb-2">Foto do banco</label>
+                        <span className="block text-sm font-semibold text-neutral-600 mb-2">Foto do banco</span>
                         <div className="flex items-center gap-4 mb-6">
-                            <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                            <div className="w-24 h-24 rounded-2xl bg-neutral-50 border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0">
                                 {newLogoPreview ? (
                                     <img src={newLogoPreview} alt="Pré-visualização" className="w-full h-full object-contain p-2" />
                                 ) : (
                                     <span className="text-neutral-600 text-xs text-center px-1">Sem foto</span>
                                 )}
                             </div>
-                            <label className="cursor-pointer px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold text-sm hover:bg-gray-50">
+                            <label className="cursor-pointer inline-flex items-center min-h-10 px-4 py-2 rounded-full border border-neutral-300 bg-white text-neutral-800 font-bold text-sm hover:bg-neutral-50 focus-within:ring-2 focus-within:ring-neutral-800 focus-within:ring-offset-2">
                                 {newLogo ? "Trocar foto" : "Escolher foto"}
-                                <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
+                                <input type="file" accept="image/*" className="sr-only" onChange={(e) => pickLogo(e.target.files?.[0])} />
                             </label>
                         </div>
 
                         <div className="flex justify-end gap-3">
-                            <button type="button" onClick={closeAdd} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                            <Button type="button" variant="secondary" onClick={closeAdd}>
                                 Cancelar
-                            </button>
-                            <button type="submit" className="px-5 py-2 rounded-lg bg-accent text-accent-foreground font-bold hover:bg-accent/90">
+                            </Button>
+                            <Button type="submit" variant="primary">
                                 Adicionar
-                            </button>
+                            </Button>
                         </div>
                     </form>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

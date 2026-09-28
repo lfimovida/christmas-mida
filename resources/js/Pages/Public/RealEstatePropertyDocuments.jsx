@@ -2,6 +2,8 @@ import { useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 
 const STATE_META = {
     missing: { label: "Em falta", className: "bg-[#E6E6E6] text-black" },
@@ -215,27 +217,31 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                             </button>
                         </div>
 
-                        {showConfirm && (
-                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
-                                <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8" onClick={(e) => e.stopPropagation()}>
-                                    <h3 className="mb-2 text-center text-lg font-bold text-black">
+                        {/* Modal partilhado (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}
+                        <Modal
+                            show={showConfirm}
+                            onClose={() => setShowConfirm(false)}
+                            closeable={!submitting}
+                            maxWidth="md"
+                            labelledBy="property-docs-confirm-title"
+                            panelClassName="mb-0 p-6 sm:p-8"
+                        >
+                                    <h3 id="property-docs-confirm-title" className="mb-2 text-center text-lg font-bold text-neutral-900">
                                         Ainda {missingRequired === 1 ? "falta 1 documento" : `faltam ${missingRequired} documentos`}
                                     </h3>
-                                    <p className="text-center text-sm leading-relaxed text-gray-700">
+                                    <p className="text-center text-sm leading-relaxed text-neutral-700">
                                         Vais submeter <strong>{draftCount === 1 ? "1 documento" : `${draftCount} documentos`}</strong>. O teu consultor pode começar a validá-{draftCount === 1 ? "lo" : "los"} já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
                                     </p>
-                                    <p className="mt-2 text-center text-sm text-gray-700">Queres submeter assim?</p>
+                                    <p className="mt-2 text-center text-sm text-neutral-700">Queres submeter assim?</p>
                                     <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                                        <button type="button" onClick={() => setShowConfirm(false)} className="flex-1 rounded-full bg-gray-100 px-5 py-3 text-sm font-bold text-gray-800 hover:bg-gray-200">
+                                        <Button type="button" variant="secondary" size="lg" onClick={() => setShowConfirm(false)} className="flex-1">
                                             Continuar a carregar
-                                        </button>
-                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-accent px-5 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50">
+                                        </Button>
+                                        <Button type="button" variant="primary" size="lg" onClick={postSubmit} disabled={submitting} className="flex-1">
                                             {submitting ? "A submeter…" : "Submeter assim mesmo"}
-                                        </button>
+                                        </Button>
                                     </div>
-                                </div>
-                            </div>
-                        )}
+                        </Modal>
                     </>
                 )}
 

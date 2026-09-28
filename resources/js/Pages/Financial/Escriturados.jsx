@@ -2,6 +2,10 @@ import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { handleToast } from "@/Components/toast";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Info } from 'lucide-react';
 
@@ -175,14 +179,20 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
         >
             <Head title="Financiamentos Escriturados" />
 
-            {confirmOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl shadow-lg w-full max-w-3xl max-h-[85vh] flex flex-col">
-                        <div className="p-5 sm:p-6 border-b border-gray-200">
-                            <h3 className="text-primary font-extrabold text-lg">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, e não fecha a meio do pedido */}
+            <Modal
+                show={confirmOpen}
+                onClose={() => setConfirmOpen(false)}
+                closeable={!isProcessing}
+                maxWidth="3xl"
+                labelledBy="escriturados-confirm-title"
+                panelClassName="mb-0 max-h-[85vh] flex flex-col"
+            >
+                        <div className="p-5 sm:p-6 border-b border-neutral-200">
+                            <h3 id="escriturados-confirm-title" className="text-primary font-extrabold text-lg">
                                 Marcar {selectedIds.size} proposta(s) como prontas para comissões
                             </h3>
-                            <p className="text-gray-600 text-sm mt-1">
+                            <p className="text-neutral-600 text-sm mt-1">
                                 Confirma quem recebe a produção de cada processo. Depois de criado o
                                 financiamento, esta atribuição não pode ser alterada.
                             </p>
@@ -194,13 +204,13 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                 const selected = producerSelections[p.id] ?? '';
                                 const nobody = selected === '';
                                 return (
-                                    <div key={p.id} className={`rounded-lg border p-3 ${nobody ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
+                                    <div key={p.id} className={`rounded-2xl border p-3 ${nobody ? 'border-warning/30 bg-warning-light' : 'border-neutral-200'}`}>
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="min-w-0">
-                                                <p className="font-semibold text-sm text-gray-900 truncate">
+                                                <p className="font-semibold text-sm text-neutral-900 truncate">
                                                     {p.number || `Processo #${p.id}`}
                                                 </p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="text-xs text-neutral-600">
                                                     {formatCurrency(
                                                         (rowOverrides[p.id]?.loan_capital ?? p.proposal_details?.loan_capital)
                                                         || p.proposal_details?.requested_capital
@@ -208,13 +218,14 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                 </p>
                                             </div>
                                             <div className="flex flex-col items-end gap-1">
-                                                <label className="text-xs uppercase font-bold text-gray-500">
+                                                <label htmlFor={`producer-${p.id}`} className="text-xs uppercase font-bold text-neutral-600">
                                                     Produção para
                                                 </label>
                                                 <select
+                                                    id={`producer-${p.id}`}
                                                     value={selected}
                                                     onChange={(e) => setProducerSelections(prev => ({ ...prev, [p.id]: e.target.value }))}
-                                                    className="border border-gray-300 rounded-lg text-sm px-3 py-1.5 bg-white min-w-[220px]"
+                                                    className={cn(fieldClass(), "w-auto min-w-[220px]")}
                                                 >
                                                     {/* Only people already attached to this process, so a
                                                         correction stays a correction. "Ninguém" is a real
@@ -227,7 +238,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                             </div>
                                         </div>
                                         {nobody && (
-                                            <p className="text-xs text-amber-800 mt-2">
+                                            <p className="text-xs text-warning mt-2">
                                                 Ninguém recebe comissão de produção por este processo.
                                                 {Object.keys(choices).length === 0
                                                     ? ' Não há no processo nenhuma pessoa elegível — define um responsável antes de escriturar, se quiseres que alguém receba.'
@@ -239,27 +250,25 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                             })}
                         </div>
 
-                        <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-gray-200">
-                            <button
+                        <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-neutral-200">
+                            <Button
                                 type="button"
+                                variant="secondary"
                                 onClick={() => setConfirmOpen(false)}
                                 disabled={isProcessing}
-                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="primary"
                                 onClick={submitBulkUpdate}
                                 disabled={isProcessing}
-                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
                             >
                                 {isProcessing ? 'A processar…' : 'Confirmar'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">

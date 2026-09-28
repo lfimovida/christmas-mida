@@ -2,6 +2,10 @@ import { useState } from "react";
 import { router, useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 
 // Os quatro campos que o titular confirma antes de consentir, na ordem do XD.
@@ -542,17 +546,17 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                     )}
                 </div>
 
-            {/* Modal de retirada — só aparece em state='accepted' depois de clicar no botão */}
-            {withdrawModalOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-                    onClick={() => !withdrawForm.processing && setWithdrawModalOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="mb-2 text-lg font-black text-black">
+            {/* Modal de retirada — só aparece em state='accepted' depois de clicar no botão.
+                Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido. */}
+            <Modal
+                show={withdrawModalOpen}
+                onClose={() => setWithdrawModalOpen(false)}
+                closeable={!withdrawForm.processing}
+                maxWidth="md"
+                labelledBy="rgpd-withdraw-title"
+                panelClassName="mb-0 p-6 sm:p-8"
+            >
+                        <h3 id="rgpd-withdraw-title" className="mb-2 text-lg font-black text-neutral-900">
                             Retirar consentimento RGPD
                         </h3>
                         <p className="mb-4 text-sm leading-relaxed text-neutral-700">
@@ -560,7 +564,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             processo de financiamento será cancelado e os teus dados pessoais e
                             documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
                         </p>
-                        <p className="mb-4 text-xs leading-relaxed text-neutral-600">
+                        <p id="rgpd-withdraw-nif-hint" className="mb-4 text-xs leading-relaxed text-neutral-600">
                             Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento).
                         </p>
                         <form onSubmit={submitWithdrawal}>
@@ -569,39 +573,41 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 inputMode="numeric"
                                 maxLength={9}
                                 placeholder="NIF (9 dígitos)"
+                                aria-label="NIF"
+                                aria-describedby="rgpd-withdraw-nif-hint"
+                                aria-invalid={withdrawForm.errors.nif ? true : undefined}
                                 value={withdrawForm.data.nif}
                                 onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
-                                className="w-full rounded-full bg-[#E6E6E6] px-6 py-3 text-center text-sm text-black placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass({ size: "lg", invalid: !!withdrawForm.errors.nif }), "w-full text-center")}
                                 required
                                 autoFocus
+                                data-autofocus
                             />
                             {withdrawForm.errors.nif && (
-                                <p className="mt-2 text-center text-xs text-red-600">{withdrawForm.errors.nif}</p>
+                                <p className="mt-2 text-center text-xs text-danger">{withdrawForm.errors.nif}</p>
                             )}
                             {withdrawForm.errors.rgpd_withdraw && (
-                                <p className="mt-2 text-center text-xs text-red-600">{withdrawForm.errors.rgpd_withdraw}</p>
+                                <p className="mt-2 text-center text-xs text-danger">{withdrawForm.errors.rgpd_withdraw}</p>
                             )}
                             <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-                                <button
+                                <Button
                                     type="button"
+                                    variant="secondary"
                                     onClick={() => setWithdrawModalOpen(false)}
                                     disabled={withdrawForm.processing}
-                                    className="rounded-full border border-neutral-300 px-5 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="danger"
                                     disabled={withdrawForm.processing || withdrawForm.data.nif.length !== 9}
-                                    className="rounded-full bg-red-600 px-5 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     {withdrawForm.processing ? "A retirar…" : "Confirmar retirada"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </div>
         {/* LF-100484: rodapé único das páginas públicas do crédito (entidade de crédito, config/credit_intermediary.php). */}
         <GuestFooter variant="credit" />

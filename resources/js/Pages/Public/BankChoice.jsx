@@ -12,6 +12,8 @@ import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulationMap";
 import { financingTypeLabel } from "@/lib/financingTypes";
 
@@ -518,44 +520,51 @@ export default function BankChoice({
 
             <GuestFooter variant="credit" />
 
-            {/* Dialog de confirmação — nunca window.confirm. */}
-            {confirmOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
-                        <h3 className="text-lg font-black text-black mb-3">Confirmar a escolha?</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            {/* Dialog de confirmação — nunca window.confirm. Modal partilhado
+                (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido. */}
+            <Modal
+                show={confirmOpen}
+                onClose={() => setConfirmOpen(false)}
+                closeable={!busy}
+                maxWidth="md"
+                labelledBy="bank-choice-confirm-title"
+                describedBy="bank-choice-confirm-desc"
+                panelClassName="mb-0 p-6"
+            >
+                        <h3 id="bank-choice-confirm-title" className="text-lg font-black text-neutral-900 mb-3">Confirmar a escolha?</h3>
+                        <p id="bank-choice-confirm-desc" className="text-sm text-neutral-600 mb-4">
                             Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>
                             {activeLabel ? <> no cenário <strong>{activeLabel}</strong></> : null}. A escolha fica
                             registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
                         </p>
                         {pickedMissing.length > 0 && (
-                            <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mb-4">
+                            <p className="text-sm text-neutral-800 bg-warning-light border border-warning/30 rounded-2xl px-3 py-2 mb-4">
                                 Atenção: a comparação desta coluna está incompleta — falta{" "}
                                 <strong>{pickedMissing.join(", ")}</strong>. O custo total ainda não pode ser
                                 comparado com o dos outros bancos. Se preferires, fala primeiro com a tua
                                 Gestora de Crédito.
                             </p>
                         )}
-                        <div className="flex justify-end gap-2">
-                            <button
+                        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="lg"
                                 onClick={() => setConfirmOpen(false)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
                             >
                                 Cancelar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="primary"
+                                size="lg"
                                 onClick={confirmChoice}
                                 disabled={busy}
-                                className="px-6 py-2 rounded-lg bg-accent text-black font-bold disabled:opacity-60"
                             >
                                 Confirmar escolha
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </div>
     );
 }

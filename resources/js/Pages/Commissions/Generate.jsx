@@ -2,6 +2,8 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React from "react";
 import TitleInput from "@/Components/TitleInput";
 import PrimaryButton from "@/Components/PrimaryButton";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { FiUploadCloud } from "react-icons/fi";
 import { useForm } from "@inertiajs/react";
@@ -254,20 +256,27 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
             headerTitle="Comissões"
             title="Gerar comissões"
         >
-            {/* Statistics Modal */}
-            {showStatsModal && importStats && (
-                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100]" onClick={() => setShowStatsModal(false)}>
-                    <div className="bg-white rounded-2xl p-8 max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            {/* Statistics Modal — Modal partilhado (LF-100369 B4) */}
+            <Modal
+                show={Boolean(showStatsModal && importStats)}
+                onClose={() => setShowStatsModal(false)}
+                maxWidth="3xl"
+                zIndex="z-[100]"
+                labelledBy="import-stats-title"
+                panelClassName="mb-0 p-8 max-h-[90vh] overflow-y-auto"
+            >
+                {importStats && (
+                    <>
                         <div className="flex justify-between items-center mb-6">
-                            <h2 className="text-2xl font-bold text-primary">📊 Resumo da Importação</h2>
-                            <button onClick={() => setShowStatsModal(false)} className="text-gray-500 hover:text-gray-700 text-3xl">×</button>
+                            <h2 id="import-stats-title" className="text-2xl font-bold text-primary">📊 Resumo da Importação</h2>
+                            <button type="button" aria-label="Fechar" onClick={() => setShowStatsModal(false)} className="rounded-full px-2 text-neutral-600 hover:text-neutral-800 text-3xl leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800">×</button>
                         </div>
 
                         <div className="space-y-6">
                             {/* Overall Success */}
-                            <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                                <p className="text-green-800 font-medium">Importação concluída com sucesso!</p>
-                                <p className="text-green-700 text-sm mt-1">
+                            <div className="bg-success-light border border-success/30 rounded-2xl p-4">
+                                <p className="text-success font-medium">Importação concluída com sucesso!</p>
+                                <p className="text-success text-sm mt-1">
                                     Comissões calculadas para {importStats.commissionsGenerated} utilizadores no sistema
                                 </p>
                             </div>
@@ -277,53 +286,53 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                 the success toast whenever there are import stats, and the
                                 message would otherwise never reach the user. */}
                             {importStats.message && (
-                                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                                    <p className="text-blue-900 text-sm">{importStats.message}</p>
+                                <div className="bg-info-light border border-info/30 rounded-2xl p-4">
+                                    <p className="text-info text-sm">{importStats.message}</p>
                                 </div>
                             )}
 
                             {/* Import Statistics by File */}
                             {Object.keys(importStats.importStats).length > 0 && (
                                 <div>
-                                    <h3 className="text-lg font-bold text-gray-800 mb-3">Dados importados dos ficheiros Real Vida:</h3>
+                                    <h3 className="text-lg font-bold text-neutral-800 mb-3">Dados importados dos ficheiros Real Vida:</h3>
                                     <div className="space-y-4">
                                         {Object.entries(importStats.importStats).map(([fileName, stats]) => (
-                                            <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                            <div key={fileName} className="bg-info-light border border-info/30 rounded-2xl p-4">
                                                 <div className="flex justify-between items-start mb-3">
-                                                    <h4 className="font-semibold text-gray-800">
+                                                    <h4 className="font-semibold text-neutral-800">
                                                         {{ extract_pdf_file: 'Extrato RVS (PDF)', paid_receipts_file: 'Recibos Cobrados', overdue_file: 'Apólices com Atraso', in_collection_file: 'Apólices em Cobrança', cancellation_process_file: 'Apólices em Anulação', cancelled_receipts_file: 'Recibos Anulados' }[fileName] || fileName}
                                                     </h4>
-                                                    <span className="text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded">
+                                                    <span className="text-xs bg-white text-info px-2 py-1 rounded-full">
                                                         {stats.policies_matched ?? 0} apólices encontradas
                                                     </span>
                                                 </div>
                                                 <div className="grid grid-cols-2 gap-3 text-sm">
                                                     <div className="flex justify-between">
-                                                        <span className="text-gray-600">Apólices identificadas:</span>
-                                                        <span className="font-semibold text-blue-600">{stats.policies_matched ?? 0}</span>
+                                                        <span className="text-neutral-600">Apólices identificadas:</span>
+                                                        <span className="font-semibold text-info">{stats.policies_matched ?? 0}</span>
                                                     </div>
                                                     <div className="flex justify-between">
-                                                        <span className="text-gray-600">Pagamentos criados:</span>
-                                                        <span className="font-semibold text-green-600">{stats.payments_created ?? 0}</span>
+                                                        <span className="text-neutral-600">Pagamentos criados:</span>
+                                                        <span className="font-semibold text-success">{stats.payments_created ?? 0}</span>
                                                     </div>
                                                     <div className="flex justify-between">
-                                                        <span className="text-gray-600">Pagamentos atualizados:</span>
-                                                        <span className="font-semibold text-blue-600">{stats.payments_updated ?? 0}</span>
+                                                        <span className="text-neutral-600">Pagamentos atualizados:</span>
+                                                        <span className="font-semibold text-info">{stats.payments_updated ?? 0}</span>
                                                     </div>
                                                     <div className="flex justify-between">
-                                                        <span className="text-gray-600">Registos fora do mês:</span>
-                                                        <span className="font-semibold text-gray-500">{stats.skipped ?? 0}</span>
+                                                        <span className="text-neutral-600">Registos fora do mês:</span>
+                                                        <span className="font-semibold text-neutral-600">{stats.skipped ?? 0}</span>
                                                     </div>
                                                     {(stats.unmatched ?? 0) > 0 && (
-                                                        <div className="flex justify-between col-span-2 bg-orange-100 -mx-2 px-2 py-1 rounded">
-                                                            <span className="text-orange-800">Apólices não identificadas:</span>
-                                                            <span className="font-semibold text-orange-600">{stats.unmatched}</span>
+                                                        <div className="flex justify-between col-span-2 bg-warning-light -mx-2 px-2 py-1 rounded-full">
+                                                            <span className="text-warning">Apólices não identificadas:</span>
+                                                            <span className="font-semibold text-warning">{stats.unmatched}</span>
                                                         </div>
                                                     )}
                                                     {(stats.conflicts ?? 0) > 0 && (
-                                                        <div className="flex justify-between col-span-2 bg-red-100 -mx-2 px-2 py-1 rounded">
-                                                            <span className="text-red-800">Conflitos detectados:</span>
-                                                            <span className="font-semibold text-red-600">{stats.conflicts}</span>
+                                                        <div className="flex justify-between col-span-2 bg-danger-light -mx-2 px-2 py-1 rounded-full">
+                                                            <span className="text-danger">Conflitos detectados:</span>
+                                                            <span className="font-semibold text-danger">{stats.conflicts}</span>
                                                         </div>
                                                     )}
                                                 </div>
@@ -335,33 +344,33 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
 
                             {/* Unmatched Policies */}
                             {importStats.unmatched && importStats.unmatched.length > 0 && (
-                                <div className="bg-amber-50 border border-amber-300 rounded-lg p-4">
-                                    <h3 className="text-base font-bold text-amber-900 mb-1">
+                                <div className="bg-warning-light border border-warning/30 rounded-2xl p-4">
+                                    <h3 className="text-base font-bold text-warning mb-1">
                                         Apólices não identificadas no sistema ({importStats.unmatched.length})
                                     </h3>
-                                    <p className="text-sm text-amber-800 mb-3">
+                                    <p className="text-sm text-neutral-800 mb-3">
                                         As seguintes apólices existem nos ficheiros da Real Vida Seguros mas não estão registadas
                                         no sistema interno. Verifique se devem ser registadas manualmente ou se podem ser ignoradas.
                                     </p>
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-xs border-collapse">
                                             <thead>
-                                                <tr className="bg-amber-100 text-amber-900">
-                                                    <th className="text-left p-2 border border-amber-200">Nº Apólice</th>
-                                                    <th className="text-left p-2 border border-amber-200">Tomador</th>
-                                                    <th className="text-left p-2 border border-amber-200">Produto</th>
-                                                    <th className="text-right p-2 border border-amber-200">Prémio Comercial</th>
-                                                    <th className="text-left p-2 border border-amber-200">Ficheiro</th>
+                                                <tr className="bg-warning-light text-warning">
+                                                    <th className="text-left p-2 border border-warning/30">Nº Apólice</th>
+                                                    <th className="text-left p-2 border border-warning/30">Tomador</th>
+                                                    <th className="text-left p-2 border border-warning/30">Produto</th>
+                                                    <th className="text-right p-2 border border-warning/30">Prémio Comercial</th>
+                                                    <th className="text-left p-2 border border-warning/30">Ficheiro</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
                                                 {importStats.unmatched.map((row, idx) => (
-                                                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-amber-50'}>
-                                                        <td className="p-2 border border-amber-200 font-mono font-semibold">{row.number}</td>
-                                                        <td className="p-2 border border-amber-200">{row.tomador ?? '—'}</td>
-                                                        <td className="p-2 border border-amber-200">{row.produto ?? '—'}</td>
-                                                        <td className="p-2 border border-amber-200 text-right">{row.premio ?? '—'}</td>
-                                                        <td className="p-2 border border-amber-200 text-gray-500">{row.source ?? '—'}</td>
+                                                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-warning-light'}>
+                                                        <td className="p-2 border border-warning/30 font-mono font-semibold">{row.number}</td>
+                                                        <td className="p-2 border border-warning/30">{row.tomador ?? '—'}</td>
+                                                        <td className="p-2 border border-warning/30">{row.produto ?? '—'}</td>
+                                                        <td className="p-2 border border-warning/30 text-right">{row.premio ?? '—'}</td>
+                                                        <td className="p-2 border border-warning/30 text-neutral-600">{row.source ?? '—'}</td>
                                                     </tr>
                                                 ))}
                                             </tbody>
@@ -372,9 +381,9 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
 
                             {/* Errors if any */}
                             {importStats.errors && importStats.errors.length > 0 && (
-                                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                                    <h4 className="font-semibold text-red-800 mb-2">Erros:</h4>
-                                    <ul className="list-disc list-inside text-red-700 text-sm space-y-1">
+                                <div className="bg-danger-light border border-danger/30 rounded-2xl p-4">
+                                    <h4 className="font-semibold text-danger mb-2">Erros:</h4>
+                                    <ul className="list-disc list-inside text-danger text-sm space-y-1">
                                         {importStats.errors.map((error, idx) => (
                                             <li key={idx}>{error}</li>
                                         ))}
@@ -383,23 +392,17 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                             )}
                         </div>
 
-                        <div className="mt-6 flex justify-end space-x-3">
-                            <button
-                                onClick={() => setShowStatsModal(false)}
-                                className="px-6 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg font-medium transition"
-                            >
+                        <div className="mt-6 flex justify-end gap-3">
+                            <Button type="button" variant="secondary" onClick={() => setShowStatsModal(false)}>
                                 Fechar
-                            </button>
-                            <button
-                                onClick={() => window.location.reload()}
-                                className="px-6 py-2 bg-primary hover:bg-blue-700 text-white rounded-lg font-medium transition"
-                            >
+                            </Button>
+                            <Button type="button" variant="primary" onClick={() => window.location.reload()}>
                                 Recarregar Página
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
 
             <form
                 onSubmit={handleSubmit}

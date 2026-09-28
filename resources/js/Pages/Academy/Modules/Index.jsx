@@ -259,24 +259,24 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                 </Modal>
             </div>
 
-            {/* Video viewer modal */}
-            {viewingModule && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-                    onClick={() => setViewingModule(null)}
-                >
-                    <div
-                        className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between border-b border-gray-200 p-4">
-                            <h3 className="font-semibold text-lg text-gray-800">
+            {/* Video viewer modal — Modal partilhado (LF-100369 B4) */}
+            <Modal
+                show={!!viewingModule}
+                onClose={() => setViewingModule(null)}
+                maxWidth="3xl"
+                labelledBy="module-videos-title"
+                panelClassName="mb-0 max-h-[90vh] overflow-y-auto"
+            >
+                {viewingModule && (
+                    <>
+                        <div className="flex items-center justify-between border-b border-neutral-200 p-4">
+                            <h3 id="module-videos-title" className="font-semibold text-lg text-neutral-800">
                                 Vídeos — {viewingModule.nome}
                             </h3>
                             <button
                                 type="button"
                                 onClick={() => setViewingModule(null)}
-                                className="text-neutral-600 hover:text-gray-600 text-2xl leading-none"
+                                className="rounded-full px-2 text-neutral-600 hover:text-neutral-800 text-2xl leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                 aria-label="Fechar"
                             >
                                 &times;
@@ -285,7 +285,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                         <div className="p-4 space-y-6">
                             {(viewingModule.videos || []).map((video, index) => (
                                 <div key={video.id ?? index}>
-                                    <p className="text-sm font-medium text-gray-700 mb-2">
+                                    <p className="text-sm font-medium text-neutral-700 mb-2">
                                         {video.titulo || video.original_name || `Vídeo ${index + 1}`}
                                     </p>
                                     {video.url && (
@@ -293,7 +293,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                             controls
                                             preload="metadata"
                                             src={video.url}
-                                            className="w-full max-h-[60vh] rounded-md border border-gray-200 bg-black"
+                                            className="w-full max-h-[60vh] rounded-lg border border-neutral-200 bg-black"
                                         >
                                             O seu navegador não suporta a reprodução de vídeo.{' '}
                                             <a href={video.url} target="_blank" rel="noreferrer" className="text-primary underline">
@@ -304,9 +304,9 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                 </div>
                             ))}
                         </div>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

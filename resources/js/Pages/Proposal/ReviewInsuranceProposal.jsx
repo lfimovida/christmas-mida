@@ -17,6 +17,9 @@ import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/Components/ui/dialog";
 import { Button } from "@/Components/ui/button";
+import Modal from "@/Components/Modal";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { FaSpinner } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
@@ -546,88 +549,93 @@ export default function ReviewInsuranceProposal({
             </Dialog>
 
             {/* Edit policy number modal */}
-            {isEditNumberOpen && policy && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !savingNumber && setIsEditNumberOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={Boolean(isEditNumberOpen && policy)}
+                onClose={() => setIsEditNumberOpen(false)}
+                closeable={!savingNumber}
+                maxWidth="md"
+                labelledBy="edit-policy-number-title"
+                panelClassName="mb-0 p-6"
+            >
+                {policy && (
+                    <>
+                        <h3 id="edit-policy-number-title" className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
                         <form onSubmit={submitNumberEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1">Número actual</label>
-                                <div className="text-sm text-gray-800">{policy.number || "—"}</div>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-number">Novo número</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-number">Novo número</label>
                                 <input
                                     id="policy-new-number"
                                     type="text"
                                     value={newNumber}
                                     onChange={(e) => setNewNumber(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
                                 <input
                                     id="policy-edit-reason"
                                     type="text"
                                     value={editReason}
                                     onChange={(e) => setEditReason(e.target.value)}
                                     placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editNumberError && (
-                                <div className="text-sm text-red-600">{editNumberError}</div>
+                                <div role="alert" className="text-sm text-danger">{editNumberError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button
                                     type="button"
+                                    variant="secondary"
                                     onClick={() => setIsEditNumberOpen(false)}
                                     disabled={savingNumber}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={savingNumber}
-                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingNumber ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
 
             {/* Edit policy API modal (CEO / AdministrativeCoordinator) */}
-            {isEditApiOpen && policy && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !savingApi && setIsEditApiOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar API da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={Boolean(isEditApiOpen && policy)}
+                onClose={() => setIsEditApiOpen(false)}
+                closeable={!savingApi}
+                maxWidth="md"
+                labelledBy="edit-policy-api-title"
+                panelClassName="mb-0 p-6"
+            >
+                {policy && (
+                    <>
+                        <h3 id="edit-policy-api-title" className="text-lg font-semibold text-accent-ink mb-1">Editar API da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração fica registada no histórico de preços da apólice.
                         </p>
                         <form onSubmit={submitApiEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-base-api">API Base (€)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-base-api">API Base (€)</label>
                                 <input
                                     id="policy-new-base-api"
                                     type="text"
@@ -635,11 +643,12 @@ export default function ReviewInsuranceProposal({
                                     value={newBaseApi}
                                     onChange={(e) => setNewBaseApi(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-comp-api">API Complementar (€)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-comp-api">API Complementar (€)</label>
                                 <input
                                     id="policy-new-comp-api"
                                     type="text"
@@ -647,33 +656,33 @@ export default function ReviewInsuranceProposal({
                                     value={newCompApi}
                                     onChange={(e) => setNewCompApi(e.target.value)}
                                     placeholder="0"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editApiError && (
-                                <div className="text-sm text-red-600">{editApiError}</div>
+                                <div role="alert" className="text-sm text-danger">{editApiError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button
                                     type="button"
+                                    variant="secondary"
                                     onClick={() => setIsEditApiOpen(false)}
                                     disabled={savingApi}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={savingApi}
-                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingApi ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 {/* Mock Mode Banner */}

@@ -6,6 +6,10 @@ import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
 import { handleToast } from "@/Components/toast";
 import { Pencil } from "lucide-react";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const statusColors = {
     active: "bg-green-100 text-green-800",
@@ -190,70 +194,69 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 )}
             </div>
 
-            {isEditOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !saving && setIsEditOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={isEditOpen}
+                onClose={() => setIsEditOpen(false)}
+                closeable={!saving}
+                maxWidth="md"
+                labelledBy="edit-policy-number-title"
+                panelClassName="mb-0 p-6"
+            >
+                        <h3 id="edit-policy-number-title" className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
                         <form onSubmit={submitEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1">Número actual</label>
-                                <div className="text-sm text-gray-800">{policy.number || "—"}</div>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-number">Novo número</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-number">Novo número</label>
                                 <input
                                     id="policy-new-number"
                                     type="text"
                                     value={newNumber}
                                     onChange={(e) => setNewNumber(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
                                 <input
                                     id="policy-edit-reason"
                                     type="text"
                                     value={reason}
                                     onChange={(e) => setReason(e.target.value)}
                                     placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editError && (
-                                <div className="text-sm text-red-600">{editError}</div>
+                                <div role="alert" className="text-sm text-danger">{editError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button
                                     type="button"
+                                    variant="secondary"
                                     onClick={() => setIsEditOpen(false)}
                                     disabled={saving}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={saving}
-                                    className="px-4 py-2 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {saving ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

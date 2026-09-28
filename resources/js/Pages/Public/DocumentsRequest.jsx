@@ -4,6 +4,8 @@ import { FaInfoCircle } from "react-icons/fa";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
 
@@ -919,80 +921,92 @@ export default function DocumentsRequest({
 
             <GuestFooter variant="credit" />
 
-            {/* Confirmation before submitting an incomplete set */}
-            {showConfirm && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
-                    <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
-                        <p className="text-3xl text-center mb-3">📑</p>
-                        <h3 className="text-lg font-bold text-black text-center mb-2">
+            {/* Confirmation before submitting an incomplete set — Modal partilhado
+                (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}
+            <Modal
+                show={showConfirm}
+                onClose={() => setShowConfirm(false)}
+                closeable={!isSubmitting}
+                maxWidth="md"
+                labelledBy="docs-confirm-title"
+                panelClassName="mb-0 p-6 sm:p-8"
+            >
+                        <p className="text-3xl text-center mb-3" aria-hidden="true">📑</p>
+                        <h3 id="docs-confirm-title" className="text-lg font-bold text-neutral-900 text-center mb-2">
                             Ainda {missingSlots === 1 ? 'falta' : 'faltam'} {missingSlots} {missingSlots === 1 ? 'documento' : 'documentos'}
                         </h3>
-                        <p className="text-sm text-gray-700 text-center leading-relaxed">
+                        <p className="text-sm text-neutral-700 text-center leading-relaxed">
                             Vais submeter <strong>{filledSlots} de {totalSlots}</strong> documentos. A nossa equipa pode começar a analisar já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
                         </p>
-                        <p className="text-sm text-gray-700 text-center mt-2">
+                        <p className="text-sm text-neutral-700 text-center mt-2">
                             Queres submeter assim?
                         </p>
                         <div className="flex flex-col sm:flex-row gap-3 mt-6">
-                            <button
+                            <Button
                                 type="button"
+                                variant="secondary"
+                                size="lg"
                                 onClick={() => setShowConfirm(false)}
-                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-gray-100 text-gray-800 hover:bg-gray-200 transition-colors"
+                                className="flex-1"
                             >
                                 Continuar a carregar
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="button"
+                                variant="primary"
+                                size="lg"
                                 onClick={postSubmit}
                                 disabled={isSubmitting}
-                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-accent text-black hover:bg-accent-hover transition-colors disabled:opacity-50"
+                                className="flex-1"
                             >
                                 {isSubmitting ? 'A submeter…' : 'Submeter assim mesmo'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
 
-            {/* Secondary tips — opened from the "Dicas e informações" link */}
-            {showInfo && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowInfo(false)}>
-                    <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
-                        <h3 className="text-lg font-bold text-black text-center mb-4">
+            {/* Secondary tips — opened from the "Dicas e informações" link (Modal partilhado, LF-100369 B4) */}
+            <Modal
+                show={showInfo}
+                onClose={() => setShowInfo(false)}
+                maxWidth="md"
+                labelledBy="docs-info-title"
+                panelClassName="mb-0 p-6 sm:p-8"
+            >
+                        <h3 id="docs-info-title" className="text-lg font-bold text-neutral-900 text-center mb-4">
                             Dicas para o envio de documentos
                         </h3>
-                        <div className="flex flex-col gap-3 text-sm text-gray-700">
+                        <div className="flex flex-col gap-3 text-sm text-neutral-700">
                             <div className="flex items-start gap-2">
-                                <span className="leading-none">💾</span>
+                                <span className="leading-none" aria-hidden="true">💾</span>
                                 <p>
                                     Os documentos ficam <strong>guardados automaticamente</strong>. Podes fechar e voltar pelo mesmo link, sem perder nada. Não precisas de ter tudo de uma vez — podes <strong>submeter os que já tens</strong> e voltar mais tarde para adicionar o resto.
                                 </p>
                             </div>
                             <div className="flex items-start gap-2">
-                                <span className="leading-none">📎</span>
+                                <span className="leading-none" aria-hidden="true">📎</span>
                                 <p>
                                     Aceitamos <strong>PDF, JPG ou PNG</strong>. Os PDFs têm de ter até <strong>16MB</strong>; as <strong>fotos</strong> (JPG/PNG) são <strong>otimizadas automaticamente</strong>, por isso podes carregá-las direto do telemóvel sem te preocupares com o tamanho.
                                 </p>
                             </div>
                             {hasSecondHolder && (
                                 <div className="flex items-start gap-2">
-                                    <span className="leading-none">⚠️</span>
+                                    <span className="leading-none" aria-hidden="true">⚠️</span>
                                     <p>
                                         Esta proposta tem <strong>2 titulares</strong> — cada documento tem um espaço para o 1º e outro para o 2º titular. Carrega o de cada um.
                                     </p>
                                 </div>
                             )}
                         </div>
-                        <button
+                        <Button
                             type="button"
+                            variant="primary"
+                            size="lg"
                             onClick={() => setShowInfo(false)}
-                            className="w-full mt-6 px-5 py-3 rounded-full text-sm font-bold bg-accent text-black hover:bg-accent-hover transition-colors"
+                            className="w-full mt-6"
                         >
                             Entendi
-                        </button>
-                    </div>
-                </div>
-            )}
+                        </Button>
+            </Modal>
         </div>
     );
 }

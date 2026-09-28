@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import { useState } from "react";
+import Modal from "@/Components/Modal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import RankingList from "@/Components/Ranking/RankingList";
 import UserAvatar from "@/Components/UserAvatar";
@@ -298,19 +299,18 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
             </div>
 
             {/* History modal (Top 3 of the previous 12 months) */}
-            {historyOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 overflow-y-auto"
-                    onClick={() => setHistoryOpen(false)}
-                >
-                    <div
-                        className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+            {/* Modal partilhado (LF-100369 B4) */}
+            <Modal
+                show={historyOpen}
+                onClose={() => setHistoryOpen(false)}
+                maxWidth="2xl"
+                labelledBy="ranking-history-title"
+                panelClassName="mb-0"
+            >
+                        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
                             <div>
-                                <h2 className="text-lg font-black text-primary">Histórico de Rankings</h2>
-                                <p className="text-xs text-gray-500 mt-0.5">
+                                <h2 id="ranking-history-title" className="text-lg font-black text-primary">Histórico de Rankings</h2>
+                                <p className="text-xs text-neutral-600 mt-0.5">
                                     Top 3 · {tabLabel} · {sectorLabel} · últimos 12 meses
                                 </p>
                                 {/* buildHistory() is given the basis and ranks all
@@ -328,8 +328,9 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                 )}
                             </div>
                             <button
+                                type="button"
                                 onClick={() => setHistoryOpen(false)}
-                                className="text-neutral-600 hover:text-gray-700 text-2xl leading-none"
+                                className="rounded-full px-2 text-neutral-600 hover:text-neutral-800 text-2xl leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                 aria-label="Fechar"
                             >
                                 ×
@@ -355,7 +356,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                                         {top3.map((item) => (
                                                             <div
                                                                 key={item.id}
-                                                                className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2"
+                                                                className="flex items-center gap-3 rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2"
                                                             >
                                                                 <div className={`flex-shrink-0 flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${RANK_BADGE[item.rank] || "bg-primary text-white"}`}>
                                                                     {item.rank}
@@ -382,9 +383,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                 </div>
                             )}
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

@@ -3,6 +3,9 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import Modal from '@/Components/Modal';
+import { fieldClass } from '@/lib/fieldStyles';
+import { cn } from '@/lib/utils';
 
 const cargoToRole = {
     'Consultor': 'Consultant',
@@ -491,22 +494,28 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                     )}
                 </div>
             </div>
-            {/* Complete Training Modal */}
-            {showCompleteModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-                    <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md">
-                        <h3 className="text-lg font-semibold text-gray-800 mb-2">Concluir Formação</h3>
-                        <p className="text-sm text-gray-600 mb-4">
+            {/* Complete Training Modal — Modal partilhado (LF-100369 B4); não fecha a meio do pedido */}
+            <Modal
+                show={showCompleteModal}
+                onClose={() => setShowCompleteModal(false)}
+                closeable={!completing}
+                maxWidth="md"
+                labelledBy="complete-training-title"
+                panelClassName="mb-0 p-6"
+            >
+                        <h3 id="complete-training-title" className="text-lg font-semibold text-neutral-800 mb-2">Concluir Formação</h3>
+                        <p className="text-sm text-neutral-600 mb-4">
                             O formando <strong>{trainee.candidate?.nome_completo || trainee.user?.name}</strong> será transferido para o cargo selecionado a partir de hoje. Esta ação não pode ser desfeita.
                         </p>
 
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Cargo de destino <span className="text-red-500">*</span>
+                        <label htmlFor="complete-target-role" className="block text-sm font-medium text-neutral-700 mb-1">
+                            Cargo de destino <span className="text-danger">*</span>
                         </label>
                         <select
+                            id="complete-target-role"
                             value={targetRole}
                             onChange={(e) => setTargetRole(e.target.value)}
-                            className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-4"
+                            className={cn(fieldClass(), "w-full mb-4")}
                         >
                             <option value="">Selecionar cargo...</option>
                             <option value="Consultant">Consultor(a)</option>
@@ -514,18 +523,20 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                             <option value="JuniorDistrictDirector">Diretor(a) de Distrito Júnior</option>
                         </select>
 
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                            Código de Agente <span className="text-red-500">*</span>
+                        <label htmlFor="complete-agent-code" className="block text-sm font-medium text-neutral-700 mb-1">
+                            Código de Agente <span className="text-danger">*</span>
                         </label>
                         <input
+                            id="complete-agent-code"
                             type="text"
                             value={agentCode}
                             onChange={(e) => setAgentCode(e.target.value)}
                             placeholder="Ex: 12345"
-                            className={`w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-1 ${errors?.agent_code ? 'border-red-500' : ''}`}
+                            aria-invalid={errors?.agent_code ? true : undefined}
+                            className={cn(fieldClass({ invalid: !!errors?.agent_code }), "w-full mb-1")}
                         />
                         {errors?.agent_code && (
-                            <p className="text-sm text-red-600 mb-4">{errors.agent_code}</p>
+                            <p className="text-sm text-danger mb-4">{errors.agent_code}</p>
                         )}
                         {!errors?.agent_code && (
                             <div className="mb-4" />
@@ -535,17 +546,15 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                             <SecondaryButton onClick={() => setShowCompleteModal(false)} disabled={completing}>
                                 Cancelar
                             </SecondaryButton>
-                            <button
+                            <PrimaryButton
+                                type="button"
                                 onClick={handleComplete}
                                 disabled={!targetRole || !agentCode || completing}
-                                className="inline-flex items-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
                             >
                                 {completing ? 'A processar...' : 'Confirmar'}
-                            </button>
+                            </PrimaryButton>
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

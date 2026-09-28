@@ -3,6 +3,7 @@ import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
@@ -424,18 +425,27 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 </div>
             </AuthenticatedLayout>
 
-            {/* Reject Modal */}
-            {showRejectModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+            {/* Reject Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={showRejectModal}
+                onClose={() => {
+                    setShowRejectModal(false);
+                    setRejectingHouseId(null);
+                    resetReject();
+                }}
+                maxWidth="sm"
+                closeable={!rejecting}
+                labelledBy="reject-house-title"
+                panelClassName="mb-0 p-6"
+            >
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Motivo da Rejeição *
                                     </label>
                                     <TextAreaInput
+                                        id="reject-house-reason"
                                         value={rejectData.rejection_reason}
                                         onChange={(e) => setRejectData('rejection_reason', e.target.value)}
                                         rows={4}
@@ -458,10 +468,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </>
     );
 }
