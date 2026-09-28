@@ -59,7 +59,11 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
     const [uploading, setUploading] = useState(false);
     const [showRequest, setShowRequest] = useState(false);
 
-    useEffect(() => setClauses(cpcv.clauses || []), [cpcv.clauses]);
+    // Keyed on the content, not the array: saving the elements reloads the
+    // props with an equal but new `clauses` array, which must not wipe the
+    // clause edits still unsaved (LF-100386).
+    const savedClausesKey = JSON.stringify(cpcv.clauses || []);
+    useEffect(() => setClauses(JSON.parse(savedClausesKey)), [savedClausesKey]);
 
     const missingCount = (cpcv.generated || []).flatMap((s) => s.lines).filter((l) => l.missing).length;
 
