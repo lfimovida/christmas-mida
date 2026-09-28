@@ -15,6 +15,11 @@ import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
  */
 export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [] }) {
     const missing = sections.flatMap((s) => s.lines).filter((l) => l.missing).length;
+    // Place and date close the contract, under the signatures — not a section at the top.
+    const signing = sections.find((s) => s.key === "signing");
+    const body = sections.filter((s) => s.key !== "signing");
+    const place = signing?.lines.find((l) => l.field === "signing_place");
+    const date = signing?.lines.find((l) => l.field === "signing_date");
 
     return (
         <>
@@ -51,7 +56,9 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                         <span>
                             <strong className="block">Minuta — não é para assinar tal como está.</strong>
                             O texto tem de ser validado pelo Francisco antes de ser assinado.
-                            {missing > 0 && <> Faltam <strong>{missing}</strong> {missing === 1 ? "elemento" : "elementos"} marcados entre [parêntesis retos].</>}
+                            {missing > 0
+                                ? <> Faltam <strong>{missing}</strong> {missing === 1 ? "elemento" : "elementos"} marcados entre [parêntesis retos] — completam-se no bloco CPCV do processo.</>
+                                : <> Todos os elementos estão preenchidos.</>}
                         </span>
                     </p>
 
@@ -79,7 +86,7 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                     <article className="cpcv-sheet bg-white shadow-lg rounded-xl px-5 py-8 sm:px-14 sm:py-12 text-[13px] sm:text-sm leading-relaxed text-black">
                         <h1 className="text-center text-lg sm:text-xl font-black uppercase tracking-wide">Contrato-Promessa de Compra e Venda</h1>
 
-                        {sections.map((section) => (
+                        {body.map((section) => (
                             <section key={section.key} className="mt-7 break-inside-avoid">
                                 <h2 className="font-extrabold uppercase text-xs tracking-wider text-gray-700 border-b border-gray-300 pb-1">{section.title}</h2>
                                 <dl className="mt-2 grid grid-cols-1 sm:grid-cols-[minmax(0,14rem)_1fr] gap-x-4 gap-y-1">
@@ -118,7 +125,11 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                                 </div>
                             ))}
                         </section>
-                        <p className="mt-8 text-gray-600">Local e data: {"[a preencher]"}</p>
+                        <p className="mt-8 text-gray-600">
+                            Local e data:{" "}
+                            <span className={place?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{place?.value ?? "[a preencher]"}</span>,{" "}
+                            <span className={date?.missing ? "text-amber-800 print:text-black italic" : "text-black"}>{date?.value ?? "[a preencher]"}</span>
+                        </p>
                     </article>
                 </div>
             </div>
