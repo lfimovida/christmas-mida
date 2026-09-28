@@ -10459,7 +10459,7 @@ class ProcessManagementController extends Controller
         // submetidas do mesmo banco e a escolha substituir/novo cenário nunca
         // era pedida.
         if (! $bank && ! empty($validated['bank_name']) && ! \App\Support\BankNameMatcher::isCurrentLoan($validated['bank_name'])) {
-            $bank = \App\Models\BankContact::all(['id', 'bank_name'])
+            $bank = \App\Models\BankContact::orderBy('id')->get(['id', 'bank_name'])
                 ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $validated['bank_name']));
         }
         $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
@@ -10529,8 +10529,12 @@ class ProcessManagementController extends Controller
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
-                ->filter(fn ($f) => ($bank && (int) $f->bank_contact_id === (int) $bank->id)
+                ->filter(fn ($f) => (($bank && (int) $f->bank_contact_id === (int) $bank->id)
                     || \App\Support\BankNameMatcher::matches($f->bank_name, $bankName))
+                    // «BCP ATUAL» (o empréstimo atual do cliente numa
+                    // Transferência) nunca partilha o lugar das ofertas do BCP
+                    // (revisão r11 M1).
+                    && \App\Support\BankNameMatcher::isCurrentLoan($f->bank_name) === \App\Support\BankNameMatcher::isCurrentLoan($bankName))
                 ->values();
 
             $offerLabel = null;

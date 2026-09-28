@@ -81,8 +81,13 @@ class BankFine extends Model
 
         $bankNorm = BankNameMatcher::normalize($bankName);
         $norm = BankNameMatcher::normalize($label);
-        $namesBank = BankNameMatcher::canonical($label) === BankNameMatcher::canonical($bankName)
-            || ($bankNorm !== '' && str_starts_with($norm, $bankNorm . ' '));
+        $labelCode = BankNameMatcher::canonical($label);
+        $bankCode = BankNameMatcher::canonical($bankName);
+        // O prefixo só vale se o nome não designar OUTRO banco conhecido
+        // («Caixa Geral obras» numa coluna «Caixa» é a CGD) — revisão r12.
+        $namesOther = $labelCode !== $bankCode && array_key_exists($labelCode, BankNameMatcher::ALIASES);
+        $namesBank = $labelCode === $bankCode
+            || ($bankNorm !== '' && str_starts_with($norm, $bankNorm . ' ') && ! $namesOther);
         if (! $namesBank) {
             $label = $bankName . ' – ' . $label;
             $norm = BankNameMatcher::normalize($label);

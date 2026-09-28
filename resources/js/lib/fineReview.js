@@ -152,8 +152,12 @@ export function fineOfferColumnName(bankName, label) {
     if (!name || !bank) return null;
     const bankNorm = simBankNormalize(bank);
     let norm = simBankNormalize(name);
-    const namesBank = simBankCanonical(name) === simBankCanonical(bank)
-        || (bankNorm !== "" && norm.startsWith(bankNorm + " "));
+    const labelCode = simBankCanonical(name);
+    const bankCode = simBankCanonical(bank);
+    // O prefixo só vale se o nome não designar OUTRO banco conhecido (revisão r12).
+    const namesOther = labelCode !== bankCode && Object.prototype.hasOwnProperty.call(SIM_BANK_ALIASES, labelCode);
+    const namesBank = labelCode === bankCode
+        || (bankNorm !== "" && norm.startsWith(bankNorm + " ") && !namesOther);
     if (!namesBank) {
         name = `${bank} – ${name}`;
         norm = simBankNormalize(name);
@@ -175,7 +179,9 @@ export function fineSlotConflicts(fines = [], { bankContactId = null, bankName =
     return (fines || []).filter((f) => {
         const sameBank = (bankContactId && String(f.bank_contact_id ?? "") === String(bankContactId))
             || (code !== "" && simBankCanonical(f.bank_name) === code);
-        return sameBank && (f.scenario_type || null) === type;
+        // «BCP ATUAL» nunca partilha o lugar das ofertas do BCP (revisão r11 M1).
+        return sameBank && simBankIsCurrentLoan(f.bank_name) === simBankIsCurrentLoan(bankName)
+            && (f.scenario_type || null) === type;
     });
 }
 

@@ -26,6 +26,9 @@ test('nome da oferta: ganha o banco à frente quando não o diz, recusa só o ba
     assert.equal(fineOfferColumnName('CGD', 'Aquisição + obras'), 'CGD – Aquisição + obras');
     assert.equal(fineOfferColumnName('CGD', '  CGD –  obras '), 'CGD – obras');
     assert.equal(fineOfferColumnName('Caixa Geral de Depósitos', 'CGD obras'), 'CGD obras');
+    // Revisão r12: numa coluna «Caixa» (banco desconhecido), «Caixa Geral obras» é
+    // a CGD — leva o banco da coluna à frente.
+    assert.equal(fineOfferColumnName('Caixa', 'Caixa Geral obras'), 'Caixa – Caixa Geral obras');
     // Só o banco, um alias dele, ou o empréstimo atual: não distinguem nada.
     for (const bad of ['CGD', 'cgd', 'Caixa Geral', '', '   ', 'CGD ATUAL']) {
         assert.equal(fineOfferColumnName('CGD', bad), null, bad);
@@ -46,6 +49,8 @@ test('conflitos: a mesma chave do servidor (contacto do banco, ou o mesmo banco 
     assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'BANCO X', scenarioType: '' }).map(f => f.id), [4]);
     // Revisão r10 F1: uma coluna renomeada, sem contacto exato, continua a ser a CGD.
     assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'CGD – AQUISIÇÃO', scenarioType: 'mista' }).map(f => f.id), [1]);
+    // Revisão r11 M1: «CGD ATUAL» (empréstimo atual) não é o lugar das ofertas da CGD.
+    assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'CGD ATUAL', scenarioType: 'mista' }).map(f => f.id), []);
 });
 
 test('nome sugerido: a finalidade que a FINE indica, senão «Opção N», nunca um nome já usado', () => {

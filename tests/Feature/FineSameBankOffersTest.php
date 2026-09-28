@@ -328,6 +328,35 @@ class FineSameBankOffersTest extends TestCase
         $this->assertSame(2, BankFine::where('proposal_id', $p->id)->count());
     }
 
+    public function test_the_current_loan_column_is_never_the_slot_of_that_banks_offers(): void
+    {
+        // Revisão r11 M1: numa Transferência, «BCP ATUAL» é o empréstimo atual
+        // do cliente. Uma FINE da oferta do BCP no mesmo cenário não entra em
+        // conflito com ela (nem a pode substituir), e vice-versa.
+        $p = $this->makeProposal();
+        $bcp = BankContact::firstOrCreate(['bank_name' => 'Millennium BCP']);
+        $atual = $this->actingAs($this->gc)->postJson(route('process.fines.submit-analysed', $p->id), [
+            'extraction_id' => $this->extraction($p, 'bcp-atual.pdf')->id, 'bank_name' => 'BCP ATUAL', 'scenario_type' => 'mista',
+        ])->assertOk()->json('bank_fine.id');
+
+        $offer = $this->actingAs($this->gc)->postJson(route('process.fines.submit-analysed', $p->id), [
+            'extraction_id' => $this->extraction($p, 'bcp-oferta.pdf')->id, 'bank_contact_id' => $bcp->id, 'bank_name' => 'BCP', 'scenario_type' => 'mista',
+        ]);
+
+        $offer->assertOk();
+        $this->assertNull($offer->json('bank_fine.offer_label'));
+        $this->assertTrue(BankFine::whereKey($atual)->exists());
+        // E uma coluna sem contacto exato fica ligada ao banco que designa.
+        $this->assertNull(BankFine::findOrFail($atual)->bank_contact_id);
+        $cgdCol = $this->actingAs($this->gc)->postJson(route('process.fines.submit-analysed', $p->id), [
+            'extraction_id' => $this->extraction($p, 'cgd-hab.pdf')->id, 'bank_name' => 'CGD HABITAÇÃO', 'scenario_type' => 'mista',
+        ])->assertOk();
+        $stored = BankFine::findOrFail($cgdCol->json('bank_fine.id'));
+        $this->assertNotNull($stored->bank_contact_id);
+        $this->assertTrue(\App\Support\BankNameMatcher::matches(BankContact::findOrFail($stored->bank_contact_id)->bank_name, 'CGD'));
+        $this->assertSame(BankContact::findOrFail($stored->bank_contact_id)->bank_name, $stored->bank_name);
+    }
+
     public function test_a_first_fine_in_an_empty_slot_needs_no_choice(): void
     {
         $p = $this->makeProposal();
@@ -447,6 +476,21 @@ class FineSameBankOffersTest extends TestCase
         // Âncora: a coluna principal tem a sua.
         $this->assertSame(['CGD' => $fixaMain->id], SimulationMapService::finesForScenario($p, $fixa));
         $this->assertSame(['CGD' => $mistaMain->id, 'CGD – OBRAS' => $mistaOffer->id], SimulationMapService::finesForScenario($p, $mista));
+    }
+
+    public function test_a_column_stamped_with_another_scenarios_main_fine_is_not_this_tabs_main_column(): void
+    {
+        // Revisão r9 I1 / r11 I1: «CGD – FIXA» carimbada com a principal da
+        // taxa fixa, num separador mista com uma oferta a mais da CGD — não é a
+        // coluna principal deste separador.
+        $p = $this->makeProposal();
+        $fixa = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'fixa', 'path' => 'x/f.pdf']);
+        [$main, $offer] = $this->twoOfferMap($p);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD – FIXA', ['source_bank_fine_id' => $fixa->id]));
+
+        $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+
+        $this->assertSame(['CGD' => $main->id, 'CGD – Aquisição + obras' => $offer->id], $fines);
     }
 
     public function test_hand_made_columns_of_a_bank_without_extra_offers_keep_their_fine(): void
