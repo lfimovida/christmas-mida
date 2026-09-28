@@ -3,6 +3,8 @@ import axios from "axios";
 import { router } from "@inertiajs/react";
 import { FaArrowDown, FaArrowUp, FaCheckCircle, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
+import FileInput from "@/Components/FileInput";
 import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
@@ -49,6 +51,7 @@ const fmt = (v) => {
 };
 
 export default function CpcvCard({ process, constants = {}, canManage }) {
+    const [ask, askDialog] = useAskDialog();
     const cpcv = process.cpcv || {};
     // Collapsed until the process reaches «CPCV», like the F2–F4 cards; a deal,
     // saved clauses or a signed CPCV open it earlier so no work is hidden.
@@ -140,8 +143,8 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
         });
     };
 
-    const validate = () => {
-        if (!window.confirm("Validar o CPCV que chegou pelo link? Passa a ser o CPCV assinado deste processo.")) return;
+    const validate = async () => {
+        if (!(await ask({ title: "Validar o CPCV que chegou pelo link?", message: "Passa a ser o CPCV assinado deste processo.", confirmLabel: "Validar CPCV" }))) return;
         router.post(route("real-estate.process.validate-cpcv", { id: process.id }), {}, {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "CPCV validado."),
@@ -156,6 +159,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">CPCV</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
@@ -430,12 +434,10 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                             <div className="mt-4 space-y-3">
                                 <div>
                                     <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o CPCV assinado</label>
-                                    <input
-                                        type="file"
+                                    <FileInput
                                         accept={(cpcv.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
                                         onChange={(e) => upload(e.target.files?.[0])}
                                         disabled={uploading}
-                                        className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-5 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover"
                                     />
                                     <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado, como os documentos do imóvel.</p>
                                 </div>

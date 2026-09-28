@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import { useAskDialog } from "@/Components/AskDialog";
 
 const STATE_META = {
     missing: { label: "Em falta", className: "bg-[#E6E6E6] text-black" },
@@ -33,6 +34,7 @@ const FILE_META = {
  * consultant; rejections reach him together, with the note on top.
  */
 export default function RealEstatePropertyDocuments({ state, token, clientName, propertyLabel, consultantName, documents = [], draftCount = 0, missingRequired = 0, lastSubmittedAt = null, returnNote = null, returnedAt = null, acceptedFormats }) {
+    const [ask, askDialog] = useAskDialog();
     const { errors = {}, flash = {} } = usePage().props;
     const [busyId, setBusyId] = useState(null);
     const [progress, setProgress] = useState(null);
@@ -78,8 +80,13 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
         );
     };
 
-    const remove = (doc, file) => {
-        if (!window.confirm(`Remover «${file.name}»?\n\nO ficheiro é apagado e não pode ser recuperado. Se precisares dele, envia-o outra vez.`)) return;
+    const remove = async (doc, file) => {
+        if (!(await ask({
+            title: `Remover «${file.name}»?`,
+            message: "O ficheiro é apagado e não pode ser recuperado. Se precisares dele, envia-o outra vez.",
+            confirmLabel: "Remover",
+            tone: "danger",
+        }))) return;
         setBusyId(doc.id);
         router.delete(route("public.real-estate-property-docs.delete", { token, documentId: file.id }), {
             preserveScroll: true,
@@ -90,6 +97,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
             <SeoHead title="Documentos do Imóvel — Imobiliário" />
+            {askDialog}
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
             <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">

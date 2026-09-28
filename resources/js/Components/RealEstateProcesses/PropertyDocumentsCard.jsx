@@ -2,6 +2,7 @@ import { useRef, useState, useEffect } from "react";
 import { router } from "@inertiajs/react";
 import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaInbox, FaLock, FaPaperPlane, FaSpinner, FaTimes, FaTrash, FaUndo } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
@@ -112,6 +113,7 @@ export function concludeBlockedReason(round, reachedDocumentsStage) {
 }
 
 export default function PropertyDocumentsCard({ process, canManage, stages = [] }) {
+    const [ask, askDialog] = useAskDialog();
     const items = process.property_documents || [];
     // Starts collapsed until the process reaches «Requisição de Documentos do Imóvel» — the stage this
     // block belongs to — and opens by itself when it does. Collapsed, not
@@ -197,8 +199,9 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
         );
     };
 
-    const remove = (item, file) => {
-        if (!window.confirm(removalWarning(item, file, { approvedRound: !!round.approved, stage: process.stage }))) return;
+    const remove = async (item, file) => {
+        const [title, ...rest] = removalWarning(item, file, { approvedRound: !!round.approved, stage: process.stage }).split("\n\n");
+        if (!(await ask({ title, message: rest.join("\n\n"), confirmLabel: "Remover ficheiro", tone: "danger" }))) return;
         setBusy(true);
         router.delete(route("real-estate.process.delete-property-document", { id: process.id, documentId: file.id }), {
             preserveScroll: true,
@@ -222,11 +225,11 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
         () => { setRejectOpen(false); setSelected([]); }
     );
 
-    const finalize = () => {
+    const finalize = async () => {
         const question = round.ready === "approve"
-            ? "Concluir e aprovar os documentos do imóvel? O link do proprietário fecha e o processo segue para «Marketing do Imóvel»."
-            : "Devolver os documentos ao proprietário? Recebe um email com o que tem de corrigir e o link volta a aceitar envios.";
-        if (!window.confirm(question)) return;
+            ? { title: "Concluir e aprovar os documentos do imóvel?", message: "O link do proprietário fecha e o processo segue para «Marketing do Imóvel».", confirmLabel: "Concluir e aprovar" }
+            : { title: "Devolver os documentos ao proprietário?", message: "Recebe um email com o que tem de corrigir e o link volta a aceitar envios.", confirmLabel: "Devolver ao proprietário" };
+        if (!(await ask(question))) return;
         send("post", "real-estate.process.finalize-property-documents", { id: process.id }, {}, "Não foi possível concluir.");
     };
 
@@ -264,6 +267,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="min-w-0">
                     <h3 className="text-primary font-extrabold text-lg sm:text-xl">

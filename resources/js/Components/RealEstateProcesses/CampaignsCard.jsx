@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaPen, FaPlus, FaTrash, FaUserPlus } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) =>
@@ -29,6 +30,7 @@ const EMPTY = { name: "", channel: "meta", investment: "", starts_at: "", ends_a
  * campanha, em vez de haver um segundo sítio onde as leads vivem.
  */
 export default function CampaignsCard({ process, constants = {}, canManage }) {
+    const [ask, askDialog] = useAskDialog();
     const campaigns = process.campaigns || [];
     const channels = constants.campaignChannels || ["meta", "google", "portal", "imprensa", "flyers", "outro"];
     const channelLabels = constants.campaignChannelLabels || {};
@@ -102,16 +104,16 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
         }
     };
 
-    const remove = (c) => {
+    const remove = async (c) => {
         // A concordância acompanha a contagem: «As 1 leads» aparecia aqui e no
         // flash do servidor, nos dois sítios onde a frase é composta.
         const extra =
             c.leads_count === 0
-                ? ""
+                ? null
                 : c.leads_count === 1
-                  ? "\n\nA lead desta campanha fica no Centro de Leads — não é apagada."
-                  : `\n\nAs ${c.leads_count} leads desta campanha ficam no Centro de Leads — não são apagadas.`;
-        if (!window.confirm(`Remover a campanha «${c.name}»?${extra}`)) return;
+                  ? "A lead desta campanha fica no Centro de Leads — não é apagada."
+                  : `As ${c.leads_count} leads desta campanha ficam no Centro de Leads — não são apagadas.`;
+        if (!(await ask({ title: `Remover a campanha «${c.name}»?`, message: extra, confirmLabel: "Remover campanha", tone: "danger" }))) return;
         router.delete(route("real-estate.process.delete-campaign", { id: process.id, campaignId: c.id }), {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Campanha removida."),
@@ -135,6 +137,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                     Campanhas <span className="text-gray-400 font-normal text-base">({campaigns.length})</span>
