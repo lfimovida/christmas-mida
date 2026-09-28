@@ -7,6 +7,25 @@ import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 
+// Débito aproximado do ficheiro (Mbit/s) a partir do tamanho e da duração. Um
+// vídeo de formação a 10 Mbit/s (o "Tomar 2_1.mp4" de teste: 101 MB para 82 s)
+// enche o buffer devagar em ligações normais e o formando vê a roda a rodar
+// (08/09). Acima de BITRATE_WARN_MBPS avisa-se o staff — não se bloqueia.
+const BITRATE_WARN_MBPS = 5;
+const bitrateMbps = (bytes, seconds) => {
+    const b = Number(bytes);
+    const s = Number(seconds);
+    if (!b || !s || s <= 0) return null;
+    return (b * 8) / s / 1e6;
+};
+const bitrateWarning = (bytes, seconds) => {
+    const mbps = bitrateMbps(bytes, seconds);
+    if (mbps == null || mbps <= BITRATE_WARN_MBPS) return null;
+    return `Este vídeo tem cerca de ${mbps.toFixed(0)} Mbit/s (${(Number(bytes) / 1024 / 1024).toFixed(0)} MB para ${Math.round(Number(seconds))} s). `
+        + 'Vai carregar devagar em ligações normais e o formando vê o vídeo a parar. '
+        + 'Recomenda-se exportar em H.264 (MP4) a 1080p com 3–4 Mbit/s antes de carregar.';
+};
+
 export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false }) {
     // Secções (LF-271): cada uma tem uma `key` estável usada pelos vídeos para
     // se lhe referirem antes de existir no servidor. Existentes: `s-<id>`.
@@ -38,6 +57,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
             // no-skip no servidor (LF-271). Confirmada/editada pelo staff.
             duration: video.duration != null ? String(video.duration) : '',
             existingName: video.original_name || video.titulo || 'Vídeo',
+            existingSize: video.size || null,
             url: video.url || null,
         })),
     });
@@ -381,7 +401,13 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                             <div className="text-sm text-gray-600 mb-2">
                                                                 <span className="font-medium">Ficheiro atual: </span>
                                                                 {video.existingName}
+                                                                {video.existingSize ? ` — ${(video.existingSize / 1024 / 1024).toFixed(0)} MB` : ''}
                                                             </div>
+                                                            {bitrateWarning(video.existingSize, video.duration) && (
+                                                                <p className="mb-2 text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                                                                    {bitrateWarning(video.existingSize, video.duration)}
+                                                                </p>
+                                                            )}
                                                             {video.url && (
                                                                 <video
                                                                     controls
@@ -412,6 +438,11 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                             {video.file && (
                                                                 <p className="mt-1 text-xs text-gray-500">
                                                                     {video.file.name} — {(video.file.size / 1024 / 1024).toFixed(1)} MB
+                                                                </p>
+                                                            )}
+                                                            {video.file && bitrateWarning(video.file.size, video.duration) && (
+                                                                <p className="mt-1 text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                                                                    {bitrateWarning(video.file.size, video.duration)}
                                                                 </p>
                                                             )}
                                                             <InputError message={video.fileError || errors[`videos.${index}.file`]} className="mt-2" />

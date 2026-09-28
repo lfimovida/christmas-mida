@@ -38,7 +38,9 @@ export async function getAllComissions({
     };
 
   } catch (error) {
-    console.log(error);
+    // Sem console.log(error): o erro do axios leva config.data (o corpo do
+    // pedido) e response.data, e a consola vira breadcrumb do GlitchTip
+    // (LF-100300). Quem chama recebe o erro e decide o que mostrar.
     throw error;
   }
 }
