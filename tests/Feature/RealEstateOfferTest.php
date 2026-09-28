@@ -368,6 +368,10 @@ class RealEstateOfferTest extends TestCase
                 'buyer_name' => 'João', 'amount' => 1000,
             ])
             ->assertSessionHasErrors('offers');
+
+        // In «Novo» the true sentence is the stage one: the RGPD alone does
+        // not open offers, so «abrem depois disso» would mislead.
+        $this->assertStringContainsString('«Anúncio do Imóvel»', session('errors')->first('offers'));
     }
 
     /**

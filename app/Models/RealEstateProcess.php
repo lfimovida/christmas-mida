@@ -659,15 +659,18 @@ class RealEstateProcess extends Model
      */
     public function offersBlockReason(): ?string
     {
-        if ($reason = $this->gateBlockReason()) {
-            return $reason;
-        }
-
+        // The stage first: reaching «Anúncio do Imóvel» already requires the
+        // gate, so before it this is the one sentence that is true in full —
+        // «abrem depois do RGPD» read as if the RGPD alone would open them.
         $current = array_search($this->stage, self::STAGES, true);
         $advertising = array_search(self::ADVERTISING_STAGE, self::STAGES, true);
 
         if ($current !== false && $current < $advertising) {
             return 'As propostas de compra só abrem quando o processo chegar a «' . self::ADVERTISING_STAGE . '».';
+        }
+
+        if ($reason = $this->gateBlockReason()) {
+            return $reason . ' As propostas de compra abrem depois disso.';
         }
 
         return null;

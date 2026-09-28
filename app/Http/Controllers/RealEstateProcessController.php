@@ -2915,7 +2915,7 @@ class RealEstateProcessController extends Controller
             'register_url' => route('real-estate.process.offer-register', ['id' => $process->id]),
             // Same sentence the refused actions return: the card hides the
             // create/send buttons instead of offering a click that fails.
-            'locked_reason' => $this->offersLockedReason($process),
+            'locked_reason' => $process->offersBlockReason(),
             'link' => $link ? [
                 'id' => $link->id,
                 'url' => $link->publicUrl(),
@@ -2948,19 +2948,9 @@ class RealEstateProcessController extends Controller
     /** Guarda de etapa: as propostas só se trabalham depois de o imóvel ser anunciado. */
     private function assertOffersUnlocked(RealEstateProcess $process): void
     {
-        if ($reason = $this->offersLockedReason($process)) {
+        if ($reason = $process->offersBlockReason()) {
             throw ValidationException::withMessages(['offers' => $reason]);
         }
-    }
-
-    /** The sentence the offers card and the refused actions show; null when offers are open. */
-    private function offersLockedReason(RealEstateProcess $process): ?string
-    {
-        if ($reason = $process->gateBlockReason()) {
-            return $reason . ' As propostas de compra abrem depois disso.';
-        }
-
-        return $process->offersBlockReason();
     }
 
     private function findOffer(RealEstateProcess $process, $offerId): RealEstateOffer
