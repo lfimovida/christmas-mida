@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CreditSimulatorSettingAudit;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
+use App\Support\BankNameMatcher;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -144,6 +145,8 @@ class CreditSimulatorSettingsController extends Controller
 
     public function update(Request $request)
     {
+        $this->splitDpaPartsText($request);
+
         $validated = $request->validate(array_merge($this->bracketRules(), [
             'version' => 'nullable|string|max:128',
 
@@ -164,7 +167,17 @@ class CreditSimulatorSettingsController extends Controller
 
             'show_total_cost_public' => 'required|boolean',
             'simulador_publico_ativo' => 'required|boolean',
+
+            // LF-100232 — optional so a form without the section keeps what is stored.
+            'dpa_composicao' => 'sometimes|array|max:30',
+            'dpa_composicao.*.bank' => 'required|string|max:60',
+            'dpa_composicao.*.parts' => 'required|array|min:1|max:15',
+            'dpa_composicao.*.parts.*' => 'required|string|max:80',
         ]), array_merge($this->bracketMessages(), [
+            'dpa_composicao.*.bank.required' => 'Indique o banco em cada linha da composição do DPA.',
+            'dpa_composicao.*.parts.required' => 'Indique pelo menos uma parcela do DPA para cada banco.',
+            'dpa_composicao.*.parts.min' => 'Indique pelo menos uma parcela do DPA para cada banco.',
+            'dpa_composicao.*.parts.*.required' => 'Uma parcela do DPA ficou em branco — preencha-a ou remova-a.',
             'imt_confirmed_at.required_if' => 'Indique a data em que a L&F confirmou a tabela.',
             'imt_confirmed_at.before_or_equal' => 'A data de confirmação não pode ser no futuro.',
             'selo.aquisicao_pct.required' => 'A taxa de Imposto do Selo da aquisição é obrigatória.',
@@ -232,6 +245,26 @@ class CreditSimulatorSettingsController extends Controller
             ? 'Tabela alterada — a confirmação da L&F foi removida.'
             : null;
 
+        $this->assertDpaBanksAreDistinct($validated['dpa_composicao'] ?? []);
+
+        // LF-100232 — only written when the form sent it: a cached form without
+        // the section must not freeze the config defaults into the database.
+        $dpaComposition = array_key_exists('dpa_composicao', $validated)
+            ? ['dpa_composicao' => array_map(fn (array $row) => [
+                'bank' => trim($row['bank']),
+                'parts' => array_values(array_map('trim', $row['parts'])),
+            ], array_values($validated['dpa_composicao']))]
+            : [];
+
+        // Nor must the current form, which always sends the list: while nothing is
+        // stored and the list is still the factory one, nobody chose it — a later
+        // config fix (e.g. "Ortogra") has to keep applying.
+        if ($dpaComposition !== []
+            && ! array_key_exists('dpa_composicao', CreditSimulatorSettings::storedOrNull() ?? [])
+            && json_encode($dpaComposition['dpa_composicao']) === json_encode(CreditSimulatorSettings::all()['dpa_composicao'] ?? null)) {
+            $dpaComposition = [];
+        }
+
         CreditSimulatorSettings::put([
             'imt_hpp_continente' => $brackets,
             'imt_confirmed' => $confirmed,
@@ -251,7 +284,7 @@ class CreditSimulatorSettingsController extends Controller
             'taeg_exemplo_representativo' => (string) ($validated['taeg_exemplo_representativo'] ?? ''),
             'show_total_cost_public' => (bool) $validated['show_total_cost_public'],
             'simulador_publico_ativo' => (bool) $validated['simulador_publico_ativo'],
-        ], $request->user()?->id, $summary);
+        ] + $dpaComposition, $request->user()?->id, $summary);
 
         if ($confirmationRevoked) {
             return redirect()->back()->with(
@@ -432,6 +465,56 @@ class CreditSimulatorSettingsController extends Controller
             'imt_hpp_continente.*.rate.required' => 'Cada escalão precisa de uma taxa.',
             'imt_hpp_continente.*.rate.max' => 'Uma taxa de IMT acima de 30% é seguramente um engano.',
         ];
+    }
+
+    /**
+     * LF-100232 — the page edits each bank's parts as "a + b" text; split it here.
+     * Not in the page: useForm's transform() (@inertiajs/react 1.2) is dropped when
+     * the form data did not change in the render that submits, so the text reached
+     * the server and every save was refused.
+     */
+    private function splitDpaPartsText(Request $request): void
+    {
+        $rows = $request->input('dpa_composicao');
+        if (! is_array($rows)) {
+            return;
+        }
+
+        $request->merge(['dpa_composicao' => array_map(
+            fn ($row) => is_array($row) && is_string($row['parts'] ?? null)
+                ? array_replace($row, ['parts' => array_values(array_filter(
+                    array_map('trim', explode('+', $row['parts'])),
+                    fn (string $part) => $part !== ''
+                ))])
+                : $row,
+            $rows
+        )]);
+    }
+
+    /**
+     * LF-100232 — two rows for the same bank ("Novo Banco" and "NOVOBANCO")
+     * would silently keep only the first; refuse instead of guessing.
+     */
+    private function assertDpaBanksAreDistinct(array $rows): void
+    {
+        $seen = [];
+        foreach (array_values($rows) as $i => $row) {
+            $code = BankNameMatcher::canonical($row['bank'] ?? '');
+            // "Banco" or "SA" alone normalise to nothing: the row would be saved
+            // and then silently dropped on read.
+            if ($code === '') {
+                throw ValidationException::withMessages([
+                    "dpa_composicao.$i.bank" => 'Indique o nome do banco (por exemplo «UCI» ou «Novo Banco»).',
+                ]);
+            }
+            if (isset($seen[$code])) {
+                throw ValidationException::withMessages([
+                    "dpa_composicao.$i.bank" => 'Este banco já tem uma linha na composição do DPA ('
+                        .$rows[$seen[$code]]['bank'].'). Junte as parcelas numa só linha.',
+                ]);
+            }
+            $seen[$code] = $i;
+        }
     }
 
     /**

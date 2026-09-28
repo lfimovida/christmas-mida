@@ -84,6 +84,10 @@ services:
       VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
       # Feature flags / vendor creds
       DASHBOARDS_AVAILABLE: ${DASHBOARDS_AVAILABLE}
+      # LF-100260 — flag «experimental»: `true` só na Coolify de dev; ausente
+      # em produção (chega como "" e config/features.php conta "" como
+      # desligado). Precisa de redeploy, não de restart.
+      EXPERIMENTAL_FEATURES: ${EXPERIMENTAL_FEATURES}
       RV_USERNAME_VH: ${RV_USERNAME_VH}
       RV_PASSWORD_VH: ${RV_PASSWORD_VH}
       RV_USERNAME_VP: ${RV_USERNAME_VP}
@@ -95,6 +99,16 @@ services:
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
       MIDA_AZURE_DEPLOYMENT: ${MIDA_AZURE_DEPLOYMENT}
       MIDA_AZURE_API_VERSION: ${MIDA_AZURE_API_VERSION}
+      # Who, among the roles that SEE Mida (a business setting, not env), also
+      # gets the 3D avatar and the voice. Comma-separated Spatie role names;
+      # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
+      MIDA_AVATAR_ROLES: ${MIDA_AVATAR_ROLES}
+      MIDA_VOICE_ROLES: ${MIDA_VOICE_ROLES}
+      # Mida voice (Azure Speech, separate resource). Key never reaches the browser.
+      MIDA_SPEECH_KEY: ${MIDA_SPEECH_KEY}
+      MIDA_SPEECH_REGION: ${MIDA_SPEECH_REGION}
+      MIDA_SPEECH_VOICE: ${MIDA_SPEECH_VOICE}
+      MIDA_SPEECH_STYLE: ${MIDA_SPEECH_STYLE}
       # FINE auto-analysis — reuses the Mida Azure OpenAI config above. Inert
       # unless FINE_EXTRACTION_ENABLED is on AND the Azure endpoint/key are set.
       FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}
@@ -168,6 +182,7 @@ services:
       SENTRY_LARAVEL_DSN: ${SENTRY_LARAVEL_DSN}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT}
       DASHBOARDS_AVAILABLE: ${DASHBOARDS_AVAILABLE}
+      EXPERIMENTAL_FEATURES: ${EXPERIMENTAL_FEATURES}
       RV_USERNAME_VH: ${RV_USERNAME_VH}
       RV_PASSWORD_VH: ${RV_PASSWORD_VH}
       RV_USERNAME_VP: ${RV_USERNAME_VP}

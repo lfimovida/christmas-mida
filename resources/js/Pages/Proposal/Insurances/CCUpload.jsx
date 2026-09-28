@@ -109,7 +109,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onError: (errors) => {
                 setIsSubmitting(false);
-                console.error('Error submitting proposal:', errors);
+                console.error('Error submitting proposal:', Object.keys(errors ?? {}).join(', '));
                 // Show error toast with specific error message if available
                 const errorMessage = errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({

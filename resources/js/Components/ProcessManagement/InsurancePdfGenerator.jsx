@@ -205,7 +205,7 @@ export const buildInsurancePdfBlob = async ({ processNumber, clientName, scenari
       />
     ).toBlob();
   } catch (error) {
-    console.error('Erro ao gerar o PDF do seguro de vida:', error);
+    console.error('Erro ao gerar o PDF do seguro de vida:', error?.message);
     return null;
   }
 };

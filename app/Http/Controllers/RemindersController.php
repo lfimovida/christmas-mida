@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\BirthdayReminderService;
+use App\Services\Reminders\ClientContactVisibility;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -22,7 +23,7 @@ class RemindersController extends Controller
         return Inertia::render('Reminders/Anniversaries', [
             'clients'    => $clients,
             'leadDays'   => (int) config('reminders.birthday.lead_days', 7),
-            'windowDays' => (int) config('reminders.birthday.upcoming_window_days', 60),
+            'windowDays' => (int) config('reminders.birthday.upcoming_window_days', 15),
             'canSeeAll'  => $canSeeAll,
             'showOwner'  => $showOwner,
             // Pre-fill from ?search= (e.g. when opened from a birthday notification,
@@ -36,6 +37,9 @@ class RemindersController extends Controller
         $user = Auth::user();
         [$scope, $canSeeAll, $showOwner] = AtRiskPolicyService::scopeFor($user);
         $ownerIds = is_array($scope) ? $scope : null;
+        // LF-100307 — as linhas trazem o contacto do cliente só quando há razão
+        // para ligar, ou quando o papel de quem vê já o dá (ClientContactVisibility).
+        $service = $service->forViewer($user);
 
         // Every viewer gets the five reports (decision of 11/8, reverting the
         // three-card cut for commercial roles): the screen mirrors the Real Vida
@@ -93,6 +97,9 @@ class RemindersController extends Controller
             // Gated by the same roles as the rvs.sync route (CEO/FD) — showing
             // it to anyone else would link straight into a 403.
             'canSync'     => $user->hasAnyRole(AtRiskPolicyService::SEE_ALL_ROLES),
+            // LF-100324 — o cargo não vê o cliente (as linhas vêm sem nome, NIF
+            // nem contacto): a página diz isso em vez de «só com atraso».
+            'clientDataHidden' => ClientContactVisibility::hidesClientIdentity($user),
         ]);
     }
 

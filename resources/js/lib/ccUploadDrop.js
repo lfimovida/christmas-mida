@@ -57,7 +57,7 @@ export async function runUploadDrop(args) {
         if (onUploaded) onUploaded(compressed);
         return 'uploaded';
     } catch (error) {
-        console.error('Upload error:', error);
+        console.error('Upload error:', error?.message);
         // O retry repete ESTA zona, com os mesmos ficheiros.
         notifyUnfinishedUpload({ toast, side, error, retry: () => runUploadDrop(args) });
         return 'failed';

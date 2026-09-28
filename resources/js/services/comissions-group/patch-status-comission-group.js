@@ -10,7 +10,7 @@ export async function publishCommissionGroup(groupId) {
     const response = { data: updateData };
     return response.data;
   } catch (error) {
-    console.error(error);
+    console.error('Erro ao mudar o estado do grupo de comissões:', error?.message, error?.response?.status);
     throw error;
   }
 }

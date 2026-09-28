@@ -332,7 +332,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingFront(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -383,7 +383,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingBack(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -431,7 +431,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingSingle(false);
                     handleToast({
                         message: 'Erro ao remover documento',

@@ -3,6 +3,7 @@
 import { Info } from "lucide-react";
 import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi";
 import { toast } from "sonner"
+import { flashToastPayload } from "@/lib/flashToast"
 
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
@@ -131,4 +132,15 @@ export function handleToast({ message, type, description, position, iconNew, id,
       )
     });
   }
+}
+
+/**
+ * Mostra a mensagem que o SERVIDOR mandou, com a do cliente só como recurso.
+ *
+ * Recebe o objeto `page` que o Inertia passa ao `onSuccess`. A regra de qual
+ * toast sai vive em `@/lib/flashToast` — função pura, testada em
+ * tests/js/toastFlash.test.mjs. Aqui fica só a parte que precisa do `sonner`.
+ */
+export function toastFlash(page, fallback) {
+  return handleToast(flashToastPayload(page, fallback));
 }
