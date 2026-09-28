@@ -47,6 +47,7 @@ class EmailNotificationType extends Model
         'funding_documents_reminder',
         'funding_documents_expired',
         'funding_documents_rejected',
+        'funding_document_removed_client',
         'funding_documents_approved',
         'funding_cancelled_client',
         'funding_approved_client',
