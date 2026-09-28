@@ -97,7 +97,7 @@ function SectionTitle({ children }) {
 // Small logo box used by the edit form. Same guarded pattern as BankCard: the
 // image stays hidden until it genuinely loads; otherwise we render the brand
 // wordmark fallback (or the bank name) — never a broken image icon.
-function BankLogoBox({ src, name }) {
+export function BankLogoBox({ src, name }) {
     const brand = KNOWN_BRANDS[normalize(name)];
     const [imgLoaded, setImgLoaded] = useState(false);
 
