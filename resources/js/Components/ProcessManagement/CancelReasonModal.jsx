@@ -1,9 +1,21 @@
+import MessageTextarea from '@/Components/ProcessManagement/MessageTextarea';
+
 /**
  * Modal que pede o motivo (obrigatório) quando um processo de crédito é movido
  * para "Cancelado" ou "Descontinuado". O motivo segue no email enviado ao
  * cliente ("Esta ação deveu-se a ..."), pelo que deve ser escrito em linguagem
  * clara e sem informação interna.
+ *
+ * LF-100178 — a caixa usa o MessageTextarea (LF-100174) mas em tamanho modesto:
+ * o motivo é uma frase, não um email, por isso 4 linhas e não as 8 por omissão;
+ * fica redimensionável e o modal um pouco mais largo (max-w-2xl) para se ler
+ * a frase inteira sem quebras.
  */
+export const CANCEL_REASON_ROWS = 4;
+// ≈ 4 linhas de text-sm com leading-relaxed mais o padding — chão para puxar,
+// não o tamanho.
+export const CANCEL_REASON_MIN_HEIGHT_CLASS = 'min-h-[6.5rem]';
+
 export default function CancelReasonModal({
     open,
     status = 'Cancelado',
@@ -24,7 +36,7 @@ export default function CancelReasonModal({
             onClick={() => !saving && onClose()}
         >
             <div
-                className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl"
+                className="bg-white rounded-xl p-6 sm:p-8 max-w-2xl w-full shadow-xl"
                 onClick={(e) => e.stopPropagation()}
             >
                 <h3 className="text-lg font-bold text-gray-900 mb-2">Motivo para {label} o processo</h3>
@@ -32,12 +44,13 @@ export default function CancelReasonModal({
                     Indica o motivo desta decisão. <strong>O texto será enviado por email ao cliente</strong> na
                     frase "Esta ação deveu-se a …", por isso escreve-o em linguagem clara e sem detalhes internos.
                 </p>
-                <textarea
+                <MessageTextarea
+                    variant="outlined"
+                    rows={CANCEL_REASON_ROWS}
+                    minHeightClass={CANCEL_REASON_MIN_HEIGHT_CLASS}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
-                    rows={4}
                     placeholder="Ex.: pedido de desistência do cliente"
-                    className="w-full border border-gray-300 rounded-md p-3 text-sm focus:border-primary focus:ring-primary"
                     autoFocus
                 />
                 <p className="text-xs text-gray-500 mt-1">
