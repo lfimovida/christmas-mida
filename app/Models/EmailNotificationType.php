@@ -72,6 +72,8 @@ class EmailNotificationType extends Model
         'real_estate_listing_contract_request',
         'real_estate_property_documents_request',
         'real_estate_property_document_rejected',
+        // LF-100383: «Concluir e aprovar» tells the owner his documents are done
+        'real_estate_property_documents_approved',
         // F5 (#359): proposta escolhida pelo proprietário e CPCV a assinar
         'real_estate_offer_choice_request',
         'real_estate_cpcv_signature_request',

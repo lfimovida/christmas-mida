@@ -4,8 +4,14 @@
     $emailBrand = 'real_estate';
 @endphp
 
-@section('title', 'Documento do imóvel por rever')
-@section('preheader', 'Um dos documentos do teu imóvel precisa de ser enviado outra vez.')
+{{-- LF-100383 — one email per devolution: `items` lists every document sent
+     back with its note. The single-document wording stays for one item. --}}
+@php
+    $items = $data['items'] ?? [];
+    $several = count($items) > 1;
+@endphp
+@section('title', $several ? 'Documentos do imóvel por rever' : 'Documento do imóvel por rever')
+@section('preheader', $several ? 'Alguns documentos do teu imóvel precisam de ser enviados outra vez.' : 'Um dos documentos do teu imóvel precisa de ser enviado outra vez.')
 
 @section('content')
     @php
@@ -20,7 +26,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Documento</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $several ? 'Documentos' : 'Documento' }}</span>
                     </td>
                 </tr>
             </table>
@@ -34,14 +40,27 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
-                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            O teu consultor reviu o documento
-                            <strong>«{{ $data['document_title'] ?? 'do imóvel' }}»</strong>
-                            @if(!empty($data['property_label']))do imóvel <strong>{{ $data['property_label'] }}</strong>@endif
-                            e precisa que o envies outra vez.
-                        </p>
-                        @if(!empty($data['note']))
-                            <p style="margin: 14px 0 0; color: #000000; font-size: 14px; line-height: 1.6;"><strong>Motivo:</strong> {{ $data['note'] }}</p>
+                        @if($several)
+                            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                                O teu consultor reviu os documentos
+                                @if(!empty($data['property_label']))do imóvel <strong>{{ $data['property_label'] }}</strong>@endif
+                                e precisa que envies outra vez estes:
+                            </p>
+                            @foreach($items as $item)
+                                <p style="margin: 12px 0 0; color: #000000; font-size: 14px; line-height: 1.6; text-align: left;">
+                                    <strong>«{{ $item['title'] }}»</strong> — {{ $item['note'] }}
+                                </p>
+                            @endforeach
+                        @else
+                            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                                O teu consultor reviu o documento
+                                <strong>«{{ $data['document_title'] ?? ($items[0]['title'] ?? 'do imóvel') }}»</strong>
+                                @if(!empty($data['property_label']))do imóvel <strong>{{ $data['property_label'] }}</strong>@endif
+                                e precisa que o envies outra vez.
+                            </p>
+                            @if(!empty($data['note']))
+                                <p style="margin: 14px 0 0; color: #000000; font-size: 14px; line-height: 1.6;"><strong>Motivo:</strong> {{ $data['note'] }}</p>
+                            @endif
                         @endif
                     </td>
                 </tr>
