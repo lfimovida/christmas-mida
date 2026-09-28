@@ -4906,7 +4906,7 @@ class ProcessManagementController extends Controller
                 // auditoria, fora da lista de trabalho.
                 ->whereNull('purged_at')
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'offer_label', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
@@ -4915,6 +4915,9 @@ class ProcessManagementController extends Controller
                     // dizer qual, senão duas FINEs do mesmo banco são iguais.
                     'scenario_type' => $f->scenario_type,
                     'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
+                    // LF-100380: a oferta, quando o banco tem mais do que uma
+                    // neste cenário — é também o cabeçalho da coluna no mapa.
+                    'offer_label' => $f->offer_label,
                     'original_name' => $f->original_name,
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
@@ -10105,6 +10108,10 @@ class ProcessManagementController extends Controller
                 // seletor de cenário do diálogo (LF-100181). NULL = não
                 // identificado, e aí a GC escolhe.
                 'detected_scenario_type' => self::detectedScenarioType($extraction->fresh()),
+                // LF-100380 — a finalidade que a FINE indica («Aquisição e
+                // obras»): pré-preenche o nome do novo cenário de comparação
+                // quando o banco já tem FINE neste cenário.
+                'fine_purpose' => self::finePurpose($result['extracted'] ?? []),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
@@ -10357,6 +10364,12 @@ class ProcessManagementController extends Controller
      * The de-dup key includes the SCENARIO (LF-100181). A bank offering three
      * rate scenarios sends three FINEs, one per scenario; keyed on the bank alone
      * the second submission deleted the first one's row and its file.
+     *
+     * LF-100380: bank + scenario is no longer enough to delete anything. The same
+     * bank can send two offers with the same rate type (CGD «aquisição» and
+     * «aquisição + obras»); when the slot is taken the GC chooses in the dialog
+     * — replace one specific FINE, or add a new named offer — and a request
+     * without that choice gets a 409 listing the FINEs already there.
      */
     public function submitAnalysedFine(Request $request, $id)
     {
@@ -10379,8 +10392,19 @@ class ProcessManagementController extends Controller
             // Um dos cinco cenários de taxa (LF-343), ou ausente/NULL quando a
             // extração não identificou nenhum. A GC confirma-o no diálogo.
             'scenario_type'   => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+            // LF-100380 — o que fazer quando este banco JÁ tem FINE neste
+            // cenário: substituir UMA delas (replace_fine_id) ou juntar uma
+            // oferta nova com o seu nome (offer_label). Ausente = não há
+            // conflito; havendo, a resposta é 409 e nada é apagado.
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer'])],
+            'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
+            'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
             'scenario_type.in' => 'Cenário inválido.',
+            'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
+            'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
+            'offer_label.required_if' => 'Dê um nome ao novo cenário de comparação.',
+            'offer_label.max' => 'O nome do novo cenário de comparação pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -10423,35 +10447,84 @@ class ProcessManagementController extends Controller
             return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
         }
 
-        // De-dup by bank AND scenario (HIGH-2, narrowed by LF-100181): one
-        // submitted FINE per bank per scenario. Re-submitting the same offer still
-        // replaces it — and dropping its file (private + any legacy public copy)
-        // leaves no orphan and no stale client link — but the SAME bank's other
-        // scenarios are a different offer and are left alone.
+        // As FINEs vivas deste banco NESTE cenário (LF-100181). Uma linha
+        // expurgada não é «a FINE anterior»: é o registo de uma que já foi
+        // apagada por RGPD, e fica (LF-100200).
+        $sameSlot = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->forBankAndScenario($bank, $bankName, $scenarioType)
+            ->whereNull('purged_at')
+            ->orderBy('id')
+            ->get();
+
+        // LF-100380 — coincidir banco + cenário já não chega para apagar uma
+        // FINE: «aquisição» e «aquisição + obras» da CGD são duas ofertas com o
+        // mesmo tipo de taxa, e a segunda apagava a primeira. Quem decide é a
+        // GC, no diálogo: substituir UMA FINE concreta, ou criar uma oferta a
+        // mais com o seu nome. Sem essa escolha, 409 e nada muda.
+        $action = $validated['fine_action'] ?? null;
+        $offerLabel = null;
+        $toReplace = collect();
+        if ($action === 'replace') {
+            $toReplace = $sameSlot->where('id', (int) $validated['replace_fine_id'])->values();
+            if ($toReplace->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'A FINE a substituir já não existe, ou não é deste banco neste cenário. Feche e volte a submeter.',
+                ], 422);
+            }
+            // A substituta fica com o lugar da anterior: a mesma oferta.
+            $offerLabel = $toReplace->first()->offer_label;
+        } elseif ($action === 'new_offer') {
+            $offerLabel = \App\Models\BankFine::offerColumnName($bankName, $validated['offer_label'] ?? null);
+            if ($offerLabel === null) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'O nome do novo cenário de comparação tem de dizer mais do que o banco (ex.: «' . $bankName . ' – Aquisição + obras»).',
+                ], 422);
+            }
+            // Duas ofertas com o mesmo nome eram duas colunas iguais no mapa.
+            $taken = $sameSlot->contains(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name)
+                === \App\Support\BankNameMatcher::normalize($offerLabel));
+            if ($taken) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Já existe uma FINE deste banco com o nome «' . $offerLabel . '» neste cenário. Escolha «Substituir» ou dê outro nome.',
+                ], 422);
+            }
+        } elseif ($sameSlot->isNotEmpty()) {
+            return response()->json([
+                'success' => false,
+                'code' => 'fine_conflict',
+                'message' => 'Este banco já tem uma FINE neste cenário. Escolha se a nova FINE a substitui ou se é um novo cenário de comparação.',
+                'existing' => $sameSlot->map(fn ($f) => [
+                    'id' => $f->id,
+                    'offer_label' => $f->offer_label,
+                    'original_name' => $f->original_name,
+                ])->values(),
+            ], 409);
+        }
+
+        // Substituir continua a ser o comportamento de antes, mas só para a
+        // FINE escolhida: a linha e o ficheiro (privado + qualquer cópia pública
+        // antiga) saem, sem órfãos nem links velhos para o cliente.
         // LF-100233 — ids das FINEs que este envio substitui: as colunas do mapa
         // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
         // o estado dele no próximo autosave).
         $replacedIds = [];
-        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, &$replacedIds) {
-            \App\Models\BankFine::where('proposal_id', $proposal->id)
-                ->forBankAndScenario($bank, $bankName, $scenarioType)
-                // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
-                // que já foi apagada por RGPD, e fica (LF-100200).
-                ->whereNull('purged_at')
-                ->get()
-                ->each(function ($old) use (&$replacedIds) {
-                    $replacedIds[] = $old->id;
-                    foreach ([self::FINE_DISK, 'public'] as $disk) {
-                        if ($old->path && Storage::disk($disk)->exists($old->path)) {
-                            Storage::disk($disk)->delete($old->path);
-                        }
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, $toReplace, $offerLabel, &$replacedIds) {
+            $toReplace->each(function ($old) use (&$replacedIds) {
+                $replacedIds[] = $old->id;
+                foreach ([self::FINE_DISK, 'public'] as $disk) {
+                    if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                        Storage::disk($disk)->delete($old->path);
                     }
-                    // Same as deleteFine: the extraction that produced the replaced
-                    // FINE must not keep pointing at a file that no longer exists.
-                    if ($old->path) {
-                        FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
-                    }
-                    $old->delete();
+                }
+                // Same as deleteFine: the extraction that produced the replaced
+                // FINE must not keep pointing at a file that no longer exists.
+                if ($old->path) {
+                    FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
+                }
+                $old->delete();
                 });
 
             $bankFine = \App\Models\BankFine::create([
@@ -10459,6 +10532,7 @@ class ProcessManagementController extends Controller
                 'bank_contact_id' => $bank?->id,
                 'bank_name'       => $bankName,
                 'scenario_type'   => $scenarioType,
+                'offer_label'     => $offerLabel,
                 'path'            => $storedPath,
                 'original_name'   => $extraction->original_filename,
                 'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
@@ -10479,6 +10553,21 @@ class ProcessManagementController extends Controller
             'bank_fine' => $this->finePayload($proposal, $bankFine),
             'replaced_fine_ids' => $replacedIds,
         ]);
+    }
+
+    /**
+     * LF-100380 — a finalidade do empréstimo que a extração leu, em texto curto,
+     * ou NULL. Só sugere o nome de uma oferta; nunca vai para o mapa.
+     */
+    private static function finePurpose(array $extracted): ?string
+    {
+        $value = $extracted['finalidade'] ?? null;
+        if (is_array($value)) {
+            $value = $value['value'] ?? null;
+        }
+        $value = is_scalar($value) ? trim(preg_replace('/\s+/u', ' ', (string) $value)) : '';
+
+        return $value === '' ? null : mb_substr($value, 0, 80);
     }
 
     /**
@@ -10512,6 +10601,7 @@ class ProcessManagementController extends Controller
             'bank_name'       => $fine->bank_name,
             'scenario_type'   => $fine->scenario_type,
             'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
+            'offer_label'     => $fine->offer_label,
             'original_name'   => $fine->original_name,
             'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
         ];

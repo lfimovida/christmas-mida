@@ -287,22 +287,31 @@ class SimulationMapService
             // consentimento (LF-100183): o ficheiro já não existe.
             ->whereNull('purged_at')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name', 'scenario_type']);
+            ->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
 
         // Two indexes, both "first seen wins" over an id-descending list, i.e.
         // most recent wins: the FINEs of THIS scenario, and the ones whose
         // scenario was never identified (the fallback).
+        // LF-100380: an extra offer of a bank (offer_label) is its OWN column —
+        // it is reached by that column's header, never by the bank's name, or
+        // the CGD «aquisição» column would show the «aquisição + obras» FINE.
         $scenarioType = $scenario['type'] ?? null;
+        $fits = fn (BankFine $fine) => $fine->scenario_type === null
+            || ($scenarioType !== null && $fine->scenario_type === $scenarioType);
         $exact = [];
         $untyped = [];
+        $byId = [];
         foreach ($fines as $fine) {
-            $key = BankNameMatcher::canonical($fine->bank_name);
-            if ($key === '') {
+            $byId[$fine->id] = $fine;
+            $key = $fine->offer_label !== null && trim($fine->offer_label) !== ''
+                ? 'offer:' . BankNameMatcher::normalize($fine->offer_label)
+                : BankNameMatcher::canonical($fine->bank_name);
+            if ($key === '' || $key === 'offer:') {
                 continue;
             }
             if ($fine->scenario_type === null) {
                 $untyped[$key] ??= $fine->id;
-            } elseif ($scenarioType !== null && $fine->scenario_type === $scenarioType) {
+            } elseif ($fits($fine)) {
                 $exact[$key] ??= $fine->id;
             }
         }
@@ -314,7 +323,28 @@ class SimulationMapService
             if ($key === '' || $key === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            $id = $exact[$key] ?? $untyped[$key] ?? null;
+
+            // LF-100380: a column that records WHICH FINE filled it (LF-100233)
+            // shows that FINE — this is what keeps two offers of the same bank
+            // apart. A recorded FINE that is gone (deleted, purged) leaves the
+            // column without one: the Mida draft already excludes it, and
+            // falling back by name would hand the client the OTHER offer's FINE.
+            // One of another scenario (a FINE applied to several tabs) is not
+            // this tab's FINE; that column falls back to the name, as before.
+            $sourceId = $bank['source_bank_fine_id'] ?? null;
+            if ($sourceId !== null && $sourceId !== '') {
+                $source = $byId[(int) $sourceId] ?? null;
+                if ($source === null) {
+                    continue;
+                }
+                if ($fits($source)) {
+                    $out[$column] = $source->id;
+                    continue;
+                }
+            }
+
+            $offerKey = 'offer:' . BankNameMatcher::normalize($column);
+            $id = $exact[$offerKey] ?? $untyped[$offerKey] ?? $exact[$key] ?? $untyped[$key] ?? null;
             if ($id !== null) {
                 $out[$column] = $id;
             }
@@ -456,15 +486,16 @@ class SimulationMapService
      */
     public static function selectableBanksInScenario(array $scenario): array
     {
-        // finesByBank is keyed by the RAW (untrimmed) bank_name column
-        // (finesForScenario() never trims it), so an exact-key lookup here
-        // would wrongly drop a fully-fined bank over incidental whitespace.
-        // Canonicalise both sides instead — the same comparison BankChoice.jsx
-        // already uses (simBankMatches) to build the warning note, so the two
-        // never disagree on which bank has a FINE.
-        $financedCanonical = [];
+        // finesByBank is keyed by the RAW bank_name column of this same
+        // scenario (finesForScenario() never trims it). Compared trimmed and
+        // upper-cased, never canonically: since LF-100380 two columns of the
+        // same bank («CGD» and «CGD – Aquisição + obras») are two offers, each
+        // with its own FINE, and a canonical compare let a column without a
+        // FINE borrow the other one's. BankChoice.jsx (bankHasFine) uses the
+        // same comparison, so the page and this check never disagree.
+        $financed = [];
         foreach (array_keys($scenario['finesByBank'] ?? []) as $financedBank) {
-            $financedCanonical[BankNameMatcher::canonical((string) $financedBank)] = true;
+            $financed[mb_strtoupper(trim((string) $financedBank))] = true;
         }
         $names = [];
         foreach ($scenario['banks'] ?? [] as $bank) {
@@ -473,7 +504,7 @@ class SimulationMapService
             if ($raw === '' || $canonical === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (self::bankColumnHasValue($bank) && isset($financedCanonical[$canonical])) {
+            if (self::bankColumnHasValue($bank) && isset($financed[mb_strtoupper($raw)])) {
                 $names[mb_strtoupper($raw)] = true;
             }
         }

@@ -1,0 +1,137 @@
+// LF-100380 — duas FINEs do mesmo banco com o mesmo tipo de taxa (CGD
+// «aquisição» e «aquisição + obras», ambas em taxa mista).
+//
+// 1. O diálogo de revisão pergunta: substituir a FINE existente ou criar um
+//    novo cenário de comparação (com nome sugerido pela finalidade da FINE).
+// 2. A nova oferta tem a sua própria coluna no mapa, e a FINE principal não
+//    escreve por cima dela.
+// 3. A página do cliente e o aviso do rascunho tratam cada COLUNA por si.
+//
+//   node --test tests/js/fineSameBankOffers.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadModule, loadPage, renderPage } from './renderPage.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const {
+    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex,
+} = await loadModule('lib/fineReview.js');
+const { simDraftFineNotice } = await loadModule('lib/simulationMap.js');
+const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
+
+test('nome da oferta: ganha o banco à frente quando não o diz, recusa só o banco', () => {
+    assert.equal(fineOfferColumnName('CGD', 'Aquisição + obras'), 'CGD – Aquisição + obras');
+    assert.equal(fineOfferColumnName('CGD', '  CGD –  obras '), 'CGD – obras');
+    assert.equal(fineOfferColumnName('Caixa Geral de Depósitos', 'CGD obras'), 'CGD obras');
+    // Só o banco, um alias dele, ou o empréstimo atual: não distinguem nada.
+    for (const bad of ['CGD', 'cgd', 'Caixa Geral', '', '   ', 'CGD ATUAL']) {
+        assert.equal(fineOfferColumnName('CGD', bad), null, bad);
+    }
+    // No máximo 60 caracteres (BankFine::OFFER_LABEL_MAX).
+    assert.equal(fineOfferColumnName('CGD', 'x'.repeat(100)).length, 60);
+});
+
+test('conflitos: a mesma chave do servidor (contacto do banco, senão o nome exato) e o mesmo cenário', () => {
+    const fines = [
+        { id: 1, bank_contact_id: 7, bank_name: 'CGD', scenario_type: 'mista' },
+        { id: 2, bank_contact_id: 7, bank_name: 'CGD', scenario_type: 'fixa' },
+        { id: 3, bank_contact_id: 8, bank_name: 'BPI', scenario_type: 'mista' },
+        { id: 4, bank_contact_id: null, bank_name: 'BANCO X', scenario_type: null },
+    ];
+    assert.deepEqual(fineSlotConflicts(fines, { bankContactId: '7', bankName: 'CGD', scenarioType: 'mista' }).map(f => f.id), [1]);
+    assert.deepEqual(fineSlotConflicts(fines, { bankContactId: '7', bankName: 'CGD', scenarioType: 'variavel_6m' }).map(f => f.id), []);
+    assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'BANCO X', scenarioType: '' }).map(f => f.id), [4]);
+});
+
+test('nome sugerido: a finalidade que a FINE indica, senão «Opção N», nunca um nome já usado', () => {
+    const conflicts = [{ id: 1, bank_name: 'CGD', offer_label: null }];
+    assert.equal(fineDefaultOfferLabel('CGD', 'Aquisição e obras', conflicts), 'CGD – Aquisição e obras');
+    assert.equal(fineDefaultOfferLabel('CGD', '', conflicts), 'CGD – Opção 2');
+    const taken = [...conflicts, { id: 2, bank_name: 'CGD', offer_label: 'CGD – Aquisição e obras' }];
+    assert.equal(fineDefaultOfferLabel('CGD', 'Aquisição e obras', taken), 'CGD – Aquisição e obras (2)');
+});
+
+test('coluna de destino: a FINE principal nunca escreve na coluna da outra oferta', () => {
+    const fines = [
+        { id: 10, bank_name: 'CGD', offer_label: null },
+        { id: 11, bank_name: 'CGD', offer_label: 'CGD – Aquisição + obras' },
+    ];
+    // A coluna da oferta vem PRIMEIRO: pelo nome canónico, a FINE principal caía nela.
+    const scenario = {
+        banks: ['CGD – Aquisição + obras', 'BPI', 'CGD'],
+        expenses: { sourceBankFineId: ['11', '', '10'] },
+    };
+    assert.equal(fineTargetColumnIndex(scenario, 'CGD', { fines }), 2);
+    // Substituir a oferta: a coluna que ela preencheu.
+    assert.equal(fineTargetColumnIndex(scenario, 'CGD', { fineId: '11', fines }), 0);
+    // Nova oferta com um nome que ainda não tem coluna: -1 (cria-se).
+    assert.equal(fineTargetColumnIndex(scenario, 'CGD', { offerLabel: 'CGD – Terreno', fines }), -1);
+    // Nova oferta cuja coluna já existe (sem proveniência): pelo cabeçalho.
+    const manual = { banks: ['CGD', 'cgd – aquisição + obras'], expenses: {} };
+    assert.equal(fineTargetColumnIndex(manual, 'CGD', { offerLabel: 'CGD – Aquisição + obras', fines }), 1);
+    // Sem ofertas a mais, continua a ser a coluna do banco (comportamento de antes).
+    assert.equal(fineTargetColumnIndex({ banks: ['BPI', 'Caixa Geral'], expenses: {} }, 'CGD', { fines: [] }), 1);
+});
+
+test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {
+    assert.match(detail, /Substituir a FINE existente/);
+    assert.match(detail, /Criar um novo cenário de comparação/);
+    assert.match(detail, /data-testid="fine-conflict-choice"/);
+    assert.match(detail, /disabled=\{fineSubmitting \|\| !fineReview\.bankName \|\| fineChoiceMissing\(fineReview\)\}/);
+    assert.match(detail, /fine_action: choice \|\| null/);
+    assert.match(detail, /offer_label: choice === 'new_offer' \? fineReview\.offerLabel : null/);
+    // A finalidade extraída chega ao diálogo para sugerir o nome.
+    assert.match(detail, /purpose: data\?\.fine_purpose \|\| ''/);
+});
+
+test('submete ANTES de mexer no mapa: um 409 não deixa valores na coluna errada', () => {
+    const fn = detail.slice(detail.indexOf('const applyFineReview = async () => {'));
+    const submitAt = fn.indexOf("route('process.fines.submit-analysed'");
+    const writeAt = fn.indexOf('clone[f.bucket][f.col][col] = f.proposed;');
+    assert.ok(submitAt > 0 && writeAt > 0);
+    assert.ok(submitAt < writeAt, 'o envio tem de vir antes da escrita no mapa');
+    // O 409 reabre a escolha e sai sem aplicar.
+    assert.match(fn, /res\?\.status === 409 && res\.data\?\.code === 'fine_conflict'/);
+    // A nova coluna nasce com o nome da oferta, e as cotações do seguro voltam
+    // à coluna pelo cabeçalho exato.
+    assert.match(fn, /simAppendBankColumn\(clone, columnName, fineColumnSeeds\)/);
+    assert.match(detail, /const col = \(clone\.banks \|\| \[\]\)\.indexOf\(t\.columnName\);/);
+});
+
+test('aviso do rascunho: a exclusão de uma coluna da CGD não cobre a outra', () => {
+    const notice = simDraftFineNotice(['CGD', 'CGD – Aquisição + obras'], ['CGD – Aquisição + obras']);
+    assert.deepEqual(notice.excluded, ['CGD – Aquisição + obras']);
+    assert.deepEqual(notice.stale, ['CGD']);
+});
+
+test('página do cliente: cada coluna da CGD com a SUA FINE', async () => {
+    const BankChoice = await loadPage('Public/BankChoice.jsx');
+    const bank = (name, prestacao) => ({ bank_name: name, prestacao, duracao: '30', seguro_vida: '40,00€', multirriscos: '20,00€' });
+    const props = (finesByBank) => ({
+        token: 'tok',
+        processNumber: 'LFS.01.001',
+        scenarios: [{
+            index: 0, name: null, type: 'mista', loan_amount: '200000,00€',
+            banks: [bank('CGD', '800,00€'), bank('CGD – Aquisição + obras', '950,00€')],
+            finesByBank,
+        }],
+        defaultScenarioIndex: 0,
+        defaultView: 'mensal',
+    });
+
+    const both = renderPage(BankChoice, props({ CGD: 10, 'CGD – Aquisição + obras': 11 }));
+    assert.ok(both.includes('aria-label="Selecionar CGD"'));
+    assert.ok(both.includes('aria-label="Selecionar CGD – Aquisição + obras"'));
+    // Um «Ver FINE» por coluna.
+    assert.equal(both.split('/__route__/public.bank-choice.fine').length - 1, 2);
+
+    // Só a oferta principal tem FINE: a de obras não pode ser escolhida por
+    // causa da outra (antes a comparação canónica dizia «CGD tem FINE»).
+    const one = renderPage(BankChoice, props({ CGD: 10 }));
+    assert.ok(one.includes('aria-label="Selecionar CGD"'), 'âncora: a CGD principal continua selecionável');
+    assert.ok(!one.includes('aria-label="Selecionar CGD – Aquisição + obras"'));
+    assert.equal(one.split('/__route__/public.bank-choice.fine').length - 1, 1);
+});

@@ -268,6 +268,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines.original_name'                   => 'expurgada (purgeFines)',
         'bank_fines.bank_name'                       => 'mantida: que banco apresentou a FINE',
         'bank_fines.scenario_type'                   => 'mantida: que cenário de taxa',
+        'bank_fines.offer_label'                     => 'expurgada (purgeFines): nome da oferta, texto livre da GC',
         'documents.name'                             => 'expurgada (purgeDocuments)',
         'documents.path'                             => 'expurgada (purgeDocuments)',
         'documents.url'                              => 'expurgada (purgeDocuments)',

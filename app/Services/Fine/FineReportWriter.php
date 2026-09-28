@@ -1011,19 +1011,53 @@ PROMPT;
         return array_values(array_filter(array_unique($forms)));
     }
 
-    /** Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias. */
+    /**
+     * Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias.
+     *
+     * LF-100380: duas ofertas do mesmo banco são duas colunas («CGD» e «CGD –
+     * Aquisição + obras») e o «cgd» da primeira está DENTRO do nome da segunda.
+     * Uma menção só conta para um banco quando não faz parte de uma menção mais
+     * longa de outra coluna — senão «CGD – Aquisição + obras» nomeava as duas e
+     * o valor de aquisição de uma era exigido à outra.
+     */
     private function banksNamedIn(string $text, array $banks): array
     {
         $flat = ' ' . BankNameMatcher::normalize($text) . ' ';
-        $found = [];
+        // Uma coluna de oferta a mais («CGD – Aquisição + obras») ao lado de
+        // outra do mesmo banco só responde pelo seu nome completo: «CGD» ou
+        // «Caixa Geral» sozinhos são a coluna principal do banco.
+        $canonicals = array_map(fn (array $bank) => BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')), $banks);
+        $shared = array_count_values(array_filter($canonicals, fn ($c) => $c !== ''));
+        // [índice do banco, início, fim] de cada menção encontrada.
+        $spans = [];
         foreach ($banks as $index => $bank) {
-            foreach ($this->bankForms($bank) as $form) {
-                if (str_contains($flat, ' ' . $form . ' ')) {
-                    $found[] = $index;
-                    break;
+            $own = BankNameMatcher::normalize((string) ($bank['bank_name'] ?? ''));
+            $isExtraOffer = ($shared[$canonicals[$index]] ?? 0) > 1 && $own !== '' && ! isset(BankNameMatcher::lookup()[$own]);
+            foreach ($isExtraOffer ? [$own] : $this->bankForms($bank) as $form) {
+                $needle = ' ' . $form . ' ';
+                for ($at = strpos($flat, $needle); $at !== false; $at = strpos($flat, $needle, $at + 1)) {
+                    $spans[] = [$index, $at, $at + strlen($needle)];
                 }
             }
         }
+
+        $found = [];
+        foreach ($spans as [$index, $start, $end]) {
+            if (in_array($index, $found, true)) {
+                continue;
+            }
+            $inside = false;
+            foreach ($spans as [$other, $otherStart, $otherEnd]) {
+                if ($other !== $index && $otherStart <= $start && $otherEnd >= $end && ($otherEnd - $otherStart) > ($end - $start)) {
+                    $inside = true;
+                    break;
+                }
+            }
+            if (! $inside) {
+                $found[] = $index;
+            }
+        }
+        sort($found);
 
         return $found;
     }

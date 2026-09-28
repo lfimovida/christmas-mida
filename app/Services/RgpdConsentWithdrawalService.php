@@ -481,6 +481,9 @@ class RgpdConsentWithdrawalService
                 // O nome do ficheiro é escolhido pelo banco ou pela GC e traz,
                 // quase sempre, o nome do cliente.
                 'original_name' => self::PURGED_PLACEHOLDER,
+                // LF-100380: o nome da oferta é texto livre da GC e pode citar
+                // o cliente («CGD – obras da casa da Maria»).
+                'offer_label'   => null,
                 'path'          => null,
                 'size'          => null,
                 'purged_at'     => now(),

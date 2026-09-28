@@ -58,7 +58,6 @@ import {
     simTaxSetCell,
     simTaxCopyToOthers,
     simMatchingScenarioIndex,
-    simBankColumnIndex,
     simAppendBankColumn,
     simBankCanonical,
     simBankMatches,
@@ -69,7 +68,7 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
-import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
+import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -2984,7 +2983,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // sourceBankFineId apontava para a FINE de um banco que já não é
             // este, e mantê-lo fazia o FineReportWriter tratar a coluna como
             // ainda "herdada" de uma FINE que não lhe pertence.
-            if (s.banks[index] !== next && s.expenses.sourceBankFineId) {
+            // LF-100380: dar nome à coluna de uma oferta («CGD» → «CGD –
+            // AQUISIÇÃO») não muda o banco, e a proveniência fica — é ela que
+            // separa as duas ofertas do mesmo banco.
+            if (s.banks[index] !== next && !simBankMatches(s.banks[index], next) && s.expenses.sourceBankFineId) {
                 s.expenses.sourceBankFineId[index] = "";
             }
             s.banks[index] = next;
@@ -3095,7 +3097,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // Reconstrói os grupos de campos da revisão para o banco ESCOLHIDO no
     // dropdown — o "atual" de cada campo é o da coluna desse banco, por isso
     // mudar a escolha tem de recalcular tudo (e repõe os checks por defeito).
-    const buildFineGroups = (rawGroups, bankName, threshold) => {
+    // LF-100380: `target` é a escolha do diálogo quando o banco já tem FINE
+    // neste cenário (substituir uma / nova oferta) — decide QUAL coluna do banco.
+    const buildFineGroups = (rawGroups, bankName, threshold, target = { fines: bankFines }) => {
         // H-1 (revisão #190): a coluna de destino resolve-se pelo NOME do
         // banco, nunca pelo índice da aba onde a FINE foi analisada. Cada
         // cenário tem a sua própria lista de colunas (adicionar/remover/
@@ -3121,7 +3125,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             && String(current).trim() === String(seededFromProcess[key]).trim();
 
         const buildFields = (mapped, targetScenario) => {
-            const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
+            const col = targetScenario ? fineTargetColumnIndex(targetScenario, bankName, target) : -1;
             return Object.entries(mapped || {}).map(([key, info]) => {
                 const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
                 const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
@@ -3171,8 +3175,61 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             ...prev,
             bankName,
             bankContactId: fineContactIdFor(bankName),
+            // LF-100380: a escolha substituir/nova oferta era sobre o banco
+            // anterior — recomeça.
+            ...FINE_CHOICE_RESET,
             groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold),
         } : prev);
+    };
+
+    // ---- LF-100380: o banco já tem FINE neste cenário ----
+    // Coincidir banco + cenário deixou de apagar a FINE anterior: a GC escolhe
+    // substituir UMA delas ou criar um novo cenário de comparação (uma coluna a
+    // mais no mapa, com o nome que ela der). `serverConflicts` vem de um 409 —
+    // a lista da página estava desatualizada (outra GC submeteu entretanto).
+    const FINE_CHOICE_RESET = { fineChoice: '', replaceFineId: '', offerLabel: '', serverConflicts: null };
+    const fineReviewConflicts = (review) => {
+        if (!review?.extractionId || !review.bankName) return [];
+        return review.serverConflicts || fineSlotConflicts(bankFines, {
+            bankContactId: review.bankContactId,
+            bankName: review.bankName,
+            scenarioType: review.scenarioType || null,
+        });
+    };
+    // A coluna de destino que a escolha implica (fineTargetColumnIndex).
+    const fineReviewTarget = (review) => {
+        const conflicts = fineReviewConflicts(review);
+        if (!conflicts.length || !review.fineChoice) return { fines: bankFines };
+        if (review.fineChoice === 'replace') {
+            const replaced = conflicts.find(f => String(f.id) === String(review.replaceFineId));
+            return { fineId: review.replaceFineId || null, offerLabel: replaced?.offer_label || null, fines: bankFines };
+        }
+        // Nova oferta: a coluna com esse nome (normalmente ainda não existe).
+        return { offerLabel: fineOfferColumnName(review.bankName, review.offerLabel) || '\u0000', fines: bankFines };
+    };
+    // Falta a escolha que o servidor exige? (o botão fica desativado)
+    const fineChoiceMissing = (review) => {
+        if (!fineReviewConflicts(review).length) return false;
+        if (review.fineChoice === 'replace') return !review.replaceFineId;
+        if (review.fineChoice === 'new_offer') return !fineOfferColumnName(review.bankName, review.offerLabel);
+        return true;
+    };
+    const changeFineChoice = (patch) => {
+        setFineReview(prev => {
+            if (!prev) return prev;
+            const next = { ...prev, ...patch };
+            const conflicts = fineReviewConflicts(next);
+            if (next.fineChoice === 'replace' && !next.replaceFineId && conflicts.length === 1) {
+                next.replaceFineId = String(conflicts[0].id);
+            }
+            if (next.fineChoice === 'new_offer' && !next.offerLabel) {
+                next.offerLabel = fineDefaultOfferLabel(next.bankName, next.purpose, conflicts);
+            }
+            // Escrever o nome não mexe nos checks; mudar a escolha muda a
+            // coluna comparada («atual: …»), por isso recalcula os blocos.
+            if (patch.fineChoice === undefined && patch.replaceFineId === undefined) return next;
+            return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, fineReviewTarget(next)) };
+        });
     };
 
     // LF-100211 (U1): uma análise falhada deixava só um toast de ~4 s (o PDF é
@@ -3264,6 +3321,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 // identificou vem pré-selecionado; a GC confirma ou corrige.
                 scenarioType: data?.detected_scenario_type || '',
                 scenarioDetected: data?.detected_scenario_type || '',
+                // LF-100380 — a finalidade que a FINE indica, para sugerir o
+                // nome do novo cenário de comparação; e a escolha, por fazer.
+                purpose: data?.fine_purpose || '',
+                ...FINE_CHOICE_RESET,
             });
         } catch (err) {
             // Nothing was submitted (no BankFine on failure), so there is no list to
@@ -3297,13 +3358,67 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // Sem banco escolhido não há coluna de destino — o botão está
         // desativado, isto é só a rede de segurança.
         if (!bankName) return;
+        if (fineChoiceMissing(fineReview)) return;
+
+        // 1) SUBMIT the FINE first — the explicit, confirmed publish (#187 review
+        //    HIGH-1). LF-100380: submeter ANTES de tocar no mapa, porque o
+        //    servidor pode recusar (409: o banco já tem FINE neste cenário e a
+        //    escolha substituir/nova oferta ainda não foi feita) e a coluna de
+        //    destino depende da resposta — a nova oferta vive na coluna com o
+        //    nome que o servidor gravou. Um envio recusado não mexe no mapa e
+        //    o diálogo fica aberto. Sem extração não há nada a submeter.
+        const target = fineReviewTarget(fineReview);
+        let data = null;
+        if (extractionId) {
+            setFineSubmitting(true);
+            try {
+                const choice = fineReviewConflicts(fineReview).length ? fineReview.fineChoice : '';
+                const res = await axios.post(route('process.fines.submit-analysed', { id: proposalId }), {
+                    extraction_id: extractionId,
+                    bank_contact_id: bankContactId,
+                    bank_name: bankName,
+                    // "" no seletor = cenário não identificado (NULL no servidor).
+                    scenario_type: scenarioType || null,
+                    fine_action: choice || null,
+                    replace_fine_id: choice === 'replace' ? fineReview.replaceFineId : null,
+                    offer_label: choice === 'new_offer' ? fineReview.offerLabel : null,
+                });
+                data = res.data;
+            } catch (err) {
+                const res = err?.response;
+                if (res?.status === 409 && res.data?.code === 'fine_conflict') {
+                    // A lista da página estava desatualizada: mostra a escolha.
+                    setFineReview(prev => prev ? { ...prev, ...FINE_CHOICE_RESET, serverConflicts: res.data.existing || [] } : prev);
+                    router.reload({ only: ['bankFines'] });
+                    handleToast({
+                        message: 'Este banco já tem uma FINE neste cenário',
+                        description: 'Escolha se a substitui ou se cria um novo cenário de comparação.',
+                        type: 'info',
+                    });
+                } else {
+                    handleToast({
+                        message: 'Não foi possível submeter a FINE',
+                        description: res?.data?.message || 'Tente novamente.',
+                        type: 'error',
+                    });
+                }
+                setFineSubmitting(false);
+                return;
+            }
+        }
+        const newFineId = data?.bank_fine?.id;
+        // Onde escreve: a coluna da FINE substituída, a da nova oferta (com o
+        // nome gravado pelo servidor), ou a coluna principal do banco.
+        const offerLabel = data?.bank_fine?.offer_label || target.offerLabel || null;
+        const columnTarget = { ...target, offerLabel: offerLabel === '\u0000' ? null : offerLabel };
+        const columnName = columnTarget.offerLabel || bankName;
 
         // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
         // criação acontece de facto: contá-lo à cabeça passou a dar um número a
         // mais desde que um separador vazio é reaproveitado em vez de duplicado.
         let created = 0;
 
-        // 1) Copy the checked values into the map (client-side; the map's own
+        // 2) Copy the checked values into the map (client-side; the map's own
         //    auto-save persists them — there is no "Guardar" button since #186).
         //    O separador ativo NÃO muda (LF-100211, U2), salvo quando fica vazio
         //    e a FINE caiu noutro: o PDF e a página pública do cliente usam o
@@ -3362,7 +3477,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // LF-100211 (U2): a COLUNA deste banco, não o separador — uma FINE
             // numa coluna nova de um separador com outros bancos dizia que
             // tinha substituído valores que nunca existiram.
-            const colBefore = simBankColumnIndex(next[idx], bankName);
+            const colBefore = fineTargetColumnIndex(next[idx], bankName, columnTarget);
             if (colBefore >= 0 && simColumnIsFilled(next[idx], colBefore)) targetHadValues = true;
 
             const clone = JSON.parse(JSON.stringify(next[idx]));
@@ -3371,8 +3486,15 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // de escrever às cegas por cima da coluna de outro banco. Uma FINE
             // escreve SEMPRE numa única coluna por separador — a escolhida no
             // dropdown de revisão (invariante verificado na LF-1127).
-            let col = simBankColumnIndex(clone, bankName);
-            if (col < 0) col = simAppendBankColumn(clone, bankName, fineColumnSeeds);
+            // LF-100380: a coluna da oferta escolhida no diálogo; uma nova
+            // oferta nasce aqui, com o nome dela como cabeçalho.
+            let col = fineTargetColumnIndex(clone, bankName, columnTarget);
+            if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);
+            // LF-100233 — a coluna fica a saber que FINE a preencheu.
+            if (newFineId) {
+                if (!clone.expenses.sourceBankFineId) clone.expenses.sourceBankFineId = clone.banks.map(() => "");
+                clone.expenses.sourceBankFineId[col] = String(newFineId);
+            }
             for (const f of group.fields) {
                 if (!f.checked) continue;
                 // Também os impostos de escritura: a FINE do BPI preenche a
@@ -3392,7 +3514,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (!manualSeguro) {
                 autoQuoteTargets.push({
                     idx,
-                    bankName,
+                    // LF-100380: pelo CABEÇALHO desta coluna — com duas ofertas
+                    // da CGD, o nome do banco apanhava a primeira.
+                    columnName: clone.banks[col],
                     loan: clone.expenses.valorEmprestimo?.[col] || '',
                     duracao: clone.expenses.duracao?.[col] || '',
                     spread: clone.rates.spread?.[col] || '',
@@ -3439,9 +3563,6 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // "recalcular" (LF-1099).
         runAutoLifeQuotes(autoQuoteTargets);
 
-        // 2) SUBMIT the FINE — this is the explicit, confirmed publish (#187 review
-        //    HIGH-1). Without a completed extraction to promote there is nothing to
-        //    submit, so just close.
         if (!extractionId) {
             setFineReview(null);
             handleToast({
@@ -3454,59 +3575,28 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             return;
         }
 
-        setFineSubmitting(true);
-        try {
-            const { data } = await axios.post(route('process.fines.submit-analysed', { id: proposalId }), {
-                extraction_id: extractionId,
-                bank_contact_id: bankContactId,
-                bank_name: bankName,
-                // "" no seletor = cenário não identificado (NULL no servidor).
-                scenario_type: scenarioType || null,
-            });
-            // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
-            router.reload({ only: ['bankFines'] });
-            // LF-100233 — marca as colunas que esta FINE acabou de preencher com
-            // o id da FINE, para o FineReportWriter e o aviso na página saberem
-            // se ela for apagada mais tarde. Reprocura a coluna pelo NOME (não
-            // pelo índice guardado antes do pedido): outra edição pode ter
-            // corrido entretanto.
-            const newFineId = data?.bank_fine?.id;
-            // Reenvio (mesmo banco, mesmo cenário): o servidor apagou a FINE
-            // anterior e devolve os ids substituídos. Toda a coluna que lhes
-            // apontava passa para a nova, com ou sem campos marcados — senão
-            // reenviar sem marcar nada deixava a coluna «sem FINE válida».
-            const replacedIds = data?.replaced_fine_ids || [];
-            if (newFineId && replacedIds.length) {
-                setScenarios(prev => simRemapSourceFineIds(prev, replacedIds, newFineId));
-            }
-            if (newFineId && appliedIdxs.length) {
-                setScenarios(prev => prev.map((s, i) => {
-                    if (!appliedIdxs.includes(i)) return s;
-                    const col = simBankColumnIndex(s, bankName);
-                    if (col < 0) return s;
-                    const clone = JSON.parse(JSON.stringify(s));
-                    if (!clone.expenses.sourceBankFineId) clone.expenses.sourceBankFineId = clone.banks.map(() => "");
-                    clone.expenses.sourceBankFineId[col] = String(newFineId);
-                    return clone;
-                }));
-            }
-            setFineReview(null);
-            handleToast({
-                message: 'FINE submetida',
-                description: (created > 0
-                    ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
-                    : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.') + appliedNote,
-                type: 'success',
-            });
-        } catch (err) {
-            handleToast({
-                message: 'Não foi possível submeter a FINE',
-                description: err?.response?.data?.message || 'Tente novamente.',
-                type: 'error',
-            });
-        } finally {
-            setFineSubmitting(false);
+        // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
+        router.reload({ only: ['bankFines'] });
+        // Reenvio que substitui uma FINE: o servidor apagou-a e devolve os ids
+        // substituídos. Toda a coluna que lhes apontava passa para a nova, com
+        // ou sem campos marcados — senão reenviar sem marcar nada deixava a
+        // coluna «sem FINE válida». (As colunas preenchidas agora já foram
+        // carimbadas com a nova FINE acima.)
+        const replacedIds = data?.replaced_fine_ids || [];
+        if (newFineId && replacedIds.length) {
+            setScenarios(prev => simRemapSourceFineIds(prev, replacedIds, newFineId));
         }
+        setFineReview(null);
+        setFineSubmitting(false);
+        handleToast({
+            message: 'FINE submetida',
+            description: (created > 0
+                ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
+                : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.')
+                + (data?.bank_fine?.offer_label && !replacedIds.length ? ` Novo cenário de comparação: «${data.bank_fine.offer_label}».` : '')
+                + appliedNote,
+            type: 'success',
+        });
     };
 
     // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----
@@ -3536,7 +3626,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 setScenarios(prev => prev.map((s, i) => {
                     if (i !== t.idx) return s;
                     const clone = JSON.parse(JSON.stringify(s));
-                    const col = simBankColumnIndex(clone, t.bankName);
+                    // Pelo cabeçalho exato da coluna preenchida (LF-100380).
+                    const col = (clone.banks || []).indexOf(t.columnName);
                     if (col < 0) return s; // a coluna já não existe — não escrever às cegas
                     // Reavaliado à CHEGADA da resposta, não só ao disparo: se a GC
                     // escreveu um valor à mão durante a ida-e-volta ao segurador
@@ -4471,7 +4562,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </label>
                             <select
                                 value={fineReview.scenarioType || ''}
-                                onChange={(e) => setFineReview(prev => prev ? { ...prev, scenarioType: e.target.value } : prev)}
+                                onChange={(e) => setFineReview(prev => prev ? {
+                                    ...prev,
+                                    scenarioType: e.target.value,
+                                    // LF-100380: outro cenário, outras FINEs em conflito.
+                                    ...FINE_CHOICE_RESET,
+                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold),
+                                } : prev)}
                                 className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
                             >
                                 {simFineScenarioOptions().map((o) => (
@@ -4484,6 +4581,85 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     : <>A extração não identificou o cenário desta FINE — escolha-o para o cliente a ver na coluna certa.</>}
                             </p>
                         </div>
+                        {/* LF-100380 — o banco já tem FINE neste cenário. Nunca se
+                            apaga nada por coincidir banco + cenário: a GC escolhe. */}
+                        {(() => {
+                            const conflicts = fineReviewConflicts(fineReview);
+                            if (!conflicts.length) return null;
+                            const offerName = fineOfferColumnName(fineReview.bankName, fineReview.offerLabel);
+                            return (
+                                <fieldset className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-testid="fine-conflict-choice">
+                                    <legend className="px-1 text-[11px] sm:text-xs font-semibold text-amber-800">
+                                        Este banco já tem {conflicts.length === 1 ? 'uma FINE' : `${conflicts.length} FINEs`} neste cenário
+                                    </legend>
+                                    <p className="text-[10px] sm:text-[11px] text-amber-800 mb-2">
+                                        {conflicts.map(f => `«${fineConflictLabel(f, fineReview.bankName)}»`).join(', ')}.
+                                        {' '}Esta FINE é a mesma oferta (corrigida) ou outra oferta do mesmo banco, por exemplo aquisição + obras?
+                                    </p>
+                                    <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                                        <input
+                                            type="radio"
+                                            name="fine-choice"
+                                            value="replace"
+                                            checked={fineReview.fineChoice === 'replace'}
+                                            onChange={() => changeFineChoice({ fineChoice: 'replace' })}
+                                            className="mt-0.5 accent-primary"
+                                        />
+                                        <span>
+                                            <strong>Substituir a FINE existente</strong>
+                                            <span className="block text-[10px] sm:text-[11px] text-gray-600">A FINE anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
+                                        </span>
+                                    </label>
+                                    {fineReview.fineChoice === 'replace' && conflicts.length > 1 && (
+                                        <select
+                                            aria-label="FINE a substituir"
+                                            value={fineReview.replaceFineId || ''}
+                                            onChange={(e) => changeFineChoice({ replaceFineId: e.target.value })}
+                                            className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                                        >
+                                            <option value="">Escolher a FINE a substituir…</option>
+                                            {conflicts.map(f => (
+                                                <option key={f.id} value={String(f.id)}>{fineConflictLabel(f, fineReview.bankName)}</option>
+                                            ))}
+                                        </select>
+                                    )}
+                                    <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 cursor-pointer">
+                                        <input
+                                            type="radio"
+                                            name="fine-choice"
+                                            value="new_offer"
+                                            checked={fineReview.fineChoice === 'new_offer'}
+                                            onChange={() => changeFineChoice({ fineChoice: 'new_offer' })}
+                                            className="mt-0.5 accent-primary"
+                                        />
+                                        <span>
+                                            <strong>Criar um novo cenário de comparação</strong>
+                                            <span className="block text-[10px] sm:text-[11px] text-gray-600">As duas FINEs ficam; esta aparece numa coluna própria do mapa, ao lado da outra.</span>
+                                        </span>
+                                    </label>
+                                    {fineReview.fineChoice === 'new_offer' && (
+                                        <div className="mt-2 pl-6">
+                                            <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor="fine-offer-label">
+                                                Nome do novo cenário (cabeçalho da coluna)
+                                            </label>
+                                            <input
+                                                id="fine-offer-label"
+                                                type="text"
+                                                maxLength={60}
+                                                value={fineReview.offerLabel || ''}
+                                                onChange={(e) => changeFineChoice({ offerLabel: e.target.value })}
+                                                className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                                            />
+                                            <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                                                {offerName
+                                                    ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
+                                                    : <>Escreva o que distingue esta oferta (ex.: «{fineReview.bankName} – Aquisição + obras»).</>}
+                                            </p>
+                                        </div>
+                                    )}
+                                </fieldset>
+                            );
+                        })()}
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
@@ -4495,8 +4671,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             )}
                             Ao confirmar, a FINE é <strong>submetida em “FINEs submetidas”</strong> e fica
                             disponível ao cliente; os valores assinalados são copiados para o mapa e guardados
-                            automaticamente. Se já existir uma FINE submetida para este banco, é
-                            substituída por esta.
+                            automaticamente.
                         </p>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
                             Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
@@ -4567,8 +4742,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </button>
                             <button
                                 onClick={applyFineReview}
-                                disabled={fineSubmitting || !fineReview.bankName}
-                                title={!fineReview.bankName ? 'Escolha primeiro o banco desta FINE' : undefined}
+                                disabled={fineSubmitting || !fineReview.bankName || fineChoiceMissing(fineReview)}
+                                title={!fineReview.bankName
+                                    ? 'Escolha primeiro o banco desta FINE'
+                                    : (fineChoiceMissing(fineReview) ? 'Escolha substituir a FINE existente ou criar um novo cenário de comparação' : undefined)}
                                 className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
                             >
                                 {fineSubmitting ? (<><FaSpinner className="animate-spin" /> A submeter…</>) : 'Aplicar e submeter FINE'}
@@ -5849,6 +6026,13 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
                                     {f.scenario_label || 'Sem cenário'}
                                 </div>
+                                {/* LF-100380 — uma oferta a mais do mesmo banco no
+                                    mesmo cenário: o nome da coluna dela no mapa. */}
+                                {f.offer_label && (
+                                    <div className="text-center text-[10px] font-semibold text-primary truncate" title={f.offer_label}>
+                                        {f.offer_label}
+                                    </div>
+                                )}
                             </a>
                             {canManage && (
                                 <select

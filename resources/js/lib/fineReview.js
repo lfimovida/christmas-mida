@@ -1,5 +1,5 @@
 // LF-100211 — a revisão de uma FINE no Mapa de Simulações, sem React.
-import { simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simScenarioLike } from "./simulationMap.js";
+import { simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simBankNormalize, simScenarioLike, SIM_BANK_ALIASES } from "./simulationMap.js";
 
 /**
  * Revisão O-1 — o separador de destino de cada bloco (cenário) de uma FINE,
@@ -106,4 +106,116 @@ export function fineNewScenario(source, type, { isTransfer = false, seeds = null
         for (const key of Object.keys(tab.rates)) tab.rates[key][atual] = donor.rates?.[key]?.[donorCol] ?? "";
     }
     return tab;
+}
+
+// ---- LF-100380: duas ofertas do mesmo banco no mesmo cenário ----
+//
+// A CGD pode mandar duas FINEs com o mesmo tipo de taxa («aquisição» e
+// «aquisição + obras»). O servidor já não substitui uma pela outra sem que a
+// GC escolha: substituir UMA FINE concreta, ou criar um novo cenário de
+// comparação — uma coluna a mais no mapa, cujo cabeçalho é o nome da oferta.
+
+/** Tamanho máximo do nome de uma oferta (BankFine::OFFER_LABEL_MAX). */
+export const FINE_OFFER_LABEL_MAX = 60;
+
+let fineAliasNorms = null;
+function fineIsBareBankName(norm) {
+    if (!fineAliasNorms) {
+        fineAliasNorms = new Set(Object.values(SIM_BANK_ALIASES).flat().map(simBankNormalize).filter(Boolean));
+    }
+    return fineAliasNorms.has(norm);
+}
+
+/**
+ * Cabeçalho da coluna de uma oferta a mais, ou null quando o nome não serve.
+ * Espelho de BankFine::offerColumnName() (PHP): um nome que não designa o
+ * banco ganha-o à frente («Aquisição + obras» → «CGD – Aquisição + obras»); um
+ * nome que é só o banco, ou o do empréstimo atual, é recusado.
+ */
+export function fineOfferColumnName(bankName, label) {
+    const bank = String(bankName ?? "").replace(/\s+/g, " ").trim();
+    let name = String(label ?? "").replace(/\s+/g, " ").trim();
+    if (!name || !bank) return null;
+    const bankNorm = simBankNormalize(bank);
+    let norm = simBankNormalize(name);
+    const namesBank = simBankCanonical(name) === simBankCanonical(bank)
+        || (bankNorm !== "" && norm.startsWith(bankNorm + " "));
+    if (!namesBank) {
+        name = `${bank} – ${name}`;
+        norm = simBankNormalize(name);
+    }
+    if (norm === "" || norm === bankNorm || fineIsBareBankName(norm)) return null;
+    if (simBankIsCurrentLoan(name)) return null;
+    return name.slice(0, FINE_OFFER_LABEL_MAX);
+}
+
+/**
+ * As FINEs já submetidas que ocupam o lugar desta: o mesmo banco no mesmo
+ * cenário. A MESMA chave que o servidor usa (BankFine::scopeForBankAndScenario):
+ * o contacto do banco quando há um, senão o nome exato de uma coluna livre.
+ */
+export function fineSlotConflicts(fines = [], { bankContactId = null, bankName = "", scenarioType = null } = {}) {
+    const type = scenarioType || null;
+    return (fines || []).filter((f) => {
+        const sameBank = bankContactId
+            ? String(f.bank_contact_id ?? "") === String(bankContactId)
+            : (f.bank_contact_id == null && String(f.bank_name ?? "") === String(bankName ?? ""));
+        return sameBank && (f.scenario_type || null) === type;
+    });
+}
+
+/** Como a GC vê cada FINE em conflito no diálogo. */
+export function fineConflictLabel(fine, bankName = "") {
+    const name = fine?.offer_label || bankName || fine?.bank_name || "FINE";
+    return fine?.original_name ? `${name} (${fine.original_name})` : name;
+}
+
+/**
+ * O nome sugerido para o novo cenário de comparação: o banco + a finalidade
+ * que a FINE indica («CGD – Aquisição e obras»); sem finalidade, «CGD –
+ * Opção 2». Nunca um nome que já está a uso neste lugar.
+ */
+export function fineDefaultOfferLabel(bankName, purpose, conflicts = []) {
+    const taken = new Set((conflicts || []).map((f) => simBankNormalize(f.offer_label || f.bank_name || bankName)));
+    taken.add(simBankNormalize(bankName));
+    const base = fineOfferColumnName(bankName, purpose) || fineOfferColumnName(bankName, `Opção ${(conflicts || []).length + 1}`);
+    if (!base) return "";
+    let candidate = base;
+    for (let n = 2; taken.has(simBankNormalize(candidate)) && n < 50; n++) {
+        candidate = `${base.slice(0, FINE_OFFER_LABEL_MAX - 5)} (${n})`;
+    }
+    return candidate;
+}
+
+/**
+ * A coluna do separador onde esta FINE escreve.
+ *  - `fineId` (substituir): a coluna que essa FINE preencheu (sourceBankFineId);
+ *  - `offerLabel`: a coluna com esse cabeçalho, ou -1 (cria-se, com esse nome);
+ *  - senão, a coluna PRINCIPAL do banco — pelo nome canónico, saltando as
+ *    colunas das ofertas a mais (cabeçalho = offer_label de uma FINE viva, ou
+ *    preenchidas por uma dessas FINEs). Sem isto a FINE principal da CGD
+ *    escrevia por cima da coluna «CGD – Aquisição + obras».
+ */
+export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offerLabel = null, fines = [] } = {}) {
+    if (!scenario) return -1;
+    const banks = scenario.banks || [];
+    const ids = scenario.expenses?.sourceBankFineId || [];
+    if (fineId) {
+        const byId = ids.findIndex((id) => id && String(id) === String(fineId));
+        if (byId >= 0) return byId;
+    }
+    if (offerLabel) {
+        const norm = simBankNormalize(offerLabel);
+        return banks.findIndex((b) => simBankNormalize(b) === norm);
+    }
+    const target = simBankCanonical(bankName);
+    if (target === "") return -1;
+    const isCurrent = simBankIsCurrentLoan(bankName);
+    const extra = (fines || []).filter((f) => f?.offer_label);
+    const extraNames = new Set(extra.map((f) => simBankNormalize(f.offer_label)));
+    const extraIds = new Set(extra.map((f) => String(f.id)));
+    return banks.findIndex((b, i) => simBankCanonical(b) === target
+        && simBankIsCurrentLoan(b) === isCurrent
+        && !extraNames.has(simBankNormalize(b))
+        && !(ids[i] && extraIds.has(String(ids[i]))));
 }

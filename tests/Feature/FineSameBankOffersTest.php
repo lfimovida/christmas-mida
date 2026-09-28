@@ -1,0 +1,429 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BankContact;
+use App\Models\BankFine;
+use App\Models\BusinessSector;
+use App\Models\FineExtraction;
+use App\Models\FundingProposal;
+use App\Models\FundingSimulationMap;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Fine\FineReportWriter;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\RgpdConsentWithdrawalService;
+use App\Services\SimulationMapService;
+use App\Support\SimulationScenarioType;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100380 — duas FINEs do mesmo banco com o mesmo tipo de taxa.
+ *
+ * Reportado pela L&F (LFS.04.002): a CGD mandou uma FINE de aquisição e outra de
+ * aquisição + obras, ambas em taxa mista. O de-dup por banco + cenário
+ * (LF-100181) apagava a primeira ao submeter a segunda. Agora:
+ *  - coincidir banco + cenário nunca apaga nada sozinho: sem escolha, 409;
+ *  - «substituir» apaga só a FINE escolhida (o comportamento de antes);
+ *  - «novo cenário de comparação» guarda as duas, e a nova tem o seu nome
+ *    (offer_label), que é o cabeçalho da sua coluna no mapa;
+ *  - o mapa, a página do cliente e o rascunho da Mida tratam as duas colunas
+ *    da CGD como duas ofertas, cada uma com a sua FINE.
+ */
+class FineSameBankOffersTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $gc;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $this->gc = User::factory()->create();
+        $this->gc->assignRole('CreditManager');
+    }
+
+    private function makeProposal(): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug' => 'funding-pending-validation',
+                'name' => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $this->gc->id,
+            'stage' => 'Novo',
+            'priority' => 'media',
+            'number' => 'TST-' . uniqid(),
+        ]);
+    }
+
+    private function cgd(): BankContact
+    {
+        return BankContact::firstOrCreate(['bank_name' => 'Caixa Geral de Depósitos'], ['email' => 'cgd@invalid.example']);
+    }
+
+    private function extraction(Proposal $p, string $file, ?string $type = 'mista'): FineExtraction
+    {
+        $path = "fines/{$p->id}/{$file}";
+        Storage::disk('private')->put($path, '%PDF-1.4 ' . $file);
+
+        return FineExtraction::create([
+            'proposal_id' => $p->id,
+            'status' => 'completed',
+            'stored_path' => $path,
+            'original_filename' => $file,
+            'bank_name' => 'CGD',
+            'extracted' => [],
+            'confidence' => [],
+            'mapped' => [],
+            'scenarios' => $type === null ? [] : [['type' => $type, 'label' => SimulationScenarioType::label($type)]],
+            'raw_response' => '{}',
+        ]);
+    }
+
+    private function submit(Proposal $p, FineExtraction $e, array $extra = [])
+    {
+        $bank = $this->cgd();
+
+        return $this->actingAs($this->gc)->postJson(
+            route('process.fines.submit-analysed', $p->id),
+            $extra + ['extraction_id' => $e->id, 'bank_contact_id' => $bank->id, 'bank_name' => $bank->bank_name, 'scenario_type' => 'mista']
+        );
+    }
+
+    /** O estado do bug: a FINE de aquisição da CGD já submetida em taxa mista. */
+    private function withFirstFine(Proposal $p): BankFine
+    {
+        $this->submit($p, $this->extraction($p, 'cgd-aquisicao.pdf'))->assertOk();
+
+        return BankFine::where('proposal_id', $p->id)->sole();
+    }
+
+    // ---- o envio -------------------------------------------------------------
+
+    public function test_a_second_fine_of_the_same_bank_and_scenario_without_a_choice_deletes_nothing(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'));
+
+        // Âncora: o servidor diz porquê e mostra a FINE que lá está.
+        $res->assertStatus(409)->assertJsonPath('code', 'fine_conflict');
+        $this->assertSame([$first->id], array_column($res->json('existing'), 'id'));
+        // E nada foi apagado nem criado.
+        $this->assertSame([$first->id], BankFine::where('proposal_id', $p->id)->pluck('id')->all());
+        Storage::disk('private')->assertExists($first->path);
+    }
+
+    public function test_choosing_a_new_comparison_scenario_keeps_both_fines(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        $second = $this->extraction($p, 'cgd-obras.pdf');
+
+        $res = $this->submit($p, $second, ['fine_action' => 'new_offer', 'offer_label' => 'Aquisição + obras']);
+
+        $res->assertOk();
+        // O nome que a GC escreveu ganha o banco à frente: a coluna continua da CGD.
+        $this->assertSame('Caixa Geral de Depósitos – Aquisição + obras', $res->json('bank_fine.offer_label'));
+        $this->assertSame([], $res->json('replaced_fine_ids'));
+        $rows = BankFine::where('proposal_id', $p->id)->orderBy('id')->get();
+        $this->assertSame([$first->id, (int) $res->json('bank_fine.id')], $rows->pluck('id')->all());
+        $this->assertSame([null, 'Caixa Geral de Depósitos – Aquisição + obras'], $rows->pluck('offer_label')->all());
+        $this->assertSame(['mista', 'mista'], $rows->pluck('scenario_type')->all());
+        Storage::disk('private')->assertExists($first->path);
+        Storage::disk('private')->assertExists($second->stored_path);
+    }
+
+    public function test_a_label_that_already_names_the_bank_is_kept_as_typed(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => '  CGD –  Aquisição + obras ']);
+
+        $res->assertOk();
+        $this->assertSame('CGD – Aquisição + obras', $res->json('bank_fine.offer_label'));
+    }
+
+    public function test_a_label_that_is_only_the_bank_or_already_taken_is_refused(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        $ok = $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'CGD – Obras']);
+        $ok->assertOk();
+
+        foreach (['CGD', 'Caixa Geral', 'cgd – obras', 'CGD ATUAL'] as $label) {
+            $res = $this->submit($p, $this->extraction($p, 'cgd-3-' . md5($label) . '.pdf'), ['fine_action' => 'new_offer', 'offer_label' => $label]);
+            $res->assertStatus(422);
+        }
+        $this->assertSame(2, BankFine::where('proposal_id', $p->id)->count());
+        $this->assertTrue(BankFine::whereKey($first->id)->exists());
+    }
+
+    public function test_choosing_replace_replaces_only_the_chosen_fine_and_remaps_the_map(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        $offer = (int) $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Aquisição + obras'])->json('bank_fine.id');
+        $mainCol = FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista', 'bank_name' => 'CGD', 'source_bank_fine_id' => $first->id]);
+        $offerCol = FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista', 'bank_name' => 'Caixa Geral de Depósitos – Aquisição + obras', 'source_bank_fine_id' => $offer]);
+
+        // Uma versão corrigida da oferta de obras substitui SÓ essa.
+        $fixed = $this->extraction($p, 'cgd-obras-v2.pdf');
+        $res = $this->submit($p, $fixed, ['fine_action' => 'replace', 'replace_fine_id' => $offer]);
+
+        $res->assertOk();
+        $newId = (int) $res->json('bank_fine.id');
+        $this->assertSame([$offer], $res->json('replaced_fine_ids'));
+        // A substituta herda o nome da oferta que substituiu.
+        $this->assertSame('Caixa Geral de Depósitos – Aquisição + obras', $res->json('bank_fine.offer_label'));
+        $this->assertEqualsCanonicalizing([$first->id, $newId], BankFine::where('proposal_id', $p->id)->pluck('id')->all());
+        $this->assertSame($newId, (int) $offerCol->fresh()->source_bank_fine_id);
+        $this->assertSame($first->id, (int) $mainCol->fresh()->source_bank_fine_id);
+        Storage::disk('private')->assertExists($first->path);
+        Storage::disk('private')->assertMissing("fines/{$p->id}/cgd-obras.pdf");
+    }
+
+    public function test_replace_keeps_todays_behaviour_for_the_main_fine(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-aquisicao-v2.pdf'), ['fine_action' => 'replace', 'replace_fine_id' => $first->id]);
+
+        $res->assertOk();
+        $this->assertSame([$first->id], $res->json('replaced_fine_ids'));
+        $this->assertNull($res->json('bank_fine.offer_label'));
+        $this->assertSame([(int) $res->json('bank_fine.id')], BankFine::where('proposal_id', $p->id)->pluck('id')->all());
+        Storage::disk('private')->assertMissing($first->path);
+    }
+
+    public function test_replace_cannot_reach_a_fine_outside_this_bank_and_scenario(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        // Um processo vizinho com a sua FINE da CGD, também em taxa mista.
+        $neighbour = $this->makeProposal();
+        $theirs = $this->withFirstFine($neighbour);
+        // E, neste processo, uma FINE da CGD noutro cenário.
+        $fixa = (int) $this->submit($p, $this->extraction($p, 'cgd-fixa.pdf', 'fixa'), ['scenario_type' => 'fixa'])->json('bank_fine.id');
+
+        foreach ([$theirs->id, $fixa] as $target) {
+            $this->submit($p, $this->extraction($p, 'cgd-x-' . $target . '.pdf'), ['fine_action' => 'replace', 'replace_fine_id' => $target])
+                ->assertStatus(422);
+        }
+
+        // Âncora: as três continuam lá, com os ficheiros.
+        $this->assertTrue(BankFine::whereKey($first->id)->exists());
+        $this->assertTrue(BankFine::whereKey($theirs->id)->exists());
+        $this->assertTrue(BankFine::whereKey($fixa)->exists());
+        Storage::disk('private')->assertExists($theirs->path);
+    }
+
+    public function test_a_first_fine_in_an_empty_slot_needs_no_choice(): void
+    {
+        $p = $this->makeProposal();
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-aquisicao.pdf'));
+
+        $res->assertOk();
+        $this->assertNull($res->json('bank_fine.offer_label'));
+        $this->assertSame(1, BankFine::where('proposal_id', $p->id)->count());
+    }
+
+    // ---- o mapa e a página do cliente ----------------------------------------
+
+    private function filled(string $name, array $extra = []): array
+    {
+        return $extra + ['bank_name' => $name, 'prestacao' => '800,00', 'duracao' => '30', 'seguro_vida' => '40,00', 'multirriscos' => '20,00'];
+    }
+
+    /** Um mapa com as duas colunas da CGD, cada uma com a FINE que a preencheu. */
+    private function twoOfferMap(Proposal $p, bool $tracked = true): array
+    {
+        $main = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/a.pdf']);
+        $offer = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'offer_label' => 'CGD – Aquisição + obras', 'path' => 'x/b.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista']
+            + $this->filled('CGD', ['prestacao' => '800,00', 'source_bank_fine_id' => $tracked ? $main->id : null]));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista']
+            + $this->filled('CGD – Aquisição + obras', ['prestacao' => '950,00', 'source_bank_fine_id' => $tracked ? $offer->id : null]));
+
+        return [$main, $offer];
+    }
+
+    public function test_each_cgd_column_resolves_its_own_fine(): void
+    {
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p);
+
+        $scenario = SimulationMapService::scenariosFor($p)[0];
+        $fines = SimulationMapService::finesForScenario($p, $scenario);
+
+        $this->assertSame(['CGD' => $main->id, 'CGD – Aquisição + obras' => $offer->id], $fines);
+    }
+
+    public function test_untracked_columns_still_resolve_by_the_offer_name(): void
+    {
+        // Um mapa sem proveniência (colunas escritas à mão): a coluna da oferta
+        // encontra a sua FINE pelo nome, e a principal nunca apanha a da oferta
+        // — mesmo sendo esta a mais recente.
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p, tracked: false);
+
+        $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+
+        $this->assertSame(['CGD' => $main->id, 'CGD – Aquisição + obras' => $offer->id], $fines);
+    }
+
+    public function test_a_column_whose_fine_was_deleted_does_not_borrow_the_other_offer(): void
+    {
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p);
+        $offer->delete();
+
+        $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+
+        // Âncora: a CGD principal mantém a sua.
+        $this->assertSame($main->id, $fines['CGD'] ?? null);
+        $this->assertArrayNotHasKey('CGD – Aquisição + obras', $fines);
+    }
+
+    public function test_the_client_sees_and_may_choose_either_cgd_offer(): void
+    {
+        $p = $this->makeProposal();
+        $this->twoOfferMap($p);
+        $details = FundingProposal::create(['proposal_id' => $p->id, 'financing_type' => 'Aquisição', 'requested_capital' => 200000]);
+        (new AccountHolder())->forceFill(['funding_proposal_id' => $details->id, 'name' => 'E2E Teste FINE', 'email' => 'e2e@invalid.example', 'phone_number' => '910000000', 'first_holder' => true])->save();
+        $p->forceFill(['stage' => 'Simulação de Bancos Enviada', 'bank_choice_token' => 'tok-' . $p->id . str_repeat('x', 40), 'bank_choice_sent_at' => now(), 'bank_choice_scenario_index' => 0])->save();
+
+        $scenario = SimulationMapService::clientScenarios($p->fresh(), 0)['scenarios'][0];
+        $this->assertSame(['CGD', 'CGD – AQUISIÇÃO + OBRAS'], SimulationMapService::selectableBanksInScenario($scenario));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $p->bank_choice_token]), [
+            'bank_name' => 'CGD – Aquisição + obras',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('CGD – Aquisição + obras', $p->fresh()->selected_bank_name);
+    }
+
+    public function test_an_offer_column_without_a_fine_is_not_selectable_because_of_the_other_one(): void
+    {
+        $p = $this->makeProposal();
+        [, $offer] = $this->twoOfferMap($p);
+        $offer->delete();
+
+        $scenario = SimulationMapService::clientScenarios($p, 0)['scenarios'][0];
+
+        $this->assertSame(['CGD'], SimulationMapService::selectableBanksInScenario($scenario));
+    }
+
+    // ---- o rascunho da Mida --------------------------------------------------
+
+    private function fakeProvider(string $reply, \stdClass $captured): MidaProvider
+    {
+        return new class($captured, $reply) implements MidaProvider {
+            public function __construct(private \stdClass $captured, private string $reply)
+            {
+            }
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                foreach ($messages as $m) {
+                    if (($m['role'] ?? null) === 'user') {
+                        $this->captured->user = $m['content'];
+                    }
+                }
+
+                return ['content' => $this->reply, 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake-model';
+            }
+        };
+    }
+
+    public function test_the_mida_draft_carries_both_cgd_offers_with_their_own_acquisition_value(): void
+    {
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p);
+        FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'CGD')->update(['valor_aquisicao' => '200.000,00']);
+        FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'CGD – Aquisição + obras')->update(['valor_aquisicao' => '235.000,00']);
+
+        $draft = "Na CGD, com um valor de aquisição de 200.000€, a prestação mensal é de 800,00€.\n\n"
+            . 'Na CGD – Aquisição + obras, com um valor de aquisição de 235.000€, a prestação mensal é de 950,00€.';
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider($draft, $captured)))->writeFor($p, 0);
+
+        // As duas ofertas seguem para o modelo, nenhuma é «órfã» da outra.
+        $this->assertSame([], $result['excluded_banks']);
+        $this->assertStringContainsString('- Banco: CGD – Aquisição + obras', $captured->user);
+        $this->assertMatchesRegularExpression('/- Banco: CGD\R/u', $captured->user);
+        // E o valor de aquisição de cada uma é o da SUA coluna (antes, «CGD –
+        // Aquisição + obras» nomeava também a coluna «CGD» e o rascunho era
+        // rejeitado por um valor de aquisição «que não é o do Banco CGD»).
+        $this->assertStringContainsString('235.000€', $result['draft']);
+    }
+
+    public function test_deleting_one_offer_excludes_only_that_column_from_the_draft(): void
+    {
+        $p = $this->makeProposal();
+        [, $offer] = $this->twoOfferMap($p);
+        $offer->delete();
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('Resumo por banco.', $captured)))->writeFor($p, 0);
+
+        $this->assertSame(['CGD – Aquisição + obras'], $result['excluded_banks']);
+        $this->assertMatchesRegularExpression('/- Banco: CGD\R/u', $captured->user);
+    }
+
+    // ---- RGPD ----------------------------------------------------------------
+
+    public function test_the_consent_withdrawal_purge_clears_the_offer_label(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras da casa da Maria'])->assertOk();
+        $neighbour = $this->makeProposal();
+        $this->withFirstFine($neighbour);
+        $this->submit($neighbour, $this->extraction($neighbour, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras vizinho'])->assertOk();
+
+        $purge = new \ReflectionMethod(RgpdConsentWithdrawalService::class, 'purgeFines');
+        $purge->setAccessible(true);
+        $purge->invoke(null, $p);
+
+        // Âncora: a linha fica (auditoria), expurgada.
+        $row = BankFine::where('proposal_id', $p->id)->whereNotNull('purged_at')->where('scenario_type', 'mista')->orderByDesc('id')->first();
+        $this->assertNotNull($row?->purged_at);
+        $this->assertSame(0, BankFine::where('proposal_id', $p->id)->whereNotNull('offer_label')->count());
+        // O processo vizinho fica intacto.
+        $this->assertSame('Caixa Geral de Depósitos – Obras vizinho', BankFine::where('proposal_id', $neighbour->id)->whereNotNull('offer_label')->value('offer_label'));
+    }
+}
