@@ -87,11 +87,15 @@ export default function Modal({
                 >
                     <DialogPanel
                         className={cn(
-                            // my-auto (e não items-center no contentor): um painel mais alto do que
-                            // o ecrã começa no topo e rola, em vez de perder o topo fora do scroll.
-                            'relative my-auto w-full bg-white rounded-2xl overflow-hidden shadow-lg transform transition-all sm:mx-auto',
+                            // my-auto (e não items-center no contentor, abaixo): um painel mais
+                            // alto do que o ecrã começa no topo e rola, em vez de perder o topo.
+                            'relative w-full bg-white rounded-2xl overflow-hidden shadow-lg transform transition-all sm:mx-auto',
                             maxWidthClass,
                             panelClassName,
+                            // por último: o twMerge tira o mb-0/mt-* que as páginas
+                            // passavam para anular o antigo mb-6 (senão o painel colava
+                            // ao fundo do ecrã, por baixo do aviso de cookies).
+                            'my-auto',
                         )}
                     >
                         {children}

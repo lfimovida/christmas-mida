@@ -183,3 +183,21 @@ test('painel mais alto do que o ecrã: o título fica visível no topo', async (
     assert.ok(m.titleTop >= 0, `o título começa dentro do ecrã (top=${m.titleTop})`);
     await page.close();
 });
+
+// Revisões rev-c/rev-e (ronda 4): com `my-auto` na base e o `mb-0` que 22
+// páginas passavam em panelClassName, o painel colava ao fundo do ecrã (e os
+// botões ficavam por baixo do aviso de cookies). Um painel curto fica ao meio.
+test('painel curto com panelClassName="mb-0" fica ao meio do ecrã', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.click('#abrir-curto');
+    await page.waitForSelector('[role="dialog"]');
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => {
+        const b = document.getElementById('curto-titulo').closest('[class*="shadow-lg"]').getBoundingClientRect();
+        return { top: b.top, bottom: window.innerHeight - b.bottom, h: b.height };
+    });
+    assert.ok(r.h < 300, `premissa: painel curto (${r.h}px)`);
+    assert.ok(Math.abs(r.top - r.bottom) < 40, `espaço acima ${r.top}px e abaixo ${r.bottom}px`);
+    await page.close();
+});
