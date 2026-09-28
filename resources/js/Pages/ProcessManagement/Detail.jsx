@@ -70,7 +70,6 @@ import {
     simDpaPartsToText,
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
-import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
@@ -959,27 +958,13 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     // it can be reused on other processes.
     const [isNew, setIsNew] = useState(false);
     const [newPartner, setNewPartner] = useState({ name: "", email: "", phone: "", nif: "" });
-    // Pesquisa client-side na memória de contactos (LF-1105) — a lista vem
-    // completa do controller (sem paginação), por isso filtramos aqui por
-    // nome/email/telefone, sem sensibilidade a acentos.
-    const [partnerSearch, setPartnerSearch] = useState("");
 
     const startEditing = () => {
         setSelectedId(partner?.id ? String(partner.id) : "");
         setIsNew(false);
         setNewPartner({ name: "", email: "", phone: "", nif: "" });
-        setPartnerSearch("");
         setIsEditing(true);
     };
-
-    // Matching rules (accents, phone digits, the kept selection) live in
-    // @/lib/businessPartnerSearch. matchCount excludes the selected partner the
-    // list keeps, so the "no results" message still shows while one is selected.
-    const {
-        options: filteredPartnerOptions,
-        matchCount: partnerMatchCount,
-        query: partnerQuery,
-    } = filterPartnerOptions(partnerOptions, partnerSearch, selectedId);
 
     const handleSave = () => {
         if (!proposalId) return;
@@ -1065,25 +1050,14 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                         </>
                     ) : (
                         <>
-                            <input
-                                type="search"
-                                value={partnerSearch}
-                                onChange={(e) => setPartnerSearch(e.target.value)}
-                                placeholder="Pesquisar nome, email ou telefone"
-                                aria-label="Pesquisar Parceiro de Negócio"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
-                            />
-                            {partnerQuery && partnerMatchCount === 0 && (
-                                <p className="text-xs text-gray-500">Nenhum parceiro corresponde à pesquisa.</p>
-                            )}
                             <select
                                 value={selectedId}
                                 onChange={(e) => setSelectedId(e.target.value)}
                                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                             >
                                 <option value="">Sem parceiro</option>
-                                {filteredPartnerOptions.map((p) => (
-                                    <option key={p.id} value={String(p.id)}>{partnerOptionLabel(p)}</option>
+                                {partnerOptions.map((p) => (
+                                    <option key={p.id} value={String(p.id)}>{p.name}{p.email ? ` — ${p.email}` : ''}</option>
                                 ))}
                             </select>
                             <button
