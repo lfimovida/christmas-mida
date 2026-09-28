@@ -10,6 +10,10 @@ import type { RoleKey } from '../helpers/env';
  *   - `measured: false`: não havia conta desse papel na staging; a lista é o
  *     mínimo esperado e tem de ser medida quando a conta existir.
  *
+ * CEO, NorthCoordinator, SouthCoordinator e RealEstateManager foram medidos
+ * com as contas `e2e+<papel>@invalid.example` criadas por e2e/seed (sem
+ * estrutura: nenhum tem equipa, por isso as listas não dependem dela).
+ *
  * Quando um teste de coerência falhar com «link da página inicial fora da
  * matriz», acrescenta o caminho a `allowed` (e a COVERAGE.md).
  */
@@ -27,7 +31,10 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
   { pattern: /^\/calendario$/, why: 'G7: abre «Em breve»' },
   { pattern: /^\/noticias\//, why: 'notícias: dependem dos dados' },
   { pattern: /^\/proposta\/revisao\/apolice\//, why: 'pop-ups de apólices em risco: dependem dos dados' },
-  { pattern: /^\/proposta\/financiamentos\/iniciar$/, why: 'acção (inicia o assistente e redirecciona), não uma página' },
+  {
+    pattern: /^\/proposta\/financiamentos\/iniciar$/,
+    why: 'acção (inicia o assistente e redirecciona), não uma página',
+  },
   { pattern: /^\/consultor\//, why: 'microsite público do próprio consultor (regression/rede/microsite-lead)' },
 ];
 
@@ -50,18 +57,51 @@ const BASE = ['/pagina-inicial', '/manual', '/notificacoes', '/perfil'];
 
 export const ACCESS: Record<RoleKey, Access> = {
   ceo: {
-    measured: false,
-    allowed: [...BASE, '/painel', '/leads', '/processos', '/equipa', '/comissoes', '/documentos', '/painel/consulta-contratos', '/comissoes/em-atraso'],
+    measured: true,
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/leads',
+      '/processos',
+      '/equipa',
+      '/comissoes',
+      '/documentos',
+      '/organograma',
+      '/imobiliario/processos',
+      '/admin/imoveis',
+      '/academia/dashboard',
+      ...except('/registar'),
+    ],
     refused: ['/registar'],
   },
   superAdmin: {
     measured: true,
-    allowed: [...BASE, '/registar', '/admin/definicoes-comissoes', '/admin/documentos', '/academia/modulos', '/admin/vales'],
-    refused: [...except('/registar', '/admin/definicoes-comissoes', '/admin/documentos', '/academia/modulos', '/admin/vales'), '/processos'],
+    allowed: [
+      ...BASE,
+      '/registar',
+      '/admin/definicoes-comissoes',
+      '/admin/documentos',
+      '/academia/modulos',
+      '/admin/vales',
+    ],
+    refused: [
+      ...except('/registar', '/admin/definicoes-comissoes', '/admin/documentos', '/academia/modulos', '/admin/vales'),
+      '/processos',
+    ],
   },
   operationsDirector: {
     measured: true,
-    allowed: [...BASE, '/painel', '/leads', '/processos', '/equipa', '/admin/documentos', '/academia/modulos', '/admin/vales', '/imobiliario/processos'],
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/leads',
+      '/processos',
+      '/equipa',
+      '/admin/documentos',
+      '/academia/modulos',
+      '/admin/vales',
+      '/imobiliario/processos',
+    ],
     refused: except('/admin/documentos', '/academia/modulos', '/admin/vales'),
   },
   nationalCoordinator: {
@@ -71,11 +111,57 @@ export const ACCESS: Record<RoleKey, Access> = {
   },
   coordinator: {
     measured: true,
-    allowed: [...BASE, '/painel', '/leads', '/processos', '/academia/modulos', '/imobiliario/processos', '/organograma'],
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/leads',
+      '/processos',
+      '/academia/modulos',
+      '/imobiliario/processos',
+      '/organograma',
+    ],
     refused: except('/academia/modulos'),
   },
-  northCoordinator: { measured: false, allowed: BASE, refused: ['/registar', '/admin/definicoes-comissoes'] },
-  southCoordinator: { measured: false, allowed: BASE, refused: ['/registar', '/admin/definicoes-comissoes'] },
+  northCoordinator: {
+    measured: true,
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/leads',
+      '/ranking',
+      '/simular',
+      '/processos',
+      '/documentos',
+      '/comissoes',
+      '/academia/candidatos',
+      '/academia/modulos',
+      '/academia/dashboard',
+      '/organograma',
+      '/analise-performance/pessoal',
+      '/acompanhamento-pos-formacao',
+    ],
+    refused: [...except('/academia/modulos'), '/imobiliario/processos'],
+  },
+  southCoordinator: {
+    measured: true,
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/leads',
+      '/ranking',
+      '/simular',
+      '/processos',
+      '/documentos',
+      '/comissoes',
+      '/academia/candidatos',
+      '/academia/modulos',
+      '/academia/dashboard',
+      '/organograma',
+      '/analise-performance/pessoal',
+      '/acompanhamento-pos-formacao',
+    ],
+    refused: [...except('/academia/modulos'), '/imobiliario/processos'],
+  },
   marketingDirector: {
     measured: true,
     allowed: [
@@ -121,7 +207,14 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/admin/definicoes-comissoes',
       '/simular',
     ],
-    refused: except('/comissoes/em-atraso', '/rvs/sincronizacao', '/admin/definicoes-comissoes', '/comissoes/gerar', '/financeira/escriturados', '/admin/vales'),
+    refused: except(
+      '/comissoes/em-atraso',
+      '/rvs/sincronizacao',
+      '/admin/definicoes-comissoes',
+      '/comissoes/gerar',
+      '/financeira/escriturados',
+      '/admin/vales',
+    ),
   },
   adminCoordinator: {
     measured: true,
@@ -145,13 +238,33 @@ export const ACCESS: Record<RoleKey, Access> = {
   },
   creditManager: {
     measured: true,
-    allowed: [...BASE, '/painel/credito', '/processos', '/bancos-mutuantes', '/ranking', '/documentos', '/simular', '/leads'],
+    allowed: [
+      ...BASE,
+      '/painel/credito',
+      '/processos',
+      '/bancos-mutuantes',
+      '/ranking',
+      '/documentos',
+      '/simular',
+      '/leads',
+    ],
     refused: [...GUARDED, '/imobiliario/processos'],
     redirects: { '/painel': '/painel/credito' },
   },
   creditTeamManager: {
     measured: true,
-    allowed: [...BASE, '/painel', '/processos', '/bancos-mutuantes', '/simular', '/comissoes', '/analise-performance/pessoal', '/equipa', '/ranking', '/documentos'],
+    allowed: [
+      ...BASE,
+      '/painel',
+      '/processos',
+      '/bancos-mutuantes',
+      '/simular',
+      '/comissoes',
+      '/analise-performance/pessoal',
+      '/equipa',
+      '/ranking',
+      '/documentos',
+    ],
     refused: [...GUARDED, '/imobiliario/processos'],
   },
   teamDirector: {
@@ -282,6 +395,114 @@ export const ACCESS: Record<RoleKey, Access> = {
     allowed: [...BASE, '/admin/imoveis', '/imobiliario/processos', '/simular'],
     refused: [...GUARDED, '/processos'],
   },
-  realEstateManager: { measured: false, allowed: BASE, refused: ['/registar', '/admin/definicoes-comissoes'] },
+  realEstateManager: {
+    measured: true,
+    allowed: [
+      ...BASE,
+      '/imobiliario/processos',
+      '/admin/imoveis',
+      '/admin/imobiliario/definicoes',
+      '/admin/imobiliario/estatisticas',
+      '/agente-imobiliario/leads',
+      '/agente-imobiliario/estatisticas',
+      '/simular',
+      '/documentos',
+      '/ranking',
+    ],
+    refused: [...GUARDED, '/processos', '/academia/dashboard'],
+  },
   inactive: { measured: true, allowed: [], refused: [] },
+};
+
+/**
+ * Área de administração / definições: cada papel abre só as suas. Só se
+ * ABRE cada página (GET) — nada é gravado; «RVS sincronização» abre sem
+ * disparar a sincronização. Medido na staging a 27/09/2026 para os 20
+ * papéis com sessão; o que não está em SETTINGS_OPEN[papel] tem de ser
+ * recusado.
+ */
+export const SETTINGS_PAGES = [
+  '/admin/definicoes-gerais',
+  '/admin/definicoes-email',
+  '/admin/consentimentos-marketing',
+  '/admin/definicoes-comissoes',
+  '/admin/definicoes-simulador-credito',
+  '/admin/documentos-exigidos',
+  '/admin/conteudo-homepage',
+  '/admin/manual',
+  '/admin/noticias',
+  '/admin/documentos',
+  '/admin/vales',
+  '/admin/imoveis',
+  '/admin/imobiliario/definicoes',
+  '/rvs/sincronizacao',
+  '/comissoes/financeira',
+];
+
+export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive'>, string[]> = {
+  ceo: [
+    '/admin/definicoes-gerais',
+    '/admin/definicoes-email',
+    '/admin/consentimentos-marketing',
+    '/admin/definicoes-comissoes',
+    '/admin/definicoes-simulador-credito',
+    '/admin/documentos-exigidos',
+    '/admin/conteudo-homepage',
+    '/admin/manual',
+    '/admin/noticias',
+    '/admin/documentos',
+    '/admin/vales',
+    '/admin/imoveis',
+    '/admin/imobiliario/definicoes',
+    '/rvs/sincronizacao',
+    '/comissoes/financeira',
+  ],
+  superAdmin: [
+    '/admin/definicoes-gerais',
+    '/admin/definicoes-email',
+    '/admin/consentimentos-marketing',
+    '/admin/definicoes-comissoes',
+    '/admin/definicoes-simulador-credito',
+    '/admin/documentos-exigidos',
+    '/admin/conteudo-homepage',
+    '/admin/manual',
+    '/admin/noticias',
+    '/admin/documentos',
+    '/admin/vales',
+    '/admin/imoveis',
+    '/admin/imobiliario/definicoes',
+  ],
+  operationsDirector: [
+    '/admin/manual',
+    '/admin/noticias',
+    '/admin/documentos',
+    '/admin/vales',
+    '/admin/imoveis',
+    '/admin/imobiliario/definicoes',
+  ],
+  nationalCoordinator: [],
+  coordinator: [],
+  northCoordinator: [],
+  southCoordinator: [],
+  marketingDirector: [
+    '/admin/definicoes-email',
+    '/admin/consentimentos-marketing',
+    '/admin/conteudo-homepage',
+    '/admin/manual',
+    '/admin/noticias',
+    '/admin/imoveis',
+    '/admin/imobiliario/definicoes',
+  ],
+  financialDirector: ['/admin/definicoes-comissoes', '/admin/vales', '/rvs/sincronizacao', '/comissoes/financeira'],
+  adminCoordinator: ['/admin/documentos', '/admin/vales', '/admin/imoveis', '/admin/imobiliario/definicoes'],
+  creditManager: [],
+  creditTeamManager: [],
+  teamDirector: [],
+  districtDirector: [],
+  consultant: [],
+  trainee: [],
+  academyDirector: [],
+  trainer: [],
+  realEstateAgent: ['/admin/imoveis', '/admin/imobiliario/definicoes'],
+  realEstateManager: ['/admin/imoveis', '/admin/imobiliario/definicoes'],
 };

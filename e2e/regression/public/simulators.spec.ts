@@ -131,7 +131,12 @@ test.describe('Simuladores públicos', () => {
       );
       // Tabela por ano: o 1.º ano leva o capital em dívida pedido.
       // Há uma versão móvel e uma de ecrã largo da tabela: só uma está visível.
-      await expect(page.getByText(/^150\s000,00\s€$/).locator('visible=true').first()).toBeVisible();
+      await expect(
+        page
+          .getByText(/^150\s000,00\s€$/)
+          .locator('visible=true')
+          .first(),
+      ).toBeVisible();
     } else {
       await expect(insurerErrorPanel(page)).toBeVisible();
     }
@@ -186,7 +191,12 @@ test.describe('Simuladores públicos', () => {
     // Resumo junto ao botão, com os quatro campos em falta.
     const summary = page.getByRole('alert').filter({ hasText: 'Verifique os campos assinalados' });
     await expect(summary).toBeVisible();
-    for (const label of ['Data de nascimento da 1ª Pessoa Segura', 'Capital Seguro', 'Fracionamento', 'Data de Início do Contrato']) {
+    for (const label of [
+      'Data de nascimento da 1ª Pessoa Segura',
+      'Capital Seguro',
+      'Fracionamento',
+      'Data de Início do Contrato',
+    ]) {
       await expect(summary).toContainText(label);
     }
     // Um erro por campo, no próprio campo (<p> do InputError; o toast usa <div>).
@@ -216,7 +226,12 @@ test.describe('Simuladores públicos', () => {
       await expect(page.getByText('RESULTADOS DA SIMULAÇÃO', { exact: true })).toBeVisible();
       await expect(page.getByText('Seguro de saúde para 1 pessoa')).toBeVisible();
       // Cada plano mostra o prémio mensal em euros.
-      await expect(page.getByText(new RegExp(`^${EURO_AMOUNT.source}$`)).locator('visible=true').first()).toBeVisible();
+      await expect(
+        page
+          .getByText(new RegExp(`^${EURO_AMOUNT.source}$`))
+          .locator('visible=true')
+          .first(),
+      ).toBeVisible();
     } else {
       await expect(insurerErrorPanel(page)).toBeVisible();
     }
@@ -251,7 +266,12 @@ test.describe('Simuladores públicos', () => {
         await expect(page.getByRole('heading', { name: plan.name, exact: true, level: 4 })).toBeVisible();
       }
       // O prémio base do 1.º plano é o da resposta, por ano.
-      await expect(page.getByText(new RegExp(`^${amountRe(plans[0].value).source}\\s?€/anual$`)).locator('visible=true').first()).toBeVisible();
+      await expect(
+        page
+          .getByText(new RegExp(`^${amountRe(plans[0].value).source}\\s?€/anual$`))
+          .locator('visible=true')
+          .first(),
+      ).toBeVisible();
     } else {
       await expect(insurerErrorPanel(page)).toBeVisible();
     }
@@ -300,7 +320,13 @@ test.describe('Simuladores públicos', () => {
   test.fixme('D4 — erro da seguradora mostra o bloco de contacto', async ({ page }) => {
     // D4: quando a seguradora falha o visitante fica num beco sem saída e a
     // lead perde-se; o painel de erro devia oferecer contacto, como o crédito.
-    await mockApiError(page, /\/publico\/simular\/vida-pleno$/, 503, { success: false, error: 'Erro simulado 503' }, { method: 'POST' });
+    await mockApiError(
+      page,
+      /\/publico\/simular\/vida-pleno$/,
+      503,
+      { success: false, error: 'Erro simulado 503' },
+      { method: 'POST' },
+    );
     await gotoReady(page, '/publico/simular/vida-pleno');
 
     await page
@@ -318,7 +344,10 @@ test.describe('Simuladores públicos', () => {
     await expect(panel).toBeVisible();
     // Uma forma de contacto DENTRO do painel: telefone ou botão de contacto.
     await expect(
-      panel.locator('a[href^="tel:"]').or(panel.getByRole('button', { name: /contact/i })).first(),
+      panel
+        .locator('a[href^="tel:"]')
+        .or(panel.getByRole('button', { name: /contact/i }))
+        .first(),
     ).toBeVisible();
   });
 });

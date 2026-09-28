@@ -67,6 +67,13 @@ export function collectPageErrors(page: Page, opts: { allowStatus?: number[] } =
     },
   };
   const allow = new Set(opts.allowStatus ?? []);
+  // Recursos que o Chromium perdeu por ERR_NETWORK_CHANGED (rede da máquina,
+  // ver `env-network`): um import dinâmico que falhe por isso também é
+  // ambiente, não app — mas SÓ se o URL que falhou for exactamente esse.
+  const networkLost = new Set<string>();
+  page.on('requestfailed', (req) => {
+    if (/ERR_NETWORK_CHANGED/.test(req.failure()?.errorText ?? '')) networkLost.add(req.url());
+  });
 
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return;
@@ -74,7 +81,8 @@ export function collectPageErrors(page: Page, opts: { allowStatus?: number[] } =
     if (!isNoise(text)) out.console.push(text.slice(0, 300));
   });
   page.on('pageerror', (err) => {
-    out.pageErrors.push(`${err.name}: ${err.message}`.slice(0, 300));
+    const lost = [...networkLost].some((u) => err.message.includes(u));
+    if (!lost) out.pageErrors.push(`${err.name}: ${err.message}`.slice(0, 300));
   });
   page.on('response', (res) => {
     const status = res.status();

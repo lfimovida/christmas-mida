@@ -41,6 +41,28 @@ export async function inertiaComponent(page: Page): Promise<string | null> {
  * Navega e espera pelo Inertia. Devolve a resposta do documento para quem
  * quiser afirmar o código HTTP.
  */
+/**
+ * Falha de REDE da máquina de testes, não da app: ERR_NETWORK_CHANGED, ou a
+ * navegação trocada pela página de erro do Chromium que ele provoca. Nunca um
+ * 4xx/5xx (esses chegam como resposta, não como excepção).
+ */
+export function isNetworkBlip(err: unknown): boolean {
+  const msg = (err as Error)?.message ?? '';
+  return /ERR_NETWORK_CHANGED|interrupted by another navigation to "chrome-error:\/\/chromewebdata\/"/.test(msg);
+}
+
+/** Repete `fn` (até 4×, com pausa crescente) só quando a falha é de rede da máquina. */
+export async function retryOnNetworkBlip<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= 4 || !isNetworkBlip(err)) throw err;
+      await new Promise((r) => setTimeout(r, 2_000 * attempt));
+    }
+  }
+}
+
 export async function gotoReady(page: Page, url: string, timeout = 60_000) {
   // Numa máquina com Docker o Chromium cancela pedidos com
   // ERR_NETWORK_CHANGED quando as interfaces de rede mudam; se for o bundle
@@ -54,10 +76,10 @@ export async function gotoReady(page: Page, url: string, timeout = 60_000) {
   };
   page.on('requestfailed', onFailed);
   try {
-    let response = await page.goto(url, { waitUntil: 'load', timeout });
+    let response = await retryOnNetworkBlip(() => page.goto(url, { waitUntil: 'load', timeout }));
     for (let i = 0; i < 2 && networkChanged; i++) {
       networkChanged = false;
-      response = await page.reload({ waitUntil: 'load', timeout });
+      response = await retryOnNetworkBlip(() => page.reload({ waitUntil: 'load', timeout }));
     }
     await waitForInertiaReady(page, timeout);
     return response;

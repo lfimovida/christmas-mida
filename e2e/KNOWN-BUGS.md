@@ -8,7 +8,7 @@ passa, e apaga a entrada daqui. O objectivo é esta lista chegar a zero.
 Ids A–H: auditoria de UI LF-100369 (`/root/Shared/lf-seguros-estado/ui-audit/LISTA-CONSOLIDADA.md`,
 27/09/2026, main `ccf67d2b5`). Ids `E2E-n`: encontrados por esta suite.
 
-Todos os `fixme` abaixo foram corridos como `test` normal a 27/09/2026 e
+Todos os `fixme` abaixo foram corridos como `test` normal (27–28/09/2026) e
 **falham hoje** (prova de que descrevem o defeito e não passam por acaso).
 
 ## Site público
@@ -28,11 +28,11 @@ Todos os `fixme` abaixo foram corridos como `test` normal a 27/09/2026 e
 
 | Id | Teste | O que falha hoje |
 |---|---|---|
-| B1 | `regression/auth/login.spec.ts` — foco visível | o foco muda a cor de uma borda inexistente e desenha um anel de 0 px |
-| B2 | `regression/auth/login.spec.ts` — menu da conta pelo teclado | o gatilho é um `<div>` 24×24 sem nome nem papel de botão |
-| C1 | `regression/auth/login.spec.ts` — campos com nome acessível | `getByLabel('Email')` não encontra o campo |
-| C3 | `regression/auth/login.spec.ts` — «mostrar password» em pt-PT | o botão chama-se «Show password» |
-| G9 | `regression/auth/login.spec.ts` — recuperação neutra | um email desconhecido recebe «Utilizador não está registado na nossa plataforma.» |
+| B1 | `regression/write/auth/login.spec.ts` — foco visível | o foco muda a cor de uma borda inexistente e desenha um anel de 0 px |
+| B2 | `regression/write/auth/login.spec.ts` — menu da conta pelo teclado | o gatilho é um `<div>` 24×24 sem nome nem papel de botão |
+| C1 | `regression/write/auth/login.spec.ts` — campos com nome acessível | `getByLabel('Email')` não encontra o campo |
+| C3 | `regression/write/auth/login.spec.ts` — «mostrar password» em pt-PT | o botão chama-se «Show password» |
+| G9 | `regression/write/auth/login.spec.ts` — recuperação neutra | um email desconhecido recebe «Utilizador não está registado na nossa plataforma.» |
 | E4 | `regression/mobile/backoffice-mobile.spec.ts` — gatilho do menu ≥ 44×44 | 24×24 |
 
 ## Backoffice
@@ -43,9 +43,10 @@ Todos os `fixme` abaixo foram corridos como `test` normal a 27/09/2026 e
 | F1 | `regression/rede/known-ui-bugs.spec.ts` — um `<h1>` por página | nenhuma página do backoffice tem `<h1>` |
 | G5 | `regression/rede/known-ui-bugs.spec.ts` — título da página inicial | «Grupo L&F - Homepage» |
 | G7 | `regression/rede/known-ui-bugs.spec.ts` — menu sem «Em breve» | a página inicial oferece /calendario, que abre «Em breve» |
-| D10 | `regression/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
+| D10 | `regression/write/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
 | E3 | `regression/mobile/backoffice-mobile.spec.ts` — pesquisa das Comissões ≥ 16 px | 14 px (o iOS faz zoom) |
-| E2E-1 | `regression/rede/credit-process.spec.ts` — /processos/criar e o Consultor | o GET abre o formulário ao Consultor, o POST dá 403 (`ProcessManagementController::store`) e o ecrã não diz nada |
+| E2E-1 | `regression/write/rede/credit-process.spec.ts` — /processos/criar recusado ao Consultor | o hub não lhe mostra «Criar Novo Processo», mas o GET por URL abre o formulário (200); o POST dá 403 (`ProcessManagementController::store`, `$canCreateProcesso` por papel) e o ecrã não diz nada. Não é falta de estrutura: a decisão é só pelo papel, igual no `create()` e no `store()` — o `create()` é que não recusa. |
+| E2E-2 | `regression/write/rede/leads-centre.spec.ts` — SuperAdmin abre a lead de um Consultor | SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode apagar) mas não em `Lead::COMPANY_WIDE_ROLES`; `visibleScopeIds()` dá-lhe a estrutura dele (vazia) e o detalhe responde 403 «Esta lead não pertence à sua estrutura.». Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede. Decidir: empresa-toda, ou sair de LEAD_ADMIN_ROLES. |
 
 ## Ruído de consola tolerado (não é `fixme`)
 
@@ -70,8 +71,8 @@ critérios WCAG 2.1 AA são exigidos já.
 
 - **D6** («3 cliques = 3 POSTs» no login) **não se reproduz** em `ccf67d2b5`
   com o servidor atrasado 2 s: o botão fica bloqueado. Ficou um teste normal
-  a guardar esse comportamento (`regression/auth/login.spec.ts`).
-- **E2E-2** — o SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode
-  apagar leads) mas não em `Lead::COMPANY_WIDE_ROLES`: abrir a lead de um
-  Consultor dá 403, por isso não consegue apagá-la. A suite usa a Gestora de
-  Crédito para a limpeza. Decidir se é defeito.
+  a guardar esse comportamento (`regression/write/auth/login.spec.ts`).
+- **Formando**: o assistente de financiamento diz «Proposta de financiamento
+  emitida com sucesso!» e nada é gravado — `MockModeService` põe o Formando
+  sempre em modo de simulação. É por desenho (o hub avisa «Dados não são
+  reais»); fica registado porque a mensagem de sucesso não o diz.

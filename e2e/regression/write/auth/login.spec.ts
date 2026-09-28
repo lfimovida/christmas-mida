@@ -1,19 +1,19 @@
-import { test, expect } from '../../fixtures/test';
-import { LoginPage } from '../../fixtures/pages/login.page';
-import { AccountMenu } from '../../fixtures/pages/account-menu.page';
-import { credentials, BACKOFFICE_URL } from '../../helpers/env';
-import { gotoReady } from '../../helpers/wait.helper';
-import { expectNoPageErrors } from '../../helpers/page-errors.helper';
-import { e2eEmail } from '../../helpers/test-data.helper';
-import { dismissHomepagePopups } from '../../helpers/homepage.helper';
-import { mockApiSlow } from '../../helpers/api-mock.helper';
+import { test, expect } from '../../../fixtures/test';
+import { LoginPage } from '../../../fixtures/pages/login.page';
+import { AccountMenu } from '../../../fixtures/pages/account-menu.page';
+import { credentials, WRITE_URL } from '../../../helpers/env';
+import { gotoReady } from '../../../helpers/wait.helper';
+import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
+import { e2eEmail } from '../../../helpers/test-data.helper';
+import { dismissHomepagePopups } from '../../../helpers/homepage.helper';
+import { mockApiSlow } from '../../../helpers/api-mock.helper';
 
 // Login / logout / recuperação de password / teclado. Cada teste inicia a sua
 // própria sessão com a conta do Consultor (a sessão guardada pelo setup não é
 // tocada: o logout do Laravel só invalida a sessão corrente).
 test.describe('Autenticação', () => {
-  test.skip(!BACKOFFICE_URL, 'E2E_BACKOFFICE_URL não definido');
-  const consultant = credentials('consultant');
+  test.skip(!WRITE_URL, 'E2E_WRITE_URL não definido');
+  const consultant = credentials('consultant', 'write');
   test.skip(!consultant, 'Sem credenciais do Consultor');
 
   test('login com credenciais válidas leva à página inicial', async ({ page, pageErrors }) => {
@@ -33,7 +33,7 @@ test.describe('Autenticação', () => {
   });
 
   test('conta inactiva é recusada com a razão', async ({ page }) => {
-    const inactive = credentials('inactive');
+    const inactive = credentials('inactive', 'write');
     test.skip(!inactive, 'Sem credenciais da conta inactiva (E2E_INACTIVE_*)');
     const login = new LoginPage(page);
     await login.open();
@@ -81,7 +81,9 @@ test.describe('Autenticação', () => {
     await page.locator('#email').fill(consultant!.email);
     await page.getByRole('button', { name: 'Enviar Email' }).click();
     await expect(
-      page.getByText(/^(Enviámos um email com link para recuperação da password!|Por favor aguarde antes de tentar novamente\.)$/),
+      page.getByText(
+        /^(Enviámos um email com link para recuperação da password!|Por favor aguarde antes de tentar novamente\.)$/,
+      ),
     ).toBeVisible();
     await expect(page.getByText('Utilizador não está registado na nossa plataforma.')).toHaveCount(0);
   });

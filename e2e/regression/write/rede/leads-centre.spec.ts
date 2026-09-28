@@ -1,9 +1,10 @@
-import { test, expect } from '../../fixtures/test';
-import { gotoReady } from '../../helpers/wait.helper';
-import { expectNoPageErrors } from '../../helpers/page-errors.helper';
-import { dialogWithTitle, fieldByTitle } from '../../helpers/form.helper';
-import { e2eEmail, e2eName, e2ePhone } from '../../helpers/test-data.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../helpers/leads.helper';
+import { test, expect } from '../../../fixtures/test';
+import { gotoReady } from '../../../helpers/wait.helper';
+import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
+import { dialogWithTitle, fieldByTitle } from '../../../helpers/form.helper';
+import { e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { authFile, credentials } from '../../../helpers/env';
 
 // Centro de Leads: o Consultor cria uma lead pela UI, ela persiste depois de
 // recarregar e abre no detalhe; no fim a Gestora de Crédito apaga-a
@@ -28,7 +29,9 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     await fieldByTitle(dialog, 'Telefone').fill(phone);
     await fieldByTitle(dialog, 'Email').fill(leadEmail);
 
-    const store = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/leads');
+    const store = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/leads',
+    );
     await dialog.getByRole('button', { name: 'Criar lead' }).click();
     expect((await store).status()).toBeLessThan(400);
     await expect(dialog).toBeHidden();
@@ -42,6 +45,25 @@ test.describe('Centro de Leads — criar, persistir, apagar', () => {
     await page.reload();
     leadPath = await openLeadByName(page, leadName);
     await expect(page.getByText(leadEmail).first()).toBeVisible();
+  });
+
+  // E2E-2 — o SuperAdmin está em LeadController::LEAD_ADMIN_ROLES (pode apagar
+  // leads, e o detalhe mostra-lhe «Apagar lead»), mas NÃO em
+  // Lead::COMPANY_WIDE_ROLES: Lead::visibleScopeIds() dá-lhe só a própria
+  // estrutura (getAllSubordinates) — vazia — e findScopedLead() responde 403
+  // «Esta lead não pertence à sua estrutura.» a uma lead de um Consultor.
+  // Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede.
+  // Resultado: a permissão de apagar existe mas nunca se pode usar numa lead
+  // da rede. Decidir: SuperAdmin passa a empresa-toda, ou sai de LEAD_ADMIN_ROLES.
+  test.fixme('E2E-2 — o SuperAdmin, que pode apagar leads, abre a lead de um Consultor', async ({ browser }) => {
+    test.skip(!credentials('superAdmin', 'write'), 'Sem credenciais de SuperAdmin');
+    expect(leadPath).toMatch(/^\/leads\/\d+$/);
+    const ctx = await browser.newContext({ storageState: authFile('superAdmin', 'write') });
+    const page = await ctx.newPage();
+    const res = await page.goto(leadPath);
+    expect(res?.status()).toBe(200);
+    await expect(page.getByText(leadName).first()).toBeVisible();
+    await ctx.close();
   });
 
   test('Gestora de Crédito apaga a lead (RGPD) e o detalhe deixa de existir', async ({ browser }) => {

@@ -2,7 +2,7 @@ import { test, expect } from '../fixtures/test';
 import { RoleDef, ROLES, roleDef, RoleKey } from '../helpers/env';
 import { expectPageLoads, expectRefused, internalLinks } from '../helpers/smoke.helper';
 import { gotoReady } from '../helpers/wait.helper';
-import { ACCESS, IGNORED_HOME_LINKS } from './access';
+import { ACCESS, IGNORED_HOME_LINKS, SETTINGS_OPEN, SETTINGS_PAGES } from './access';
 
 /**
  * Gera o smoke de um grupo de papéis (um ficheiro `<grupo>.smoke.spec.ts`
@@ -36,6 +36,19 @@ export function roleSmoke(group: NonNullable<RoleDef['group']>): void {
         test(`recusa ${path}`, async ({ page }) => {
           await expectRefused(page, path);
         });
+      }
+
+      if (role !== 'inactive') {
+        for (const path of SETTINGS_PAGES) {
+          const opens = SETTINGS_OPEN[role].includes(path);
+          test(`definições: ${opens ? 'abre' : 'recusa'} ${path}`, async ({ page, pageErrors }) => {
+            if (opens) {
+              await expectPageLoads(page, pageErrors, path);
+            } else {
+              await expectRefused(page, path);
+            }
+          });
+        }
       }
 
       test('todos os links da página inicial estão na matriz', async ({ page }) => {

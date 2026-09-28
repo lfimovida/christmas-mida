@@ -1,5 +1,5 @@
 import { Browser, Page } from '@playwright/test';
-import { RoleKey, authFile } from './env';
+import { RoleKey, Side, authFile, baseFor } from './env';
 import { gotoReady } from './wait.helper';
 
 /** Nome do utilizador com sessão, lido das props partilhadas do Inertia (`auth.user.name`). */
@@ -16,8 +16,8 @@ export async function sessionUserName(page: Page): Promise<string> {
 }
 
 /** Nome de apresentação da conta de teste de um papel (abre um contexto próprio). */
-export async function displayNameOf(browser: Browser, role: RoleKey): Promise<string> {
-  const ctx = await browser.newContext({ storageState: authFile(role) });
+export async function displayNameOf(browser: Browser, role: RoleKey, side: Side = 'read'): Promise<string> {
+  const ctx = await browser.newContext({ storageState: authFile(role, side), baseURL: baseFor(side) });
   try {
     const page = await ctx.newPage();
     await gotoReady(page, '/perfil');

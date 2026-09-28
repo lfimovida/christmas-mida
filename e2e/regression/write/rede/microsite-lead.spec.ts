@@ -1,12 +1,12 @@
-import { test, expect } from '../../fixtures/test';
-import { gotoReady } from '../../helpers/wait.helper';
-import { collectPageErrors, expectNoPageErrors } from '../../helpers/page-errors.helper';
-import { fieldByTitle } from '../../helpers/form.helper';
-import { e2eEmail, e2eName, e2ePhone } from '../../helpers/test-data.helper';
-import { BACKOFFICE_URL, MICROSITE_SLUG } from '../../helpers/env';
-import { denyOptionalCookies } from '../../helpers/cookies.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../helpers/leads.helper';
-import { anonymousContext } from '../../helpers/session.helper';
+import { test, expect } from '../../../fixtures/test';
+import { gotoReady } from '../../../helpers/wait.helper';
+import { collectPageErrors, expectNoPageErrors } from '../../../helpers/page-errors.helper';
+import { fieldByTitle } from '../../../helpers/form.helper';
+import { e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
+import { WRITE_URL, MICROSITE_SLUG } from '../../../helpers/env';
+import { denyOptionalCookies } from '../../../helpers/cookies.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { anonymousContext } from '../../../helpers/session.helper';
 
 // Microsite → lead: um visitante (sem sessão) pede contacto na página pública
 // do consultor; a lead chega ao Centro de Leads DESSE consultor, no separador
@@ -23,8 +23,8 @@ test.describe('Microsite do consultor → lead do consultor', () => {
   let leadPath = '';
 
   test('o visitante envia o pedido de contacto', async ({ browser }) => {
-    const ctx = await anonymousContext(browser, BACKOFFICE_URL);
-    await denyOptionalCookies(ctx, [BACKOFFICE_URL]);
+    const ctx = await anonymousContext(browser, WRITE_URL);
+    await denyOptionalCookies(ctx, [WRITE_URL]);
     const page = await ctx.newPage();
     const errors = collectPageErrors(page);
 
@@ -67,7 +67,7 @@ test.describe('Microsite do consultor → lead do consultor', () => {
 
   // D10 — os campos obrigatórios do microsite não têm `required`.
   test.fixme('D10 — os campos obrigatórios do formulário têm `required`', async ({ browser }) => {
-    const ctx = await anonymousContext(browser, BACKOFFICE_URL);
+    const ctx = await anonymousContext(browser, WRITE_URL);
     const page = await ctx.newPage();
     await gotoReady(page, `/consultor/${MICROSITE_SLUG}`);
     for (const name of ['name', 'phone', 'email', 'product']) {

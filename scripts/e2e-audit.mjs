@@ -13,6 +13,11 @@
  *   6. test.only / describe.only
  *   7. page.waitForTimeout(...)    — esperas cegas; esperar por um estado
  *   8. conta de teste escrita no código (dev+N@…) — credenciais só por ambiente
+ *   9. escrita fora de e2e/regression/write/ — 'POST'/'PUT'/'PATCH'/'DELETE' ou
+ *      setInputFiles num teste do lado só-leitura (DEV). Excepção: o site
+ *      público (e2e/regression/public/), onde simular no DEV foi autorizado.
+ *      A fixture também bloqueia estes pedidos em runtime; esta regra apanha-os
+ *      antes de correr.
  *
  * Excepção: `// @audit-allowed: <razão>` na linha ou na anterior (qualquer
  * regra excepto 6 e 8).
@@ -44,7 +49,13 @@ const RULES = [
   },
   { id: '.only', re: /\b(test|describe)\.only\(|test\.describe\.only\(/, strict: true },
   { id: 'waitForTimeout', re: /\.waitForTimeout\(/ },
-  { id: 'conta de teste no código', re: /dev\+\d+@/, strict: true },
+  { id: 'conta de teste no código', re: /(dev|e2e)\+\w+@/, strict: true },
+  {
+    id: 'escrita fora de regression/write',
+    re: /['"](POST|PUT|PATCH|DELETE)['"]|setInputFiles\(/,
+    strict: true,
+    onlyOutside: [/e2e\/regression\/write\//, /e2e\/regression\/public\//],
+  },
 ];
 
 let total = 0;
@@ -58,6 +69,7 @@ for (const dir of DIRS) {
       if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
       const context = `${lines[i - 1] ?? ''}\n${line}`;
       for (const rule of RULES) {
+        if (rule.onlyOutside && rule.onlyOutside.some((re) => re.test(file))) continue;
         if (!rule.re.test(line)) continue;
         if (rule.unless && rule.unless.test(line)) continue;
         if (!rule.strict && /@audit-allowed/.test(context)) continue;
@@ -80,7 +92,9 @@ console.log('\n--- Auditoria E2E ---');
 for (const [rule, n] of Object.entries(byRule)) console.log(`  ${String(n).padStart(4)}  ${rule}`);
 console.log(`  ${String(total).padStart(4)}  TOTAL`);
 if (total > 0) {
-  console.log(`\n✗ ${total} construção(ões) proibida(s). Corrige, ou anota com // @audit-allowed: <razão> (ver e2e/README.md).`);
+  console.log(
+    `\n✗ ${total} construção(ões) proibida(s). Corrige, ou anota com // @audit-allowed: <razão> (ver e2e/README.md).`,
+  );
   process.exit(1);
 }
 console.log('\n✓ Auditoria limpa.');

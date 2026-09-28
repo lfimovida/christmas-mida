@@ -1,12 +1,12 @@
 import { Browser } from '@playwright/test';
-import { test, expect } from '../../fixtures/test';
-import { gotoReady } from '../../helpers/wait.helper';
-import { collectPageErrors, expectNoPageErrors } from '../../helpers/page-errors.helper';
-import { BACKOFFICE_URL } from '../../helpers/env';
-import { denyOptionalCookies } from '../../helpers/cookies.helper';
-import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../helpers/test-data.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../helpers/leads.helper';
-import { anonymousContext } from '../../helpers/session.helper';
+import { test, expect } from '../../../fixtures/test';
+import { gotoReady } from '../../../helpers/wait.helper';
+import { collectPageErrors, expectNoPageErrors } from '../../../helpers/page-errors.helper';
+import { WRITE_URL } from '../../../helpers/env';
+import { denyOptionalCookies } from '../../../helpers/cookies.helper';
+import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { anonymousContext } from '../../../helpers/session.helper';
 
 // Site público → Centro de Leads. Corre no site público DA STAGING (o do
 // backoffice): no DEV cada pedido de contacto cria uma lead num dump de
@@ -14,8 +14,8 @@ import { anonymousContext } from '../../helpers/session.helper';
 // toda, Lead::COMPANY_WIDE_ROLES) confirma que a lead chegou e apaga-a pela UI.
 
 async function visitorPage(browser: Browser) {
-  const ctx = await anonymousContext(browser, BACKOFFICE_URL);
-  await denyOptionalCookies(ctx, [BACKOFFICE_URL]);
+  const ctx = await anonymousContext(browser, WRITE_URL);
+  await denyOptionalCookies(ctx, [WRITE_URL]);
   const page = await ctx.newPage();
   return { ctx, page, errors: collectPageErrors(page) };
 }

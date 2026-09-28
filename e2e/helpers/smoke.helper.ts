@@ -1,5 +1,5 @@
 import { Page, expect } from '@playwright/test';
-import { gotoReady, inertiaComponent } from './wait.helper';
+import { gotoReady, inertiaComponent, retryOnNetworkBlip } from './wait.helper';
 import { PageErrors, expectNoPageErrors } from './page-errors.helper';
 
 /**
@@ -32,7 +32,7 @@ export async function expectPageLoads(
  * ou um ecrã em branco NÃO contam como recusa.
  */
 export async function expectRefused(page: Page, path: string): Promise<void> {
-  const response = await page.goto(path, { waitUntil: 'domcontentloaded' });
+  const response = await retryOnNetworkBlip(() => page.goto(path, { waitUntil: 'domcontentloaded' }));
   const status = response?.status() ?? 0;
   expect(status, `resposta a ${path}`).toBeGreaterThanOrEqual(200);
   expect(status, `${path} não pode rebentar`).toBeLessThan(500);

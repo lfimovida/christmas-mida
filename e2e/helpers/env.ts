@@ -50,27 +50,105 @@ export interface RoleDef {
 export const ROLES: readonly RoleDef[] = [
   { key: 'ceo', role: 'CEO', env: 'CEO', label: 'CEO', group: 'direcao' },
   { key: 'superAdmin', role: 'SuperAdmin', env: 'SUPERADMIN', label: 'SuperAdmin', group: 'direcao' },
-  { key: 'operationsDirector', role: 'OperationsDirector', env: 'OPERATIONS_DIRECTOR', label: 'Diretor(a) de Operações', group: 'direcao' },
-  { key: 'nationalCoordinator', role: 'NationalCoordinator', env: 'NATIONAL_COORDINATOR', label: 'Coordenador(a) Nacional', group: 'direcao' },
+  {
+    key: 'operationsDirector',
+    role: 'OperationsDirector',
+    env: 'OPERATIONS_DIRECTOR',
+    label: 'Diretor(a) de Operações',
+    group: 'direcao',
+  },
+  {
+    key: 'nationalCoordinator',
+    role: 'NationalCoordinator',
+    env: 'NATIONAL_COORDINATOR',
+    label: 'Coordenador(a) Nacional',
+    group: 'direcao',
+  },
   { key: 'coordinator', role: 'Coordinator', env: 'COORDINATOR', label: 'Coordenador(a)', group: 'direcao' },
-  { key: 'northCoordinator', role: 'NorthCoordinator', env: 'NORTH_COORDINATOR', label: 'Coordenador(a) Norte', group: 'direcao' },
-  { key: 'southCoordinator', role: 'SouthCoordinator', env: 'SOUTH_COORDINATOR', label: 'Coordenador(a) Sul', group: 'direcao' },
-  { key: 'marketingDirector', role: 'MarketingDirector', env: 'MARKETING_DIRECTOR', label: 'Diretor(a) de Marketing', group: 'direcao' },
-  { key: 'financialDirector', role: 'FinancialDirector', env: 'FINANCIAL_DIRECTOR', label: 'Diretora Financeira', group: 'escritorio' },
-  { key: 'adminCoordinator', role: 'AdministrativeCoordinator', env: 'ADMIN_COORDINATOR', label: 'Coordenadora Administrativa', group: 'escritorio' },
+  {
+    key: 'northCoordinator',
+    role: 'NorthCoordinator',
+    env: 'NORTH_COORDINATOR',
+    label: 'Coordenador(a) Norte',
+    group: 'direcao',
+  },
+  {
+    key: 'southCoordinator',
+    role: 'SouthCoordinator',
+    env: 'SOUTH_COORDINATOR',
+    label: 'Coordenador(a) Sul',
+    group: 'direcao',
+  },
+  {
+    key: 'marketingDirector',
+    role: 'MarketingDirector',
+    env: 'MARKETING_DIRECTOR',
+    label: 'Diretor(a) de Marketing',
+    group: 'direcao',
+  },
+  {
+    key: 'financialDirector',
+    role: 'FinancialDirector',
+    env: 'FINANCIAL_DIRECTOR',
+    label: 'Diretora Financeira',
+    group: 'escritorio',
+  },
+  {
+    key: 'adminCoordinator',
+    role: 'AdministrativeCoordinator',
+    env: 'ADMIN_COORDINATOR',
+    label: 'Coordenadora Administrativa',
+    group: 'escritorio',
+  },
   // Também é quem apaga (RGPD) as leads que a suite cria: vê a empresa toda
   // e pode apagar (Lead::COMPANY_WIDE_ROLES + LeadController::LEAD_ADMIN_ROLES).
   // O SuperAdmin pode apagar mas não vê as leads da rede, por isso não serve.
-  { key: 'creditManager', role: 'CreditManager', env: 'CREDIT_MANAGER', label: 'Gestor(a) de Crédito', group: 'escritorio' },
-  { key: 'creditTeamManager', role: 'CreditTeamManager', env: 'CREDIT_TEAM_MANAGER', label: 'Gestor(a) de Equipa de Crédito', group: 'escritorio' },
+  {
+    key: 'creditManager',
+    role: 'CreditManager',
+    env: 'CREDIT_MANAGER',
+    label: 'Gestor(a) de Crédito',
+    group: 'escritorio',
+  },
+  {
+    key: 'creditTeamManager',
+    role: 'CreditTeamManager',
+    env: 'CREDIT_TEAM_MANAGER',
+    label: 'Gestor(a) de Equipa de Crédito',
+    group: 'escritorio',
+  },
   { key: 'teamDirector', role: 'TeamDirector', env: 'TEAM_DIRECTOR', label: 'Diretor de Equipa (DE)', group: 'rede' },
-  { key: 'districtDirector', role: 'JuniorDistrictDirector', env: 'DISTRICT_DIRECTOR', label: 'Diretor Distrital Júnior (DDJ)', group: 'rede' },
+  {
+    key: 'districtDirector',
+    role: 'JuniorDistrictDirector',
+    env: 'DISTRICT_DIRECTOR',
+    label: 'Diretor Distrital Júnior (DDJ)',
+    group: 'rede',
+  },
   { key: 'consultant', role: 'Consultant', env: 'CONSULTANT', label: 'Consultor', group: 'rede' },
   { key: 'trainee', role: 'Trainee', env: 'TRAINEE', label: 'Formando(a)', group: 'rede' },
-  { key: 'academyDirector', role: 'AcademyDirector', env: 'ACADEMY_DIRECTOR', label: 'Diretor(a) da Academia', group: 'academia' },
+  {
+    key: 'academyDirector',
+    role: 'AcademyDirector',
+    env: 'ACADEMY_DIRECTOR',
+    label: 'Diretor(a) da Academia',
+    group: 'academia',
+  },
   { key: 'trainer', role: 'Trainer', env: 'TRAINER', label: 'Formador(a)', group: 'academia' },
-  { key: 'realEstateAgent', role: 'RealEstateAgent', env: 'REAL_ESTATE_AGENT', label: 'Agente Imobiliário', group: 'imobiliario' },
-  { key: 'realEstateManager', role: 'RealEstateManager', env: 'REAL_ESTATE_MANAGER', label: 'Gestor(a) Imobiliário', group: 'imobiliario' },
+  {
+    key: 'realEstateAgent',
+    role: 'RealEstateAgent',
+    env: 'REAL_ESTATE_AGENT',
+    label: 'Agente Imobiliário',
+    group: 'imobiliario',
+  },
+  {
+    key: 'realEstateManager',
+    role: 'RealEstateManager',
+    env: 'REAL_ESTATE_MANAGER',
+    label: 'Gestor(a) Imobiliário',
+    group: 'imobiliario',
+  },
   { key: 'inactive', role: 'Inactive', env: 'INACTIVE', label: 'Conta inactiva', group: null },
 ] as const;
 
@@ -86,19 +164,31 @@ export function roleDef(key: RoleKey): RoleDef {
   return def;
 }
 
-export function credentials(key: RoleKey): { email: string; password: string } | null {
+/**
+ * Dois lados, dois conjuntos de contas (decisão do André, 28/09):
+ *   - `read`  → E2E_BACKOFFICE_URL (DEV): só leitura — páginas de cada papel,
+ *     matriz de acesso, guardas. Contas E2E_<PAPEL>_EMAIL/_PASSWORD
+ *     (utilizadores e2e+<papel>@invalid.example do DEV).
+ *   - `write` → E2E_WRITE_URL (staging sanitizada): tudo o que grava (leads,
+ *     processos, uploads, mudanças de etapa, pedidos de contacto, logout,
+ *     recuperação de password). Contas E2E_WRITE_<PAPEL>_EMAIL/_PASSWORD.
+ */
+export type Side = 'read' | 'write';
+
+export function credentials(key: RoleKey, side: Side = 'read'): { email: string; password: string } | null {
   const def = roleDef(key);
-  const email = process.env[`E2E_${def.env}_EMAIL`]?.trim();
-  const password = process.env[`E2E_${def.env}_PASSWORD`];
+  const prefix = side === 'write' ? 'E2E_WRITE_' : 'E2E_';
+  const email = process.env[`${prefix}${def.env}_EMAIL`]?.trim();
+  const password = process.env[`${prefix}${def.env}_PASSWORD`];
   return email && password ? { email, password } : null;
 }
 
-export function authFile(key: RoleKey): string {
-  return path.join(AUTH_DIR, `${key}.json`);
+export function authFile(key: RoleKey, side: Side = 'read'): string {
+  return path.join(AUTH_DIR, `${side === 'write' ? 'write-' : ''}${key}.json`);
 }
 
-export function hasAuthState(key: RoleKey): boolean {
-  return fs.existsSync(authFile(key));
+export function hasAuthState(key: RoleKey, side: Side = 'read'): boolean {
+  return fs.existsSync(authFile(key, side));
 }
 
 function trimSlash(url: string): string {
@@ -108,13 +198,17 @@ function trimSlash(url: string): string {
 /** Site público (páginas e simuladores). Por omissão, DEV. */
 export const PUBLIC_URL = trimSlash(process.env.E2E_PUBLIC_URL || 'https://lf.outsmartis.dev');
 
-/**
- * Backoffice (login, papéis). Sem valor por omissão: tem de ser uma staging
- * sanitizada — DEV é um dump de produção e não tem contas de teste.
- */
+/** Backoffice, lado só-leitura (DEV, com as contas e2e+). */
 export const BACKOFFICE_URL = process.env.E2E_BACKOFFICE_URL ? trimSlash(process.env.E2E_BACKOFFICE_URL) : '';
 
-/** Slug do microsite do consultor de teste (na staging do backoffice). */
+/** Backoffice, lado que grava: SEMPRE uma staging sanitizada. */
+export const WRITE_URL = process.env.E2E_WRITE_URL ? trimSlash(process.env.E2E_WRITE_URL) : '';
+
+export function baseFor(side: Side): string {
+  return side === 'write' ? WRITE_URL : BACKOFFICE_URL;
+}
+
+/** Slug do microsite do consultor de teste (na staging de escrita). */
 export const MICROSITE_SLUG = process.env.E2E_MICROSITE_SLUG?.trim() || '';
 
 export function publicUrl(p = '/'): string {
@@ -126,11 +220,23 @@ export function backofficeUrl(p = '/'): string {
   return BACKOFFICE_URL + (p.startsWith('/') ? p : `/${p}`);
 }
 
-/** Guarda-chuva: o DEV é um dump de produção — nunca iniciar sessão lá. */
-export function assertNotDevBackoffice(): void {
-  if (/\/\/lf\.outsmartis\.dev\b/.test(BACKOFFICE_URL)) {
-    throw new Error(
-      'E2E_BACKOFFICE_URL aponta para o DEV (dump de produção, sem contas de teste). Usa uma staging sanitizada.',
-    );
+const PRODUCTION = /lfimovida\.pt|portugalatrabalhar\.pt/i;
+const DEV = /\/\/lf\.outsmartis\.dev\b/i;
+
+/**
+ * Guardas dos alvos: produção nunca; o lado que grava nunca no DEV (dump de
+ * produção com SMTP real). O lado só-leitura pode ser o DEV — e aí a fixture
+ * bloqueia qualquer pedido que não seja GET (ver fixtures/test.ts).
+ */
+export function assertSafeTargets(): void {
+  for (const [name, url] of [
+    ['E2E_PUBLIC_URL', PUBLIC_URL],
+    ['E2E_BACKOFFICE_URL', BACKOFFICE_URL],
+    ['E2E_WRITE_URL', WRITE_URL],
+  ] as const) {
+    if (PRODUCTION.test(url)) throw new Error(`${name} aponta para produção (${url}). Recusado.`);
+  }
+  if (DEV.test(WRITE_URL)) {
+    throw new Error('E2E_WRITE_URL aponta para o DEV. Os fluxos que gravam correm só numa staging sanitizada.');
   }
 }

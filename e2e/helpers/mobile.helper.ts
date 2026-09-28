@@ -18,7 +18,10 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
 
 /** Tamanho de letra (px) calculado de um elemento. */
 export async function fontSizePx(page: Page, selector: string): Promise<number> {
-  return page.locator(selector).first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
 }
 
 /** Abre o menu da conta no cabeçalho móvel do backoffice, com toque. */

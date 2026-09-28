@@ -31,7 +31,10 @@ export function e2eName(label: string): string {
 
 /** e2e.<etiqueta>.20260927-213000-ab12@invalid.example */
 export function e2eEmail(label: string): string {
-  const safe = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const safe = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
   return `e2e.${safe}.${stamp()}-${rand()}@${E2E_EMAIL_DOMAIN}`;
 }
 

@@ -1,5 +1,5 @@
 import { Browser, Page, expect } from '@playwright/test';
-import { gotoReady } from './wait.helper';
+import { gotoReady, retryOnNetworkBlip } from './wait.helper';
 import { authFile, credentials } from './env';
 
 /**
@@ -16,9 +16,9 @@ export async function openLeadByName(page: Page, name: string): Promise<string> 
   return new URL(page.url()).pathname;
 }
 
-/** Há conta para limpar leads pela UI? */
+/** Há conta (lado de escrita) para limpar leads pela UI? */
 export function canDeleteLeads(): boolean {
-  return credentials('creditManager') !== null;
+  return credentials('creditManager', 'write') !== null;
 }
 
 /**
@@ -26,7 +26,7 @@ export function canDeleteLeads(): boolean {
  * Crédito e prova que desapareceu (o detalhe passa a 404).
  */
 export async function deleteLeadViaUi(browser: Browser, leadPath: string, leadName: string): Promise<void> {
-  const ctx = await browser.newContext({ storageState: authFile('creditManager') });
+  const ctx = await browser.newContext({ storageState: authFile('creditManager', 'write') });
   try {
     const page = await ctx.newPage();
     await gotoReady(page, leadPath);
@@ -41,7 +41,7 @@ export async function deleteLeadViaUi(browser: Browser, leadPath: string, leadNa
     await confirm.getByRole('button', { name: 'Apagar Definitivamente' }).click();
     expect((await del).status()).toBeLessThan(400);
 
-    const after = await page.goto(leadPath);
+    const after = await retryOnNetworkBlip(() => page.goto(leadPath));
     expect(after?.status()).toBe(404);
   } finally {
     await ctx.close();

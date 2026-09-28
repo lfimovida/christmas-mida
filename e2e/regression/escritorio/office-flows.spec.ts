@@ -31,22 +31,31 @@ test.describe('Coordenadora Administrativa — Consulta de Contratos', () => {
   });
 });
 
-test.describe('Diretora Financeira — comissões por utilizador', () => {
+test.describe('Diretora Financeira — comissões e RVS', () => {
   test.use({ role: 'financialDirector' });
 
-  test('a pesquisa filtra a lista pelo nome do Consultor', async ({ page, browser }) => {
-    test.skip(!credentials('consultant'), 'Sem credenciais do Consultor');
-    const name = await displayNameOf(browser, 'consultant');
-
+  test('a pesquisa filtra a lista de comissões pelo nome', async ({ page }) => {
     await gotoReady(page, '/comissoes/financeira');
     const cards = page.getByRole('heading', { level: 3 });
-    // Âncora: antes de filtrar há mais de um utilizador na lista.
+    // Âncora: antes de filtrar há mais de um utilizador na lista. O nome a
+    // pesquisar é o do primeiro cartão — não depende de quem tem comissões.
     await expect(cards.nth(1)).toBeVisible();
+    const first = (await cards.first().innerText()).split('Cód.')[0].trim();
+    expect(first.length).toBeGreaterThan(0);
 
-    await page.getByPlaceholder('Pesquisar por nome, código de agente, email ou mês/ano...').fill(name);
-    // O mesmo utilizador pode ter mais de um cartão (um por período).
-    const mine = page.getByRole('heading', { level: 3, name: new RegExp(`^${escapeRegExp(name)}(Cód\\.|$)`) });
+    await page.getByPlaceholder('Pesquisar por nome, código de agente, email ou mês/ano...').fill(first);
+    const mine = page.getByRole('heading', { level: 3, name: new RegExp(`^${escapeRegExp(first)}(Cód\\.|$)`) });
     await expect(mine.locator('visible=true').first()).toBeVisible();
-    await expect(page.getByRole('heading', { level: 3 }).filter({ hasNotText: name })).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 3 }).filter({ hasNotText: first })).toHaveCount(0);
+  });
+
+  test('a página de sincronização RVS abre sem sincronizar', async ({ page, pageErrors }) => {
+    // Só abre: a fixture bloqueia qualquer POST, por isso «Sincronizar RVS»
+    // nunca é disparado aqui.
+    await gotoReady(page, '/rvs/sincronizacao');
+    await expect(page.getByRole('heading', { name: 'Ficheiros Real Vida Seguros' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sincronizações recentes' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sincronizar RVS' })).toBeVisible();
+    expectNoPageErrors(pageErrors);
   });
 });

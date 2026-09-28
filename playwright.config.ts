@@ -8,27 +8,42 @@ import type { E2EOptions } from './e2e/fixtures/test';
 dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e'), quiet: true });
 
 // Lidos depois do dotenv (env.ts lê process.env quando é importado).
-const { PUBLIC_URL, BACKOFFICE_URL, ROLES, rolesInGroup } = await import('./e2e/helpers/env');
+const { PUBLIC_URL, BACKOFFICE_URL, WRITE_URL, ROLES, rolesInGroup } = await import('./e2e/helpers/env');
 type RoleKey = (typeof ROLES)[number]['key'];
 
 const desktop = { ...devices['Desktop Chrome'], locale: 'pt-PT', timezoneId: 'Europe/Lisbon' };
+const SESSION_ROLES = ROLES.filter((r) => r.group !== null).map((r) => r.key as RoleKey);
 
-// Um projecto de setup por papel: cada um inicia sessão e grava o seu
-// storageState em e2e/.auth/<papel>.json. Isolados (como no TheCalendar,
-// CAL-524): a falha de um papel só bloqueia os projectos que o usam; um papel
-// sem credenciais é SALTADO, não falha.
+// Dois lados (decisão do André, 28/09):
+//   - só-leitura → E2E_BACKOFFICE_URL (DEV, contas e2e+): páginas de cada
+//     papel, matriz de acesso, guardas. A fixture BLOQUEIA qualquer pedido
+//     que não seja GET e falha o teste.
+//   - escrita → E2E_WRITE_URL (staging sanitizada): tudo em
+//     e2e/regression/write/ (leads, processos, uploads, etapas, contactos,
+//     login/logout/recuperação).
+//
+// Um projecto de setup por papel e por lado: cada um inicia sessão e grava o
+// seu storageState em e2e/.auth/[write-]<papel>.json. Isolados (como no
+// TheCalendar, CAL-524): a falha de um papel só bloqueia os projectos que o
+// usam; um papel sem credenciais é SALTADO, não falha.
 const setupFor = (role: RoleKey) => ({
   name: `setup-${role}`,
   testMatch: /auth\.setup\.ts/,
   grep: new RegExp(`iniciar sessão como ${role}$`),
-  use: { ...desktop, baseURL: BACKOFFICE_URL || undefined },
+  use: { ...desktop },
+});
+const setupWriteFor = (role: RoleKey) => ({
+  name: `setup-write-${role}`,
+  testMatch: /auth\.setup\.ts/,
+  grep: new RegExp(`iniciar sessão \\(escrita\\) como ${role}$`),
+  use: { ...desktop },
 });
 
-const group = (name: string, roles: RoleKey[]) => ({
+const group = (name: string, roles: RoleKey[], extra: RoleKey[] = []) => ({
   name: `${name}-tests`,
-  dependencies: [...new Set([...roles, 'creditManager' as RoleKey])].map((r) => `setup-${r}`),
+  dependencies: [...new Set([...roles, ...extra])].map((r) => `setup-${r}`),
   testMatch: [`**/smoke/${name}.smoke.spec.ts`, `**/regression/${name}/**/*.spec.ts`],
-  use: { ...desktop, baseURL: BACKOFFICE_URL || undefined },
+  use: { ...desktop, baseURL: BACKOFFICE_URL || undefined, side: 'read' as const },
 });
 
 export default defineConfig<E2EOptions>({
@@ -55,7 +70,8 @@ export default defineConfig<E2EOptions>({
     navigationTimeout: 60_000,
   },
   projects: [
-    ...ROLES.filter((r) => r.group !== null).map((r) => setupFor(r.key)),
+    ...SESSION_ROLES.map(setupFor),
+    ...SESSION_ROLES.map(setupWriteFor),
 
     // Site público (DEV por omissão): páginas, simuladores até aos resultados.
     // Sem sessão.
@@ -65,22 +81,21 @@ export default defineConfig<E2EOptions>({
       use: { ...desktop, baseURL: PUBLIC_URL },
     },
 
-    // Login / logout / recuperação de password / teclado — cada teste inicia
-    // a sua própria sessão na staging.
-    {
-      name: 'auth-tests',
-      testMatch: '**/regression/auth/**/*.spec.ts',
-      use: { ...desktop, baseURL: BACKOFFICE_URL || undefined },
-    },
-
-    // Backoffice (staging sanitizada), por grupo de papéis. Todos dependem
-    // também do setup-creditManager: é a conta que apaga (RGPD) as leads que
-    // os testes criam.
+    // Backoffice só-leitura, por grupo de papéis. `escritorio` e `rede` lêem
+    // também o nome do Consultor (a conta-alvo das pesquisas).
     group('direcao', rolesInGroup('direcao')),
-    group('escritorio', rolesInGroup('escritorio')),
+    group('escritorio', rolesInGroup('escritorio'), ['consultant']),
     group('rede', rolesInGroup('rede')),
     group('academia', rolesInGroup('academia')),
     group('imobiliario', rolesInGroup('imobiliario')),
+
+    // Tudo o que grava: staging de escrita, contas E2E_WRITE_*.
+    {
+      name: 'write-tests',
+      dependencies: SESSION_ROLES.map((r) => `setup-write-${r}`),
+      testMatch: '**/regression/write/**/*.spec.ts',
+      use: { ...desktop, baseURL: WRITE_URL || undefined, side: 'write' as const },
+    },
 
     // Telemóvel: 390×844, toque, Chromium (o CI só instala o Chromium).
     {

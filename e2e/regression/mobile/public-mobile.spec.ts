@@ -32,7 +32,9 @@ test.describe('telemóvel — site público', () => {
   test.fixme('E7 — o aviso de cookies ocupa no máximo 30% do ecrã', async ({ page, context }) => {
     await context.clearCookies({ name: 'lf_cookie_consent' });
     await gotoReady(page, '/inicio');
-    const banner = page.getByRole('button', { name: 'Rejeitar não essenciais' }).locator('xpath=ancestor::div[contains(@class,"fixed")][1]');
+    const banner = page
+      .getByRole('button', { name: 'Rejeitar não essenciais' })
+      .locator('xpath=ancestor::div[contains(@class,"fixed")][1]');
     await expect(banner).toBeVisible();
     const box = await banner.boundingBox();
     expect(box!.height).toBeLessThanOrEqual(844 * 0.3);

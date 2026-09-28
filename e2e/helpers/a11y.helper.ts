@@ -27,7 +27,8 @@ export async function expectNoA11yViolations(
 
   const results = await builder.analyze();
   const summary = results.violations.map(
-    (v) => `[${v.impact}] ${v.id}: ${v.help} (${v.nodes.length} nó${v.nodes.length === 1 ? '' : 's'}) — ${v.nodes[0]?.target.join(' ')}`,
+    (v) =>
+      `[${v.impact}] ${v.id}: ${v.help} (${v.nodes.length} nó${v.nodes.length === 1 ? '' : 's'}) — ${v.nodes[0]?.target.join(' ')}`,
   );
   expect(summary, `Violações de acessibilidade em ${page.url()}`).toEqual([]);
 }

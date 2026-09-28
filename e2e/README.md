@@ -17,7 +17,8 @@ cp .env.e2e.example .env.e2e         # e preencher (ver abaixo)
 npm run e2e:audit                    # construções proibidas — antes de cada push
 npm run test:e2e                     # tudo
 npm run test:e2e:public              # só o site público (não precisa de contas)
-npm run test:e2e:backoffice          # login + todos os grupos de papéis
+npm run test:e2e:backoffice          # backoffice só-leitura, todos os grupos de papéis
+npm run test:e2e:write               # fluxos que gravam (staging)
 npm run test:e2e:mobile              # 390×844, toque
 npx playwright show-report           # relatório HTML da última corrida
 ```
@@ -27,37 +28,68 @@ npx playwright show-report           # relatório HTML da última corrida
 | Variável | O quê |
 |---|---|
 | `E2E_PUBLIC_URL` | Site público. Por omissão `https://lf.outsmartis.dev` (DEV). |
-| `E2E_BACKOFFICE_URL` | Backoffice: **sempre uma staging sanitizada**. A suite recusa o DEV (é um dump de produção sem contas de teste). |
-| `E2E_MICROSITE_SLUG` | Slug do microsite do Consultor de teste (na staging). |
-| `E2E_<PAPEL>_EMAIL` / `_PASSWORD` | Conta de teste por papel (lista em `e2e/helpers/env.ts`). **Passwords entre aspas**: um `#` sem aspas começa um comentário no dotenv. |
+| `E2E_BACKOFFICE_URL` | Backoffice **só-leitura**: o DEV, com as contas `e2e+<papel>@invalid.example`. |
+| `E2E_WRITE_URL` | Backoffice de **escrita**: sempre uma staging sanitizada (hoje `lf-staging-authz`). A suite recusa o DEV aqui. |
+| `E2E_MICROSITE_SLUG` | Slug do microsite do Consultor de escrita (na staging). |
+| `E2E_<PAPEL>_EMAIL` / `_PASSWORD` | Conta só-leitura por papel (DEV). Lista dos 21 papéis em `e2e/helpers/env.ts`. |
+| `E2E_WRITE_<PAPEL>_EMAIL` / `_PASSWORD` | Conta de escrita por papel (staging). |
 | `E2E_EXPECT_INSURER` | `0` aceita o painel de erro da seguradora nos simuladores de seguros (staging sem credenciais Real Vida). Por omissão exige resultados. |
 
+**Passwords entre aspas**: um `#` sem aspas começa um comentário no dotenv.
 Papel sem par email/password = os testes desse papel são **saltados** (com a
-razão no relatório), não falham. `E2E_CREDIT_MANAGER_*` é também a conta que
-apaga, pela UI, as leads que a suite cria — sem ela as leads ficam na staging.
+razão no relatório), não falham. `E2E_WRITE_CREDIT_MANAGER_*` é também a conta
+que apaga, pela UI, as leads que a suite cria. Produção (`lfimovida.pt`) é
+recusada em todas as URLs.
 
 ## Onde corre cada coisa (regras de dados)
 
-- **DEV (`E2E_PUBLIC_URL`)**: só páginas públicas e simuladores até aos
-  resultados, com dados falsos. Nunca login. Nunca submeter contactos: no DEV
-  um pedido de contacto cria uma lead num dump de produção e avisa por email
+Decisão do André (28/09): **ler no DEV, gravar na staging.**
+
+- **Site público — DEV (`E2E_PUBLIC_URL`)**: páginas públicas e simuladores
+  até aos resultados, com dados falsos. Nunca submeter contactos: no DEV um
+  pedido de contacto cria uma lead num dump de produção e avisa por email
   pessoas reais (o DEV tem SMTP real).
-- **Staging (`E2E_BACKOFFICE_URL`)**: login por papel, e todos os fluxos que
-  escrevem (leads, microsite, pedido de financiamento, processos). As stagings
-  mandam o email para o log.
+- **Backoffice só-leitura — DEV (`E2E_BACKOFFICE_URL`)**: as páginas de cada
+  papel, a matriz de acesso, as guardas, os links da página inicial, com as
+  contas `e2e+<papel>` (sem clientes nem processos). **A fixture bloqueia
+  qualquer POST/PUT/PATCH/DELETE para o backoffice** e o teste falha com a
+  lista; a auditoria (`e2e:audit`, regra 9) apanha antes de correr um
+  `'POST'`/`'DELETE'`/`setInputFiles` fora de `e2e/regression/write/`.
+- **Backoffice de escrita — staging (`E2E_WRITE_URL`)**: tudo em
+  `e2e/regression/write/` (projecto `write-tests`): leads, microsite,
+  pedidos de contacto, processos, uploads, etapas, atribuições, casas,
+  biblioteca de documentos, login/logout/recuperação. Um teste **declara que
+  grava estando nessa pasta**. As stagings mandam o email para o log.
 - Tudo o que a suite cria tem o prefixo **«E2E »** + carimbo de tempo, emails
   `@invalid.example`, telefones `9100xxxxx` únicos (`e2ePhone()` — o
   LeadCaptureService junta leads do mesmo dono pelo telefone).
 - O aviso de cookies fica respondido com «rejeitar não essenciais» em todos
   os testes: Google Ads / Meta Pixel nunca carregam.
 
+## Contas de teste (`e2e/seed/`)
+
+`e2e/seed/seed-staging.sh <uuid-coolify>` corre `seed-staging-users.php`
+dentro do contentor da app e garante, de forma idempotente, um utilizador
+`e2e+<papel>@invalid.example` por papel pedido (`E2E_SEED_ROLES`, vírgulas ou
+`all`), com o papel e a password (bcrypt por SQL directo: o modelo User recusa
+escritas de password fora das rotas de reset). Nunca toca noutros
+utilizadores; o supervisor de uma conta e2e+ é sempre outra conta e2e+
+(Consultor sob o DDJ, Formando sob o DE, Agente sob o Gestor Imobiliário).
+Recusa produção e o DEV.
+
+Na staging `lf-staging-authz` (uuid `f11fk8vyq1avqaxi7wahp0yu`) as contas de
+escrita são as `dev+N` sanitizadas + e2e+ para CEO, Coordenador Norte/Sul,
+Gestor Imobiliário e um 2.º Agente Imobiliário (ids 399–403).
+
 ## Estrutura
 
 ```
-playwright.config.ts          projectos: setup-<papel>, public-tests, auth-tests,
-                              <grupo>-tests (direcao, escritorio, rede, academia, imobiliario), mobile
+playwright.config.ts          projectos: setup-<papel> e setup-write-<papel>, public-tests,
+                              <grupo>-tests (só-leitura: direcao, escritorio, rede, academia,
+                              imobiliario), write-tests (staging), mobile
 e2e/
-├── auth.setup.ts             login por papel → e2e/.auth/<papel>.json (ignorado)
+├── auth.setup.ts             login por papel e lado → e2e/.auth/[write-]<papel>.json (ignorado)
+├── seed/                     contas e2e+<papel> numa staging (idempotente)
 ├── fixtures/
 │   ├── test.ts               `test` da suite: papel → storageState, cookies, pageErrors
 │   └── pages/                page objects (login, menu da conta)
@@ -77,8 +109,9 @@ e2e/
 ├── smoke/                    access.ts = matriz papel → permitido/recusado; um ficheiro por grupo
 ├── regression/
 │   ├── public/               site público (DEV)
-│   ├── auth/                 login, logout, recuperação, teclado (staging)
-│   ├── rede/ escritorio/ …   fluxos por grupo de papéis (staging)
+│   ├── direcao/ escritorio/ rede/ academia/ imobiliario/
+│   │                         fluxos só-leitura por grupo de papéis (DEV)
+│   ├── write/                TUDO o que grava (staging): auth/, rede/, escritorio/, imobiliario/
 │   └── mobile/
 ├── COVERAGE.md               o que está coberto, por rota e por papel
 └── KNOWN-BUGS.md             `test.fixme` activos, um por problema conhecido
@@ -134,6 +167,11 @@ anterior (não vale para `.only` nem para contas no código).
   assistente por conta (não uses `--repeat-each` nesse ficheiro).
 - **Página em branco com `ERR_NETWORK_CHANGED`** no bundle da app: é a rede da
   máquina (Docker), não a app. `gotoReady` recarrega só nesse caso.
+- **O Formando está sempre em modo de simulação** (MockModeService): o
+  assistente diz «emitida» mas nada é gravado. É por desenho; o teste prova-o.
+- **`ERR_NETWORK_CHANGED` na própria navegação**: a fixture repete o `goto`
+  (até 3×) só com esse erro; um import dinâmico perdido pelo mesmo motivo não
+  conta como erro da página.
 - **Passwords com `#` no `.env.e2e`**: entre aspas.
 
 ## Problemas conhecidos → `test.fixme`
@@ -157,9 +195,9 @@ por caminho recusado (403/404 ou redireccionado para fora), e um teste de
 coerência: todos os links da página inicial do papel têm de estar na matriz —
 um cartão novo obriga a actualizar `access.ts` e `COVERAGE.md`.
 
-Papéis sem conta na staging (hoje: CEO, NorthCoordinator, SouthCoordinator,
-RealEstateManager) têm a matriz marcada «não medida» e são saltados até haver
-conta.
+Além disso, `SETTINGS_OPEN` (mesmo ficheiro) diz, para os 20 papéis com
+sessão, quais das 15 páginas de administração/definições abrem; as outras têm
+de ser recusadas. Só se abrem — nada é gravado.
 
 ## Acrescentar um teste
 

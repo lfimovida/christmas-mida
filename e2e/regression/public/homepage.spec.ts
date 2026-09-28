@@ -21,8 +21,14 @@ test.describe('página inicial pública', () => {
   test('o rodapé leva às páginas legais', async ({ page }) => {
     await gotoReady(page, '/inicio');
     const footer = page.locator('footer');
-    await expect(footer.getByRole('link', { name: 'Política de Privacidade' })).toHaveAttribute('href', /\/politica-privacidade$/);
-    await expect(footer.getByRole('link', { name: 'Condições gerais de utilização' })).toHaveAttribute('href', /\/condicoes-gerais$/);
+    await expect(footer.getByRole('link', { name: 'Política de Privacidade' })).toHaveAttribute(
+      'href',
+      /\/politica-privacidade$/,
+    );
+    await expect(footer.getByRole('link', { name: 'Condições gerais de utilização' })).toHaveAttribute(
+      'href',
+      /\/condicoes-gerais$/,
+    );
     await expect(footer.getByRole('link', { name: 'Cookies', exact: true })).toHaveAttribute('href', /\/cookies$/);
   });
 
