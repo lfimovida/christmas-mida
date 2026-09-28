@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaFilePdf, FaUserTie } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
  * «Processo em Análise de Crédito» — LF-100244 (ecrãs 55 e 56 do XD).
@@ -26,9 +26,15 @@ import { formatEuros } from "@/lib/realEstateProcess";
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 const eur = (v) => formatEuros(v);
 
-export default function CreditAnalysisCard({ process, canManage }) {
+export default function CreditAnalysisCard({ process, constants = {}, canManage }) {
     const credit = process.credit || {};
-    const [collapsed, setCollapsed] = useState(false);
+    // Collapsed until the process reaches «Processo em Análise de Crédito»,
+    // like the F2–F4 cards; a chosen route or an opened credit process opens it
+    // earlier so no work is hidden.
+    const reached = hasReachedStage(process.stage, "Processo em Análise de Crédito", constants.stages || [])
+        || !!credit.mode || !!credit.proposal;
+    const [collapsed, setCollapsed] = useState(!reached);
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [busy, setBusy] = useState(false);
     const [capital, setCapital] = useState("");
 

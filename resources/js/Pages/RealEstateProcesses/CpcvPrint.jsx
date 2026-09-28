@@ -1,5 +1,5 @@
 import { Head } from "@inertiajs/react";
-import { FaArrowLeft, FaExclamationTriangle, FaPrint } from "react-icons/fa";
+import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
 
 /**
  * The CPCV on its own, ready to print or save as PDF — LF-100244.
@@ -13,7 +13,7 @@ import { FaArrowLeft, FaExclamationTriangle, FaPrint } from "react-icons/fa";
  * visible on paper as «[a preencher]», on purpose — a blank line would read as
  * "nothing to add".
  */
-export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [], detail_url }) {
+export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [] }) {
     const missing = sections.flatMap((s) => s.lines).filter((l) => l.missing).length;
 
     return (
@@ -35,10 +35,6 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                             <p className="text-xs text-gray-500">Processo N° {process.number}</p>
                         </div>
                         <div className="flex flex-col sm:flex-row gap-2">
-                            <a href={detail_url} className="w-full sm:w-auto bg-gray-200 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-300 inline-flex items-center justify-center gap-2">
-                                <FaArrowLeft className="w-3 h-3" />
-                                Voltar ao processo
-                            </a>
                             <button
                                 type="button"
                                 onClick={() => window.print()}

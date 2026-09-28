@@ -3,7 +3,7 @@ import axios from "axios";
 import { router } from "@inertiajs/react";
 import { FaArrowDown, FaArrowUp, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
  * «Personaliza o CPCV» — LF-100244 (ecrã 54 do XD).
@@ -31,9 +31,14 @@ const fmt = (v) => {
     return Number.isFinite(Number(v)) ? formatEuros(v) : String(v);
 };
 
-export default function CpcvCard({ process, canManage }) {
+export default function CpcvCard({ process, constants = {}, canManage }) {
     const cpcv = process.cpcv || {};
-    const [collapsed, setCollapsed] = useState(false);
+    // Collapsed until the process reaches «CPCV», like the F2–F4 cards; a deal,
+    // saved clauses or a signed CPCV open it earlier so no work is hidden.
+    const reached = hasReachedStage(process.stage, "CPCV", constants.stages || [])
+        || !!cpcv.deal || (cpcv.clauses || []).length > 0 || !!cpcv.signed;
+    const [collapsed, setCollapsed] = useState(!reached);
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [clauses, setClauses] = useState(cpcv.clauses || []);
     const [saving, setSaving] = useState(false);
     const [brief, setBrief] = useState("");
@@ -180,7 +185,7 @@ export default function CpcvCard({ process, canManage }) {
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <p className="font-extrabold text-primary text-sm sm:text-base">Gerado a partir dos dados do processo</p>
                             {cpcv.print_url && (
-                                <a href={cpcv.print_url} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90">
+                                <a href={cpcv.print_url} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90">
                                     <FaPrint className="w-3 h-3" />Ver CPCV / Imprimir
                                 </a>
                             )}

@@ -276,6 +276,8 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'show'])->name('public.real-estate-property-docs.show');
     Route::post('/documentos-imovel/{token}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'upload'])->name('public.real-estate-property-docs.upload');
     Route::post('/documentos-imovel/{token}/submeter', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'submit'])->name('public.real-estate-property-docs.submit');
+    // LF-100383 — o proprietário remove um ficheiro seu ainda não aceite.
+    Route::delete('/documentos-imovel/{token}/{documentId}', [\App\Http\Controllers\RealEstatePropertyDocsController::class, 'delete'])->whereNumber('documentId')->name('public.real-estate-property-docs.delete');
 
     // ---------------------------------------------- Imobiliário F5 (LF-100244)
 
@@ -895,8 +897,11 @@ Route::middleware('auth')->group(function () {
         // LF-100242 — documentos do imóvel, marketing e avanço automático.
         Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-property-document');
         Route::post('/{id}/documentos-imovel/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'requestPropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('request-property-documents');
-        Route::post('/{id}/documentos-imovel/{documentId}/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('approve-property-document');
-        Route::post('/{id}/documentos-imovel/{documentId}/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('reject-property-document');
+        // LF-100383 — validação por seleção, fecho da ronda e invalidar, como no crédito.
+        Route::post('/{id}/documentos-imovel/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('approve-property-documents');
+        Route::post('/{id}/documentos-imovel/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('reject-property-documents');
+        Route::post('/{id}/documentos-imovel/concluir', [\App\Http\Controllers\RealEstateProcessController::class, 'finalizePropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('finalize-property-documents');
+        Route::post('/{id}/documentos-imovel/{documentId}/invalidar', [\App\Http\Controllers\RealEstateProcessController::class, 'invalidatePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('invalidate-property-document');
         Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
         Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-house-images');
         Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');

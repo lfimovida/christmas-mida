@@ -916,9 +916,9 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
                         {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
-                        <OffersCard process={process} canManage={permissions.canManageOffers} />
-                        <CpcvCard process={process} canManage={permissions.canManageCpcv} />
-                        <CreditAnalysisCard process={process} canManage={permissions.canManageCredit} />
+                        <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
+                        <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />
+                        <CreditAnalysisCard process={process} constants={constants} canManage={permissions.canManageCredit} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />
