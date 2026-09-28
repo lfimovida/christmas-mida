@@ -922,30 +922,30 @@ Route::middleware('auth')->group(function () {
         Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
 
         // ------------------------------------------- propostas (LF-100244)
-        Route::post('/{id}/propostas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeOffer'])->whereNumber('id')->name('store-offer');
-        Route::patch('/{id}/propostas/{offerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOffer'])->whereNumber('id')->whereNumber('offerId')->name('update-offer');
-        Route::post('/{id}/propostas/{offerId}/registar', [\App\Http\Controllers\RealEstateProcessController::class, 'registerOffer'])->whereNumber('id')->whereNumber('offerId')->name('register-offer');
-        Route::post('/{id}/propostas/{offerId}/recusar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectOffer'])->whereNumber('id')->whereNumber('offerId')->name('reject-offer');
-        Route::post('/{id}/propostas/{offerId}/retirar', [\App\Http\Controllers\RealEstateProcessController::class, 'withdrawOffer'])->whereNumber('id')->whereNumber('offerId')->name('withdraw-offer');
-        Route::post('/{id}/propostas/{offerId}/aceitar', [\App\Http\Controllers\RealEstateProcessController::class, 'acceptOffer'])->whereNumber('id')->whereNumber('offerId')->name('accept-offer');
-        Route::post('/{id}/propostas/link', [\App\Http\Controllers\RealEstateProcessController::class, 'createOfferLink'])->whereNumber('id')->name('create-offer-link');
-        Route::delete('/{id}/propostas/link/{linkId}', [\App\Http\Controllers\RealEstateProcessController::class, 'revokeOfferLink'])->whereNumber('id')->whereNumber('linkId')->name('revoke-offer-link');
-        Route::post('/{id}/propostas/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendOfferChoice'])->whereNumber('id')->name('send-offer-choice');
-        Route::post('/{id}/propostas/escolha/registar', [\App\Http\Controllers\RealEstateProcessController::class, 'acknowledgeOfferChoice'])->whereNumber('id')->name('acknowledge-offer-choice');
+        Route::post('/{id}/propostas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-offer');
+        Route::patch('/{id}/propostas/{offerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('offerId')->name('update-offer');
+        Route::post('/{id}/propostas/{offerId}/registar', [\App\Http\Controllers\RealEstateProcessController::class, 'registerOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('offerId')->name('register-offer');
+        Route::post('/{id}/propostas/{offerId}/recusar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('offerId')->name('reject-offer');
+        Route::post('/{id}/propostas/{offerId}/retirar', [\App\Http\Controllers\RealEstateProcessController::class, 'withdrawOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('offerId')->name('withdraw-offer');
+        Route::post('/{id}/propostas/{offerId}/aceitar', [\App\Http\Controllers\RealEstateProcessController::class, 'acceptOffer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('offerId')->name('accept-offer');
+        Route::post('/{id}/propostas/link', [\App\Http\Controllers\RealEstateProcessController::class, 'createOfferLink'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('create-offer-link');
+        Route::delete('/{id}/propostas/link/{linkId}', [\App\Http\Controllers\RealEstateProcessController::class, 'revokeOfferLink'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('linkId')->name('revoke-offer-link');
+        Route::post('/{id}/propostas/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendOfferChoice'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('send-offer-choice');
+        Route::post('/{id}/propostas/escolha/registar', [\App\Http\Controllers\RealEstateProcessController::class, 'acknowledgeOfferChoice'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('acknowledge-offer-choice');
         Route::get('/{id}/propostas/registo', [\App\Http\Controllers\RealEstateProcessController::class, 'downloadOfferRegister'])->whereNumber('id')->name('offer-register');
 
         // ------------------------------------------------ CPCV (LF-100244)
-        Route::post('/{id}/cpcv/clausulas', [\App\Http\Controllers\RealEstateProcessController::class, 'saveCpcvClauses'])->whereNumber('id')->name('save-cpcv-clauses');
-        Route::post('/{id}/cpcv/clausulas/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'draftCpcvClause'])->whereNumber('id')->name('draft-cpcv-clause');
-        Route::post('/{id}/cpcv/assinado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadSignedCpcv'])->whereNumber('id')->name('upload-signed-cpcv');
-        Route::post('/{id}/cpcv/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendCpcvSignatureLink'])->whereNumber('id')->name('request-cpcv');
-        Route::post('/{id}/cpcv/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateCpcvSignature'])->whereNumber('id')->name('validate-cpcv');
+        Route::post('/{id}/cpcv/clausulas', [\App\Http\Controllers\RealEstateProcessController::class, 'saveCpcvClauses'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-cpcv-clauses');
+        Route::post('/{id}/cpcv/clausulas/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'draftCpcvClause'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('draft-cpcv-clause');
+        Route::post('/{id}/cpcv/assinado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadSignedCpcv'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-signed-cpcv');
+        Route::post('/{id}/cpcv/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendCpcvSignatureLink'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('request-cpcv');
+        Route::post('/{id}/cpcv/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateCpcvSignature'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('validate-cpcv');
         Route::get('/{id}/cpcv/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printCpcv'])->whereNumber('id')->name('print-cpcv');
 
         // -------------------------------- análise de crédito (LF-100244)
-        Route::patch('/{id}/credito/via', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCreditMode'])->whereNumber('id')->name('update-credit-mode');
-        Route::post('/{id}/credito/abrir', [\App\Http\Controllers\RealEstateProcessController::class, 'openCreditAnalysis'])->whereNumber('id')->name('open-credit-analysis');
-        Route::post('/{id}/credito/aprovado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadCreditApproval'])->whereNumber('id')->name('upload-credit-approval');
+        Route::patch('/{id}/credito/via', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCreditMode'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-credit-mode');
+        Route::post('/{id}/credito/abrir', [\App\Http\Controllers\RealEstateProcessController::class, 'openCreditAnalysis'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('open-credit-analysis');
+        Route::post('/{id}/credito/aprovado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadCreditApproval'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-credit-approval');
     });
 
     // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
