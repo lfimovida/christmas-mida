@@ -17,6 +17,9 @@
  *                  setInputFiles) fora das zonas de escrita
  *   side           `side:` em test.use — o lado é do projecto
  *   import-escrita import de helpers/write/ fora de regression/write/
+ *   contexto       browser.newContext( fora de regression/write/, helpers/write/
+ *                  e session.helper.ts — um contexto novo herda a sessão do
+ *                  papel e escapa à guarda só-leitura (revisão C, M1)
  * Regras dos TESTES — ficheiros *.spec.ts:
  *   return         return no corpo do teste (também `if (…)` + `return` na
  *                  linha seguinte ou dentro de um bloco if/else/for)
@@ -56,7 +59,14 @@ const SAFETY = [
   { id: 'soft', re: /\.soft\(|=\s*expect\s*;/, allowTag: /@audit-soft-allowed|@audit-allowed/ },
   { id: 'or-true', re: /\|\|\s*true\b/, allowTag: /@audit-allowed/ },
   { id: 'only', re: /\b(test|describe)\.only\(|test\.describe\.only\(/ },
-  { id: 'conta', re: /\b(dev|e2e)\+\w+@/ },
+  // env.ts guarda o email-alvo do teste de arquivo como PIN de identidade
+  // (não é credencial): é o único sítio onde um e2e+… pode estar no código.
+  { id: 'conta', re: /\b(dev|e2e)\+\w+@/, skipIn: [/e2e\/helpers\/env\.ts$/] },
+  {
+    id: 'contexto',
+    re: /\bnewContext\(/,
+    skipIn: [/e2e\/regression\/write\//, /e2e\/helpers\/write\//, /e2e\/helpers\/session\.helper\.ts$/],
+  },
   {
     id: 'escrita',
     re: /['"`](post|put|patch|delete)['"`]|method\s*:\s*['"`](post|put|patch|delete)|\brequest\.(post|put|patch|delete|fetch)\(|\.(post|put|patch)\(\s*['"`/]|setInputFiles\(/i,

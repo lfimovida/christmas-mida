@@ -83,3 +83,14 @@ critérios WCAG 2.1 AA são exigidos já.
   emitida com sucesso!» e nada é gravado — `MockModeService` põe o Formando
   sempre em modo de simulação. É por desenho (o hub avisa «Dados não são
   reais»); fica registado porque a mensagem de sucesso não o diz.
+- **Conta arquivada a meio da sessão sai sem razão**: `User::syncRoles` →
+  `endAllSessions()` apaga as sessões da conta quando passa a Inactive
+  (SESSION_DRIVER=database). No pedido seguinte o utilizador cai no login
+  SEM a frase «O seu user está inativo, contate o suporte» — essa só aparece
+  quando a sessão sobrevive ao arquivo (e aí é o EnsureUserIsActive que a
+  mostra). Nota de produto, sem teste.
+- **Sem confirmação depois de «Arquivar Utilizador»**: o POST
+  `/equipa/{id}/arquivar` devolve o flash «Utilizador arquivado com
+  sucesso!», mas `Staff/Edit.jsx` faz um segundo `router.visit` no onSuccess
+  e nenhuma página mostra o flash: o CEO não vê confirmação. Nota de
+  produto, sem teste.

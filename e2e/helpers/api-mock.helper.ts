@@ -1,6 +1,9 @@
 import { Page } from '@playwright/test';
 
 /**
+ * `fallback()` e não `continue()`: uma rota de página com `continue()` passava
+ * à frente da guarda só-leitura do contexto (revisão C, L6).
+ *
  * Interceptar pedidos para provar estados de erro e de espera sem depender
  * do servidor. Registar ANTES da acção que dispara o pedido.
  */
@@ -15,7 +18,7 @@ export async function mockApiError(
 ): Promise<void> {
   await page.route(urlPattern, async (route) => {
     if (opts.method && route.request().method() !== opts.method.toUpperCase()) {
-      await route.continue();
+      await route.fallback();
       return;
     }
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -33,7 +36,7 @@ export async function mockApiSlow(
     if (!opts.method || route.request().method() === opts.method.toUpperCase()) {
       await new Promise((r) => setTimeout(r, delayMs));
     }
-    await route.continue();
+    await route.fallback();
   });
 }
 

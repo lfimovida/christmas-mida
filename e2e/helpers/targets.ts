@@ -7,7 +7,9 @@
  *   - produção: recusada em qualquer URL (lfimovida.pt, portugalatrabalhar.pt
  *     e subdomínios; IP público e IP tailnet da máquina de produção);
  *   - escrita: SÓ `lf-staging-<nome>.outsmartis.dev` (lista branca);
- *   - só-leitura e público podem ser o DEV (lf.outsmartis.dev).
+ *   - só-leitura: SÓ o DEV ou uma staging (lista branca — é para lá que o
+ *     setup envia as passwords; revisão C, L2);
+ *   - público: qualquer host que não seja produção.
  */
 
 const PROD_DOMAINS = ['lfimovida.pt', 'portugalatrabalhar.pt'];
@@ -60,6 +62,12 @@ export function checkTargets(t: Targets): string[] {
       continue;
     }
     if (isProductionHost(host)) errors.push(`${name} aponta para produção (${host})`);
+  }
+  if (t.backofficeUrl) {
+    const host = hostOf(t.backofficeUrl);
+    if (host !== null && host !== DEV_HOST && !WRITE_HOST.test(host)) {
+      errors.push(`E2E_BACKOFFICE_URL tem de ser o DEV ou uma staging lf-staging-*.outsmartis.dev (é ${host})`);
+    }
   }
   if (t.writeUrl) {
     const host = hostOf(t.writeUrl);

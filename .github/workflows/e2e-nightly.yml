@@ -4,7 +4,8 @@
 # E2E_BACKOFFICE_URL; contas e2e+<papel>, a suite bloqueia escritas); fluxos
 # que gravam na staging sanitizada lf-staging-authz (E2E_WRITE_URL; contas
 # E2E_WRITE_*). URLs em variáveis do repositório, contas em segredos; um
-# papel sem segredo é saltado, não falha. Produção é recusada. Ver e2e/README.md.
+# papel sem segredo FALHA quando está em E2E_REQUIRED_ROLES (`all` por
+# omissão), senão é saltado. Produção é recusada. Ver e2e/README.md.
 name: E2E nocturno
 
 on:
@@ -21,8 +22,10 @@ permissions:
 
 jobs:
   e2e:
-    # Só a partir de main: um workflow_dispatch noutro ramo corria com todos os
-    # segredos e as guardas desse ramo (revisão A do #425, L2).
+    # Guarda contra ENGANOS (disparar a partir de outro ramo), não contra quem
+    # tem escrita: um workflow_dispatch corre a cópia do workflow desse ramo,
+    # que pode tirar este `if`. A protecção real é um GitHub Environment com
+    # regra «só main» a guardar os segredos E2E (revisão C, L1).
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60

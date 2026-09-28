@@ -1,7 +1,7 @@
 import { Browser, BrowserContext, Page } from '@playwright/test';
 import { test, expect } from '../../../fixtures/test';
 import { LoginPage } from '../../../fixtures/pages/login.page';
-import { authFile, credentials, WRITE_URL } from '../../../helpers/env';
+import { authFile, credentials, DEACTIVATION_TARGET_EMAIL, WRITE_URL } from '../../../helpers/env';
 import { gotoReady } from '../../../helpers/wait.helper';
 import { denyOptionalCookies } from '../../../helpers/cookies.helper';
 import { anonymousContext, sessionUserName } from '../../../helpers/session.helper';
@@ -95,6 +95,9 @@ test.describe('Conta arquivada a meio da sessão', () => {
   let restored = false;
 
   test('o Consultor inicia sessão e fica com ela aberta', async ({ browser }) => {
+    // PIN de identidade (revisão C, M3): este teste ARQUIVA a conta — só pode
+    // ser a conta de teste criada pelo seed, nunca a que o ambiente disser.
+    expect(credentials('deactivationTarget', 'write')?.email).toBe(DEACTIVATION_TARGET_EMAIL);
     const session = await loginAsTarget(browser);
     targetCtx = session.ctx;
     targetPage = session.page;
@@ -116,6 +119,8 @@ test.describe('Conta arquivada a meio da sessão', () => {
     await card.getByRole('button', { name: 'Editar' }).click();
     await page.waitForURL(/\/equipa\/\d+\/editar$/);
     editPath = new URL(page.url()).pathname;
+    // Antes de arquivar: a ficha aberta é mesmo a da conta de teste.
+    await expect(page.locator('input#email')).toHaveValue(DEACTIVATION_TARGET_EMAIL);
 
     // O confirm() nativo; a resposta que interessa é a do GET para onde o POST redirecciona.
     let confirmText = '';

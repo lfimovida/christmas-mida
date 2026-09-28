@@ -40,7 +40,7 @@
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
 | Coordenadora Administrativa → Consultor | biblioteca: carrega PDF atribuído ao Consultor → ele vê-o → apaga → desaparece para os dois | `write/escritorio/documents-library.spec.ts` |
 | Agente / Gestor Imobiliário | o Agente cria uma casa (pendente); a Gestão vê-a; casa de OUTRO agente não aparece ao Agente; a Gestão apaga | `write/imobiliario/houses.spec.ts` |
-| Consultor, conta inactiva | login, password errada, conta inactiva recusada, teclado, logout, recuperação de password; arquivo a meio da sessão (`write/auth/deactivation.spec.ts`: EnsureUserIsActive termina a sessão aberta) (+ B1/B2/C1/C3/G9 test.fail) | `write/auth/login.spec.ts` |
+| Consultor, conta inactiva | login, password errada, conta inactiva recusada, teclado, logout, recuperação de password; arquivo a meio da sessão (`write/auth/deactivation.spec.ts`: a sessão aberta acaba e o login seguinte é recusado; com SESSION_DRIVER=database quem a termina é `User::syncRoles` → `endAllSessions`, por isso o middleware EnsureUserIsActive em si só é provado pelo teste PHP `tests/Feature/InactiveUserSessionTest.php`) (+ B1/B2/C1/C3/G9 test.fail) | `write/auth/login.spec.ts` |
 
 ## Só-leitura — DEV (projectos `<grupo>-tests`; a fixture bloqueia escritas)
 

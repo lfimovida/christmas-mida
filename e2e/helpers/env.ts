@@ -197,13 +197,27 @@ export function requiredRoles(): Set<string> {
   const raw = (process.env.E2E_REQUIRED_ROLES ?? '').trim();
   if (!raw) return new Set();
   if (raw === 'all') return new Set(ROLES.map((r) => r.key));
-  return new Set(
-    raw
-      .split(',')
-      .map((x) => x.trim())
-      .filter(Boolean),
-  );
+  const keys = raw
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  // Chave desconhecida (ex.: o nome do papel, «Consultant», em vez da chave
+  // «consultant») não pode passar em silêncio a exigir nada (revisão C, L5).
+  const unknown = keys.filter((k) => !ROLES.some((r) => r.key === k));
+  if (unknown.length > 0) {
+    throw new Error(
+      `E2E_REQUIRED_ROLES com chaves desconhecidas: ${unknown.join(', ')} (ver ROLES em e2e/helpers/env.ts)`,
+    );
+  }
+  return new Set(keys);
 }
+
+/**
+ * PIN de identidade do teste de arquivo (write/auth/deactivation.spec.ts): a
+ * conta que ele arquiva TEM de ser esta — criada pelo seed, sem mais nada
+ * associado. Não é credencial (a password vem do ambiente). Revisão C, M3.
+ */
+export const DEACTIVATION_TARGET_EMAIL = 'e2e+desactivar@invalid.example';
 
 export function credentials(key: RoleKey, side: Side = 'read'): { email: string; password: string } | null {
   const def = roleDef(key);
@@ -257,6 +271,7 @@ export function backofficeUrl(p = '/'): string {
  */
 export function assertSafeTargets(): void {
   const errors = checkTargets({ publicUrl: PUBLIC_URL, backofficeUrl: BACKOFFICE_URL, writeUrl: WRITE_URL });
+  // Também valida as chaves de E2E_REQUIRED_ROLES logo à partida.
   if (requiredRoles().size > 0) {
     if (!BACKOFFICE_URL) errors.push('E2E_REQUIRED_ROLES definido mas falta E2E_BACKOFFICE_URL');
     if (!WRITE_URL) errors.push('E2E_REQUIRED_ROLES definido mas falta E2E_WRITE_URL');

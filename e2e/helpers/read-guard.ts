@@ -12,18 +12,21 @@ import { APIRequestContext, BrowserContext } from '@playwright/test';
  */
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-function sameOrigin(url: string, origin: string): boolean {
+// Compara por HOSTNAME, não por origem: `http://` no host do backoffice (que
+// o Traefik redirecciona com 307, mantendo o método) também é apanhado
+// (revisão C do #425, M1).
+function sameHost(url: string, host: string): boolean {
   try {
-    return new URL(url).origin === origin;
+    return new URL(url).hostname === host;
   } catch {
     return false;
   }
 }
 
 export async function guardReadOnlyContext(context: BrowserContext, backofficeUrl: string, blocked: string[]) {
-  const origin = new URL(backofficeUrl).origin;
+  const host = new URL(backofficeUrl).hostname;
   await context.route(
-    (url) => url.origin === origin,
+    (url) => url.hostname === host,
     async (route) => {
       const req = route.request();
       if (SAFE.has(req.method())) {
@@ -34,12 +37,12 @@ export async function guardReadOnlyContext(context: BrowserContext, backofficeUr
       }
     },
   );
-  guardRequestContext(context.request, origin, blocked);
+  guardRequestContext(context.request, backofficeUrl, blocked);
 }
 
 /** Envolve os métodos de escrita de um APIRequestContext (in place). */
 export function guardRequestContext(request: APIRequestContext, backofficeUrlOrOrigin: string, blocked: string[]) {
-  const origin = new URL(backofficeUrlOrOrigin).origin;
+  const host = new URL(backofficeUrlOrOrigin).hostname;
   const target = request as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   const refuse = (method: string, url: string) => {
     blocked.push(`${method} ${url} (APIRequestContext)`);
@@ -50,16 +53,20 @@ export function guardRequestContext(request: APIRequestContext, backofficeUrlOrO
     target[method] = (url: unknown, ...rest: unknown[]) => {
       // URL relativo resolve para o baseURL — que no lado só-leitura é o backoffice.
       const u = String(url);
-      if (!/^https?:/i.test(u) || sameOrigin(u, origin)) refuse(method.toUpperCase(), u);
+      if (!/^https?:/i.test(u) || sameHost(u, host)) refuse(method.toUpperCase(), u);
       return original(url, ...rest);
     };
   }
   const originalFetch = target.fetch.bind(request);
   target.fetch = (urlOrRequest: unknown, options?: unknown) => {
-    const method = String((options as { method?: string } | undefined)?.method ?? 'GET').toUpperCase();
-    const u =
-      typeof urlOrRequest === 'string' ? urlOrRequest : String((urlOrRequest as { url?: () => string }).url?.());
-    if (!SAFE.has(method) && (!/^https?:/i.test(u) || sameOrigin(u, origin))) refuse(method, u);
+    // Um Request capturado traz o SEU método: `fetch(pedidoPOST)` sem
+    // options.method reenvia um POST (revisão C, M2).
+    const captured = typeof urlOrRequest === 'string' ? null : (urlOrRequest as { url(): string; method(): string });
+    const method = String(
+      (options as { method?: string } | undefined)?.method ?? (captured ? captured.method() : 'GET'),
+    ).toUpperCase();
+    const u = captured ? captured.url() : String(urlOrRequest);
+    if (!SAFE.has(method) && (!/^https?:/i.test(u) || sameHost(u, host))) refuse(method, u);
     return originalFetch(urlOrRequest, options);
   };
 }

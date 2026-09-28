@@ -65,3 +65,18 @@ test('produção é recusada em qualquer URL', () => {
   }
   assert.equal(isProductionHost('notlfimovida.pt'), false);
 });
+
+test('só-leitura: só o DEV ou uma staging (é para lá que vão as passwords)', () => {
+  const refusedAsRead = (backofficeUrl: string) =>
+    checkTargets({ publicUrl: '', backofficeUrl, writeUrl: '' }).length > 0;
+  assert.equal(refusedAsRead(DEV), false);
+  assert.equal(refusedAsRead(STAGING), false);
+  for (const url of [
+    'http://f11fk8vyq1avqaxi7wahp0yu.65.108.142.178.sslip.io',
+    'https://lf-seguros-prod.tail574592.ts.net',
+    'http://[2a01:4f8::1]',
+    'https://evil.example',
+  ]) {
+    assert.equal(refusedAsRead(url), true, url);
+  }
+});
