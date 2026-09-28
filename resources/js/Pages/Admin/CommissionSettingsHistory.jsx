@@ -2,6 +2,8 @@ import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { useEffect, useRef, useState } from "react";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // -------------------------------------------------------
 // Label maps
@@ -164,7 +166,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                 <select
                                     value={category}
                                     onChange={(e) => setCategory(e.target.value)}
-                                    className="border border-neutral-200 rounded-lg px-3 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                                    className={cn(fieldClass(), "pr-10")}
                                 >
                                     <option value="">Todas</option>
                                     {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
@@ -177,7 +179,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                 <select
                                     value={role}
                                     onChange={(e) => setRole(e.target.value)}
-                                    className="border border-neutral-200 rounded-lg px-3 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                                    className={cn(fieldClass(), "pr-10")}
                                 >
                                     <option value="">Todos</option>
                                     {Object.entries(ROLE_LABELS).map(([k, v]) => (

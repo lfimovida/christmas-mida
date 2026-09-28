@@ -9,6 +9,8 @@ import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function RealEstate({ settings, statistics, houses }) {
     // «Fala connosco» goes to the real-estate team's WhatsApp, the same number
@@ -524,7 +526,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <select
                                                 value={location}
                                                 onChange={(e) => setLocation(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -549,7 +551,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <select
                                                 value={propertyType}
                                                 onChange={(e) => setPropertyType(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -576,7 +578,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={priceRange}
                                                     onChange={(e) => setPriceRange(e.target.value)}
-                                                    className="w-full lg:flex-1 px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white lg:min-w-[180px]"
+                                                    className={cn(fieldClass({ size: "lg" }), "pr-10 w-full lg:flex-1 lg:min-w-[180px]")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -746,7 +748,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.listingType || searchTab}
                                                     onChange={(e) => handleSidebarFilterChange('listingType', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -768,7 +770,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.location}
                                                     onChange={(e) => handleSidebarFilterChange('location', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -793,7 +795,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.propertyType}
                                                     onChange={(e) => handleSidebarFilterChange('propertyType', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -825,7 +827,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 placeholder="Ex: 150.000"
                                                                 value={getFormattedPrice(sidebarFilters.minPrice)}
                                                                 onChange={(e) => handlePriceInputChange('minPrice', e.target.value)}
-                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                                className={cn(fieldClass(), "w-full pr-8")}
                                                             />
                                                             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
@@ -838,7 +840,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 placeholder="Ex: 500.000"
                                                                 value={getFormattedPrice(sidebarFilters.maxPrice)}
                                                                 onChange={(e) => handlePriceInputChange('maxPrice', e.target.value)}
-                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                                className={cn(fieldClass(), "w-full pr-8")}
                                                             />
                                                             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
@@ -860,14 +862,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minBedrooms}
                                                         onChange={(e) => handleSidebarFilterChange('minBedrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxBedrooms}
                                                         onChange={(e) => handleSidebarFilterChange('maxBedrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -883,14 +885,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minBathrooms}
                                                         onChange={(e) => handleSidebarFilterChange('minBathrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxBathrooms}
                                                         onChange={(e) => handleSidebarFilterChange('maxBathrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -906,14 +908,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minArea}
                                                         onChange={(e) => handleSidebarFilterChange('minArea', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxArea}
                                                         onChange={(e) => handleSidebarFilterChange('maxArea', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -929,7 +931,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         const value = e.target.value === "all" ? null : e.target.value === "yes";
                                                         handleSidebarFilterChange('priceDrop', value);
                                                     }}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                 >
                                                     <option value="all">Todos</option>
                                                     <option value="yes">Apenas com descida</option>

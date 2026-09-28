@@ -2,6 +2,8 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const STATUS_META = {
     active: { label: "Ativo", className: "bg-green-100 text-green-800" },
@@ -119,12 +121,12 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                                 placeholder="Pesquisar por email ou nome"
-                                className="flex-1 px-4 py-2 rounded-lg border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "flex-1")}
                             />
                             <select
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value)}
-                                className="px-4 py-2 rounded-lg border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "pr-10")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="active">Ativos</option>

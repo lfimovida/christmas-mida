@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
     const { flash } = usePage().props;
@@ -88,7 +90,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                             <select
                                 value={tipo}
                                 onChange={(e) => setTipo(e.target.value)}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os tipos</option>
                                 <option value="consultor">Consultor</option>
@@ -98,7 +100,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                             <select
                                 value={estado}
                                 onChange={(e) => setEstado(e.target.value)}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="ativos">Ativos</option>
                                 <option value="arquivados">Arquivados</option>

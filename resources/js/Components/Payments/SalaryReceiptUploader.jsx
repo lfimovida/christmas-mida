@@ -6,6 +6,8 @@ import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, Md
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SalaryReceiptUploader({
     salaryPaymentId,
@@ -277,7 +279,7 @@ export default function SalaryReceiptUploader({
                             step="0.01"
                             value={receiptAmount}
                             onChange={(e) => setReceiptAmount(e.target.value)}
-                            className="w-full border rounded-lg px-3 py-2"
+                            className={cn(fieldClass(), "w-full")}
                             placeholder="0.00"
                             required
                             autoFocus

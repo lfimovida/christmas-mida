@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { BiX } from 'react-icons/bi';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, candidates, filters, isReadOnly = false }) {
     const [search, setSearch] = useState(filters?.search || '');
@@ -101,7 +103,7 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                             <select
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value)}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="pending">Candidato pendente</option>

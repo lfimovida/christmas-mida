@@ -18,6 +18,8 @@ import {
     Percent
 } from 'lucide-react';
 import { COMMISSION_STATUS_TONE, statusBadge, statusSurface } from "@/lib/statusStyles";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const getMonthName = (month) => {
     const months = [
@@ -201,7 +203,7 @@ export default function CEODebugCommissionList({
                                         handleFilterChange({ search: val });
                                     }, 500);
                                 }}
-                                className="w-full pl-10 pr-4 py-2 border rounded-lg"
+                                className={cn(fieldClass(), "w-full pl-10 pr-4")}
                             />
                         </div>
 
@@ -211,7 +213,7 @@ export default function CEODebugCommissionList({
                             <select
                                 value={filters.user_id ? String(filters.user_id) : ''}
                                 onChange={(e) => handleFilterChange({ user_id: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 <option value="">Todos</option>
                                 {users.map(user => (

@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, classes, isTrainer = false, isAcademyDirector = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
@@ -85,7 +87,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                             <select
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value)}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="scheduled">Agendada</option>
@@ -96,7 +98,7 @@ export default function Index({ auth, classes, isTrainer = false, isAcademyDirec
                             <select
                                 value={tipo}
                                 onChange={(e) => setTipo(e.target.value)}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os tipos</option>
                                 <option value="consultor">Consultor</option>

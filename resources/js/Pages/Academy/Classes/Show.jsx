@@ -6,6 +6,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false, canEdit = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
@@ -205,7 +207,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 value={traineeSearch}
                                                 onChange={(e) => setTraineeSearch(e.target.value)}
                                                 placeholder="Pesquisar por nome ou email..."
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500 mb-2"
+                                                className={cn(fieldClass(), "w-full mb-2")}
                                             />
 
                                             {/* Contador + atalhos */}

@@ -650,7 +650,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                     <select
                                         value={editData.role_name || ''}
                                         onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                        className="w-full border rounded-full px-2 py-1"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione...</option>
                                         {roleOptions.map(opt => (
@@ -663,7 +663,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.start_date || ''}
                                         onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                        className="w-full border rounded-full px-2 py-1"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                 </td>
                                 <td className="px-4 py-3">
@@ -671,7 +671,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.end_date || ''}
                                         onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                        className="w-full border rounded-full px-2 py-1"
+                                        className={cn(fieldClass(), "w-full")}
                                         placeholder="Deixe vazio se atual"
                                     />
                                 </td>
@@ -706,7 +706,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                             <select
                                                 value={editData.role_name || ''}
                                                 onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                                className="w-full border rounded-full px-2 py-1"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 {roleOptions.map(opt => (
                                                     <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -718,7 +718,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.start_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                                className="w-full border rounded-full px-2 py-1"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </td>
                                         <td className="px-4 py-3">
@@ -726,7 +726,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.end_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                                className="w-full border rounded-full px-2 py-1"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </td>
                                         <td className="px-4 py-3">{entry.changed_by || '-'}</td>

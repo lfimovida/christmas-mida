@@ -6,6 +6,8 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Débito aproximado do ficheiro (Mbit/s) a partir do tamanho e da duração. Um
 // vídeo de formação a 10 Mbit/s (o "Tomar 2_1.mp4" de teste: 101 MB para 82 s)
@@ -197,7 +199,7 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
                                     id="tipo"
                                     value={data.tipo}
                                     onChange={(e) => setData('tipo', e.target.value)}
-                                    className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                    className={cn(fieldClass(), "pr-10 mt-1 w-full")}
                                     required
                                 >
                                     <option value="consultor">Consultor</option>
@@ -213,7 +215,7 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
                                     id="descricao"
                                     value={data.descricao}
                                     onChange={(e) => setData('descricao', e.target.value)}
-                                    className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-lg shadow-sm"
+                                    className={cn(fieldClass({ multiline: true }), "mt-1 w-full")}
                                     rows={3}
                                 />
                                 <InputError message={errors.descricao} className="mt-2" />
@@ -335,7 +337,7 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
                                                             id={`video_section_${index}`}
                                                             value={video.section_key || ''}
                                                             onChange={(e) => updateVideo(index, 'section_key', e.target.value)}
-                                                            className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                                            className={cn(fieldClass(), "pr-10 mt-1 w-full")}
                                                         >
                                                             <option value="">— Sem secção (Geral) —</option>
                                                             {data.sections.map((s, si) => (

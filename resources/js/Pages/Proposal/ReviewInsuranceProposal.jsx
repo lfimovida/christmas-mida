@@ -484,7 +484,7 @@ export default function ReviewInsuranceProposal({
                                 placeholder="Indique o motivo do cancelamento..."
                                 rows={3}
                                 maxLength={1000}
-                                className="w-full rounded-lg border border-neutral-200 p-3 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
+                                className={cn(fieldClass({ multiline: true }), "w-full resize-none")}
                                 disabled={isProcessingAction}
                             />
                         </div>

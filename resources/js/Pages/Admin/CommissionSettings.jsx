@@ -6,6 +6,8 @@ import { handleToast } from "@/Components/toast";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // -------------------------------------------------------
 // Helpers
@@ -109,7 +111,7 @@ const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", bla
                             onChange(canonical);
                         }
                     }}
-                    className="w-32 border border-neutral-200 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                    className={cn(fieldClass(), "w-32")}
                 />
                 {suffix && <span className="text-xs text-neutral-600">{suffix}</span>}
             </div>
@@ -245,14 +247,14 @@ const TierEditor = ({ tiers, onChange }) => {
                         type="number"
                         value={threshold}
                         onChange={(e) => handleTierChange(idx, "threshold", e.target.value)}
-                        className="border border-neutral-200 rounded-lg px-2 py-1.5 text-sm"
+                        className={fieldClass()}
                         placeholder="Ex: 1000"
                     />
                     <input
                         type="number"
                         value={reward}
                         onChange={(e) => handleTierChange(idx, "reward", e.target.value)}
-                        className="border border-neutral-200 rounded-lg px-2 py-1.5 text-sm"
+                        className={fieldClass()}
                         placeholder="Ex: 100"
                     />
                     <button
@@ -669,7 +671,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                         <select
                                             value={newGcException.user_id}
                                             onChange={(e) => setNewGcException((p) => ({ ...p, user_id: e.target.value }))}
-                                            className="border border-neutral-200 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary min-w-56"
+                                            className={cn(fieldClass(), "pr-10 min-w-56")}
                                         >
                                             <option value="">Selecionar…</option>
                                             {gcCandidates.map((u) => (
@@ -735,7 +737,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     value={changeReason}
                                     onChange={(e) => setChangeReason(e.target.value)}
                                     placeholder="Razão da alteração (opcional)"
-                                    className="flex-1 max-w-md border border-neutral-200 rounded-lg px-3 py-1.5 text-sm"
+                                    className={cn(fieldClass(), "flex-1 max-w-md")}
                                 />
                             </div>
                             <div className="flex items-center gap-3">

@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/Components/ui/card';
 import { Button } from '@/Components/ui/button';
 import { formatarCurrency } from '@/lib/format-currency';
 import { ArrowLeft, TrendingDown, AlertCircle, Pencil, Wallet } from 'lucide-react';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -278,7 +280,7 @@ export default function CancellationDebt({
                                             min="0"
                                             value={editDebt}
                                             onChange={(e) => setEditDebt(e.target.value)}
-                                            className="w-full border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary"
+                                            className={cn(fieldClass(), "w-full")}
                                         />
                                         <p className="text-xs text-neutral-600 mt-1">Substitui a entrada `imported` no ledger.</p>
                                     </div>
@@ -292,7 +294,7 @@ export default function CancellationDebt({
                                             min="0"
                                             value={editRetention}
                                             onChange={(e) => setEditRetention(e.target.value)}
-                                            className="w-full border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary"
+                                            className={cn(fieldClass(), "w-full")}
                                         />
                                         <p className="text-xs text-neutral-600 mt-1">Atualiza users.opening_retention_fund.</p>
                                     </div>
@@ -342,7 +344,7 @@ export default function CancellationDebt({
                                     min="0.01"
                                     value={amount}
                                     onChange={e => setAmount(e.target.value)}
-                                    className="w-full border rounded-lg px-3 py-2"
+                                    className={cn(fieldClass(), "w-full")}
                                     placeholder="0.00"
                                 />
                             </div>
@@ -351,7 +353,7 @@ export default function CancellationDebt({
                                 <textarea
                                     value={description}
                                     onChange={e => setDescription(e.target.value)}
-                                    className="w-full border rounded-lg px-3 py-2"
+                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                     rows={2}
                                     placeholder="Abate manual do fundo de retenção"
                                 />

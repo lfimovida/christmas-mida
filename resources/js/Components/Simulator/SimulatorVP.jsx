@@ -23,6 +23,8 @@ import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
 import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -855,7 +857,7 @@ export default function SimulatorVP({
                                                 name="risk52Value"
                                                 value={formData.risk52Value || ''}
                                                 onChange={handleInputChange}
-                                                className="bg-neutral-100 text-primary p-4 font-semibold w-full rounded-lg"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Selecione %</option>
                                                 {getValidRisk52Codes().map((code) => {

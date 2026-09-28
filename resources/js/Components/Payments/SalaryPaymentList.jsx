@@ -9,6 +9,8 @@ import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
 import { COMMISSION_STATUS_TONE, statusBadge, statusSurface } from "@/lib/statusStyles";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const getMonthName = (month) => {
     const months = [
@@ -234,7 +236,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                             <select
                                 value={filters.is_paid}
                                 onChange={(e) => setFilters({ ...filters, is_paid: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 <option value="">Todos</option>
                                 <option value="true">Pagos</option>
@@ -321,7 +323,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                         });
                                                     }
                                                 }}
-                                                className="w-full border rounded-lg px-3 py-2 text-sm mt-2"
+                                                className={cn(fieldClass({ multiline: true }), "w-full mt-2")}
                                                 rows={3}
                                                 placeholder="Adicionar notas..."
                                             />
@@ -350,7 +352,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                     });
                                                 }
                                             }}
-                                            className="w-full border rounded-lg px-3 py-2 text-sm"
+                                            className={cn(fieldClass({ multiline: true }), "w-full")}
                                             rows={2}
                                             placeholder="Adicionar notas..."
                                         />
@@ -395,7 +397,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                             <select
                                 value={createForm.month}
                                 onChange={(e) => setCreateForm({ ...createForm, month: parseInt(e.target.value) })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 {Array.from({ length: 12 }, (_, i) => i + 1).map(month => (
                                     <option key={month} value={month}>
@@ -410,7 +412,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                 type="number"
                                 value={createForm.year}
                                 onChange={(e) => setCreateForm({ ...createForm, year: parseInt(e.target.value) })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "w-full")}
                                 min="2000"
                                 max="2100"
                             />
@@ -435,7 +437,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                         setCreateForm({ ...createForm, amount: num.toFixed(2) });
                                     }
                                 }}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "w-full")}
                                 placeholder="0.00"
                                 required
                             />
@@ -446,7 +448,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                             <textarea
                                 value={createForm.notes}
                                 onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                 rows={3}
                                 placeholder="Notas opcionais..."
                             />

@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown, BiX } from "react-icons/bi";
 import InputError from "./InputError";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SearchableMultiSelect({
     options = [],
@@ -180,7 +182,7 @@ export default function SearchableMultiSelect({
                                 placeholder="Pesquisar utilizadores..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                className={cn(fieldClass(), "w-full")}
                                 onClick={(e) => e.stopPropagation()}
                             />
                         </div>

@@ -12,6 +12,8 @@ import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Show({ auth, schedule, classes, modules, trainers, trainees, documents = [], enrollments = [], isTrainer = false, isAcademyDirector = false }) {
     const [isEditing, setIsEditing] = useState(false);
@@ -401,7 +403,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 value={data.class_id}
                                                 onChange={(e) => setData('class_id', e.target.value)}
                                                 required
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="">Selecionar Turma</option>
                                                 {classes?.map((classItem) => (
@@ -416,7 +418,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 value={data.module_id}
                                                 onChange={(e) => setData('module_id', e.target.value)}
                                                 required
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="">Selecionar Módulo</option>
                                                 {modules?.map((module) => (
@@ -431,7 +433,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                             <select
                                                 value={String(data.document_id || '')}
                                                 onChange={(e) => setData('document_id', e.target.value)}
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="">Sem documento</option>
                                                 {documents?.map((doc) => (
@@ -452,7 +454,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                             <select
                                                 value={data.formador_id}
                                                 onChange={(e) => setData('formador_id', e.target.value)}
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="">Sem formador</option>
                                                 {trainers?.map((trainer) => (
@@ -469,7 +471,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                             <select
                                                 value={data.trainee_id}
                                                 onChange={(e) => setData('trainee_id', e.target.value)}
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="">Sem formando</option>
                                                 {trainees?.map((trainee) => (
@@ -747,7 +749,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                         <select
                                                             value={responsibleBySession[session.id] || ''}
                                                             onChange={(e) => setResponsibleFor(session.id, e.target.value)}
-                                                            className="block w-full sm:w-80 border-neutral-200 rounded-full shadow-sm focus:border-primary focus:ring-primary"
+                                                            className={cn(fieldClass(), "pr-10 w-full sm:w-80")}
                                                         >
                                                             <option value="">— Sem responsável —</option>
                                                             {trainers.map((trainer) => (
@@ -827,7 +829,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                                                         Falta justificada
                                                                                     </label>
                                                                                     {justifyFor(session.id, traineeId).justified && (
-                                                                                        <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className="w-full max-w-xs rounded-full border-neutral-200 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                                                                        <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className={cn(fieldClass(), "w-full max-w-xs")} />
                                                                                     )}
                                                                                     {justifyFor(session.id, traineeId).justified && (
                                                                                         <p className="text-xs text-neutral-600 text-center">Ao guardar, o formando é movido para a próxima formação.</p>
@@ -861,7 +863,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                                             Falta justificada
                                                                         </label>
                                                                         {justifyFor(session.id, traineeId).justified && (
-                                                                            <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className="w-full rounded-full border-neutral-200 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                                                            <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className={cn(fieldClass(), "w-full")} />
                                                                         )}
                                                                         {justifyFor(session.id, traineeId).justified && (
                                                                             <p className="text-xs text-neutral-600">Ao guardar, o formando é movido para a próxima formação.</p>

@@ -14,6 +14,8 @@ import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 import PhoneInput from '@/Components/PhoneInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const DOCUMENT_TYPES = [
     { key: 'cc_frente', label: 'CC Frente', required: true },
@@ -1069,7 +1071,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 value={newNote}
                                                 onChange={(e) => setNewNote(e.target.value)}
                                                 placeholder="Escreva uma nota sobre este candidato..."
-                                                className="w-full border border-neutral-200 rounded-lg p-3 text-sm resize-none focus:ring-primary focus:border-primary"
+                                                className={cn(fieldClass({ multiline: true }), "w-full resize-none")}
                                                 rows={3}
                                             />
                                             <div className="flex justify-end">

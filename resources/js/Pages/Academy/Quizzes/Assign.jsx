@@ -4,6 +4,8 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Assign({ auth, quiz, classes, trainees }) {
     // Detect if we're in the trainer context based on URL
@@ -233,7 +235,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                         value={data.class_id}
                                         onChange={(e) => setData('class_id', e.target.value)}
                                         required
-                                        className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione uma turma</option>
                                         {classes?.map((classItem) => (
@@ -279,7 +281,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                                     setData('trainee_ids', uniqueSelected);
                                                 }}
                                                 required
-                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500 min-h-[150px]"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 {trainees.map((trainee) => {
                                             // Check if trainee is already assigned
@@ -316,7 +318,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                         type="date"
                                         value={data.available_from}
                                         onChange={(e) => setData('available_from', e.target.value)}
-                                        className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                     <p className="text-xs text-neutral-600 mt-1">Deixe vazio para disponibilizar imediatamente</p>
                                     <InputError message={errors.available_from} />
@@ -330,7 +332,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                         type="date"
                                         value={data.available_until}
                                         onChange={(e) => setData('available_until', e.target.value)}
-                                        className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                     <InputError message={errors.available_until} />
                                 </div>

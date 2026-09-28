@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { IoMdArrowDropdown } from "react-icons/io";
 import { FiSearch } from "react-icons/fi";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const SimpleDropdown = ({
     text,
@@ -99,7 +101,7 @@ const SimpleDropdown = ({
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                     placeholder={searchPlaceholder}
-                                    className="w-full pl-9 pr-3 py-2 text-sm border border-neutral-200 rounded-full focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                    className={cn(fieldClass(), "w-full pl-9 pr-3")}
                                 />
                             </div>
                         </div>

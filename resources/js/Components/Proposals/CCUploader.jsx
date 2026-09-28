@@ -6,6 +6,8 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
 // responde com uma página Inertia. Se o pedido fica sem resposta (rede caiu a
@@ -837,7 +839,7 @@ export default function CCUploader({
                             setBackFile(null);
                             setSingleFile(null);
                         }}
-                        className="text-sm border border-neutral-200 rounded-full px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary disabled:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-600"
+                        className={cn(fieldClass(), "pr-10")}
                         disabled={hasAnyUpload} // Lock while any file is uploaded — remove first to switch type
                     >
                         {documentTypes.map((type) => (

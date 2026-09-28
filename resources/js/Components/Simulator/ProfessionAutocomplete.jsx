@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown } from "react-icons/bi";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function ProfessionAutocomplete({
     options = [],
@@ -108,7 +110,7 @@ export default function ProfessionAutocomplete({
                                 placeholder="Digite para pesquisar profissão..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "w-full")}
                                 onClick={(e) => e.stopPropagation()}
                             />
                         </div>

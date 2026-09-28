@@ -1,6 +1,8 @@
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SimulationsIndex({ auth, simulations, activeTab = 'my', canAssign = false, users = [] }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
@@ -107,7 +109,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                                     {assigningId === simulation.id ? (
                                         <div className="flex items-center gap-2">
                                             <select
-                                                className="text-sm border rounded-full px-2 py-1"
+                                                className={cn(fieldClass(), "pr-10")}
                                                 defaultValue={simulation.assigned_id || ''}
                                                 onChange={(e) => handleAssign(simulation.id, e.target.value)}
                                             >

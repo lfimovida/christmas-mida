@@ -8,6 +8,8 @@ import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Stable client-side id for questions. New questions have no DB id, so matching
 // the edited question by `id` made `undefined === undefined` true for every
@@ -69,7 +71,7 @@ function QuestionItem({
                         <textarea
                             value={localQuestion.pergunta || ''}
                             onChange={(e) => setLocalQuestion({ ...localQuestion, pergunta: e.target.value })}
-                            className="w-full rounded-lg border-neutral-200 shadow-sm"
+                            className={cn(fieldClass({ multiline: true }), "w-full")}
                             rows={2}
                             required
                         />
@@ -81,7 +83,7 @@ function QuestionItem({
                         <select
                             value={localQuestion.tipo || 'multiple_choice'}
                             onChange={(e) => handleTypeChange(e.target.value, localQuestion, setLocalQuestion)}
-                            className="w-full rounded-full border-neutral-200 shadow-sm"
+                            className={cn(fieldClass(), "pr-10 w-full")}
                         >
                             <option value="multiple_choice">Escolha Múltipla</option>
                             <option value="true_false">Verdadeiro/Falso</option>
@@ -96,7 +98,7 @@ function QuestionItem({
                             type="number"
                             value={localQuestion.pontuacao || 10}
                             onChange={(e) => setLocalQuestion({ ...localQuestion, pontuacao: parseFloat(e.target.value) || 10 })}
-                            className="w-full rounded-full border-neutral-200 shadow-sm"
+                            className={cn(fieldClass(), "w-full")}
                             min="1"
                             step="0.5"
                             required
@@ -146,7 +148,7 @@ function QuestionItem({
                             <select
                                 value={localQuestion.section_id || ''}
                                 onChange={(e) => setLocalQuestion({ ...localQuestion, section_id: parseInt(e.target.value) })}
-                                className="w-full rounded-full border-neutral-200 shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                                 required
                             >
                                 <option value="">Selecione uma secção</option>
@@ -175,7 +177,7 @@ function QuestionItem({
                                                         type="text"
                                                         value={opt.opcao || ''}
                                                         onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
-                                                        className="flex-1 rounded-full border-neutral-200 shadow-sm bg-white"
+                                                        className={cn(fieldClass(), "flex-1")}
                                                         placeholder="Outro (especifique)"
                                                     />
                                                 </div>
@@ -193,7 +195,7 @@ function QuestionItem({
                                                     type="text"
                                                     value={opt.opcao || ''}
                                                     onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
-                                                    className="flex-1 rounded-full border-neutral-200 shadow-sm"
+                                                    className={cn(fieldClass(), "flex-1")}
                                                     placeholder={`Opção ${i + 1}`}
                                                 />
                                                 <label className="flex items-center gap-1 cursor-pointer">
@@ -393,7 +395,7 @@ function SectionItem({
                                         type="text"
                                         value={localSection.titulo || ''}
                                         onChange={(e) => setLocalSection({ ...localSection, titulo: e.target.value })}
-                                        className="w-full rounded-full border-neutral-200 shadow-sm text-base sm:text-lg font-semibold"
+                                        className={cn(fieldClass({ size: "lg" }), "w-full")}
                                         placeholder="Ex: Parte 1 - Conceitos Básicos"
                                     />
                                 </div>
@@ -402,7 +404,7 @@ function SectionItem({
                                     <textarea
                                         value={localSection.descricao || ''}
                                         onChange={(e) => setLocalSection({ ...localSection, descricao: e.target.value })}
-                                        className="w-full rounded-lg border-neutral-200 shadow-sm"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={2}
                                         placeholder="Descrição da secção..."
                                     />
@@ -1112,7 +1114,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     <select
                                         value={data.module_id}
                                         onChange={(e) => setData('module_id', e.target.value)}
-                                        className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione um módulo</option>
                                         {modules?.map((module) => (
@@ -1155,7 +1157,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     <textarea
                                         value={data.descricao}
                                         onChange={(e) => setData('descricao', e.target.value)}
-                                        className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={3}
                                         placeholder="Descrição opcional do teste de avaliação..."
                                     />
@@ -1216,7 +1218,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                             <textarea
                                                 value={currentSection.descricao}
                                                 onChange={(e) => setCurrentSection({ ...currentSection, descricao: e.target.value })}
-                                                className="w-full rounded-lg border-neutral-200 shadow-sm"
+                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 rows={2}
                                                 placeholder="Descrição da secção..."
                                             />
@@ -1321,7 +1323,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                         <select
                                             value={currentQuestion.section_id || ''}
                                             onChange={(e) => setCurrentQuestion({ ...currentQuestion, section_id: e.target.value })}
-                                            className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className={cn(fieldClass(), "pr-10 w-full")}
                                         >
                                             <option value="">Selecione uma secção</option>
                                             {data.sections.map((section) => (
@@ -1341,7 +1343,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     <textarea
                                         value={currentQuestion.pergunta}
                                         onChange={(e) => setCurrentQuestion({ ...currentQuestion, pergunta: e.target.value })}
-                                        className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={2}
                                         placeholder="Escreva a pergunta..."
                                     />
@@ -1352,7 +1354,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                         <select
                                             value={currentQuestion.tipo}
                                             onChange={(e) => handleTypeChange(e.target.value)}
-                                            className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className={cn(fieldClass(), "pr-10 w-full")}
                                         >
                                             <option value="multiple_choice">Escolha Múltipla</option>
                                             <option value="true_false">Verdadeiro/Falso</option>

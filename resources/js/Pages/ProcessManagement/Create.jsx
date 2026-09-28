@@ -10,6 +10,8 @@ import { matchesPersonQuery } from "@/lib/personSearch";
 import { FINANCING_TYPES } from "@/lib/financingTypes";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -264,7 +266,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     <select
                                         value={data.priority}
                                         onChange={(e) => setData('priority', e.target.value)}
-                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="alta">Alta</option>
                                         <option value="media">Média</option>
@@ -280,7 +282,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     <select
                                         value={data.financing_type}
                                         onChange={(e) => setData('financing_type', e.target.value)}
-                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">— Selecionar —</option>
                                         {FINANCING_TYPES.map((t) => (
@@ -348,7 +350,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         value={data.notes}
                                         onChange={(e) => setData('notes', e.target.value)}
                                         rows={4}
-                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                                        className={cn(fieldClass({ multiline: true }), "w-full resize-none")}
                                     />
                                     <InputError message={errors.notes} />
                                 </div>

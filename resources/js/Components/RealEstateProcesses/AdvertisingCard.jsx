@@ -5,6 +5,8 @@ import { hasReachedStage } from "@/lib/realEstateProcess";
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -170,7 +172,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                     rows={2}
                                     maxLength={500}
                                     placeholder="Ex.: o proprietário pediu uma pausa; vamos refazer as fotografias."
-                                    className="w-full rounded-2xl border-neutral-200 text-sm"
+                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                 />
                                 <p className="text-xs text-neutral-600">
                                     O imóvel sai do site já, e o processo continua em «{process.stage}». O motivo fica nas notas do processo.

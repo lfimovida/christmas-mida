@@ -1,6 +1,8 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const formatCurrency = (value) =>
     new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(value || 0);
@@ -75,17 +77,17 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                 <div>
                     <label className="block text-sm font-medium text-neutral-800 mb-1">Data In&iacute;cio</label>
                     <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
-                        className="rounded-full border-neutral-200 text-sm" />
+                        className={fieldClass()} />
                 </div>
                 <div>
                     <label className="block text-sm font-medium text-neutral-800 mb-1">Data Fim</label>
                     <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
-                        className="rounded-full border-neutral-200 text-sm" />
+                        className={fieldClass()} />
                 </div>
                 <div className="flex-1">
                     <label className="block text-sm font-medium text-neutral-800 mb-1">Pesquisar</label>
                     <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Nome, email ou c&oacute;digo..." className="rounded-full border-neutral-200 text-sm w-full" />
+                        placeholder="Nome, email ou c&oacute;digo..." className={cn(fieldClass(), "w-full")} />
                 </div>
             </div>
 

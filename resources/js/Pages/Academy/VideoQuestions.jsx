@@ -4,6 +4,8 @@ import { Head, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import { FaQuestionCircle, FaReply } from 'react-icons/fa';
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Academia (formador / Diretor da Academia) — perguntas dos formandos nos
@@ -38,7 +40,7 @@ function ReplyForm({ questionId }) {
                 rows={2}
                 maxLength={2000}
                 placeholder="Escreve a resposta…"
-                className="flex-1 rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                className={cn(fieldClass({ multiline: true }), "flex-1")}
             />
             <Button variant="primary"
                 type="submit"

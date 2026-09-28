@@ -18,6 +18,8 @@ import {
     FaStar,
 } from 'react-icons/fa';
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Área do Formando — "A Minha Formação" (XD "Formando - Detalhe do Vídeo").
@@ -473,7 +475,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                         rows={3}
                                                         maxLength={2000}
                                                         placeholder="Escreve aqui a tua pergunta…"
-                                                        className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                        className={cn(fieldClass({ multiline: true }), "w-full")}
                                                     />
                                                     <Button variant="primary"
                                                         type="submit"
@@ -536,7 +538,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     rows={6}
                                                     maxLength={5000}
                                                     placeholder="Escreve aqui as tuas notas…"
-                                                    className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 />
                                                 <Button variant="dark"
                                                     type="submit"
@@ -562,7 +564,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     rows={4}
                                                     maxLength={2000}
                                                     placeholder="Comentário (opcional)…"
-                                                    className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 />
                                                 <Button variant="primary"
                                                     type="submit"

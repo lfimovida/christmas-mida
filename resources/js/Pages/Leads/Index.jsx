@@ -10,6 +10,8 @@ import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
 import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/statusStyles";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
@@ -397,7 +399,7 @@ export default function Index({
                                                 <select
                                                     value={lead.status}
                                                     onChange={(e) => moveLead(lead.id, e.target.value)}
-                                                    className="mt-2 w-full text-xs rounded-lg border-neutral-100 bg-neutral-50 py-1"
+                                                    className={cn(fieldClass(), "pr-10 mt-2 w-full")}
                                                 >
                                                     {statuses.map((s) => (
                                                         <option key={s.id} value={s.id}>

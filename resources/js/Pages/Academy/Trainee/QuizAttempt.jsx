@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import Modal from '@/Components/Modal';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Attempt({ auth, quiz, attempt }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -226,7 +228,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                             <textarea
                                                                 value={answer.text_answer || ''}
                                                                 onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                                 rows={4}
                                                                 placeholder="Escreva a sua resposta aqui..."
                                                             />
@@ -258,7 +260,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                                                 <textarea
                                                                                     value={answer.text_answer || ''}
                                                                                     onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                                    className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                                                                     rows={3}
                                                                                     placeholder="Por favor, especifique..."
                                                                                 />

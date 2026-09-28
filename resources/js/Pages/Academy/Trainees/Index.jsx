@@ -3,6 +3,8 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, trainees, classes, filters, isTrainer }) {
     const [search, setSearch] = useState(filters?.search || '');
@@ -84,7 +86,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                         setClassId('');
                                     }
                                 }}
-                                className="w-full sm:w-48 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="registered">Inscrito</option>
@@ -97,7 +99,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                 onChange={(e) => setClassId(e.target.value)}
                                 disabled={status === 'registered'}
                                 title={status === 'registered' ? 'Formandos no estado Inscrito ainda não estão numa turma.' : undefined}
-                                className="w-full sm:w-56 border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm disabled:bg-neutral-50 disabled:text-neutral-400 disabled:cursor-not-allowed"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-56")}
                             >
                                 <option value="">Todas as turmas</option>
                                 {classes?.map((turma) => (

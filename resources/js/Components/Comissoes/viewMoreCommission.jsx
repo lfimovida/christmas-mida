@@ -16,6 +16,8 @@ import { maybeCompressImage } from '@/lib/compressImage';
 import ComissionPdfGenerator from "./pdfGenerator";
 import { router, usePage } from "@inertiajs/react";
 import { apiUrl } from '@/Utils/apiUrl';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
   const queryClient = useQueryClient();
@@ -500,7 +502,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           placeholder="ex: Retificação Royal"
                           value={adjustmentDesc}
                           onChange={(e) => setAdjustmentDesc(e.target.value)}
-                          className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                          className={cn(fieldClass(), "w-full")}
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-3">
@@ -512,7 +514,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                             placeholder="0.00"
                             value={adjustmentAmount}
                             onChange={(e) => setAdjustmentAmount(e.target.value)}
-                            className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                            className={cn(fieldClass(), "w-full")}
                           />
                         </div>
                         <div>
@@ -520,7 +522,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           <select
                             value={adjustmentCategory}
                             onChange={(e) => setAdjustmentCategory(e.target.value)}
-                            className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400 bg-white"
+                            className={cn(fieldClass(), "pr-10 w-full")}
                           >
                             <option value="correction">Correção</option>
                             <option value="bonus">Bónus</option>

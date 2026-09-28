@@ -5,6 +5,8 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
@@ -107,7 +109,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         value={search}
                                         onChange={(e) => setSearch(e.target.value)}
                                         placeholder="Procurar por nome…"
-                                        className="flex-1 min-w-0 rounded-full bg-white border border-transparent focus:border-primary focus:ring-2 focus:ring-accent px-4 py-2"
+                                        className={cn(fieldClass(), "flex-1 min-w-0")}
                                     />
                                     <Button variant="dark" type="submit">
                                         Procurar

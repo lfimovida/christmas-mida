@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/Components/ui/button';
 import { Calendar, X } from 'lucide-react';
 import { formatDatePt } from '@/lib/formatPtDate';
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default function DateRangeFilter({ onFilterChange, initialStartDate = null, initialEndDate = null }) {
     const [startDate, setStartDate] = useState(initialStartDate || '');
@@ -106,7 +107,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setStartDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-full px-2 py-1 text-sm"
+                        className={fieldClass()}
                         placeholder="Data início"
                     />
                     <span className="text-neutral-600">até</span>
@@ -117,7 +118,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setEndDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-full px-2 py-1 text-sm"
+                        className={fieldClass()}
                         placeholder="Data fim"
                     />
                 </div>

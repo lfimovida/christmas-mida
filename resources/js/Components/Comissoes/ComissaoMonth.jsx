@@ -16,6 +16,8 @@ import { formatDatePt } from "@/lib/formatPtDate";
 import { createCommissionGroup } from "@/services/comissions-group/create-comission-group";
 import { handleToast } from "../toast";
 import { filterMonthlySummaries } from "@/lib/commissionSummarySearch";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 
 
@@ -222,7 +224,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     <input
                         type="search"
                         aria-label="Procurar comissões por mês, ano ou estado"
-                        className="w-full h-[3.625rem] rounded-full p-4 px-6 border border-transparent focus:border-primary focus:ring-2 focus:ring-accent text-sm"
+                        className={cn(fieldClass({ size: "lg" }), "w-full")}
                         placeholder="Procura por mês, ano ou estado (ex.: março 2026, pago)"
                         value={searchPolicy}
                         onChange={(e) => setSearchPolicy(e.target.value)}
@@ -279,7 +281,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                 value={nameComissionGroup}
                                 onChange={(e) => setNameComissionGroup(e.target.value)}
                                 placeholder="Ex: Comissões de Maio 2025"
-                                className="mt-1 rounded-full w-full"
+                                className={cn(fieldClass(), "mt-1 w-full")}
                                 autoFocus
                             />
                         </div>

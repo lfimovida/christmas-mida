@@ -1,5 +1,7 @@
 import { useState, useMemo } from "react";
 import UserAvatar from "@/Components/UserAvatar";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // The expandable per-director drill-down that used to live here was removed:
 // buildRanking() never wrote the `team` key it depended on, so `expandable` was
@@ -80,7 +82,7 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                     onChange={handleQuery}
                     placeholder="Pesquisar por nome ou email…"
                     aria-label="Pesquisar consultor por nome ou email"
-                    className="w-full sm:w-72 rounded-lg border border-neutral-200 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                    className={cn(fieldClass(), "w-full sm:w-72")}
                 />
             )}
 

@@ -2,6 +2,8 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useMemo, useState } from "react";
 import { Link } from "@inertiajs/react";
 import { FaBirthdayCake } from "react-icons/fa";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const fmtDate = (d) => {
     if (!d) return "—";
@@ -49,7 +51,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Pesquisar cliente, NIF ou consultor..."
-                        className="border p-2 rounded-full text-sm w-72 focus:border-primary"
+                        className={cn(fieldClass(), "w-72")}
                     />
                 </div>
 

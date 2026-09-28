@@ -6,6 +6,8 @@ import NumberInput from "@/Components/NumberInput";
 import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null }) {
     const { flash } = usePage().props;
@@ -446,7 +448,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                             : '',
                                                     }));
                                                 }}
-                                                className="w-full bg-white text-primary p-4 border border-neutral-200 rounded-full"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 {Object.entries(midaVoices).map(([value, meta]) => (
                                                     <option key={value} value={value}>{meta.label}</option>
@@ -465,7 +467,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 name="mida_speech_rate"
                                                 value={data.mida_speech_rate}
                                                 onChange={(e) => setData("mida_speech_rate", e.target.value)}
-                                                className="w-full bg-white text-primary p-4 border border-neutral-200 rounded-full"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Predefinição da voz</option>
                                                 <option value="-10%">Muito lenta</option>
@@ -489,7 +491,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 value={data.mida_speech_style}
                                                 disabled={voiceStyles.length === 0}
                                                 onChange={(e) => setData("mida_speech_style", e.target.value)}
-                                                className="w-full bg-white text-primary p-4 border border-neutral-200 rounded-full disabled:bg-neutral-50 disabled:text-neutral-400"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Neutra</option>
                                                 {voiceStyles.map((st) => (

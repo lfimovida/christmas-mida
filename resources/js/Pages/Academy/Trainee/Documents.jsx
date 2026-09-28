@@ -14,6 +14,8 @@ import {
     FaFolder,
     FaSearch,
 } from 'react-icons/fa';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Área do Formando — "Documentos" (XD "Formando - Documentos"): sidebar de
@@ -146,7 +148,7 @@ export default function Documents({ auth, documents = [], categories = [] }) {
                                         value={search}
                                         onChange={(e) => setSearch(e.target.value)}
                                         placeholder="Procura um documento…"
-                                        className="rounded-full border border-neutral-200 bg-white pl-4 pr-9 py-2 text-sm w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "pl-4 pr-9 w-full sm:w-64")}
                                     />
                                     <FaSearch className="absolute right-3 top-1/2 -translate-y-1/2 text-accent-ink" />
                                 </div>

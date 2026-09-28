@@ -4,6 +4,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function QuestionSetForm({ auth, questionSet }) {
     const initialQuestions = questionSet?.active_version?.questions || [];
@@ -78,7 +80,7 @@ export default function QuestionSetForm({ auth, questionSet }) {
                                 <textarea
                                     value={data.description}
                                     onChange={(e) => setData('description', e.target.value)}
-                                    className="w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-lg shadow-sm"
+                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                     rows={3}
                                 />
                             </div>
@@ -113,7 +115,7 @@ export default function QuestionSetForm({ auth, questionSet }) {
                                             <textarea
                                                 value={question.question_text}
                                                 onChange={(e) => updateQuestion(index, 'question_text', e.target.value)}
-                                                className="w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-lg shadow-sm"
+                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 rows={3}
                                                 placeholder="Digite a pergunta aqui..."
                                             />

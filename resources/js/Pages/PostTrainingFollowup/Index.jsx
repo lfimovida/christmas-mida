@@ -4,6 +4,8 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { handleToast } from '@/Components/toast';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab, isViewer }) {
     const { flash } = usePage().props;
@@ -257,7 +259,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                 value={userSearchQuery}
                                                 onChange={(e) => setUserSearchQuery(e.target.value)}
                                                 placeholder="Nome ou email"
-                                                className="w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </div>
                                         <div>
@@ -267,7 +269,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                             <select
                                                 value={userFilterType}
                                                 onChange={(e) => setUserFilterType(e.target.value)}
-                                                className="w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="all">Todos</option>
                                                 <option value="Consultant">Consultor</option>
@@ -282,7 +284,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                             <select
                                                 value={userFilterStatus}
                                                 onChange={(e) => setUserFilterStatus(e.target.value)}
-                                                className="w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 <option value="all">Todos</option>
                                                 <option value="not_sent">Não Enviado</option>
@@ -426,7 +428,7 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                                 { question_set_id: e.target.value || undefined, tab: 'submissions' },
                                                 { preserveState: false }
                                             )}
-                                            className="border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm text-sm"
+                                            className={cn(fieldClass(), "pr-10")}
                                         >
                                             <option value="">Todos os conjuntos</option>
                                             {allQuestionSets.map(qs => (

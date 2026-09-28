@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { usePage, router } from '@inertiajs/react';
 import axios from 'axios';
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Cartão DEV para testar os dois pop-ups da homepage sem esperar pelo dia certo
 // nem ter carteira própria. Não inventa clientes nem escreve na base de dados:
@@ -119,7 +121,7 @@ export default function DevPopupSimulator() {
                                 type="date"
                                 value={date}
                                 onChange={(e) => setDate(e.target.value)}
-                                className="block mt-1 rounded-lg border-amber-300 text-sm"
+                                className={cn(fieldClass(), "mt-1")}
                             />
                         </label>
                         <label className="text-xs font-bold text-amber-800">
@@ -129,7 +131,7 @@ export default function DevPopupSimulator() {
                                 value={viewer}
                                 onChange={(e) => setViewer(e.target.value)}
                                 placeholder="ex.: 54"
-                                className="block mt-1 w-32 rounded-lg border-amber-300 text-sm"
+                                className={cn(fieldClass(), "mt-1 w-32")}
                             />
                         </label>
                         <button type="button" onClick={apply}

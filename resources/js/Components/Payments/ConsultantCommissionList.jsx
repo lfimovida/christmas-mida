@@ -9,6 +9,8 @@ import { Calendar, Download, X } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
 import { COMMISSION_STATUS_TONE, statusSurface } from "@/lib/statusStyles";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const getMonthName = (month) => {
     const months = [
@@ -133,7 +135,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
                             <select
                                 value={filters.receipt_status}
                                 onChange={(e) => setFilters({ ...filters, receipt_status: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 <option value="">Todos</option>
                                 <option value="with_receipt">Com Recibo</option>

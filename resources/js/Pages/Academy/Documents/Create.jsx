@@ -7,6 +7,8 @@ import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
 import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Create({ auth, categories, academyUsers, isTrainer = false }) {
     const [selectedUsers, setSelectedUsers] = useState([]);
@@ -284,7 +286,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     value={data.category}
                                     onChange={(e) => setData('category', e.target.value)}
                                     required
-                                    className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                    className={cn(fieldClass(), "pr-10 w-full")}
                                 >
                                     <option value="">Selecionar categoria</option>
                                     {categories?.map((cat) => (

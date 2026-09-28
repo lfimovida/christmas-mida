@@ -9,6 +9,8 @@ import { useState, useEffect } from "react";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -507,13 +509,13 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                         placeholder="Pesquisar emails..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                 </div>
                                 <select
                                     value={selectedCategory}
                                     onChange={(e) => setSelectedCategory(e.target.value)}
-                                    className="px-4 py-2 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                    className={cn(fieldClass(), "pr-10")}
                                 >
                                     <option value="all">Todas as Categorias</option>
                                     {categories.map((cat) => (
@@ -640,7 +642,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     e.target.value
                                                                                 );
                                                                             }}
-                                                                            className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                            className={cn(fieldClass(), "pr-10 w-full")}
                                                                         >
                                                                             <option value="email">Email</option>
                                                                             <option value="both">Email + WhatsApp</option>
@@ -669,7 +671,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 e.target.value
                                                                             );
                                                                         }}
-                                                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                        className={cn(fieldClass(), "pr-10 w-full")}
                                                                     >
                                                                         {type.is_client_facing ? (
                                                                             // LF-100152: só as opções que lêem o campo form_email.
@@ -782,7 +784,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     e.target.value || null
                                                                                 );
                                                                             }}
-                                                                            className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                            className={cn(fieldClass(), "pr-10 w-full")}
                                                                         >
                                                                             <option value="">Selecione um campo...</option>
                                                                             {Object.entries(userRelatedFields).map(([key, label]) => {

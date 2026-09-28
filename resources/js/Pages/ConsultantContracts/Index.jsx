@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { FileText, Search, ChevronRight } from "lucide-react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const STATUS_META = {
     finalizado: { label: "Finalizados", badge: "bg-green-100 text-green-800" },
@@ -92,7 +94,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                         value={nome}
                         onChange={(e) => setNome(e.target.value)}
                         placeholder="Procurar consultor pelo nome…"
-                        className="w-full border border-neutral-200 rounded-lg pl-10 pr-3 py-2.5 text-sm focus:ring-accent focus:border-accent"
+                        className={cn(fieldClass(), "w-full pl-10 pr-3")}
                     />
                 </div>
 

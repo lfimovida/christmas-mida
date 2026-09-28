@@ -5,6 +5,8 @@ import { BiChevronDown } from "react-icons/bi";
 import { matchesPersonQuery } from "@/lib/personSearch";
 import { handleToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * AssignmentCard Component - for reassigning process/proposal to another user
@@ -129,7 +131,7 @@ export default function AssignmentCard({
                                         placeholder="Pesquisar por nome ou email..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className={cn(fieldClass(), "w-full")}
                                         autoFocus
                                     />
                                 </div>

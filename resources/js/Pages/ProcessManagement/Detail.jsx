@@ -5616,7 +5616,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                 }
                                 setFormData({ ...formData, acquisitionValue: value });
                             }}
-                            className="w-full px-4 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                            className={cn(fieldClass(), "w-full")}
                         />
                     ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
@@ -5655,7 +5655,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                     }
                                     setFormData({ ...formData, downPayment: value });
                                 }}
-                                className="w-full px-4 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "w-full")}
                             />
                         ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
@@ -5685,7 +5685,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                     }
                                     setFormData({ ...formData, loanCapital: value });
                                 }}
-                                className="w-full px-4 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={cn(fieldClass(), "w-full")}
                             />
                         ) : (
                             <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">

@@ -2,6 +2,8 @@ import { Head, Link, router } from "@inertiajs/react";
 import { useMemo, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { BookOpen, Search, Settings } from "lucide-react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function ManualIndex({ auth, articles = [], canSeeAll = false, seeAll = false, canManage = false }) {
     const [searchTerm, setSearchTerm] = useState("");
@@ -79,7 +81,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Pesquisar no manual..."
-                                className="w-full pl-11 pr-4 py-3 rounded-lg border border-neutral-200 focus:border-primary focus:ring-primary text-sm"
+                                className={cn(fieldClass({ size: "lg" }), "w-full pl-11 pr-4")}
                             />
                         </div>
 

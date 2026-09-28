@@ -3,6 +3,8 @@ import { IoIosArrowBack, IoIosArrowForward } from "react-icons/io";
 import { IoPeople } from "react-icons/io5";
 import { FiSearch } from "react-icons/fi";
 import UserAvatar from "@/Components/UserAvatar";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * The team picker that opens the Equipa tab.
@@ -92,7 +94,7 @@ export default function TeamMemberCarousel({
                             onChange={(event) => setSearch(event.target.value)}
                             placeholder={searchPlaceholder}
                             aria-label={searchPlaceholder}
-                            className="w-full rounded-full border-neutral-200 bg-neutral-50 py-2 pl-4 pr-10 text-sm text-primary placeholder:text-neutral-400 focus:border-accent focus:ring-accent"
+                            className={cn(fieldClass(), "w-full pl-4 pr-10")}
                         />
                         <FiSearch
                             className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-accent-ink"

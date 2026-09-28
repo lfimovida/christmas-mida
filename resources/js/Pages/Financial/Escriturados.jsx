@@ -365,7 +365,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             step="0.01"
                                                                             value={overrides.requested_capital ?? ''}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'requested_capital', e.target.value)}
-                                                                            className="w-32 border border-neutral-200 rounded-full px-2 py-1 text-sm"
+                                                                            className={cn(fieldClass(), "w-32")}
                                                                             placeholder="Capital"
                                                                         />
                                                                     ) : (
@@ -380,7 +380,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             step="0.01"
                                                                             value={overrides.loan_capital ?? ''}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'loan_capital', e.target.value)}
-                                                                            className="w-32 border border-neutral-200 rounded-full px-2 py-1 text-sm"
+                                                                            className={cn(fieldClass(), "w-32")}
                                                                             placeholder="Empréstimo"
                                                                         />
                                                                     ) : (
@@ -393,7 +393,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             type="date"
                                                                             value={overrides.deed_date || todayIso}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'deed_date', e.target.value)}
-                                                                            className="border border-neutral-200 rounded-full px-2 py-1 text-sm"
+                                                                            className={fieldClass()}
                                                                         />
                                                                     ) : (
                                                                         <span className="text-neutral-600">—</span>
@@ -405,7 +405,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                             type="month"
                                                                             value={overrides.commission_month || (overrides.deed_date || todayIso).slice(0, 7)}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'commission_month', e.target.value)}
-                                                                            className="border border-neutral-200 rounded-full px-2 py-1 text-sm"
+                                                                            className={fieldClass()}
                                                                             title="Mês em que o crédito conta para comissões"
                                                                         />
                                                                     ) : (

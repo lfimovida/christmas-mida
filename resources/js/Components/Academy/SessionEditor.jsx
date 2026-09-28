@@ -2,6 +2,8 @@ import React from 'react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 import InputError from '@/Components/InputError';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Reusable editor for a schedule's session list.
@@ -124,7 +126,7 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                                 type="datetime-local"
                                 value={session.start_time || ''}
                                 onChange={(e) => handleStartChange(index, e.target.value)}
-                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                className={cn(fieldClass(), "w-full")}
                                 required
                             />
                             <InputError message={errors[`sessions.${index}.start_time`]} />
@@ -139,7 +141,7 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                                 onChange={(e) => handleEndChange(index, e.target.value)}
                                 min={session.start_time || undefined}
                                 max={session.start_time ? endOfDayFor(session.start_time) : undefined}
-                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                className={cn(fieldClass(), "w-full")}
                             />
                             <InputError message={errors[`sessions.${index}.end_time`]} />
                         </div>

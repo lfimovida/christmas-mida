@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown } from "react-icons/bi";
 import { matchesPersonQuery } from "@/lib/personSearch";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SearchableUserSelect({
     options,
@@ -75,7 +77,7 @@ export default function SearchableUserSelect({
                                 placeholder="Pesquisar..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                className={cn(fieldClass(), "w-full")}
                                 autoFocus
                             />
                         </div>

@@ -7,6 +7,8 @@ import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
 import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Edit({ auth, document, categories, academyUsers, isTrainer = false }) {
     const isExternalLink = !document.path && document.url && (document.url.startsWith('http://') || document.url.startsWith('https://'));
@@ -295,7 +297,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                     value={data.category}
                                     onChange={(e) => setData('category', e.target.value)}
                                     required
-                                    className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                    className={cn(fieldClass(), "pr-10 w-full")}
                                 >
                                     <option value="">Selecionar categoria</option>
                                     {categories?.map((cat) => (

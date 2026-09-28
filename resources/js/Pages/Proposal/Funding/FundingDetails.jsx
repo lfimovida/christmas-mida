@@ -9,6 +9,8 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -77,7 +79,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             name="financing_type"
                             value={data.financing_type}
                             onChange={(e) => setData("financing_type", e.target.value)}
-                            className="mt-1 block w-full rounded-full border-neutral-200 shadow-sm focus:border-primary focus:ring-primary sm:text-sm"
+                            className={cn(fieldClass(), "pr-10 mt-1 w-full")}
                         >
                             <option value="">— Selecionar —</option>
                             {FINANCING_TYPES.map((t) => (
@@ -117,7 +119,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             value={data.notes}
                             onChange={(e) => setData("notes", e.target.value)}
                             rows={4}
-                            className="mt-1 block w-full rounded-lg border-neutral-200 shadow-sm focus:border-primary focus:ring-primary sm:text-sm resize-none"
+                            className={cn(fieldClass({ multiline: true }), "mt-1 w-full resize-none")}
                             placeholder="Opcional"
                         />
                         {errors.notes && (
