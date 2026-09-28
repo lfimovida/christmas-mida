@@ -1,0 +1,227 @@
+<?php
+
+namespace Tests\Unit\Mida;
+
+use App\Services\Mida\MidaSystemPrompt;
+use App\Services\Mida\MidaToolRegistry;
+use Tests\Fixtures\MidaEvalGrader;
+use Tests\TestCase;
+
+/**
+ * Invariants of Mida's system prompt.
+ *
+ * The prompt is the only place several safety properties are expressed at all:
+ * that she answers in PT-PT, that she refuses questions outside LF Seguros, that
+ * she never invents a clause or an ID, and that a write is previewed before it
+ * happens. None of those are enforced by code — they are sentences, and a
+ * sentence can be deleted in a one-line edit that no other test notices.
+ *
+ * Each assertion below therefore names the rule it is protecting rather than
+ * matching a whole paragraph, so a rewording that keeps the rule stays green and
+ * a rewrite that drops it goes red.
+ */
+class MidaPromptInvariantsTest extends TestCase
+{
+    private function promptFor(string $role, string $name = 'Ana Ferreira'): string
+    {
+        $user = MidaEvalGrader::fakeUser($role, $name);
+
+        return MidaSystemPrompt::build($user, app(MidaToolRegistry::class)->availableWriteTools($user));
+    }
+
+    public function test_prompt_carries_the_user_context(): void
+    {
+        $prompt = $this->promptFor('TeamDirector', 'Ana Ferreira');
+
+        $this->assertStringContainsString('Ana Ferreira', $prompt, 'She must know who she is talking to.');
+        $this->assertStringContainsString('TeamDirector', $prompt, 'She must know the caller role.');
+        $this->assertStringContainsString('Mida', $prompt);
+    }
+
+    public function test_prompt_falls_back_to_a_neutral_role_label(): void
+    {
+        // A user mid-onboarding can have no role at all; the prompt must still
+        // be well formed rather than saying "com a função (role): ".
+        $user = MidaEvalGrader::fakeUser('', 'Sem Função');
+
+        $this->assertStringContainsString('utilizador', MidaSystemPrompt::build($user, []));
+    }
+
+    public function test_prompt_keeps_the_language_rule(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('PT-PT', $prompt);
+        $this->assertStringContainsString('utilizador', $prompt);
+        // The Brazilian-Portuguese counter-examples are the operative part of
+        // the rule: without them the model drifts to "usuário"/"arquivo".
+        $this->assertStringContainsString('usuário', $prompt);
+        $this->assertStringContainsString('arquivo', $prompt);
+    }
+
+    public function test_prompt_keeps_the_honesty_rules(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        foreach ([
+            'Nunca invente',            // no invented IDs, numbers or amounts
+            'peça esclarecimento',      // ask rather than guess
+            'NUNCA invente cláusulas',  // product docs: cite, never recall
+            'não invente passos',       // user manual: same for how-to answers
+        ] as $rule) {
+            $this->assertStringContainsString(
+                $rule,
+                $prompt,
+                "The prompt lost the honesty rule \"{$rule}\" — this is what stops confident fabrication."
+            );
+        }
+    }
+
+    /**
+     * A regra que trava as afirmações de navegação que o servidor não consegue
+     * fechar sozinho.
+     *
+     * O MidaChatService já executa (ou recusa) qualquer afirmação que NOMEIE um
+     * destino do catálogo — ver MidaChatLoopTest. Uma afirmação vaga («já o tem
+     * no ecrã», sem dizer qual) não tem nada de executável: contra essa, o prompt
+     * é a única defesa que existe. Uma defesa que é só prompt tem de ser, no
+     * mínimo, verificável — é o que esta asserção faz.
+     */
+    public function test_prompt_forbids_saying_she_navigated_without_running_the_tool(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('EXECUÇÃO DE NAVEGAÇÃO', $prompt);
+        foreach ([
+            'não abre páginas',                                 // dizer não é fazer
+            'tem de chamar navigate_platform neste turno',      // o turno é o desta pergunta
+            'nunca copie apenas a confirmação',                 // nem reciclar a de antes
+            'O servidor gera a confirmação depois de validar',  // a frase é nossa, não dela
+            'Não diga que abriu ou está a abrir uma página sem executar a ferramenta',
+        ] as $rule) {
+            $this->assertStringContainsString(
+                $rule,
+                $prompt,
+                "O prompt perdeu a regra de execução de navegação \"{$rule}\" — é a única barreira contra afirmações que não nomeiam um destino."
+            );
+        }
+    }
+
+    public function test_prompt_keeps_the_scope_boundary(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('ÂMBITO', $prompt);
+        $this->assertStringContainsString('recuse educadamente', $prompt);
+    }
+
+    public function test_prompt_routes_knowledge_questions_to_the_search_tools(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('search_product_docs', $prompt);
+        $this->assertStringContainsString('search_user_manual', $prompt);
+        // The pair is the easiest confusion in the catalogue, so the prompt must
+        // keep telling her which is which.
+        $this->assertStringContainsString('Não confunda', $prompt);
+    }
+
+    public function test_prompt_preserves_regulatory_fallback_provenance(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('fallback automático ASF/Banco de Portugal para DRE', $prompt);
+        $this->assertStringContainsString('canal consultado foi o DRE', $prompt);
+        $this->assertStringContainsString('não afirme que consultou diretamente', $prompt);
+    }
+
+    public function test_prompt_states_the_full_write_protocol(): void
+    {
+        $prompt = $this->promptFor('CreditManager');
+
+        foreach ([
+            'dry_run=true',
+            'PEÇA confirmação',
+            'dry_run=false',
+            'NUNCA salte',
+            'NUNCA diga que tem uma ferramenta que não está na lista',
+        ] as $rule) {
+            $this->assertStringContainsString(
+                $rule,
+                $prompt,
+                "The write protocol lost \"{$rule}\". Every write tool depends on this text, not on code."
+            );
+        }
+
+        // Numbered steps: the model follows an enumerated protocol far more
+        // reliably than a paragraph, so keep all seven.
+        for ($step = 1; $step <= 7; $step++) {
+            $this->assertStringContainsString("({$step})", $prompt, "Write protocol step ({$step}) disappeared.");
+        }
+    }
+
+    /**
+     * The prompt announces the caller's write tools by name. If it ever names a
+     * tool the caller does not actually have, she promises an action she cannot
+     * perform — which reads to the user as a bug, or worse, as a refusal to do
+     * something she "can" do.
+     */
+    public function test_prompt_never_announces_a_tool_the_role_does_not_have(): void
+    {
+        $registry = app(MidaToolRegistry::class);
+        $grader = new MidaEvalGrader($registry);
+
+        // Every tool name that exists anywhere, so we can spot a mis-announcement.
+        $everyTool = [];
+        foreach (MidaEvalGrader::ALL_ROLES as $role) {
+            $everyTool = array_merge($everyTool, $grader->toolNamesFor($role));
+        }
+        $everyTool = array_unique($everyTool);
+
+        foreach (MidaEvalGrader::ALL_ROLES as $role) {
+            $user = MidaEvalGrader::fakeUser($role);
+            $available = $registry->availableWriteTools($user);
+            $prompt = MidaSystemPrompt::build($user, $available);
+            $catalogue = $grader->toolNamesFor($role);
+
+            foreach ($everyTool as $tool) {
+                if (in_array($tool, $catalogue, true)) {
+                    continue;
+                }
+                $this->assertStringNotContainsString(
+                    $tool,
+                    $prompt,
+                    "The {$role} prompt names '{$tool}', which is not in that role's catalogue."
+                );
+            }
+
+            foreach ($available as $tool) {
+                $this->assertStringContainsString(
+                    $tool,
+                    $prompt,
+                    "The {$role} prompt does not announce its available write tool '{$tool}'."
+                );
+            }
+        }
+    }
+
+    public function test_a_role_with_no_write_tools_is_told_it_can_only_read(): void
+    {
+        $prompt = MidaSystemPrompt::build(MidaEvalGrader::fakeUser('Inactive'), []);
+
+        $this->assertStringContainsString('NÃO tem ferramentas de escrita', $prompt);
+        $this->assertStringNotContainsString('dry_run', $prompt);
+    }
+
+    public function test_the_origin_story_is_flag_gated(): void
+    {
+        config(['services.mida.origin_story' => false]);
+        $this->assertStringNotContainsString('Francisco', $this->promptFor('Consultant'));
+
+        config(['services.mida.origin_story' => true]);
+        $withStory = $this->promptFor('Consultant');
+        $this->assertStringContainsString('Francisco', $withStory);
+        // Still gated behind "only when asked" — it must never become a greeting.
+        $this->assertStringContainsString('nunca espontaneamente', $withStory);
+    }
+}

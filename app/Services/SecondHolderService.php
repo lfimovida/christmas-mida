@@ -1,0 +1,439 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AccountHolder;
+use App\Models\Document;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\DocumentStorageService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Adding a 2.º titular to a credit process that is already running (LF-100084).
+ *
+ * A second titular is not a new field: he brings his own RGPD consent, his own
+ * per-holder document categories, and he lands on a process whose 1st titular
+ * may already have signed the RGPD and had documents approved. So the process
+ * has to go back for HIM without undoing anything that was done for the other.
+ *
+ * The rule this implements — see the PR body, the team can veto it:
+ *
+ *  1. The new titular gets his own RGPD consent request immediately. The 1st
+ *     titular is never asked to sign again.
+ *  2. The PROCESS stage rewinds to "RGPD enviado", because that is genuinely
+ *     the earliest step still pending on it. Where it came from is recorded in
+ *     ProposalStatusHistory and shown on the detail page.
+ *  3. `docs_approved_at` is cleared when it was set: the documentation is no
+ *     longer complete, so "Documentos Aprovados" stopped being true the moment
+ *     a titular with no documents joined.
+ *  4. NOTHING else is undone. `docs_submitted_at`, the upload token, every
+ *     uploaded file and every per-document verdict (approved ones included)
+ *     stay exactly as they were — the 1st titular never re-uploads or
+ *     re-validates anything, which is the whole point of LF-298's
+ *     "recomposição sem apagar".
+ *  5. When the new titular signs, the ordinary RGPD→documentos machinery takes
+ *     over: RgpdConsentController::accept() sees every consent signed on a
+ *     process at "RGPD enviado" and re-dispatches the documents request with
+ *     the updated list. That re-stamps `docs_request_sent_at`, so the 30-day
+ *     documentation window restarts from the date the new titular's documents
+ *     were actually asked for.
+ */
+class SecondHolderService
+{
+    /**
+     * Stages that refuse a new titular.
+     *
+     * The feature request said "em qualquer etapa antes da escritura", but the
+     * bank stages cannot survive a rewind: a scheduled bank send keeps firing
+     * on a process moved back to "RGPD enviado" while the card that would
+     * cancel it disappears from the detail page (it only renders from
+     * "Simulação banco" on), and that same disappearance also hides "Outros
+     * Documentos" — which the 19/08 decision says must be available through
+     * the whole process — and an already-filled Mapa de Simulações.
+     *
+     * Underneath that is a business reason: from "Simulação banco" on, the
+     * analysis the banks are working from describes ONE titular. A second one
+     * does not amend it, it invalidates it. So the cut-off is the end of the
+     * documentation phase; past it the process has to be redone rather than
+     * rewound, and the endpoint says so instead of silently mangling it.
+     */
+    public const BLOCKED_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Banco Selecionado',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+        'Escriturado',
+        'Cancelado',
+        'Descontinuado',
+        'Recusado RGPD',
+    ];
+
+    /**
+     * Of those, the ones that are closed rather than merely too far along.
+     * They earn a different message: "já está fechado" and "já foi para os
+     * bancos" call for different next moves from the gestor(a).
+     */
+    private const CLOSED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /**
+     * A credit process carries at most two titulares — the creation form, the
+     * documents panel, the public upload page and the simulation map are all
+     * built around 1º/2º. Adding a third is a much larger change than this.
+     */
+    public const MAX_HOLDERS = 2;
+
+    /**
+     * Add a titular to a running process, dispatch his RGPD request and rewind
+     * the process to the step he still owes.
+     *
+     * Returns ['holder' => AccountHolder, 'email_sent' => bool,
+     * 'rewound_from' => ?string] — `rewound_from` is the stage the process left,
+     * or null when it was already inside the RGPD phase.
+     *
+     * @throws ValidationException when the process cannot take another titular.
+     */
+    public static function add(Proposal $proposal, array $data, User $actor): array
+    {
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+
+        if (!$details instanceof FundingProposal) {
+            throw ValidationException::withMessages([
+                'titular' => 'Só é possível adicionar um titular a um processo de crédito.',
+            ]);
+        }
+
+        if (in_array($proposal->stage, self::CLOSED_STAGES, true)) {
+            throw ValidationException::withMessages([
+                'titular' => 'Este processo já está fechado (' . $proposal->stage . '). Não é possível adicionar um titular.',
+            ]);
+        }
+
+        if (in_array($proposal->stage, self::BLOCKED_STAGES, true)) {
+            throw ValidationException::withMessages([
+                'titular' => 'O processo já está na fase de bancos (' . $proposal->stage . '). A análise enviada aos bancos'
+                    . ' é de um só titular, por isso acrescentar outro agora invalidaria-a. Fala com a Super Gestora de'
+                    . ' Crédito para decidir se o processo é refeito.',
+            ]);
+        }
+
+        $oldStage = $proposal->stage;
+        // Inside the RGPD phase there is nothing to rewind — the process is
+        // already waiting on signatures, the new titular just joins the queue.
+        $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
+
+        $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // Re-check under a row lock: the count above is advisory, and two
+            // gestoras clicking at the same moment would otherwise both pass it
+            // and leave the process with three titulares — a state no other
+            // part of the app (1º/2º everywhere) can render.
+            $existing = $details->accountHolders()->lockForUpdate()->get();
+
+            if ($existing->count() >= self::MAX_HOLDERS) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Este processo já tem dois titulares.',
+                ]);
+            }
+
+            // The same person twice is never intended and would double every
+            // per-holder document slot for him.
+            $duplicate = $existing->first(function ($other) use ($data) {
+                if (strcasecmp(trim((string) $other->email), trim((string) $data['email'])) === 0) {
+                    return true;
+                }
+
+                $nif = trim((string) ($data['nif'] ?? ''));
+
+                return $nif !== '' && trim((string) $other->nif) === $nif;
+            });
+
+            if ($duplicate) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Estes dados já são do titular ' . $duplicate->name
+                        . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
+                ]);
+            }
+
+            // AccountHolder guards mass assignment (no $fillable), so the FK and
+            // the tracking columns are written explicitly.
+            $holder = (new AccountHolder())->forceFill([
+                'funding_proposal_id' => $details->id,
+                'name'                => $data['name'],
+                'email'               => $data['email'],
+                'phone_number'        => $data['phone'],
+                'birth_date'          => $data['birth_date'],
+                'nif'                 => $data['nif'] ?? null,
+                'first_holder'        => false,
+                'added_at'            => now(),
+                'added_by_user_id'    => $actor->id,
+            ]);
+            $holder->save();
+
+            // The documentation can no longer be complete: the new titular's
+            // per-holder slots are empty by definition. Everything the 1st
+            // titular submitted — and every verdict already given on it —
+            // is left untouched.
+            $proposal->docs_approved_at = null;
+            if ($needsRewind) {
+                $proposal->stage = 'RGPD enviado';
+            }
+            $proposal->save();
+
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor->id,
+                'description'        => self::historyDescription($holder, $oldStage, $needsRewind),
+            ]);
+
+            return $holder;
+        });
+
+        // Outside the transaction: an email failure must not roll back the
+        // titular. A consent with sent_at null surfaces on the detail page as
+        // "Enviar novo pedido", the same as any other failed send.
+        $emailSent = false;
+        try {
+            $consent = ProposalRgpdConsent::dispatchForHolder($proposal, $holder, $actor->id);
+            $emailSent = $consent->sent_at !== null;
+        } catch (\Throwable $e) {
+            Log::warning('Failed to dispatch RGPD consent for the added titular', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        // A process still at "Novo" only claims "RGPD enviado" once a request
+        // actually left the system — same convention as dispatchForProposal().
+        if ($oldStage === 'Novo' && $emailSent) {
+            $proposal->stage = 'RGPD enviado';
+            $proposal->save();
+        }
+
+        // Tell the staff side the process moved back, through the same channel
+        // every other stage change uses (respects the admin toggle).
+        if ($needsRewind) {
+            try {
+                EmailNotificationService::send('funding_stage_changed', [
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => 'RGPD enviado',
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name'     => $details->accountHolders()->where('first_holder', true)->first()?->name,
+                ], $proposal);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify stage rewind after adding a titular', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return [
+            'holder'       => $holder,
+            'email_sent'   => $emailSent,
+            'rewound_from' => $needsRewind ? $oldStage : null,
+        ];
+    }
+
+    /**
+     * Remove a titular who was added to a running process, and put the process
+     * back where it was.
+     *
+     * The way out of the two dead ends the addition can create: the added
+     * titular refuses the RGPD (his consent is parked, and the consent gate
+     * then holds the process forever), or he simply never signs. Only a
+     * titular carrying `added_at` can be removed — the titulares registered
+     * with the process are load-bearing and removing one would destroy it.
+     *
+     * His documents and consents go with him: he never consented, or withdrew
+     * consent, so keeping his data would be the thing the RGPD gate exists to
+     * prevent. Nothing belonging to the remaining titular(es) is touched.
+     *
+     * Returns ['holder_name' => string, 'restored_to' => ?string].
+     *
+     * @throws ValidationException when this titular may not be removed.
+     */
+    public static function remove(Proposal $proposal, AccountHolder $holder, User $actor): array
+    {
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+
+        if (!$details instanceof FundingProposal || (int) $holder->funding_proposal_id !== (int) $details->id) {
+            throw ValidationException::withMessages([
+                'titular' => 'Este titular não pertence a este processo.',
+            ]);
+        }
+
+        if (!$holder->wasAddedMidProcess()) {
+            throw ValidationException::withMessages([
+                'titular' => 'Só é possível remover um titular que tenha sido acrescentado a meio do processo.'
+                    . ' Os titulares com que o processo foi criado não podem ser removidos.',
+            ]);
+        }
+
+        $holderName = $holder->name;
+
+        // Where the process should land once he is gone: back at the step the
+        // remaining titular(es) had actually reached. Computed before the
+        // deletion so the consents of the titular leaving don't count.
+        $restoredTo = null;
+
+        DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
+                DocumentStorageService::deleteDocument($document);
+            }
+
+            ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->delete();
+
+            self::anonymiseWhatsAppMessages($proposal, $holder);
+
+            $holder->delete();
+
+            $restoredTo = self::stageAfterRemoval($proposal);
+            if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
+                $proposal->stage = $restoredTo;
+                $proposal->save();
+            } else {
+                $restoredTo = null;
+            }
+
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor->id,
+                'description'        => 'Titular acrescentado removido: ' . $holderName
+                    . '. Os documentos e o consentimento RGPD dele foram apagados.'
+                    . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
+            ]);
+        });
+
+        return ['holder_name' => $holderName, 'restored_to' => $restoredTo];
+    }
+
+    /**
+     * Where a process belongs once the added titular is gone: the documentation
+     * step the remaining titular(es) had actually reached. Returns null when
+     * there is nothing to restore (RGPD still pending for someone, or the
+     * process never got as far as a documents request).
+     */
+    private static function stageAfterRemoval(Proposal $proposal): ?string
+    {
+        if ($proposal->pendingRgpdHolderNames() !== []) {
+            return null;
+        }
+
+        if (empty($proposal->docs_request_token)) {
+            return null;
+        }
+
+        // docs_approved_at was cleared when the titular was added, and it is
+        // deliberately NOT restored: the gestor(a) closes the validation cycle
+        // again herself, which is one click and leaves an audit entry.
+        return $proposal->docs_submitted_at !== null
+            ? 'Documentos em validação'
+            : 'Documentos requisitados';
+    }
+
+    /**
+     * The audit line. Says who joined and, when the process moved back, exactly
+     * what was and was not undone — that sentence is what the gestor(a) reads
+     * months later to understand why an approved process was at "RGPD enviado".
+     */
+    private static function historyDescription(AccountHolder $holder, string $oldStage, bool $rewound): string
+    {
+        $base = '2.º titular adicionado: ' . $holder->name . ' (' . $holder->email . ').'
+            . ' Pedido de RGPD enviado ao novo titular.';
+
+        if (!$rewound) {
+            return $base;
+        }
+
+        return $base
+            . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
+            . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+    }
+
+    /**
+     * Scrub the WhatsApp trail of the titular being removed (LF-152).
+     *
+     * whatsapp_messages.account_holder_id is nullOnDelete, so without this the
+     * rows simply lost their owner and stayed in the process conversation —
+     * carrying his phone number and whatever he had typed, on a process he is no
+     * longer part of. The confirmation already promises the removal takes "os
+     * documentos e o consentimento RGPD dele" with it; his messages belong in
+     * that same sentence.
+     *
+     * Anonymised and not deleted, exactly like the RGPD withdrawal path does it
+     * (RgpdConsentWithdrawalService::anonymiseWhatsAppMessages): the ledger is
+     * also the record that we messaged somebody, and that record has to survive
+     * the personal data inside it.
+     *
+     * Scoped to THIS holder's rows — the other titular's conversation on the
+     * same process must not be touched.
+     *
+     * MUST run before $holder->delete(), or account_holder_id is already null
+     * and there is nothing left to select on.
+     */
+    private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        DB::table('whatsapp_messages')
+            ->where('account_holder_id', $holder->id)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
+
+        // Messages held before the matcher could recognise him carry no
+        // account_holder_id at all, so they are reached by number instead.
+        $phone = \App\Support\PhoneNumber::toE164($holder->phone_number);
+        if (! $phone) {
+            return;
+        }
+
+        // A couple sharing one handset is ordinary, and the held messages from
+        // that number are not necessarily his. If a titular who STAYS on the
+        // process has the same number, the holding table is left alone: wiping
+        // it would destroy the remaining client's messages to settle the other
+        // one's removal.
+        // Queried, not read off $proposal->proposalDetails->accountHolders:
+        // Model::preventLazyLoading() is armed outside production, and that
+        // relation is not guaranteed loaded on every caller of remove(). A
+        // LazyLoadingViolationException here would abort the whole removal
+        // transaction over a number comparison.
+        $sharedWithRemaining = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->get(['id', 'phone_number'])
+            ->contains(fn ($h) => \App\Support\PhoneNumber::toE164($h->phone_number) === $phone);
+
+        if ($sharedWithRemaining) {
+            Log::info('WhatsApp held messages kept — the removed titular shared his number with one who stays', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+            ]);
+
+            return;
+        }
+
+        DB::table('whatsapp_unmatched_messages')
+            ->where('phone', $phone)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
+    }
+}

@@ -3,6 +3,7 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
+import { BookOpen } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
@@ -24,7 +25,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
         const nameParts = fullName.trim().split(" "); // Split by space
 
         const firstName = nameParts[0]; // First word
-        const lastNameFirstLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].charAt(0) : ""; // First letter of last name
+        const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : "";
+
+        // LF-100294: só se abrevia um nome. Um último token que não começa por
+        // letra («Utilizador 20») sai inteiro — «Utilizador 2.» é outra conta.
+        if (lastName && !/^\p{L}/u.test(lastName)) return `${firstName} ${lastName}`;
+
+        const lastNameFirstLetter = lastName.charAt(0); // First letter of last name
 
         return lastNameFirstLetter ? `${firstName} ${lastNameFirstLetter}.` : firstName; // Format output
     };
@@ -33,11 +40,18 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     return (
         <div className={`w-full min-h-screen ${bgColor}`}>
             <SeoHead noindex={true} />
+            {/* LF-100327 — os 450 px do herói só em janelas largas E altas
+                (≥ 1024 × ≥ 801). Num portátil baixo (1366×681) o herói de 450
+                mais o aviso de cookies enchiam o primeiro ecrã, e a 1.ª
+                notificação de /notificacoes (o destino do sininho) nascia por
+                baixo do aviso, sem receber o clique. Abaixo dessa altura fica
+                com os 300 px que já tem nos ecrãs pequenos; o herói é só fundo
+                decorativo. */}
             <header
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
+                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
@@ -49,6 +63,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             />
                         </Link>
                         <div className="inline-flex items-center gap-3 sm:hidden">
+                            <Link
+                                href={route("manual.index")}
+                                className="text-white"
+                                title="Manual"
+                                aria-label="Manual"
+                            >
+                                <BookOpen className="w-6 h-6" />
+                            </Link>
                             <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
@@ -92,6 +114,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                     {/* Hamburger for desktop */}
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
+                        <Link
+                            href={route("manual.index")}
+                            className="text-white hover:text-primary transition-colors"
+                            title="Manual"
+                            aria-label="Manual"
+                        >
+                            <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                        </Link>
                         <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"

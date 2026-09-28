@@ -27,6 +27,10 @@ class FundingRequiredDocumentsSeeder extends Seeder
 
         $docsByType = [
             // Empréstimo sem garantia real — apenas a base 6.
+            // LF-1142: este É o produto do Novo Banco (ver App\Support\
+            // BankEligibility). O conjunto de 6 documentos que o #209 tinha
+            // criado para o «Crédito ao Consumo» era uma cópia desta lista e
+            // pertence, afinal, aqui.
             'Crédito Pessoal' => $base,
 
             // Cliente já tem um crédito noutro banco; transfere para o L&F.
@@ -50,6 +54,17 @@ class FundingRequiredDocumentsSeeder extends Seeder
             // Predial, Certidão Permanente) deixaram de ser pedidos a pedido
             // do cliente, em nenhum tipo de financiamento.
             'Nova Aquisição' => $base,
+
+            // TODO (L&F) — «Crédito ao Consumo» é o produto EMPRESARIAL
+            // (LF-1142) e ainda NÃO tem conjunto de documentos próprio: cai no
+            // fallback genérico (a lista do Crédito Pessoal, ver
+            // DocumentUploadController / FundingDocumentRequestService).
+            // O conjunto que o #209 lhe tinha dado era a base 6 do produto do
+            // Novo Banco e foi removido por engano de rotulagem, não por
+            // decisão de produto. Assim que a L&F definir a lista de um crédito
+            // empresarial (documentação da empresa: certidão permanente, IES,
+            // balancetes, …), acrescentar aqui a entrada
+            // 'Crédito ao Consumo' => [...] e uma migração a semeá-la.
         ];
 
         // Clean up rows whose title is no longer part of any list (e.g., the

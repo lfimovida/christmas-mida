@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,6 +13,41 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // LF-1129 — the app is only ever reachable through Traefik (Coolify), which
+        // terminates TLS and forwards the real client data in X-Forwarded-*. Until this
+        // was added, Laravel's TrustProxies middleware trusted nobody, so every request
+        // looked like it came from the Traefik container over plain HTTP:
+        //   - $request->ip() returned the proxy's 172.18.0.x for every visitor (one
+        //     global per-IP throttle bucket, and the wrong IP written to the RGPD
+        //     consent audit columns),
+        //   - $request->isSecure() was false and getHost() fell back to the container host.
+        // (The old attempt lived in AppServiceProvider and called Symfony's
+        // Request::setTrustedProxies(['*'], …) directly. Symfony has no '*' wildcard — it
+        // stored the literal string, which matches no IP — and TrustProxies resets the
+        // list on every request regardless, so it was both wrong and dead.)
+        //
+        // We trust the private ranges a reverse proxy can occupy rather than Laravel's
+        // `at: '*'` ("trust whichever peer connected to us"). Both are correct when
+        // REMOTE_ADDR is the Traefik container, but the Dockerfile also enables Apache
+        // mod_remoteip (RemoteIPInternalProxy 10.0.0.0/8 + 172.16.0.0/12), which can hand
+        // PHP the real client address as REMOTE_ADDR. With '*' that public client would
+        // then be trusted as a proxy and could spoof itself via X-Forwarded-For. Trusting
+        // only private ranges gives the right client IP under either arrangement and
+        // never trusts a public peer. Add explicit CIDRs here if a proxy ever sits on a
+        // public address.
+        $middleware->trustProxies(at: [
+            '127.0.0.0/8',    // loopback
+            '10.0.0.0/8',     // RFC1918
+            '172.16.0.0/12',  // RFC1918 — Coolify/Docker bridge networks live here
+            '192.168.0.0/16', // RFC1918
+            '::1/128',        // loopback (IPv6)
+            'fc00::/7',       // unique local address (IPv6)
+        ], headers: Request::HEADER_X_FORWARDED_FOR |
+            Request::HEADER_X_FORWARDED_HOST |
+            Request::HEADER_X_FORWARDED_PORT |
+            Request::HEADER_X_FORWARDED_PROTO |
+            Request::HEADER_X_FORWARDED_AWS_ELB);
+
         // Exclude simulation routes from CSRF protection
         // Public simulators should work without authentication/CSRF tokens
         // Authenticated simulators are also excepted for API/testing purposes
@@ -20,6 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'publico/simular/vida-pleno',
             'publico/simular/vida-habitacao',
             'publico/simular/saude',
+            // LF-100175 — a morada já só serve o redireccionamento 308 para
+            // `publico/simular/saude`. Fica na lista porque o CSRF corre ANTES
+            // do redireccionamento: tirá-la daqui daria 419 a um separador
+            // antigo, em vez de o levar ao simulador que ficou.
             'publico/simular/saude-rvs',
             'publico/simular/acidentes-pessoais',
             'publico/simulacoes',
@@ -29,14 +69,23 @@ return Application::configure(basePath: dirname(__DIR__))
             'simular/vida-pleno',
             'simular/vida-habitacao',
             'simular/saude',
+            // LF-100175 — idem, o par autenticado.
             'simular/saude-rvs',
             'simular/acidentes-pessoais',
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
+
+            // WhatsApp delivery-status webhook (Meta signs its POSTs; the
+            // controller verifies X-Hub-Signature-256) — LF-152.
+            'webhooks/whatsapp',
         ]);
 
         $middleware->web(append: [
+            // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
+            // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
+            // Inertia partilhar dados com ele.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -49,6 +98,10 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
+            // /api/commission-policies, /api/commission-summary, mock-mode)
+            // também autenticam pela sessão: um Inactive não passa delas.
+            \App\Http\Middleware\EnsureUserIsActive::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
 
@@ -64,11 +117,26 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
+            'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
     })
 
     ->withExceptions(function (Exceptions $exceptions) {
+        // LF-100235 (F1 da revisão do #348) — o RENDIMENTO nunca vai para o
+        // flash de old input. Quando a validação falha, o Laravel devolve TODO
+        // o input à sessão para o formulário se repintar; a lista de exceções
+        // trazia só as passwords. O simulador de crédito interno pede o
+        // rendimento do cliente, e um 422 (um prazo acima do limite de idade,
+        // por exemplo) escrevia-o em `session[_old_input][income_1]` — o
+        // caminho do erro é justamente o que ninguém inspeciona.
+        //
+        // Isto é a rede geral, para qualquer formulário futuro; o endpoint
+        // PÚBLICO limpa-os do pedido inteiro (CreditSimulatorController::
+        // forgetIncome), porque lá não existe sequer campo de rendimento.
+        $exceptions->dontFlash(['income_1', 'income_2']);
+
         // Only forward unhandled exceptions to Glitchtip outside of local —
         // we don't want dev-laptop errors filling the shared Discord channel.
         if (env('APP_ENV', 'production') !== 'local') {
@@ -89,7 +157,20 @@ return Application::configure(basePath: dirname(__DIR__))
                 ])->toResponse($request)->setStatusCode(404);
             }
 
-            return \Inertia\Inertia::render('Errors/Public404')
+            // Rendered from the exception handler, which is OUTSIDE the Inertia
+            // middleware — measured: every Public404 response carries
+            // "props": [] and an empty version, whatever caused the 404. That
+            // is why Private404 above re-passes `auth` by hand rather than
+            // relying on HandleInertiaRequests.
+            //
+            // This page renders GuestFooter, so it needs the credit
+            // intermediation disclosure passed the same way (LF-100167). Same
+            // single source as everywhere else — config/credit_intermediary.php
+            // through the same accessor — so this duplicates the plumbing, not
+            // the legal text.
+            return \Inertia\Inertia::render('Errors/Public404', [
+                'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            ])
                 ->toResponse($request)
                 ->setStatusCode(404);
         });
@@ -119,6 +200,63 @@ return Application::configure(basePath: dirname(__DIR__))
             // For non-JSON requests, return 419 status with error page
             // This allows frontend fetchWithCsrfRetry to detect and retry
             return response()->view('errors.419', [], 419);
+        });
+
+        // LF-100061 — a POST bigger than PHP's post_max_size dies in global
+        // middleware (ValidatePostSize → PostTooLargeException, HTTP 413)
+        // BEFORE Laravel validation or even the session start, so the user
+        // used to get a crash page. Turn it into a friendly PT response.
+        // NOTE: must stay registered before the generic Throwable callback
+        // below, whose HttpExceptionInterface branch would otherwise claim it.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\PostTooLargeException $e, \Illuminate\Http\Request $request) {
+            // This handler is app-wide, but only the Academia video upload has
+            // a documented, env-tuned limit and a banner to render it. Any
+            // OTHER oversized upload (documents, avatar, microsite, leads…)
+            // must NOT be told the academy number — give it a generic message.
+            $isAcademyUpload = $request->is('academia/modulos', 'academia/modulos/*');
+
+            if ($isAcademyUpload) {
+                $limitMb = \App\Support\UploadLimit::effectiveVideoUploadMb();
+                $message = "O ficheiro é demasiado grande para este ambiente (limite atual: {$limitMb} MB).";
+            } else {
+                $limitMb = null;
+                $message = 'O ficheiro é demasiado grande.';
+            }
+
+            // Inertia request: 303 back to the referring page. The session is
+            // NOT started at this point (the exception fires in global
+            // middleware), so flash/withErrors would be silently lost — for the
+            // academy upload the error travels as an `upload_error` query flag
+            // instead, which the Create/Edit pages render as a banner.
+            if ($request->header('X-Inertia')) {
+                // Never redirect to the raw, client-controlled Referer (open
+                // redirect). Constrain the target to an in-app URL, falling
+                // back to a safe named route when the Referer is off-host.
+                $fallback = $isAcademyUpload ? route('academy.modules.index') : url('/');
+                $previous = url()->previous($fallback);
+
+                $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+                $prevHost = parse_url($previous, PHP_URL_HOST);
+                if ($appHost !== null && $prevHost !== null && strcasecmp($appHost, $prevHost) !== 0) {
+                    $previous = $fallback;
+                }
+
+                if ($isAcademyUpload && !str_contains($previous, 'upload_error=')) {
+                    $previous .= (str_contains($previous, '?') ? '&' : '?') . 'upload_error=' . $limitMb;
+                }
+
+                return redirect()->to($previous, 303);
+            }
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json(['message' => $message], 413);
+            }
+
+            return response()->view('errors.generic', [
+                'status' => 413,
+                'title' => 'Ficheiro Demasiado Grande',
+                'message' => $message,
+            ], 413);
         });
 
         // Handle database and other exceptions in production

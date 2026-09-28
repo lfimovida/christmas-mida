@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Diário da República — 2.ª série — Parte E</title>
+    <item>
+      <title>Norma Regulamentar da Autoridade de Supervisão de Seguros e Fundos de Pensões n.º 6/2024-R - Diário da República n.º 240/2024, Série II de 2024-12-11</title>
+      <description>Autoridade de Supervisão de Seguros e Fundos de Pensões Norma Regulamentar relativa à distribuição de seguros e aos deveres de informação.</description>
+      <link>https://files.diariodarepublica.pt/2s/2024/12/240000000/0010000110.pdf</link>
+    </item>
+    <item>
+      <title>Aviso do Banco de Portugal n.º 3/2020 - Diário da República n.º 135/2020, Série II de 2020-07-14</title>
+      <description>Banco de Portugal Regulamenta os deveres de informação das instituições de crédito e a proteção dos clientes bancários.</description>
+      <link>https://files.diariodarepublica.pt/2s/2020/07/135000000/0003000040.pdf</link>
+    </item>
+    <item>
+      <title>Aviso n.º 23197/2026/2 - Diário da República n.º 183/2026, Série II de 2026-09-21</title>
+      <description>Banco de Portugal Aviso de entrada em circulação da moeda corrente comemorativa Fundação Calouste Gulbenkian.</description>
+      <link>https://files.diariodarepublica.pt/2s/2026/09/183000000/0020300203.pdf</link>
+    </item>
+    <item>
+      <title>Aviso n.º 23200/2026/2 - Diário da República n.º 183/2026, Série II de 2026-09-21</title>
+      <description>Universidade Aberta Conclusão do período experimental de uma trabalhadora.</description>
+      <link>https://files.diariodarepublica.pt/2s/2026/09/183000000/0021000210.pdf</link>
+    </item>
+    <item>
+      <title>Aviso do Banco de Portugal n.º 4/2026 - Diário da República n.º 183/2026, Série II de 2026-09-21</title>
+      <description>Banco de Portugal Regulamenta os serviços de pagamento.</description>
+      <link>https://evil.test/2s/2026/09/183000000/evil.pdf</link>
+    </item>
+  </channel>
+</rss>

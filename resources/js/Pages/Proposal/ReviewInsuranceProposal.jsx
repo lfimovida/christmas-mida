@@ -35,6 +35,7 @@ export default function ReviewInsuranceProposal({
     canEditCC = false,
     ccDocuments = [],
     titularsForCC = [],
+    importantDocuments = [],
     isCoordinator = false,
     isMock = false,
     flash,
@@ -796,8 +797,49 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
-                        {/* Assignment Section - Only show for users with reassign permission */}
-                        {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
+                        {/* LF-249 — "Documento Importante" anexado na emissão. Só
+                            aparece quando existe (secção opcional na emissão), e
+                            fica escondido do Coordenador como os cartões de cidadão. */}
+                        {!isCoordinator && importantDocuments.length > 0 && (
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                    Documento Importante
+                                </h2>
+                                <div className="space-y-3">
+                                    {importantDocuments.map((doc) => (
+                                        <div
+                                            key={doc.id}
+                                            className="flex items-center gap-3 rounded-xl border border-gray-100 px-4 py-3"
+                                        >
+                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={doc.name}>
+                                                {doc.name}
+                                            </span>
+                                            <a
+                                                href={route('documents.view', doc.id)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                            >
+                                                Visualizar
+                                            </a>
+                                            <a
+                                                href={route('documents.download', doc.id)}
+                                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                            >
+                                                Descarregar
+                                            </a>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Assignment Section - Only show for users with reassign
+                            permission. !isCoordinator is belt and braces: the
+                            server no longer sends canReassign for a coordinator
+                            (LF-1374, read-only), and the card must not come back
+                            if some other role ever inherits that flag. */}
+                        {canReassign && !isCoordinator && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
                             <AssignmentCard
                                 itemId={proposal?.id}
                                 currentAssignedId={proposal?.assigned_id || null}

@@ -14,11 +14,13 @@ import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -66,6 +68,7 @@ export default function FinancialDirectorResponsibilities() {
                 title="Financiamentos Escriturados"
                 invertColors
                 specificRoute="financial.escriturados"
+                    accessKey="financialEscriturados"
             />}
             <ConsultantPaymentsCard
                 title={getConsultantPaymentsTitle()}
@@ -78,6 +81,7 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="payments.internal" 
             />
             <ReviewProposalsCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />
@@ -97,6 +101,7 @@ export default function FinancialDirectorResponsibilities() {
             <PoliciesAtRiskCard invertColors />
             <CommissionSettingsCard invertColors />
             <PdeadsEligibleCard invertColors />
+            <SimulateCard invertColors />
         </ResponsibilityContainer>
     );
 }

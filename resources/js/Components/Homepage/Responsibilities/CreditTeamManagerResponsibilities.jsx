@@ -22,6 +22,7 @@ import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 // inverse: it shows ONLY in the credit-only case, so she never sees two entries
 // into the same wizard. Data scoping to her own team is enforced server-side.
 export default function CreditTeamManagerResponsibilities() {
+
     // Exact inverse of the EmitProposals guard, so the two are mutually
     // exclusive: whichever way in she has, she has exactly one. `=== false`
     // matches EmitProposals, so a missing flag leaves the insurance card
