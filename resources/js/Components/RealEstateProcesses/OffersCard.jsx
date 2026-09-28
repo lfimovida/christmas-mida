@@ -413,11 +413,16 @@ export const nifError = (nif, foreign) => {
     return /^\d{9}$/.test(nif) ? null : "O NIF deve ter exatamente 9 dígitos.";
 };
 
-// A NIF stored before this rule (edited offers still take free text, e.g.
-// «123 456 789») opens already in the shape the rule accepts.
+// A NIF stored before this rule (the offer update route still takes free
+// text, e.g. «123 456 789») opens already in the shape the rule accepts.
+// Only a value with letters opens as foreign: digits that are not 9 (a
+// mistyped Portuguese NIF) open as Portuguese, so the 9-digit error shows
+// instead of the foreign rule letting them through to the CPCV.
 export const initialNif = (stored) => {
     const compact = (stored || "").replace(/[^A-Za-z0-9]/g, "");
-    return /^\d{9}$/.test(compact) ? { nif: compact, foreign: false } : { nif: compact.toUpperCase().slice(0, 20), foreign: compact !== "" };
+    return /[A-Za-z]/.test(compact)
+        ? { nif: compact.toUpperCase().slice(0, 20), foreign: true }
+        : { nif: compact, foreign: false };
 };
 
 /**

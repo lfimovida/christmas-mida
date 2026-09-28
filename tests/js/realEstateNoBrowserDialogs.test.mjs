@@ -101,4 +101,12 @@ test('the registration NIF follows the server rule, and a stored NIF opens in th
         const { nif, foreign } = initialNif(stored);
         assert.strictEqual(nifError(nif, foreign), null, stored);
     }
+
+    // A mistyped Portuguese NIF (digits, but not 9) is not passed off as a
+    // foreign one: it opens as Portuguese and the 9-digit error shows.
+    for (const stored of ['12345678', '1234567890', '123 456 78']) {
+        const { nif, foreign } = initialNif(stored);
+        assert.strictEqual(foreign, false, stored);
+        assert.match(nifError(nif, foreign), /9 dígitos/, stored);
+    }
 });
