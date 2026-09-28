@@ -206,6 +206,47 @@ class DocumentHonestyTest extends TestCase
      * outcome for the same client. The window stays; what changes is that the
      * GC is now told the email failed, so a human can act on it.
      */
+    /** Desliga um tipo de email em Admin → Definições de Email. */
+    private function disableEmailType(string $key): void
+    {
+        $type = \App\Models\EmailNotificationType::where('key', $key)->firstOrFail();
+        \App\Models\EmailNotificationSetting::where('email_notification_type_id', $type->id)->update(['is_enabled' => false]);
+    }
+
+    /**
+     * Revisão do merge train (28/09): um endereço VÁLIDO não chega. Com o tipo
+     * desligado no painel (ou o relay a falhar) o send() devolve false e nada
+     * sai — o ecrã não pode dizer «Cliente foi notificado».
+     */
+    public function test_a_devolucao_with_the_email_type_disabled_does_not_claim_the_client_was_notified(): void
+    {
+        $proposal = $this->makeProcess('joao@teste.pt');
+        $doc = $this->slotUpload($proposal, $this->ccRequirement(), $this->firstHolder($proposal));
+        $doc->forceFill(['review_status' => 'rejected', 'review_note' => 'Ilegível'])->save();
+        $this->disableEmailType('funding_documents_rejected');
+
+        $this->actingAs($this->creditManager)->post("/processos/{$proposal->id}/docs/finalizar")
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage, 'âncora: a devolução aconteceu');
+        $this->assertNull(session('success'));
+        $this->assertNotNull(session('warning'));
+    }
+
+    /** O mesmo para a aprovação: o $clientNotified vem do resultado do envio. */
+    public function test_approve_reports_whether_the_client_email_really_went_out(): void
+    {
+        $sent = $this->makeProcess('joao@teste.pt');
+        $this->assertTrue(\App\Services\FundingDocumentRequestService::approve($sent, $this->creditManager, $notified));
+        $this->assertTrue($notified, 'âncora: com o tipo ligado e um endereço válido, o cliente foi avisado');
+
+        $this->disableEmailType('funding_documents_approved');
+        $silent = $this->makeProcess('maria@teste.pt');
+        $this->assertTrue(\App\Services\FundingDocumentRequestService::approve($silent, $this->creditManager, $notified));
+        $this->assertNotNull($silent->fresh()->docs_approved_at);
+        $this->assertFalse($notified, 'com o tipo desligado nada saiu, e isso tem de ser dito');
+    }
+
     public function test_the_30_day_window_restarts_even_when_the_client_could_not_be_notified(): void
     {
         $proposal = $this->makeProcess('joao(at)teste.pt');

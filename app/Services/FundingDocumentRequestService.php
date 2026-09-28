@@ -386,7 +386,8 @@ class FundingDocumentRequestService
      *
      * The return value only says whether the state change happened. Whether the
      * client actually received the email is a separate outcome and comes back in
-     * $clientNotified — the address can fail validation, or the send can throw,
+     * $clientNotified — the address can fail validation, or the send can fail
+     * (type disabled in Email Settings, relay error: send() returns false),
      * without any of that stopping the approval. Callers that put a message on
      * screen must read $clientNotified before claiming the client was told.
      */
@@ -447,7 +448,10 @@ class FundingDocumentRequestService
                 ?? $details?->accountHolders()->first();
             self::recordInvalidClientAddress($proposal, 'funding_documents_approved', $firstHolder);
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-                EmailNotificationService::send(
+                // send() nunca lança desde o LF-1133: devolve false com o tipo
+                // desligado, sem destinatários ou com a falha do relay. É esse
+                // valor que diz se o cliente foi avisado.
+                $clientNotified = EmailNotificationService::send(
                     'funding_documents_approved',
                     [
                         'client_name'           => $firstHolder->name,
@@ -460,7 +464,6 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
-                $clientNotified = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_approved notification', [
@@ -633,7 +636,7 @@ class FundingDocumentRequestService
 
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-                EmailNotificationService::send(
+                $sentToClient = EmailNotificationService::send(
                     'funding_documents_rejected',
                     $sharedPayload + [
                         'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
@@ -642,7 +645,6 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
-                $sentToClient = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_rejected notification', [
