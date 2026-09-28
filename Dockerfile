@@ -23,6 +23,10 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
 COPY resources/ ./resources/
+# The Vite bundle (Mida avatar, FileSaver, charts) exceeds Node's default
+# ~2 GB old-space ceiling inside the build container — without this the prod
+# image build OOMs at Mark-Compact (seen 18/09). The build hosts have 8 GB.
+ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 FROM composer:2 AS vendor

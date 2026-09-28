@@ -48,7 +48,7 @@ class AvatarErrorBoundary extends Component {
     }
 
     componentDidCatch(error) {
-        console.error("MidaAvatar: 3D scene failed, falling back to static image.", error);
+        console.error("MidaAvatar: 3D scene failed, falling back to static image.", error?.message);
     }
 
     render() {

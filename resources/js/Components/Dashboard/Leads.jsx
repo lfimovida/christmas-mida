@@ -28,6 +28,57 @@ const MONTHS = [
     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
 
+// The ⓘ texts of this tab (LF-1390). Every figure shares the same three
+// filters, spelt out once here and repeated on every card so no card has to
+// be read against another to be understood.
+const SCOPE_NOTE =
+    "Conta as leads do Centro de Leads de que és dono ou consultor atribuído, com o interesse escolhido, criadas no período escolhido (mês e ano; por defeito o mês atual).";
+
+const KPI_HINTS = {
+    total: `${SCOPE_NOTE} Todos os estados, incluindo ganhas e perdidas.`,
+    novas: `${SCOPE_NOTE} Só as que estão no estado «Novo» e ainda sem nenhuma tentativa de contacto registada.`,
+    tratamento: `${SCOPE_NOTE} As que estão a ser trabalhadas: estados «Contactado», «Qualificado» ou «Proposta», mais as «Novo» que já tiveram pelo menos uma tentativa de contacto.`,
+    convertidas: `${SCOPE_NOTE} Só as que estão no estado «Ganho».`,
+};
+
+// One sentence per pipeline stage — the status is the lead's CURRENT state,
+// so a lead moves between these cards as it is worked.
+const stageHint = (title) =>
+    `${SCOPE_NOTE} Só as que estão neste momento no estado «${title}» — é o estado atual, não um histórico: quando a lead avança, muda de cartão.`;
+
+// The legacy proposal funnel counts rows of the propostas table by
+// proposal_status. Each card states its own status list, plus the two
+// standing caveats (stages overlap; two pairs are the same query) so the
+// numbers are not read as a real funnel. Mirrors DashboardController::LEAD_FUNNEL.
+const PROPOSAL_FUNNEL_NOTE =
+    "Contadas por quem submeteu a proposta, pela data de submissão e no mesmo período do funil de leads. As etapas não são exclusivas: a mesma proposta pode contar em várias e por isso não somam o primeiro cartão.";
+
+// Credit processes carry two states: the administrative status this funnel
+// reads (proposal_status, no longer maintained past the first steps) and the
+// real workflow stage the Pessoal tab reads. Said in plain words — no field
+// names on screen.
+const FUNDING_STATUS_NOTE =
+    "Atenção: este estado administrativo não acompanha a fase real do processo, que é a que o separador Pessoal usa.";
+
+const PROPOSAL_STAGE_HINTS = {
+    insurances: {
+        "Preenchimento de Formulário": `Todas as propostas de seguro, em qualquer estado. ${PROPOSAL_FUNNEL_NOTE}`,
+        "Aprovados para Apresentação": `Propostas de seguro no estado «Aprovada» — o mesmo número de «Inscreveram-se na L&F». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Atenderam a 1º Contacto": `Propostas de seguro em qualquer estado pendente (validação, aceitação, pagamento, elementos, motivos médicos ou genéricos). ${PROPOSAL_FUNNEL_NOTE}`,
+        "Receberam 2º Contacto": `Propostas de seguro nos estados «Pendente de Aceitação» ou «Pendente de Validação». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Participaram na Apresentação": `Propostas de seguro no estado «Pendente de Aceitação» — um subconjunto de «Receberam 2º Contacto». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Inscreveram-se na L&F": `Propostas de seguro no estado «Aprovada» — o mesmo número de «Aprovados para Apresentação». ${PROPOSAL_FUNNEL_NOTE}`,
+    },
+    fundings: {
+        "Preenchimento de Formulário": `Todos os processos de crédito, em qualquer estado. ${PROPOSAL_FUNNEL_NOTE}`,
+        "Aprovados para Apresentação": `Processos de crédito com o estado administrativo «Escriturado» — o mesmo número de «Inscreveram-se na L&F». ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
+        "Atenderam a 1º Contacto": `Processos de crédito em qualquer estado administrativo pendente (validação, documentos, aceitação, aprovação, avaliação, assinatura de documentação ou escritura pendente). ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
+        "Receberam 2º Contacto": `Processos de crédito nos estados «Pendente de Aceitação» ou «Pendente de Validação». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Participaram na Apresentação": `Processos de crédito no estado «Escritura Pendente». ${PROPOSAL_FUNNEL_NOTE}`,
+        "Inscreveram-se na L&F": `Processos de crédito com o estado administrativo «Escriturado» — o mesmo número de «Aprovados para Apresentação». ${FUNDING_STATUS_NOTE} ${PROPOSAL_FUNNEL_NOTE}`,
+    },
+};
+
 // Per-stage bar colours, matching the Leads CRM report (/leads/relatorio).
 const STAGE_COLOR = {
     novo: { bg: "bg-blue-50", text: "text-blue-600" },
@@ -140,24 +191,27 @@ export default function LeadsDashboard({ resultados }) {
                     KPIs Principais
                 </h3>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                    <CardSingle title="Total de Leads" value={String(kpis.total ?? 0)} />
+                    <CardSingle title="Total de Leads" value={String(kpis.total ?? 0)} hint={KPI_HINTS.total} />
                     <CardSingle
                         title="Leads Novas (sem 1º contacto)"
                         value={String(kpis.novas ?? 0)}
                         backgroundColor="bg-blue-50"
                         textColor="text-blue-600"
+                        hint={KPI_HINTS.novas}
                     />
                     <CardSingle
                         title="Leads em Tratamento"
                         value={String(kpis.tratamento ?? 0)}
                         backgroundColor="bg-yellow-50"
                         textColor="text-yellow-700"
+                        hint={KPI_HINTS.tratamento}
                     />
                     <CardSingle
                         title="Leads Convertidas"
                         value={String(kpis.convertidas ?? 0)}
                         backgroundColor="bg-green-50"
                         textColor="text-green-700"
+                        hint={KPI_HINTS.convertidas}
                     />
                 </div>
             </div>
@@ -189,6 +243,7 @@ export default function LeadsDashboard({ resultados }) {
                                 value={item.value}
                                 backgroundColor={color.bg}
                                 textColor={color.text}
+                                hint={stageHint(item.title)}
                             />
                         );
                     })}
@@ -250,6 +305,7 @@ export default function LeadsDashboard({ resultados }) {
                             value={item.value}
                             backgroundColor="bg-gray-50"
                             textColor="text-gray-700"
+                            hint={PROPOSAL_STAGE_HINTS[proposalSector]?.[item.title] ?? PROPOSAL_FUNNEL_NOTE}
                         />
                     ))}
                 </div>

@@ -6,6 +6,7 @@ use App\Models\RvsSnapshotReceipt;
 use App\Models\RvsSync;
 use App\Models\User;
 use App\Services\Rvs\RvsSnapshotSync;
+use App\Support\ClientIdentityScrubber;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -63,6 +64,22 @@ class AtRiskPolicyService
 
     /** Consultant-filter sentinel: receipts whose policy we could not match. */
     public const UNASSIGNED = 'none';
+
+    /**
+     * Quem está a ver as linhas — decide, com ClientContactVisibility, se o
+     * contacto do cliente segue (LF-100307). Sem viewer aplica-se a regra
+     * estrita: só apólices com razão para ligar.
+     */
+    private ?User $viewer = null;
+
+    /** Uma cópia do serviço que devolve as linhas como as vê este utilizador. */
+    public function forViewer(?User $viewer): static
+    {
+        $copy = clone $this;
+        $copy->viewer = $viewer;
+
+        return $copy;
+    }
 
     /**
      * Per-card figures: apólices / recibos / valores, plus when each report was
@@ -410,14 +427,20 @@ class AtRiskPolicyService
 
         $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $term) . '%';
 
+        // LF-100324 — quem não vê o cliente também não pesquisa por ele: um NIF
+        // ou um nome que devolve linhas confirma quem é o tomador tão bem como
+        // mostrá-lo (o mesmo que ProposalsController faz à pesquisa da lista).
+        $byClient = ! ClientContactVisibility::hidesClientIdentity($this->viewer);
+
         $receipts = $this->scoped($ownerUserIds)
             ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->tap(fn ($q) => $this->applyOwner($q, $owner))
             ->with('owner:id,name,phone_number')
-            ->where(function ($q) use ($like, $byOwnerName) {
+            ->where(function ($q) use ($like, $byOwnerName, $byClient) {
                 $q->where('policy_number', 'like', $like)
-                    ->orWhere('holder_name', 'like', $like)
-                    ->orWhere('taxpayer_number', 'like', $like)
+                    ->when($byClient, fn ($w) => $w
+                        ->orWhere('holder_name', 'like', $like)
+                        ->orWhere('taxpayer_number', 'like', $like))
                     ->when($byOwnerName, fn ($w) => $w->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like)));
             })
             ->tap(fn ($q) => $this->orderDeterministically($q))
@@ -440,14 +463,41 @@ class AtRiskPolicyService
             ? fn (RvsSnapshotReceipt $r) => $r->report . '|' . $r->policy_number
             : fn (RvsSnapshotReceipt $r) => $r->policy_number;
 
-        return $receipts->groupBy($key)
-            ->map(function (Collection $group) {
-                $worst = $group->first();
+        // The RVS export has no phone: resolve the client's contact from the
+        // in-app policyholders, once for the whole batch.
+        $contacts = ClientContactResolver::for(
+            $receipts->pluck('taxpayer_number'),
+            $receipts->pluck('policy_id'),
+        );
 
-                return [
+        // LF-100307 — o telefone só segue quando há razão para ligar (atraso,
+        // em anulação, recibo anulado — deste relatório ou de outro qualquer da
+        // mesma apólice) ou quando o papel de quem vê já o dá.
+        $visibility = ClientContactVisibility::for(
+            $receipts->pluck('policy_id'),
+            $receipts->pluck('policy_number'),
+        );
+        $viewer = $this->viewer;
+        // LF-100324 — os Coordenadores nunca veem o cliente: a linha sai sem
+        // nome nem NIF do tomador, pela mesma limpeza que o detalhe da apólice
+        // e a lista de propostas lhes aplicam. No payload e não no JSX: o que
+        // o browser recebe é o que conta.
+        $hidesClient = ClientContactVisibility::hidesClientIdentity($viewer);
+
+        return $receipts->groupBy($key)
+            ->map(function (Collection $group) use ($contacts, $visibility, $viewer, $hidesClient) {
+                $worst = $group->first();
+                $contact = $contacts->contact($worst->taxpayer_number, $worst->policy_id, $worst->holder_name);
+                $showsContact = $visibility->allows($viewer, $worst->policy_id, $worst->policy_number, $worst->report);
+
+                $row = [
                     'policy_id'      => $worst->policy_id,
                     'policy_number'  => $worst->policy_number,
                     'holder_name'    => $worst->holder_name,
+                    'client_name'    => $contact['name'],
+                    'client_phone'   => $showsContact ? $contact['phone'] : null,
+                    // Distingue «escondido pela regra» de «não há telefone».
+                    'client_contact_withheld' => ! $showsContact,
                     'nif'            => $worst->taxpayer_number,
                     'owner_user_id'  => $worst->owner_user_id,
                     'owner_name'     => $worst->owner->name ?? null,
@@ -460,8 +510,12 @@ class AtRiskPolicyService
                     'days_overdue'   => (int) $worst->days_overdue,
                     'due_date'       => $worst->due_date,
                     'posicao_sdd'    => $worst->posicao_sdd,
+                    'entity_mb'      => $worst->entity_mb,
+                    'reference_mb'   => $worst->reference_mb,
                     'situacao'       => $worst->situacao,
                 ];
+
+                return $hidesClient ? ClientIdentityScrubber::withoutClientIdentity($row) : $row;
             })
             ->values();
         // No re-sort: the groups already come out by days_overdue DESC, because
