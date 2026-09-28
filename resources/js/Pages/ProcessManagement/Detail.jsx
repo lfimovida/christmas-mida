@@ -16,6 +16,7 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
@@ -2527,7 +2528,9 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
             {!collapsed && (
                 <>
                     {/* Lista de notas */}
-                    <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                    {/* Mais alto em desktop (LF-100174): as notas ao cliente são
+                        parágrafos, não uma linha, e 400px mostravam duas. */}
+                    <div className="space-y-4 max-h-[400px] lg:max-h-[640px] overflow-y-auto">
                         {notes.length === 0 ? (
                             <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
                         ) : (
@@ -2538,7 +2541,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
                                             {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
                                         </div>
-                                        <div className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                        {/* rounded-2xl e não rounded-full (LF-100174): numa
+                                            nota de vários parágrafos o raio da pílula crescia
+                                            com a altura e comia o texto nos cantos. */}
+                                        <div className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm text-gray-700 min-w-0">
                                             <span className="whitespace-pre-wrap break-words">{note.note}</span>
                                         </div>
                                         <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
@@ -2557,12 +2563,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     {/* Nova nota */}
                     {canAdd && (
                         <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
-                            <textarea
+                            {/* 8 linhas e redimensionável (LF-100174). */}
+                            <MessageTextarea
                                 value={newNote}
                                 onChange={(e) => setNewNote(e.target.value)}
-                                rows={4}
                                 placeholder="Insere aqui as tuas observações…"
-                                className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:outline-none focus:ring-2 focus:ring-accent"
                             />
 
                             {/* Atribuição */}
@@ -4943,9 +4948,11 @@ function EmailLogCard({ logs = [] }) {
                                     {log.subject && (
                                         <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
                                     )}
-                                    {log.body_preview && (
-                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
-                                    )}
+                                    {/* O mesmo leitor da Comunicação com os Bancos
+                                        (LF-100174): o resumo tem agora até 1000
+                                        caracteres com parágrafos, e um line-clamp-2
+                                        só os mostrava no tooltip do rato. */}
+                                    <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
@@ -5269,112 +5276,9 @@ function DevReminderDebugCard({ proposalId }) {
     );
 }
 
-// Send documents to banks with a personalised note (GC / SGC / CEO).
-function SendToBanksCard({ proposalId, bankContacts = [] }) {
-    const toRows = (list) => (list || []).map((b) => ({
-        bank_name: b.bank_name,
-        email: b.email || "",
-        include: !!(b.email && String(b.email).trim()),
-    }));
-
-    const [note, setNote] = useState("");
-    const [rows, setRows] = useState(() => toRows(bankContacts));
-    const [isSending, setIsSending] = useState(false);
-
-    useEffect(() => {
-        setRows(toRows(bankContacts));
-    }, [bankContacts]);
-
-    const setRow = (idx, patch) => setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
-    const addBank = () => setRows((prev) => [...prev, { bank_name: "", email: "", include: true }]);
-    const removeBank = (idx) => setRows((prev) => prev.filter((_, i) => i !== idx));
-
-    const handleSend = () => {
-        if (!proposalId) return;
-        if (!note.trim()) {
-            handleToast({ message: 'Escreve a nota a enviar aos bancos.', type: 'error' });
-            return;
-        }
-        const recipients = rows
-            .filter((r) => r.include && r.bank_name.trim() && r.email.trim())
-            .map((r) => ({ bank_name: r.bank_name.trim(), email: r.email.trim() }));
-        if (recipients.length === 0) {
-            handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
-            return;
-        }
-        setIsSending(true);
-        router.post(route('process.send-documents-to-banks', { id: proposalId }), { note, recipients }, {
-            preserveScroll: true,
-            preserveState: false,
-            onSuccess: () => {
-                setNote("");
-                handleToast({ message: `Documentos enviados a ${recipients.length} banco(s).`, type: 'success' });
-            },
-            onError: (errors) => {
-                handleToast({ message: 'Falha no envio', description: Object.values(errors)[0] || 'Tente novamente.', type: 'error' });
-            },
-            onFinish: () => setIsSending(false),
-        });
-    };
-
-    return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-1">Enviar documentos aos bancos</h3>
-            <p className="text-xs text-gray-500 mb-4">
-                Escreve uma nota e envia os documentos do processo (em anexo) aos bancos selecionados, num email personalizado.
-            </p>
-
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Nota para os bancos</label>
-            <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={4}
-                placeholder="Ex.: Exmos. Senhores, junto envio a documentação do processo do cliente para análise…"
-                className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
-            />
-
-            <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-gray-700">Bancos</span>
-                <button type="button" onClick={addBank} className="text-xs font-medium text-accent hover:underline">+ Adicionar banco</button>
-            </div>
-            <div className="flex flex-col gap-2 mb-4">
-                {rows.map((r, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                        <input type="checkbox" checked={r.include} onChange={(e) => setRow(idx, { include: e.target.checked })} className="flex-shrink-0" />
-                        <input
-                            type="text"
-                            value={r.bank_name}
-                            onChange={(e) => setRow(idx, { bank_name: e.target.value })}
-                            placeholder="Banco"
-                            className="w-28 sm:w-32 rounded-lg border border-gray-300 text-sm px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
-                        />
-                        <input
-                            type="email"
-                            value={r.email}
-                            onChange={(e) => setRow(idx, { email: e.target.value })}
-                            placeholder="email@banco.pt"
-                            className="flex-1 rounded-lg border border-gray-300 text-sm px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
-                        />
-                        <button type="button" onClick={() => removeBank(idx)} title="Remover" className="text-red-400 hover:text-red-600 text-base font-bold flex-shrink-0">×</button>
-                    </div>
-                ))}
-            </div>
-
-            <button
-                type="button"
-                onClick={handleSend}
-                disabled={isSending}
-                className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
-            >
-                {isSending ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Enviar aos bancos'}
-            </button>
-        </div>
-    );
-}
-
 // Gestão dos Bancos Mutuantes (Fase 3): a matrix of the banks' commercial-manager
 // details (columns match the Mapa de Simulações), the submitted FINES and the
-// client report. Placed right after the Simulation Map. Replaces SendToBanksCard.
+// client report. Placed right after the Simulation Map. Replaces the former SendToBanksCard (dead code, removed in LF-100178).
 const FINE_BANK_SHORT = {
     "caixa geral de depositos": "CGD",
     "banco bpi": "BPI",
@@ -6034,14 +5938,19 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Editor do relatório (modal) */}
             {showReport && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl">
+                    {/* max-w-4xl + scroll próprio (LF-100174): o relatório é o
+                        texto mais longo que a GC escreve no processo, e com o
+                        rascunho da Mida por baixo o modal já não cabia num
+                        portátil sem scroll — que antes não tinha. */}
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
-                        <textarea
+                        <MessageTextarea
+                            variant="outlined"
+                            rows={12}
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            rows={8}
                             placeholder="Insere aqui as tuas observações…"
-                            className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
+                            className="mb-4"
                         />
 
                         {/* LF-100091 — a Mida escreve um rascunho a partir do mapa APROVADO.
@@ -6069,8 +5978,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                                 Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
                                             </p>
                                         )}
-                                        <textarea readOnly value={aiDraft} rows={6}
-                                            className={`w-full rounded-lg border text-sm p-3 mb-2 ${aiDraftIsPrevious ? 'border-amber-200 bg-amber-50/40 text-gray-500' : 'border-gray-200 bg-white text-gray-700'}`} />
+                                        {/* Lado da leitura (LF-100174): o rascunho lê-se
+                                            sem scroll interno e puxa-se se for preciso. */}
+                                        <MessageTextarea readOnly variant="outlined" value={aiDraft} rows={10}
+                                            className={`mb-2 ${aiDraftIsPrevious ? '!border-amber-200 !bg-amber-50/40 !text-gray-500' : ''}`} />
                                         <div className="flex justify-end">
                                             <button type="button" onClick={insertAiDraft}
                                                 className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
