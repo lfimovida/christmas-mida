@@ -843,20 +843,33 @@ class ProcessManagementController extends Controller
             $ok = \App\Services\FundingDocumentRequestService::reject(
                 $proposal,
                 Auth::user(),
-                $this->buildRejectionNote($summary['rejected_items'])
+                $this->buildRejectionNote($summary['rejected_items']),
+                $clientNotified
             );
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+            }
+
+            // The documentation went back either way — but doing so restarted
+            // the 30-day window and re-armed the automatic cancellation, and the
+            // note is the only thing telling the client what to correct. If the
+            // email did not go out, say so instead of claiming otherwise.
+            return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+                : back()->with('warning', 'Documentação devolvida ao cliente, mas NÃO foi possível enviar o email — verifica o email do 1.º titular. O prazo de 30 dias recomeçou: contacta o cliente e usa "Reenviar email de devolução".');
         }
 
         if ($summary['ready'] === 'approve') {
-            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user(), $clientNotified);
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+            }
+
+            return $clientNotified
                 ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+                : back()->with('warning', 'Documentação aprovada, mas NÃO foi possível enviar o email ao cliente — verifica o email do 1.º titular.');
         }
 
         if (!$proposal->docs_submitted_at) {
@@ -9361,9 +9374,12 @@ class ProcessManagementController extends Controller
         }
 
         return response()->json([
-            'success'      => true,
-            'ai_draft'     => $report->ai_draft,
-            'generated_at' => $report->ai_draft_generated_at?->toIso8601String(),
+            'success'        => true,
+            'ai_draft'       => $report->ai_draft,
+            'generated_at'   => $report->ai_draft_generated_at?->toIso8601String(),
+            // LF-100233 — bancos cuja FINE de origem foi apagada, excluídos
+            // deste rascunho; a GC deve rever o mapa antes de enviar.
+            'excluded_banks' => $result['excluded_banks'] ?? [],
         ]);
     }
 
@@ -9857,6 +9873,16 @@ class ProcessManagementController extends Controller
                         'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                         'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
                         'bank_name' => $bankData['name'],
+                        // LF-100233 — qual BankFine preencheu esta coluna
+                        // (aplicada pela GC), se alguma. Nunca validado contra
+                        // bank_fines aqui: uma FINE apagada depois disto tem de
+                        // deixar o id "pendurado" para o FineReportWriter o
+                        // detetar — não é reposto a null neste pedido.
+                        // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
+                        // que numa coluna UNSIGNED davam um 500 no autosave.
+                        'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
+                            ? (int) $expenses['sourceBankFineId']
+                            : null,
                         // "Valor do crédito" is stored in the legacy "mensalidade" column.
                         'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
                         // "Mensalidade" (valor da prestação) — the monthly instalment.
@@ -10366,14 +10392,19 @@ class ProcessManagementController extends Controller
         // replaces it — and dropping its file (private + any legacy public copy)
         // leaves no orphan and no stale client link — but the SAME bank's other
         // scenarios are a different offer and are left alone.
-        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction) {
+        // LF-100233 — ids das FINEs que este envio substitui: as colunas do mapa
+        // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
+        // o estado dele no próximo autosave).
+        $replacedIds = [];
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, &$replacedIds) {
             \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->forBankAndScenario($bank, $bankName, $scenarioType)
                 // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
                 // que já foi apagada por RGPD, e fica (LF-100200).
                 ->whereNull('purged_at')
                 ->get()
-                ->each(function ($old) {
+                ->each(function ($old) use (&$replacedIds) {
+                    $replacedIds[] = $old->id;
                     foreach ([self::FINE_DISK, 'public'] as $disk) {
                         if ($old->path && Storage::disk($disk)->exists($old->path)) {
                             Storage::disk($disk)->delete($old->path);
@@ -10398,10 +10429,20 @@ class ProcessManagementController extends Controller
                 'uploaded_by'     => Auth::id(),
             ]);
 
+            if ($replacedIds) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereIn('source_bank_fine_id', $replacedIds)
+                    ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
             return $bankFine;
         });
 
-        return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
+        return response()->json([
+            'success' => true,
+            'bank_fine' => $this->finePayload($proposal, $bankFine),
+            'replaced_fine_ids' => $replacedIds,
+        ]);
     }
 
     /**

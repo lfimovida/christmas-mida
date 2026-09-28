@@ -21,8 +21,18 @@ class RgpdCancellationNotifier
     /**
      * @param array<int, array{email: ?string, name: ?string}> $coHolders
      *        Signed co-holders to notify (actor already excluded).
+     * @param ?string $oldStage
+     *        The stage the process was in before this cancellation, captured by
+     *        the caller BEFORE it wrote 'Recusado RGPD'. All three paths stamp
+     *        the new stage before they get here, so $proposal->stage can no
+     *        longer answer this question — reading it would make the email say
+     *        the process went from "Recusado RGPD" to "Recusado RGPD".
+     *        This used to be hardcoded to 'RGPD enviado', which is only true on
+     *        the expiry/refusal paths; a post-acceptance withdrawal can just as
+     *        easily come from "Documentos em validação" or "Documentos
+     *        Aprovados". Null falls back to the proposal's current stage.
      */
-    public static function notify(Proposal $proposal, array $coHolders): void
+    public static function notify(Proposal $proposal, array $coHolders, ?string $oldStage = null): void
     {
         foreach ($coHolders as $holder) {
             $email = $holder['email'] ?? null;
@@ -39,7 +49,7 @@ class RgpdCancellationNotifier
                     [
                         'proposal_id'     => $proposal->id,
                         'proposal_number' => $proposal->number,
-                        'old_stage'       => 'RGPD enviado',
+                        'old_stage'       => $oldStage ?: $proposal->stage,
                         // Espelha a etapa real do processo: o template mapeia
                         // "Recusado*" para a pill "Recusado" (design XD).
                         'new_stage'       => 'Recusado RGPD',

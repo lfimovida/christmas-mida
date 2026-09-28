@@ -24,5 +24,7 @@ yarn-error.log
 # Vite build output — built inside the Docker image since PR #171
 /public/build
 
+# Scratch output from AI/editor debugging sessions — never ship this (it has held real client names)
+/.cursor
 # Ephemeral worktrees created by parallel agents
 .claude/worktrees/
