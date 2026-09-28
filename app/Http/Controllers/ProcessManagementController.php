@@ -4349,7 +4349,7 @@ class ProcessManagementController extends Controller
             // outbound sends (with delivery/read status reconciled from Meta's
             // status webhooks) AND inbound client replies, oldest→newest so the
             // panel reads as a chat thread. Capped at the latest 200 messages.
-            'whatsappLogs' => (function () use ($proposal, $isCoordinator) {
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments) {
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->orderByDesc('created_at')
                     ->orderByDesc('id')
@@ -4368,6 +4368,11 @@ class ProcessManagementController extends Controller
                     'id',
                     $messages->pluck('account_holder_id')->filter()->unique()
                 )->get()->keyBy('id');
+                // «Guardar como documento» cria um documento do processo: pede
+                // ver os documentos E poder carregá-los.
+                $canSaveWhatsAppMedia = $canViewDocuments
+                    && $this->canEditProposal($proposal, 'upload_document')
+                    && $proposal->stage !== 'Recusado RGPD';
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4403,13 +4408,19 @@ class ProcessManagementController extends Controller
                         ? ($h->first_holder ? '1.º titular' : '2.º titular')
                         : null,
                     'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                    // O ficheiro da mensagem (LF-100371), com a mesma regra dos
+                    // documentos do processo: quem não os vê sabe que houve um
+                    // ficheiro, mas não o nome nem o caminho para o abrir.
+                    'media'             => $m->media_type
+                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia)
+                        : null,
                 ])->values()->all();
             })(),
             // Reply-box state for the WhatsApp panel: whether free text may be
             // sent right now (Meta's 24h customer-service window anchored on the
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
-            'whatsappMeta' => (function () use ($proposal) {
+            'whatsappMeta' => (function () use ($proposal, $canViewDocuments) {
                 $state = \App\Services\WhatsAppService::replyStateFor($proposal);
 
                 // The OTHER live processes reachable on the same number.
@@ -4479,6 +4490,10 @@ class ProcessManagementController extends Controller
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
                     'other_processes_same_phone'  => $others,
+                    // Anexar um PDF ou uma imagem à resposta (LF-100371): quem
+                    // vê os documentos do processo e pode escrever a nota. O
+                    // servidor volta a verificar tudo em addProcessNote.
+                    'can_attach'                  => $canViewDocuments && $this->canEditProposal($proposal, 'add_note'),
                 ];
             })(),
             // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
@@ -6120,6 +6135,10 @@ class ProcessManagementController extends Controller
             // reply window — both enforced below, not here, because a note must
             // still be SAVED when the channel cannot carry it.
             'delivery_channels.*' => 'in:email,site,whatsapp',
+            // LF-100371: um PDF ou uma imagem que segue ao cliente por WhatsApp,
+            // a seguir ao texto da nota. O limite do validador é o maior da Meta
+            // (documento, 100 MB); o de cada tipo é verificado abaixo.
+            'whatsapp_attachment' => 'nullable|file|max:102400',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -6129,6 +6148,24 @@ class ProcessManagementController extends Controller
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
             abort(403, 'You do not have permission to add notes to this process');
+        }
+
+        // O anexo decide-se ANTES de a nota ser gravada: um ficheiro recusado
+        // não pode deixar para trás uma nota que diz ter ido com ele.
+        $whatsappAttachment = $request->file('whatsapp_attachment');
+        $whatsappAttachmentMime = null;
+        if ($whatsappAttachment !== null) {
+            // Os ficheiros da conversa seguem a regra dos documentos do
+            // processo — enviar um também (o Consultor e a rede externa não).
+            if (!$this->canViewProposalDocuments($proposal)) {
+                abort(403, 'Não tem permissão para enviar ficheiros neste processo.');
+            }
+            if (!in_array('whatsapp', $validated['delivery_channels'] ?? [], true) || !in_array('cliente', $targets, true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'whatsapp_attachment' => 'O anexo só segue por WhatsApp: atribui a nota ao Cliente e escolhe a via WhatsApp.',
+                ]);
+            }
+            $whatsappAttachmentMime = $this->checkWhatsAppAttachment($whatsappAttachment);
         }
 
         $processNote = \App\Models\ProcessNote::create([
@@ -6470,6 +6507,38 @@ class ProcessManagementController extends Controller
                                 $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
                             } else {
                                 $whatsappWentOut = true;
+                            }
+                        }
+
+                        // O anexo (LF-100371) segue depois do texto, e só se o
+                        // texto seguiu: um ficheiro sem a mensagem que o explica
+                        // chegava ao cliente sem contexto. Mesmo guarda de
+                        // duplicados do texto, pelo conteúdo do ficheiro.
+                        if ($whatsappAttachment !== null && $whatsappWentOut) {
+                            $attachmentSha = hash_file('sha256', $whatsappAttachment->getRealPath());
+                            $attachmentDuplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                                ->where('direction', 'outbound')
+                                ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
+                                ->where('media_sha256', $attachmentSha)
+                                ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+                                ->exists();
+
+                            if (!$attachmentDuplicate) {
+                                $sentFile = \App\Services\WhatsAppService::sendMedia(
+                                    (bool) $waHolder?->whatsapp_opt_in,
+                                    $replyPhone,
+                                    $whatsappAttachment,
+                                    $whatsappAttachmentMime,
+                                    $proposal,
+                                    $waHolder?->id,
+                                    Auth::id(),
+                                );
+
+                                if (!$sentFile) {
+                                    $whatsappProblem = 'o texto seguiu, mas o anexo não — o canal recusou o envio do ficheiro';
+                                } elseif ($sentFile->status === 'failed') {
+                                    $whatsappProblem = 'o texto seguiu, mas a Meta recusou o anexo (ver o registo na conversa do processo)';
+                                }
                             }
                         }
                     }
@@ -7965,6 +8034,254 @@ class ProcessManagementController extends Controller
      * expurgo apaga os rascunhos, mas um modal deixado aberto voltava a gravar
      * o texto da GC sobre o cliente por cima de um processo já erradicado.
      */
+
+    // ------------------------------------------------------------------
+    // Ficheiros da conversa WhatsApp (LF-100371)
+    // ------------------------------------------------------------------
+
+    /**
+     * Valida o anexo que a gestora quer mandar ao cliente e devolve o tipo
+     * verificado.
+     *
+     * Três verificações, nenhuma confiada ao browser: o tipo detetado pelo
+     * servidor a partir dos bytes (não o Content-Type do pedido) tem de ser PDF,
+     * JPEG ou PNG; a extensão do nome tem de lhe corresponder; e o conteúdo tem
+     * de começar pela assinatura desse tipo e não ser um executável
+     * (WhatsAppMediaService::inspectFile). O tamanho é o limite da Meta para o
+     * tipo: 5 MB numa imagem, 100 MB num documento.
+     */
+    private function checkWhatsAppAttachment(\Illuminate\Http\UploadedFile $file): string
+    {
+        $fail = fn (string $why) => throw \Illuminate\Validation\ValidationException::withMessages([
+            'whatsapp_attachment' => $why,
+        ]);
+
+        $mime = \App\Services\WhatsAppMediaService::normaliseMime($file->getMimeType());
+        $spec = \App\Services\WhatsAppMediaService::SEND_MIMES[$mime] ?? null;
+        if ($spec === null) {
+            $fail('Só se pode anexar um PDF ou uma imagem (JPG ou PNG).');
+        }
+
+        $ext = strtolower($file->getClientOriginalExtension());
+        $allowedExt = $mime === 'application/pdf' ? ['pdf'] : ($mime === 'image/png' ? ['png'] : ['jpg', 'jpeg']);
+        if (!in_array($ext, $allowedExt, true)) {
+            $fail('A extensão do ficheiro não corresponde ao seu conteúdo.');
+        }
+
+        if ((int) $file->getSize() > $spec['max']) {
+            $fail($spec['type'] === 'image'
+                ? 'A imagem excede 5 MB, o máximo que o WhatsApp aceita.'
+                : 'O PDF excede 100 MB, o máximo que o WhatsApp aceita.');
+        }
+
+        $refusal = \App\Services\WhatsAppMediaService::inspectFile($file->getRealPath(), $mime);
+        if ($refusal !== null) {
+            $fail('O ficheiro foi recusado: ' . (\App\Services\WhatsAppMediaService::REFUSAL_REASONS[$refusal] ?? 'não é aceite') . '.');
+        }
+
+        return $mime;
+    }
+
+    /**
+     * O que a conversa recebe sobre o ficheiro de uma mensagem.
+     *
+     * Quem não vê os documentos do processo (canViewProposalDocuments: o
+     * Consultor, a rede externa) fica a saber que houve um ficheiro e de que
+     * tipo — a conversa continua a ler-se —, mas não o nome, o tamanho nem o
+     * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
+     * mas o nome do ficheiro já é informação do cliente.
+     */
+    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave): array
+    {
+        $status = $m->media_status;
+        $base = [
+            'kind'   => $m->media_type,
+            'status' => $status,
+        ];
+
+        if (! $canView) {
+            return $base + ['hidden' => true];
+        }
+
+        $stored = $status === \App\Services\WhatsAppMediaService::STATUS_STORED;
+        $url = $stored
+            ? route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $m->id])
+            : null;
+
+        return $base + [
+            'hidden'            => false,
+            'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
+            'mime'              => $stored ? $m->media_mime : null,
+            'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,
+            'url'               => $url,
+            'download_url'      => $url ? $url . '?download=1' : null,
+            'saved_document_id' => $m->media_document_id,
+            'can_save'          => $canSave
+                && $m->direction === 'inbound'
+                && ! $m->media_document_id
+                && \App\Services\WhatsAppMediaService::savableAsDocument($m),
+        ];
+    }
+
+    /**
+     * Abre (ou descarrega, com ?download=1) o ficheiro de uma mensagem WhatsApp.
+     *
+     * A mesma regra dos documentos do processo — canViewProposalDocuments —,
+     * verificada aqui e não só no ecrã: esconder o link nunca substitui recusar
+     * a rota. A mensagem tem de ser DESTE processo (um id de outro processo é um
+     * 404, não um ficheiro alheio), e o caminho tem de estar dentro da pasta do
+     * processo (WhatsAppMediaService::safePathFor).
+     *
+     * Servido com o tipo que nós verificámos à entrada, nunca com o que o
+     * cliente declarou, com nosniff e CSP sandbox: um ficheiro do cliente nunca
+     * corre como página da nossa origem. Só imagem, PDF, áudio e vídeo abrem no
+     * browser; o resto é sempre descarregado.
+     */
+    public function whatsappMedia(Request $request, $proposalId, $messageId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canViewProposalDocuments($proposal)) {
+            abort(403, 'Não tem permissão para ver os ficheiros deste processo.');
+        }
+
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->findOrFail($messageId);
+        $path = \App\Services\WhatsAppMediaService::safePathFor($message);
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        if ($message->media_status !== \App\Services\WhatsAppMediaService::STATUS_STORED || $path === null || ! $disk->exists($path)) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $mime = in_array($message->media_mime, \App\Services\WhatsAppMediaService::INLINE_MIMES, true)
+            ? $message->media_mime
+            : null;
+        $name = \App\Services\WhatsAppMediaService::displayName($message);
+        $disposition = ($mime !== null && ! $request->boolean('download')) ? 'inline' : 'attachment';
+
+        return response()->file($disk->path($path), [
+            'Content-Type'            => $mime ?? 'application/octet-stream',
+            'Content-Disposition'     => \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+                $disposition,
+                $name,
+                Str::ascii($name) !== '' ? str_replace(['/', '\\', '%'], '_', Str::ascii($name)) : 'ficheiro'
+            ),
+            'X-Content-Type-Options'  => 'nosniff',
+            'Content-Security-Policy' => 'sandbox',
+            'Cache-Control'           => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    /**
+     * «Guardar como documento»: o ficheiro que o cliente mandou por WhatsApp
+     * passa a documento do processo, na categoria escolhida, POR VALIDAR pela
+     * Gestora de Crédito.
+     *
+     * É o mesmo caminho do upload da equipa para uma categoria (uploadDocument
+     * com funding_required_document_id): FundingDocumentRequestService guarda-o
+     * cifrado no disco privado, e submitted_at + created_by publicam-no no
+     * painel «Documentos Submetidos pelo Cliente» como «Por validar». O ficheiro
+     * da conversa fica onde está; o documento é uma cópia, com o seu próprio
+     * ciclo (validar, rejeitar, apagar) e o seu próprio expurgo (purgeDocuments).
+     *
+     * O Cartão de Cidadão fica de fora: é guardado por lados (frente/verso) e
+     * substitui o anterior, um caminho próprio (CCDocumentController) que um
+     * ficheiro sem lado não pode seguir.
+     */
+    public function saveWhatsAppMediaAsDocument(Request $request, $proposalId, $messageId)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'funding_required_document_id' => 'required|integer',
+            'holder_id'                    => 'nullable|integer',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canViewProposalDocuments($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Não tem permissão para guardar documentos neste processo.');
+        }
+
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->findOrFail($messageId);
+
+        // A categoria tem de ser uma das deste processo (a mesma lista que o
+        // detalhe mostra, com o mesmo recurso ao Crédito Pessoal).
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type ?? '';
+        $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
+        if ($requiredDocs->isEmpty()) {
+            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        $requiredDoc = $requiredDocs->firstWhere('id', (int) $validated['funding_required_document_id']);
+        if (! $requiredDoc) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'funding_required_document_id' => 'Essa categoria não pertence a este processo.',
+            ]);
+        }
+        if ($requiredDoc->title === 'Cartão de Cidadão') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'funding_required_document_id' => 'O Cartão de Cidadão guarda-se por lados: descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.',
+            ]);
+        }
+
+        $holderId = null;
+        if ($requiredDoc->is_per_holder) {
+            $holderId = (int) ($validated['holder_id'] ?? 0);
+            $belongs = $proposal->proposalDetails?->accountHolders?->contains('id', $holderId) ?? false;
+            if (! $belongs) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'holder_id' => 'Escolhe o titular a quem pertence este documento.',
+                ]);
+            }
+        }
+
+        $document = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $message, $requiredDoc, $holderId) {
+            $fresh = \App\Models\WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
+            if (! $fresh || $fresh->media_document_id) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => 'Este ficheiro já foi guardado como documento do processo.',
+                ]);
+            }
+            if (! \App\Services\WhatsAppMediaService::savableAsDocument($fresh)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => 'Só um PDF ou uma imagem (JPG/PNG) até 16 MB pode seguir para os documentos do processo.',
+                ]);
+            }
+            $path = \App\Services\WhatsAppMediaService::safePathFor($fresh);
+            $disk = Storage::disk(DocumentStorageService::DISK);
+            if ($path === null || ! $disk->exists($path)) {
+                abort(404, 'Ficheiro não encontrado.');
+            }
+
+            // O ficheiro da conversa vestido de upload, para seguir exatamente
+            // o caminho de um upload da equipa. O nome leva a extensão do tipo
+            // que verificámos, não a que o cliente escreveu.
+            $ext = \App\Services\WhatsAppMediaService::extensionFor((string) $fresh->media_mime);
+            $base = pathinfo(\App\Services\WhatsAppMediaService::displayName($fresh), PATHINFO_FILENAME) ?: 'whatsapp';
+            $asUpload = new \Illuminate\Http\UploadedFile($disk->path($path), $base . '.' . $ext, $fresh->media_mime, null, true);
+
+            $document = FundingDocumentRequestService::storeUploadedDocument($asUpload, $proposal, $requiredDoc, $holderId);
+            $document->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
+            $fresh->update(['media_document_id' => $document->id]);
+
+            return $document;
+        });
+
+        Log::info('WhatsApp media guardado como documento do processo', [
+            'proposal_id' => $proposal->id,
+            'message_id'  => $message->id,
+            'document_id' => $document->id,
+        ]);
+
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Ficheiro guardado nos documentos do processo, por validar.');
+        }
+
+        return response()->json(['success' => true, 'document_id' => $document->id]);
+    }
+
     /**
      * A recusa por retirada de consentimento, e o cabeçalho que a marca como
      * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.

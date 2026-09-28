@@ -8,6 +8,8 @@ use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppUnmatchedMessage;
 use App\Notifications\WhatsappClientRepliedNotification;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppMediaService;
+use App\Services\WhatsAppService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -296,15 +298,29 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        // Media is not downloaded yet — that is a later iteration — but the
-        // conversation has to SAY it happened, so the gestor can ask for it by
-        // the channel that works. Meta keeps the file for about 30 days, so a
-        // visible note is also what makes it recoverable at all.
-        $conversationBody = $type === 'text'
-            ? $body
-            : self::mediaPlaceholder($type);
+        // Imagem, documento, voz ou vídeo de um titular reconhecido (LF-100371):
+        // a linha nasce «a guardar» e o ficheiro é descarregado depois de
+        // respondermos à Meta (WhatsAppMediaService), com repetições. Só com o
+        // interruptor do WhatsApp ligado e as credenciais presentes — sem eles
+        // fica o marcador de sempre, que diz à gestora como pedir o ficheiro
+        // pela via que funciona. O mesmo marcador é o que fica se a descarga
+        // falhar de vez. Remetentes por associar nunca chegam aqui: os anexos
+        // deles ficam retidos, sem descarga.
+        $media = $type === 'text' ? null : self::mediaOf($message, (string) $type);
+        $downloading = $media !== null
+            && WhatsAppService::enabled()
+            && WhatsAppService::configured();
 
-        WhatsAppMessage::create([
+        $conversationBody = match (true) {
+            $type === 'text' => $body,
+            $downloading     => WhatsAppMediaService::withCaption(
+                WhatsAppMediaService::pendingNotice($media['type']),
+                $media['caption']
+            ),
+            default          => self::mediaPlaceholder($type),
+        };
+
+        $row = WhatsAppMessage::create(array_merge([
             'direction'         => 'inbound',
             'wa_message_id'     => $waId,
             'phone'             => $phone,
@@ -314,9 +330,66 @@ class WhatsAppWebhookController extends Controller
             'status'            => 'received',
             'proposal_id'       => $proposalId,
             'account_holder_id' => $holder->id,
-        ]);
+        ], $downloading ? [
+            'media_type'            => $media['type'],
+            'media_id'              => $media['id'],
+            'media_status'          => WhatsAppMediaService::STATUS_PENDING,
+            'media_mime'            => $media['mime'],
+            'media_original_name'   => $media['filename'],
+            'media_attempts'        => 0,
+            'media_next_attempt_at' => null,
+        ] : []));
 
-        self::alertProcessOwners($proposalId, $holder, $conversationBody);
+        if ($downloading) {
+            WhatsAppMediaService::dispatchDownload($row->id);
+        }
+
+        // O aviso por email leva o que aconteceu, não o «a guardar…», que já
+        // não é verdade quando alguém o lê.
+        self::alertProcessOwners(
+            $proposalId,
+            $holder,
+            $downloading
+                ? WhatsAppMediaService::withCaption('[O cliente enviou ' . WhatsAppMediaService::kindLabel($media['type']) . ' por WhatsApp.]', $media['caption'])
+                : $conversationBody
+        );
+    }
+
+    /**
+     * O ficheiro de uma mensagem com anexo, como a Meta o descreve:
+     * `{type: "image", image: {id, mime_type, sha256, caption}}`, e no documento
+     * também `filename`. A voz chega como `audio` (com `voice: true`); o tipo
+     * `voice` antigo é lido da mesma maneira.
+     *
+     * Null para o que não descarregamos (autocolantes, localizações, contactos)
+     * ou quando o id não é o número que a Meta usa — esse nunca entra num URL.
+     *
+     * @return array{type: string, id: string, mime: ?string, filename: ?string, caption: ?string}|null
+     */
+    private static function mediaOf(array $message, string $type): ?array
+    {
+        $mediaType = $type === 'voice' ? 'audio' : $type;
+        if (! in_array($mediaType, WhatsAppMediaService::DOWNLOADABLE_TYPES, true)) {
+            return null;
+        }
+
+        $payload = $message[$type] ?? null;
+        if (! is_array($payload) || ! WhatsAppMediaService::validMediaId($payload['id'] ?? null)) {
+            return null;
+        }
+
+        $caption = is_string($payload['caption'] ?? null) ? trim($payload['caption']) : '';
+        $mime = WhatsAppMediaService::normaliseMime(is_string($payload['mime_type'] ?? null) ? $payload['mime_type'] : null);
+
+        return [
+            'type'     => $mediaType,
+            'id'       => $payload['id'],
+            'mime'     => $mime !== '' ? mb_substr($mime, 0, 100) : null,
+            'filename' => $mediaType === 'document' && is_string($payload['filename'] ?? null)
+                ? WhatsAppMediaService::safeDisplayName($payload['filename'])
+                : null,
+            'caption'  => $caption !== '' ? $caption : null,
+        ];
     }
 
     /**
@@ -384,22 +457,16 @@ class WhatsAppWebhookController extends Controller
     }
 
     /**
-     * What the conversation shows for an inbound message we can see but not yet
-     * store — written for the gestor who is reading the thread, in the words
-     * she would use to answer it.
+     * What the conversation shows for an inbound message whose file we do not
+     * store — a sticker, a location, or any attachment while the WhatsApp
+     * switch or the Meta credentials are off — written for the gestor who is
+     * reading the thread, in the words she would use to answer it. A download
+     * that fails for good ends on the same advice
+     * (WhatsAppMediaService::failedNotice).
      */
     private static function mediaPlaceholder(?string $type): string
     {
-        $what = match ($type) {
-            'image'    => 'uma imagem',
-            'document' => 'um documento',
-            'audio', 'voice' => 'uma mensagem de voz',
-            'video'    => 'um vídeo',
-            'sticker'  => 'um autocolante',
-            'location' => 'uma localização',
-            'contacts' => 'um contacto',
-            default    => 'um anexo',
-        };
+        $what = WhatsAppMediaService::kindLabel($type);
 
         return "[O cliente enviou {$what} por WhatsApp. O ficheiro ainda não é guardado na plataforma — "
             . 'pede-lhe o envio pela página de documentos do processo.]';

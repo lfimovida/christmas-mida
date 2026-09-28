@@ -101,6 +101,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anexos de email aos bancos'     => 'purgeBankEmailAttachments',
         'simulação de seguro do relatório' => 'purgeClientReportInsurance',
         'FINEs (submetidas e analisadas)' => 'ProcessManagementController::purgeFines',
+        'ficheiros da conversa WhatsApp (LF-100371)' => 'WhatsAppMediaService::purgeFilesFor((int) $proposal->id)',
     ];
 
     /**
@@ -383,6 +384,16 @@ class RgpdRetentionInventoryTest extends TestCase
         'whatsapp_unmatched_messages.wa_message_id'  => 'mantida: identificador técnico da Meta',
         'whatsapp_unmatched_messages.message_type'   => 'mantida: texto/imagem/…',
         'whatsapp_unmatched_messages.reason'         => 'mantida: porque ficou retida (código fixo do webhook)',
+
+        // --- ficheiros da conversa WhatsApp (LF-100371) ---
+        'whatsapp_messages.media_path'               => 'expurgada (anonymiseWhatsAppMessages; o ficheiro sai com WhatsAppMediaService::purgeFilesFor)',
+        'whatsapp_messages.media_original_name'      => 'expurgada (anonymiseWhatsAppMessages): o nome que o cliente deu ao ficheiro',
+        'whatsapp_messages.media_sha256'             => 'expurgada (anonymiseWhatsAppMessages): a impressão digital de um documento pessoal',
+        'whatsapp_messages.media_id'                 => 'expurgada (anonymiseWhatsAppMessages): com ele e o token, a Meta devolvia o ficheiro durante 30 dias',
+        'whatsapp_messages.media_error'              => 'expurgada (anonymiseWhatsAppMessages); de qualquer modo só guarda códigos nossos',
+        'whatsapp_messages.media_type'               => 'mantida: imagem/documento/voz/vídeo — o facto, sem o ficheiro',
+        'whatsapp_messages.media_mime'               => 'mantida: o tipo do ficheiro (image/jpeg, application/pdf)',
+        'whatsapp_messages.media_status'             => 'mantida: passa a «purged» na retirada',
     ];
 
     private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';

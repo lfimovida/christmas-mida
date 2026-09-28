@@ -230,6 +230,40 @@ does not have the webhook at all, and "Verify and save" can never pass (producti
 
 ---
 
+## Files in the conversation (LF-100371)
+
+**Received.** An image, document, voice note or video from a titular the webhook recognises is stored
+as the conversation row with `media_status = pending`, and `DownloadWhatsAppMedia` runs after the
+webhook has answered Meta (the queue is `sync` on dev and prod, so it is `dispatchAfterResponse`).
+The download is Meta's two-step path: `GET /{media-id}` with the token returns a URL that lives a few
+minutes, and that URL is fetched **with the same token** — the code only sends it to `*.fbsbx.com`,
+`*.facebook.com`, `*.whatsapp.net` and `*.fbcdn.net`. The bytes land on the private disk at
+`whatsapp/{proposal_id}/{uuid}.{ext}`; the client's filename is only a display column.
+
+Checks, in order: type and declared size against Meta's limits (image 5 MB, document 100 MB, audio and
+video 16 MB), extension against type, size again while streaming, Meta's `sha256`, then the file's own
+signature (`%PDF-`, JPEG/PNG magic, `OggS`, `ftyp`…), executables and scripts (`MZ`, ELF, Mach-O, `#!`,
+markup in a `.txt`) and Office macros (`vbaProject.bin`, `_VBA_PROJECT`). A refusal is final; a network
+error, 5xx, 429 or checksum mismatch is retried by `whatsapp:retry-media` (every 5 minutes, backoff
+1 → 5 → 30 → 120 minutes, 5 attempts). A download that never succeeds leaves the old placeholder text.
+Unmatched senders are held as before and never downloaded; nothing is downloaded while the WhatsApp
+switch is off or the credentials are missing.
+
+**Sent.** A note to the Cliente with the WhatsApp channel can carry one PDF (≤ 100 MB) or JPG/PNG
+(≤ 5 MB): `POST /{phone-number-id}/media` (multipart) returns an id, then a `document`/`image` message.
+It goes after the note's text, inside the same 24 h window, and is logged like a text reply.
+
+**Who sees.** The rule of the process documents (`canViewProposalDocuments`), on the page and on the
+file route. «Guardar como documento» files a PDF/JPG/PNG (≤ 16 MB) into one of the process's
+categories as a staff upload, pending the credit manager's validation; the Cartão de Cidadão is
+excluded (it is stored per side).
+
+**RGPD.** The consent withdrawal deletes `whatsapp/{proposal_id}/` and clears `media_path`,
+`media_original_name`, `media_sha256` and `media_id` (the id plus our token would fetch the file from
+Meta for 30 days).
+
+---
+
 ## Traps, with their exact symptoms
 
 | Symptom | Cause | Fix |
