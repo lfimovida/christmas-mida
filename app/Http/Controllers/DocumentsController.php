@@ -28,8 +28,14 @@ class DocumentsController extends Controller
         $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
 
         if ($isAdmin) {
-            // Admins see all documents
-            $query = Document::with(['creator', 'assignedUsers']);
+            // Admins see all LIBRARY documents. This "Documentos" area is the
+            // document library, NOT a window into every file in the system: a
+            // client-submitted funding document or an identity document is tied
+            // to a proposal / holder / policyholder and must never surface here —
+            // the flat search (LF-251) would otherwise make each one findable by
+            // name in a single keystroke. Client docs live behind the process
+            // detail and #191's private-disk streaming, not this listing.
+            $query = self::libraryDocumentsQuery();
 
             // Filter by user if requested
             if ($request->has('user_id') && $request->user_id) {
@@ -40,9 +46,8 @@ class DocumentsController extends Controller
 
             $documents = $query->orderBy('created_at', 'desc')->get();
         } else {
-            // Regular users see only public documents or documents assigned to them
-            $documents = Document::accessibleBy($user->id)
-                ->with(['creator', 'assignedUsers'])
+            // Regular users see only public/assigned LIBRARY documents.
+            $documents = self::libraryDocumentsQuery(Document::accessibleBy($user->id))
                 ->orderBy('created_at', 'desc')
                 ->get();
         }
@@ -71,6 +76,36 @@ class DocumentsController extends Controller
         return Inertia::render('Documents/DocumentsDisplay', [
             'documents' => $formattedDocuments,
         ]);
+    }
+
+    /**
+     * The document LIBRARY: standalone documents uploaded through this controller
+     * (is_public / assigned to roles or users), never a file tied to a client
+     * record. Excludes anything linked to a proposal, holder, policyholder,
+     * insured person, commission receipt, candidate, trainee or salary payment,
+     * and anything flagged sensitive — those are personal documents that belong
+     * behind their own screens, not in the flat, name-searchable "Documentos"
+     * area (LF-251 security). Same person-tied set findPubliclyServableDocument()
+     * refuses.
+     */
+    private static function libraryDocumentsQuery($query = null)
+    {
+        $query = $query ?: Document::query();
+
+        return $query->with(['creator', 'assignedUsers'])
+            ->whereNull('proposal_id')
+            ->whereNull('account_holder_id')
+            ->whereNull('policyholder_id')
+            ->whereNull('insured_person_id')
+            ->whereNull('funding_required_document_id')
+            ->whereNull('commission_id')
+            ->whereNull('candidate_id')
+            ->whereNull('trainee_id')
+            ->whereNull('salary_payment_id')
+            // Os ficheiros de um processo imobiliário (o marketing não é
+            // sensível) também vivem no ecrã do processo, não na biblioteca.
+            ->whereNull('real_estate_process_id')
+            ->where('is_sensitive', false);
     }
 
     /**
