@@ -86,14 +86,14 @@ class RealEstateCpcv extends Model
     /** Example shown inside each empty field, so the consultant knows what the contract expects. */
     public const PARTICULAR_PLACEHOLDERS = [
         'seller_marital_status' => 'Ex.: casado com Maria Silva, comunhão de adquiridos',
-        'seller_id_document' => 'Ex.: Cartão de Cidadão n.º 12345678 9ZZ0, válido até 01-01-2030',
+        'seller_id_document' => 'Ex.: CC n.º 12345678 9ZZ0, válido até 01-01-2030',
         'seller_address' => 'Ex.: Rua Direita, 10, 5000-000 Vila Real',
         'buyer_marital_status' => 'Ex.: solteiro, maior',
-        'buyer_id_document' => 'Ex.: Cartão de Cidadão n.º 12345678 9ZZ0, válido até 01-01-2030',
+        'buyer_id_document' => 'Ex.: CC n.º 12345678 9ZZ0, válido até 01-01-2030',
         'buyer_address' => 'Ex.: Rua Direita, 10, 5000-000 Vila Real',
-        'land_registry' => 'Ex.: Conservatória do Registo Predial de Vila Real, n.º 1234 da freguesia de …',
-        'tax_registration' => 'Ex.: artigo urbano 567 da freguesia de …',
-        'use_licence' => 'Ex.: n.º 123/2005, de 12-03-2005, Câmara Municipal de Vila Real',
+        'land_registry' => 'Ex.: n.º 1234/Mateus, CRP de Vila Real',
+        'tax_registration' => 'Ex.: artigo urbano 567 de Mateus',
+        'use_licence' => 'Ex.: n.º 123/2005, de 12-03-2005, CM Vila Real',
         'signing_place' => 'Ex.: Vila Real',
         'signing_date' => '',
     ];
