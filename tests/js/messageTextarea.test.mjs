@@ -106,4 +106,29 @@ test('todo o body_preview que se desenha passa pelo MessagePreview — nenhum <p
     assert.ok(renders >= 2, `esperava o MessagePreview nas duas listas (bancos e histórico de emails), há ${renders}`);
 });
 
+// As caixas que o LF-100174 aumentou usam MESMO o componente: um `<textarea>`
+// cru num destes ficheiros volta às 4 linhas sem que os testes acima deem por
+// isso (o componente continuaria certo, só não estaria a ser usado). Âncora
+// positiva primeiro: cada ficheiro tem de desenhar pelo menos um
+// <MessageTextarea>; depois, nenhum `<textarea` cru — com uma única excepção
+// conhecida, o campo «Notas sobre o processo» do formulário de edição em
+// Detail.jsx (um campo de dados do processo, não uma mensagem).
+test('as caixas de mensagem ao banco e ao cliente usam o MessageTextarea (nenhum textarea cru)', () => {
+    const jsRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'resources', 'js');
+    const expected = {
+        'Components/ProcessManagement/SendToBanksModal.jsx': { uses: 1, raw: 0 },
+        'Components/ProcessManagement/BanksCommunicationCard.jsx': { uses: 1, raw: 0 },
+        'Components/ProcessManagement/CancelReasonModal.jsx': { uses: 1, raw: 0 },
+        // notas do processo, relatório para o cliente, rascunho da Mida
+        'Pages/ProcessManagement/Detail.jsx': { uses: 3, raw: 1 },
+    };
+    for (const [rel, { uses, raw }] of Object.entries(expected)) {
+        const src = readFileSync(join(jsRoot, rel), 'utf8');
+        const used = (src.match(/<MessageTextarea\b/g) || []).length;
+        assert.ok(used >= uses, `${rel}: esperava pelo menos ${uses} <MessageTextarea>, há ${used}`);
+        const rawCount = (src.match(/<textarea\b/g) || []).length;
+        assert.strictEqual(rawCount, raw, `${rel}: ${rawCount} <textarea> cru(s), esperava ${raw}`);
+    }
+});
+
 console.log(`\n${passed} testes passaram.`);
