@@ -4,6 +4,7 @@ import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, Fa
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -178,22 +179,21 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                     <button type="button" onClick={() => { setSuspending(false); setReason(""); }} className="rounded-full px-4 py-1.5 text-sm font-bold text-neutral-700 hover:bg-neutral-50">
                                         Anular
                                     </button>
-                                    <button type="button" onClick={suspend} disabled={busy || !reason.trim()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-50">
+                                    <Button variant="primary" size="sm" type="button" onClick={suspend} disabled={busy || !reason.trim()}>
                                         {busy ? "A suspender…" : "Suspender e retirar do site"}
-                                    </button>
+                                    </Button>
                                 </div>
                             </div>
                         )}
                         {canManage && ad.can_resume && (
-                            <button
+                            <Button variant="primary" size="sm" className="mt-3 ml-6"
                                 type="button"
                                 onClick={resume}
                                 disabled={busy}
-                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-50"
                             >
                                 <FaPlay className="w-3 h-3" />
                                 {busy ? "A publicar…" : "Voltar a publicar"}
-                            </button>
+                            </Button>
                         )}
                     </div>
 

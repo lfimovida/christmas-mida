@@ -482,11 +482,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       )}
                     </div>
                     {commissionSummary?.status !== 'paid' && (
-                      <Button
-                        variant="outline"
-                        size="sm"
+                      <Button variant="secondary" size="sm"
                         onClick={() => setShowAdjustmentForm(!showAdjustmentForm)}
-                        className="text-xs"
                       >
                         <Plus size={14} className="mr-1" />
                         Adicionar Ajuste
@@ -533,17 +530,12 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         </div>
                       </div>
                       <div className="flex gap-2 pt-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="secondary" size="sm" className="flex-1"
                           onClick={() => { setShowAdjustmentForm(false); setAdjustmentDesc(''); setAdjustmentAmount(''); }}
-                          className="flex-1 text-sm"
                         >
                           Cancelar
                         </Button>
-                        <Button
-                          size="sm"
-                          className="flex-1 text-sm"
+                        <Button variant="dark" size="sm" className="flex-1"
                           onClick={async () => {
                             if (!adjustmentDesc || !adjustmentAmount) return;
                             try {
@@ -683,29 +675,21 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
                   {/* Action Buttons */}
                   <div className="flex flex-col gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
+                    <Button variant="secondary" size="sm" className="flex w-full"
                       onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/view`), '_blank')}
-                      className="flex items-center justify-center gap-2 w-full"
                     >
                       <FileCheck size={16} />
                       Recibo
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
+                    <Button variant="secondary" size="sm" className="flex w-full"
                       onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/download`), '_blank')}
-                      className="flex items-center justify-center gap-2 w-full"
                     >
                       <Download size={16} />
                       Descarregar Recibo
                     </Button>
                     {commissionSummary?.status !== 'paid' && (
                       <>
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="danger" size="sm" className="flex w-full"
                           onClick={async () => {
                             if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
                               return;
@@ -723,7 +707,6 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                               handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
                             }
                           }}
-                          className="flex items-center justify-center gap-2 w-full text-red-600 hover:text-red-700 hover:bg-red-50"
                         >
                           <MdDelete size={16} />
                           Eliminar Recibo
@@ -770,18 +753,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         </p>
                       </div>
                       <div className="flex gap-2 flex-shrink-0">
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="secondary" size="sm"
                           onClick={handleConfirmUpload}
                           disabled={isUploading}
-                          className="bg-blue-600 text-white hover:bg-blue-700"
                         >
                           {isUploading ? 'A carregar...' : 'Confirmar'}
                         </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
+                        <Button variant="secondary" size="sm"
                           onClick={() => setPreviewFile(null)}
                           disabled={isUploading}
                         >

@@ -3,6 +3,7 @@ import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
+import { Button } from "@/Components/ui/button";
 
 export default function VouchersIndex({ auth, vouchers, users }) {
     const formatDate = (dateString) => {
@@ -112,12 +113,11 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                                         >
                                                             Editar
                                                         </Link>
-                                                        <button
+                                                        <Button variant="danger"
                                                             onClick={() => handleDelete(item.id, item.name)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                 </div>
                                             </div>

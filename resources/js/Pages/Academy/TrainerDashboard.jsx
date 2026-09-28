@@ -2,6 +2,7 @@ import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { Button } from "@/Components/ui/button";
 
 export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses = [], upcomingSchedule = [] }) {
     const formatDate = (date) => date ? new Date(date).toLocaleDateString('pt-PT') : '-';
@@ -78,9 +79,9 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                 </button>
                             </Link>
                             <Link href={route('academy.trainer.trainees.index')}>
-                                <button className="w-full px-4 py-3 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg font-medium transition-colors">
+                                <Button variant="primary" size="lg" className="w-full">
                                     Formandos
-                                </button>
+                                </Button>
                             </Link>
                             <Link href={route('academy.trainer.quizzes.index')}>
                                 <button className="w-full px-4 py-3 bg-pink-50 hover:bg-pink-100 text-pink-800 rounded-lg font-medium transition-colors">
@@ -88,9 +89,9 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                 </button>
                             </Link>
                             <Link href={route('academy.trainer.schedule.index')}>
-                                <button className="w-full px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-lg font-medium transition-colors">
+                                <Button variant="primary" size="lg" className="w-full text-indigo-800">
                                     Calendário
-                                </button>
+                                </Button>
                             </Link>
                         </div>
                     </div>

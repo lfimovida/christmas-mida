@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -81,22 +82,20 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                     <div className="flex-1 min-w-0">
                         <p className="truncate text-sm font-medium text-neutral-800" title={file.name}>{file.name}</p>
                     </div>
-                    <button
+                    <Button variant="secondary" size="sm"
                         type="button"
                         onClick={pick}
                         disabled={busy}
-                        className="rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
                     >
                         Substituir
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="dark" size="sm"
                         type="button"
                         onClick={remove}
                         disabled={busy}
-                        className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
                     >
                         Remover
-                    </button>
+                    </Button>
                 </div>
             ) : (
                 <button

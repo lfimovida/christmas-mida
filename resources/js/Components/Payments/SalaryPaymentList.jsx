@@ -204,18 +204,15 @@ export default function SalaryPaymentList({ userId, userName }) {
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold text-primary">Pagamentos de Salário - {userName}</h2>
                 <div className="flex gap-2">
-                    <Button
+                    <Button variant="primary"
                         onClick={() => setShowCreateDialog(true)}
-                        className="bg-accent hover:bg-accent-hover text-accent-foreground"
                     >
                         <Plus size={16} className="mr-2" />
                         Novo Pagamento
                     </Button>
-                    <Button
+                    <Button variant="secondary" className="flex"
                         onClick={handleExportReceipts}
                         disabled={isExporting}
-                        variant="outline"
-                        className="flex items-center gap-2"
                     >
                         <Download size={16} />
                         {isExporting ? 'A exportar...' : 'Exportar Recibos'}
@@ -373,9 +370,8 @@ export default function SalaryPaymentList({ userId, userName }) {
 
                                 {payment.has_receipt && !payment.is_paid && (
                                     <div className="mt-4">
-                                        <Button
+                                        <Button variant="primary"
                                             onClick={() => handleMarkPaidClick(payment)}
-                                            className="bg-green-600 hover:bg-green-700 text-white"
                                         >
                                             Marcar como Pago
                                         </Button>
@@ -457,15 +453,13 @@ export default function SalaryPaymentList({ userId, userName }) {
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => setShowCreateDialog(false)}
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={handleCreateSalaryPayment}
-                            className="bg-accent hover:bg-accent-hover text-accent-foreground"
                         >
                             Criar
                         </Button>
@@ -501,8 +495,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                         )}
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => {
                                 setShowConfirmPaidDialog(false);
                                 setPaymentToMarkPaid(null);
@@ -510,9 +503,8 @@ export default function SalaryPaymentList({ userId, userName }) {
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={handleMarkPaid}
-                            className="bg-green-600 hover:bg-green-700 text-white"
                         >
                             Confirmar
                         </Button>

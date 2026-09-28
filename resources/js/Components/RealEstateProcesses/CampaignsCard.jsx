@@ -4,6 +4,7 @@ import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaPen, FaPlus,
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -162,14 +163,13 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                     )}
 
                     {canWrite && !form && (
-                        <button
+                        <Button variant="primary" size="sm" className="w-full sm:w-auto"
                             type="button"
                             onClick={startCreate}
-                            className="w-full sm:w-auto text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                         >
                             <FaPlus className="w-3 h-3" />
                             Registar campanha
-                        </button>
+                        </Button>
                     )}
 
                     {/* ------------------------------------------- formulário */}
@@ -242,10 +242,10 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                 />
                             </label>
                             <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
-                                <button type="button" onClick={() => setForm(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                <button type="button" onClick={save} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                <Button variant="dark" type="button" onClick={() => setForm(null)}>Anular</Button>
+                                <Button variant="primary" type="button" onClick={save} disabled={busy}>
                                     {busy ? "A guardar…" : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     )}
@@ -329,14 +329,13 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 Analisar leads no Centro de Leads
                                             </a>
                                             {canWrite && leadFor !== c.id && (
-                                                <button
+                                                <Button variant="primary" size="sm"
                                                     type="button"
                                                     onClick={() => setLeadFor(c.id)}
-                                                    className="text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                                                 >
                                                     <FaUserPlus className="w-3 h-3" />
                                                     Registar lead desta campanha
-                                                </button>
+                                                </Button>
                                             )}
                                         </div>
 
@@ -353,10 +352,10 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 </div>
                                                 <textarea rows={2} value={lead.notes} onChange={(e) => setLead({ ...lead, notes: e.target.value })} placeholder="Notas (opcional)" className="w-full rounded-2xl bg-white border-none text-sm resize-y focus:ring-2 focus:ring-accent" />
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
-                                                    <button type="button" onClick={() => setLeadFor(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                                    <button type="button" onClick={() => saveLead(c.id)} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                                    <Button variant="dark" type="button" onClick={() => setLeadFor(null)}>Anular</Button>
+                                                    <Button variant="primary" type="button" onClick={() => saveLead(c.id)} disabled={busy}>
                                                         {busy ? "A registar…" : "Registar lead"}
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </div>
                                         )}

@@ -179,11 +179,8 @@ export default function ReceiptUploader({
                     <span className="text-xs text-green-700 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
                 {canEdit && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={() => setIsEditing(true)}
-                        className="h-8"
                     >
                         <MdEdit size={16} className="mr-1" />
                         Editar
@@ -205,18 +202,13 @@ export default function ReceiptUploader({
                             {(previewFile.size / 1024).toFixed(2)} KB
                         </p>
                     </div>
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={handleConfirmUpload}
                         disabled={isUploading}
-                        className="h-8 bg-blue-600 text-white hover:bg-blue-700"
                     >
                         {isUploading ? 'A carregar...' : hasReceipt ? 'Substituir' : 'Confirmar'}
                     </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={() => {
                             setPreviewFile(null);
                             if (isEditing) {
@@ -224,7 +216,6 @@ export default function ReceiptUploader({
                             }
                         }}
                         disabled={isUploading}
-                        className="h-8"
                     >
                         <MdClose size={16} />
                     </Button>
@@ -234,11 +225,8 @@ export default function ReceiptUploader({
                     {isEditing && (
                         <div className="flex items-center justify-between mb-2">
                             <p className="text-sm text-neutral-700">Substituir recibo existente</p>
-                            <Button
-                                variant="outline"
-                                size="sm"
+                            <Button variant="secondary" size="sm"
                                 onClick={() => setIsEditing(false)}
-                                className="h-7"
                             >
                                 Cancelar
                             </Button>

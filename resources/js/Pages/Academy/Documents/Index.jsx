@@ -7,6 +7,7 @@ import DangerButton from '@/Components/DangerButton';
 import SelectInput from '@/Components/SelectInput';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { Button } from "@/Components/ui/button";
 
 export default function Index({ auth, documents, categories, filters, academyUsers = [], isTrainer = false }) {
     const { flash } = usePage().props;
@@ -234,12 +235,11 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                         </Link>
                                                     )}
                                                     {canEditDocument(doc) && (
-                                                        <button
+                                                        <Button variant="danger" className="w-full sm:w-auto"
                                                             onClick={() => setDeleteDoc(doc)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     )}
                                                 </div>
                                             </div>
@@ -373,12 +373,11 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                                 </Link>
                                                             )}
                                                             {canEditDocument(doc) && (
-                                                                <button
+                                                                <Button variant="danger"
                                                                     onClick={() => setDeleteDoc(doc)}
-                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Eliminar
-                                                                </button>
+                                                                </Button>
                                                             )}
                                                         </div>
                                                     </td>

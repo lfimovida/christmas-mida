@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import PopupClientDetails, { PhoneLine, ProcessLink } from './PopupClientDetails';
 import Modal from '@/Components/Modal';
+import { Button } from "@/Components/ui/button";
 
 // Pop-up de notificação de prioridade alta: aniversários de clientes hoje.
 // Aparece na homepage (só para perfis com carteira própria — o backend decide
@@ -114,13 +115,12 @@ export default function BirthdayPopup() {
                             <button type="button" onClick={close} className="border-2 border-neutral-900 text-neutral-900 rounded-full font-bold hover:bg-neutral-900/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 px-8 py-3">
                                 Fechar
                             </button>
-                            <button
+                            <Button variant="dark" size="lg"
                                 type="button"
                                 onClick={() => contact(birthdaysToday[0].phone)}
-                                className="bg-neutral-900 text-white px-8 py-3 rounded-full font-bold hover:bg-neutral-800 transition-colors motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
                             >
                                 Entra em contacto
-                            </button>
+                            </Button>
                             <ProcessLink url={birthdaysToday[0].process_url} onOpen={close} variant="secondary" className="px-8 py-3" />
                         </div>
                     </>

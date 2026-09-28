@@ -123,9 +123,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                       month={summary.month}
                       year={summary.year}
                     >
-                      <Button
-                        variant="outline"
-                        className="w-full border-none bg-accent text-accent-foreground font-bold rounded-full p-3 hover:bg-accent-hover hover:text-accent-foreground transition"
+                      <Button variant="primary" className="w-full"
                       >
                         <FileCheck size={16} className="mr-2" /> Ver Detalhes
                       </Button>
@@ -195,9 +193,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                       month={summary.month}
                       year={summary.year}
                     >
-                      <Button
-                        variant="outline"
-                        className="border-none bg-accent text-accent-foreground font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-accent-foreground transition"
+                      <Button variant="primary"
                       >
                         <FileCheck size={14} className="mr-1" /> Ver Detalhes
                       </Button>

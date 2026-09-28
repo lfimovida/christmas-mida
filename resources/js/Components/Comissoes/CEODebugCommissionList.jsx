@@ -76,7 +76,7 @@ export default function CEODebugCommissionList({
             {/* Quick Actions */}
             <div className="flex justify-end">
                 <a href={route('cancellation-debt.import')}>
-                    <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                    <Button variant="secondary" size="sm" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                         <AlertCircle size={14} className="mr-1" />
                         Importar Dívida de Cancelados
                     </Button>
@@ -328,16 +328,14 @@ export default function CEODebugCommissionList({
                                                 month={commission.month}
                                                 year={commission.year}
                                             >
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm"
                                                 >
                                                     <FileText size={14} className="mr-1" />
                                                     Ver Detalhes Completos
                                                 </Button>
                                             </ViewMoreCommission>
                                             <a href={route('cancellation-debt.page', commission.user_id)}>
-                                                <Button variant="outline" size="sm" className="text-orange-700 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                                                <Button variant="secondary" size="sm" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                                                     <AlertCircle size={14} className="mr-1" />
                                                     Gestão de cancelados
                                                 </Button>

@@ -9,6 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { roomCountLabel } from "@/lib/propertyDisplay";
+import { Button } from "@/Components/ui/button";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents }) {
     const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
@@ -348,18 +349,16 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         {/* Only MarketingDirector and RealEstateManager can approve/reject */}
                                                         {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
-                                                                <button
+                                                                <Button variant="primary"
                                                                     onClick={() => handleApprove(house.id)}
-                                                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Aprovar
-                                                                </button>
-                                                                <button
+                                                                </Button>
+                                                                <Button variant="danger"
                                                                     onClick={() => handleReject(house.id)}
-                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Rejeitar
-                                                                </button>
+                                                                </Button>
                                                             </>
                                                         )}
                                                         <Link
@@ -383,12 +382,11 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         )}
                                                         {/* RealEstateAgent cannot delete houses */}
                                                         {!isRealEstateAgent && (
-                                                            <button
+                                                            <Button variant="danger"
                                                                 onClick={() => handleDelete(house.id, house.location)}
-                                                                className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                             >
                                                                 Eliminar
-                                                            </button>
+                                                            </Button>
                                                         )}
                                                     </div>
                                                 </div>

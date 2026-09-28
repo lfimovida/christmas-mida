@@ -6,6 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
+import { Button } from "@/Components/ui/button";
 
 const cargoToRole = {
     'Consultor': 'Consultant',
@@ -146,12 +147,11 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                         <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Detalhes do Formando</h2>
                         <div className="flex gap-2">
                             {canComplete && (
-                                <button
+                                <Button variant="primary"
                                     onClick={openCompleteModal}
-                                    className="inline-flex items-center justify-center px-4 py-2 bg-green-600 hover:bg-green-700 hover:scale-105 border border-transparent rounded-full font-semibold text-white focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
                                 >
                                     Concluir Formação
-                                </button>
+                                </Button>
                             )}
                             {trainee.candidate?.id && isAcademyDirector() && (
                                 <PrimaryButton href={route('academy.candidates.show', trainee.candidate.id) + '?from=trainee&trainee_id=' + trainee.id}>Ver Candidatura</PrimaryButton>

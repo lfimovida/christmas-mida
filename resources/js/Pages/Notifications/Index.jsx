@@ -1,5 +1,6 @@
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Button } from "@/Components/ui/button";
 
 export default function NotificationsIndex({ auth, notifications }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -650,13 +651,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                                 )}
                             </div>
                             {unreadCount > 0 && (
-                                <button
+                                <Button variant="dark"
                                     type="button"
                                     onClick={handleMarkAllAsRead}
-                                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition-colors"
                                 >
                                     Marcar todas como lidas
-                                </button>
+                                </Button>
                             )}
                         </div>
 

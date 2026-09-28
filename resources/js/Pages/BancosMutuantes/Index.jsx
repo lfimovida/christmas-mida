@@ -318,9 +318,9 @@ function BankDetail({ bank, onBack }) {
                 <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50">
                     Cancelar
                 </button>
-                <button type="submit" disabled={processing} className="px-8 py-2.5 rounded-full bg-accent text-accent-foreground font-bold hover:bg-accent/90 disabled:opacity-50">
+                <Button variant="primary" type="submit" disabled={processing}>
                     {processing ? "A guardar…" : "Guardar"}
-                </button>
+                </Button>
             </div>
         </form>
     );
@@ -433,7 +433,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                         </div>
 
                         <div className="flex justify-end gap-3">
-                            <Button type="button" variant="secondary" onClick={closeAdd}>
+                            <Button variant="secondary" type="button" onClick={closeAdd}>
                                 Cancelar
                             </Button>
                             <Button type="submit" variant="primary">

@@ -3,6 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { Button } from "@/Components/ui/button";
 
 export default function Dashboard({ 
     auth, 
@@ -151,7 +152,7 @@ export default function Dashboard({
                                 </button>
                             </Link>
                             <Link href={route('academy.trainees.index')}>
-                                <button className="w-full px-4 py-3 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
+                                <Button variant="primary" size="lg" className="w-full flex flex-col gap-1">
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
                                     </svg>
@@ -159,7 +160,7 @@ export default function Dashboard({
                                     {stats?.trainees_active > 0 && (
                                         <span className="bg-blue-500 text-white text-xs px-2 py-0.5 rounded-full">{stats.trainees_active}</span>
                                     )}
-                                </button>
+                                </Button>
                             </Link>
                             <Link href={route('academy.classes.index')}>
                                 <button className="w-full px-4 py-3 bg-purple-50 hover:bg-purple-100 text-purple-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
@@ -171,7 +172,7 @@ export default function Dashboard({
                                 </button>
                             </Link>
                             <Link href={route('academy.modules.index')}>
-                                <button className="w-full px-4 py-3 bg-green-50 hover:bg-green-100 text-green-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
+                                <Button variant="primary" size="lg" className="w-full flex flex-col gap-1">
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                                     </svg>
@@ -179,7 +180,7 @@ export default function Dashboard({
                                     {stats?.modules_count > 0 && (
                                         <span className="bg-green-500 text-white text-xs px-2 py-0.5 rounded-full">{stats.modules_count}</span>
                                     )}
-                                </button>
+                                </Button>
                             </Link>
                             <Link href={route('academy.quizzes.index')}>
                                 <button className="w-full px-4 py-3 bg-pink-50 hover:bg-pink-100 text-pink-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
@@ -193,7 +194,7 @@ export default function Dashboard({
                                 </button>
                             </Link>
                             <Link href={route('academy.schedule.index')}>
-                                <button className="w-full px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
+                                <Button variant="primary" size="lg" className="w-full text-indigo-800 flex flex-col gap-1">
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                                     </svg>
@@ -201,7 +202,7 @@ export default function Dashboard({
                                     {stats?.upcoming_schedules_count > 0 && (
                                         <span className="bg-indigo-500 text-white text-xs px-2 py-0.5 rounded-full">{stats.upcoming_schedules_count}</span>
                                     )}
-                                </button>
+                                </Button>
                             </Link>
                         </div>
                     </div>

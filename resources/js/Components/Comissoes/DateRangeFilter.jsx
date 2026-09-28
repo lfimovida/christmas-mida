@@ -123,11 +123,8 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                 </div>
 
                 {hasActiveFilter && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="secondary" size="sm"
                         onClick={handleClear}
-                        className="h-8"
                     >
                         <X size={14} className="mr-1" />
                         Limpar

@@ -8,6 +8,7 @@ import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
+import { Button } from "@/Components/ui/button";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -528,13 +529,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         <div className="space-y-4">
                             {Object.keys(groupedTypes).map((category) => (
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
-                                    <button
+                                    <Button variant="dark" size="lg" className="w-full text-left flex justify-between"
                                         onClick={() => toggleCategory(category)}
-                                        className="w-full px-6 py-4 bg-primary text-accent-foreground font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
                                     >
                                         <span>{getCategoryLabel(category)}</span>
                                         <span>{expandedCategories[category] ? "−" : "+"}</span>
-                                    </button>
+                                    </Button>
 
                                     {expandedCategories[category] && (
                                         <div className="p-6 space-y-6">

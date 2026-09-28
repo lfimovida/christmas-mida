@@ -2,6 +2,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import FileInput from "@/Components/FileInput";
 import { formatPercent } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
 
@@ -105,9 +106,9 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                             )}
 
                             <div className="mt-8 flex flex-wrap gap-3">
-                                <button type="submit" disabled={processing} className="rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50">
+                                <Button variant="primary" size="lg" type="submit" disabled={processing}>
                                     {processing ? "A enviar…" : "Enviar contrato assinado"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
                     </>

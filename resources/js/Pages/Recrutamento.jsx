@@ -10,6 +10,7 @@ import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { Button } from "@/Components/ui/button";
 
 export default function RecrutamentoPage() {
     const { flash } = usePage().props;
@@ -188,12 +189,11 @@ export default function RecrutamentoPage() {
 
                                 {/* CTA Button */}
                                 <div className="pt-4">
-                                    <button
+                                    <Button variant="primary" size="lg"
                                         onClick={scrollToForm}
-                                        className="inline-flex items-center justify-center px-8 py-4 bg-accent hover:bg-accent-hover border border-transparent rounded-full font-semibold text-lg text-accent-foreground focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out hover:scale-105"
                                     >
                                         Quero candidatar-me
-                                    </button>
+                                    </Button>
                                 </div>
                             </div>
 

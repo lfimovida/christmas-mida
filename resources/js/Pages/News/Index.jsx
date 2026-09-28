@@ -1,6 +1,7 @@
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import { Button } from "@/Components/ui/button";
 
 export default function NewsIndex({ auth, news }) {
     const formatDate = (dateString) => {
@@ -117,12 +118,11 @@ export default function NewsIndex({ auth, news }) {
                                                         >
                                                             {item.published ? "Despublicar" : "Publicar"}
                                                         </button>
-                                                        <button
+                                                        <Button variant="danger"
                                                             onClick={() => handleDelete(item.id, item.title)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                 </div>
                                             </div>

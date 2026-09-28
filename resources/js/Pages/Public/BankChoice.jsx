@@ -496,16 +496,15 @@ export default function BankChoice({
                             {/* Confirmar */}
                             {!locked && (
                                 <div className="flex justify-end mt-4">
-                                    <button
+                                    <Button variant="primary" size="lg"
                                         type="button"
                                         disabled={!picked || busy}
                                         onClick={() => setConfirmOpen(true)}
-                                        className="bg-accent text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
                                     >
                                         {/* Sem toUpperCase: o nome tem de sair como o design o escreve
                                             (Bankinter, Santander) — igual à coluna e ao diálogo. */}
                                         Avançar com a escolha do banco {picked ? displayBank(picked) : "…"}
-                                    </button>
+                                    </Button>
                                 </div>
                             )}
                         </>
@@ -546,10 +545,8 @@ export default function BankChoice({
                             </p>
                         )}
                         <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
-                            <Button
+                            <Button variant="secondary" size="lg"
                                 type="button"
-                                variant="secondary"
-                                size="lg"
                                 onClick={() => setConfirmOpen(false)}
                             >
                                 Cancelar

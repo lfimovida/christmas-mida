@@ -9,6 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
 import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/statusStyles";
+import { Button } from "@/Components/ui/button";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
@@ -385,14 +386,13 @@ export default function Index({
                                                 </div>
                                             </Link>
                                             {lead.in_pool ? (
-                                                <button
+                                                <Button variant="primary" size="sm" className="mt-2 w-full"
                                                     onClick={() => apanhar(lead.id)}
                                                     disabled={pool?.at_max}
-                                                    className="mt-2 w-full text-xs font-semibold rounded-lg bg-accent text-accent-foreground py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     title={pool?.at_max ? "Máximo de leads atingido" : "Apanhar esta lead"}
                                                 >
                                                     Apanhar
-                                                </button>
+                                                </Button>
                                             ) : (
                                                 <select
                                                     value={lead.status}

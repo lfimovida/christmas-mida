@@ -4,6 +4,7 @@ import { FaCheck, FaChevronDown, FaExclamationTriangle, FaFileAlt, FaInbox, FaLo
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 /**
  * «Requisição de Documentos do Imóvel» (LF-100242, LF-100383).
@@ -323,10 +324,10 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 </span>
                             </span>
                             {canManage && inDocumentsStage && !approvedRound && (
-                                <button type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto text-xs font-bold text-accent-ink px-4 py-1.5 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center justify-center gap-2">
+                                <Button variant="primary" size="sm" type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto">
                                     {requesting && <FaSpinner className="animate-spin w-3 h-3" />}
                                     {docsRequest && !docsRequest.email_failed ? "Reenviar pedido de documentos" : "Enviar pedido de documentos"}
-                                </button>
+                                </Button>
                             )}
                         </div>
                     )}

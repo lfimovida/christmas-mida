@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { usePage, router } from '@inertiajs/react';
 import axios from 'axios';
+import { Button } from "@/Components/ui/button";
 
 // Cartão DEV para testar os dois pop-ups da homepage sem esperar pelo dia certo
 // nem ter carteira própria. Não inventa clientes nem escreve na base de dados:
@@ -135,14 +136,14 @@ export default function DevPopupSimulator() {
                             className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold">
                             Mostrar pop-ups
                         </button>
-                        <button type="button" onClick={clear}
-                            className="px-4 py-2 rounded-lg bg-white border border-amber-400 text-amber-800 text-sm font-bold">
+                        <Button variant="secondary" type="button" onClick={clear}
+>
                             Desligar simulação
-                        </button>
-                        <button type="button" onClick={resetDismissed}
-                            className="px-4 py-2 rounded-lg bg-white border border-amber-400 text-amber-800 text-sm font-bold">
+                        </Button>
+                        <Button variant="secondary" type="button" onClick={resetDismissed}
+>
                             Repor pop-ups fechados hoje
-                        </button>
+                        </Button>
                         <button type="button" onClick={() => loadHelp(date || null)}
                             className="px-3 py-2 rounded-lg text-amber-800 text-xs underline">
                             {loading ? 'a carregar…' : 'atualizar sugestões'}

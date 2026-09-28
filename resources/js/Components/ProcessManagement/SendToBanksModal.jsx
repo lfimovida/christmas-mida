@@ -330,19 +330,19 @@ export default function SendToBanksModal({
 
                 {/* Ações */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <Button type="button" variant="secondary" onClick={onClose}>
+                    <Button variant="secondary" type="button" onClick={onClose}>
                         Cancelar
                     </Button>
                     <div className="flex flex-wrap gap-3 ml-auto">
-                        <Button type="button" variant="secondary" onClick={handleDraft} disabled={busy}>
+                        <Button variant="secondary" type="button" onClick={handleDraft} disabled={busy}>
                             Guardar Rascunho
                         </Button>
                         {tab === 'enviar' ? (
-                            <Button type="button" onClick={handleSend} disabled={busy}>
+                            <Button variant="dark" type="button" onClick={handleSend} disabled={busy}>
                                 {busy ? <FaSpinner className="animate-spin" /> : null} Enviar
                             </Button>
                         ) : (
-                            <Button type="button" onClick={handleSchedule} disabled={busy}>
+                            <Button variant="dark" type="button" onClick={handleSchedule} disabled={busy}>
                                 {busy ? <FaSpinner className="animate-spin" /> : null} Agendar o Envio
                             </Button>
                         )}

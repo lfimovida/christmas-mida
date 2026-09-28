@@ -1,6 +1,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/Components/ui/dialog";
 import { FaCheck, FaFile, FaSpinner } from "react-icons/fa";
 import { AlertTriangle, XCircle } from "lucide-react";
+import { Button } from "@/Components/ui/button";
 
 function formatSize(bytes) {
     if (!bytes) return "0 B";
@@ -224,12 +225,11 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                         </button>
                     )}
                     {isFinished && (
-                        <button
+                        <Button variant="dark"
                             onClick={onClose}
-                            className="px-4 py-2 text-sm rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors"
                         >
                             Fechar
-                        </button>
+                        </Button>
                     )}
                 </div>
             </DialogContent>

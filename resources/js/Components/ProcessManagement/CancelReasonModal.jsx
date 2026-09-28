@@ -88,7 +88,7 @@ export default function CancelReasonModal({
                     </label>
                 )}
                 <div className="flex flex-wrap justify-end gap-2 mt-4">
-                    <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>
+                    <Button variant="secondary" type="button" onClick={onClose} disabled={saving}>
                         Cancelar
                     </Button>
                     <Button type="button" variant="danger" onClick={onConfirm} disabled={!canConfirm}>

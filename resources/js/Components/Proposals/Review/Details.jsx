@@ -2,6 +2,7 @@ import DetailModal from "@/Components/Proposals/Review/Modal/DetailModal";
 import { useState } from "react";
 import OptionsReadOnly from "./OptionsReadOnly";
 import InputReadOnly from "./InputReadOnly";
+import { Button } from "@/Components/ui/button";
 
 export default function DetailsProposal({ proposal, isCoordinator = false }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -96,15 +97,14 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                 {/* Hide "Ver mais" button for Coordinators - they only see basic info */}
                 {!isCoordinator && (
                     <div className="mt-6 flex justify-center">
-                        <button
+                        <Button variant="primary"
                             onClick={(e) => {
                                 e.target.blur();
                                 openModal();
                             }}
-                            className="px-6 py-2 text-accent-foreground font-bold rounded-full bg-accent transition"
                         >
                             Ver mais
-                        </button>
+                        </Button>
                     </div>
                 )}
             </div>

@@ -5,6 +5,7 @@ import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters"
 // LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
+import { Button } from "@/Components/ui/button";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
@@ -257,13 +258,12 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                         PROCESSOS DE CRÉDITO
                     </h1>
                     {canCreateProcesso && (
-                        <button
+                        <Button variant="primary" size="lg" className="flex"
                             onClick={() => router.visit(route('process.create'))}
-                            className="bg-accent text-accent-foreground px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-bold hover:bg-accent/90 transition-colors flex items-center gap-2 shadow-lg"
                         >
                             <span className="text-xl">+</span>
                             <span>Criar Novo Processo</span>
-                        </button>
+                        </Button>
                     )}
                 </section>
 

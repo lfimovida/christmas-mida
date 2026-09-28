@@ -393,7 +393,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                         </div>
 
                         <div className="mt-6 flex justify-end gap-3">
-                            <Button type="button" variant="secondary" onClick={() => setShowStatsModal(false)}>
+                            <Button variant="secondary" type="button" onClick={() => setShowStatsModal(false)}>
                                 Fechar
                             </Button>
                             <Button type="button" variant="primary" onClick={() => window.location.reload()}>

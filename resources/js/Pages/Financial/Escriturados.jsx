@@ -251,9 +251,8 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                         </div>
 
                         <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-neutral-200">
-                            <Button
+                            <Button variant="secondary"
                                 type="button"
-                                variant="secondary"
                                 onClick={() => setConfirmOpen(false)}
                                 disabled={isProcessing}
                             >

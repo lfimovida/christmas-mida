@@ -110,11 +110,9 @@ export default function ConsultantCommissionList({ userId, userName }) {
         <div className="space-y-6">
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold text-primary">Comissões de {userName}</h2>
-                <Button
+                <Button variant="secondary" className="flex"
                     onClick={handleExportReceipts}
                     disabled={isExporting}
-                    variant="outline"
-                    className="flex items-center gap-2"
                 >
                     <Download size={16} />
                     {isExporting ? 'A exportar...' : 'Exportar Recibos'}

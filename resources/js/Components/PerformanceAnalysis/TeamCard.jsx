@@ -1,5 +1,6 @@
 import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
 import UserAvatar from '../UserAvatar';
+import { Button } from "@/Components/ui/button";
 
 export default function TeamCard({
     member,
@@ -146,22 +147,20 @@ export default function TeamCard({
 
             {/* Action Buttons - Pushed to bottom */}
             <div className="flex gap-2 mt-auto">
-                <button
+                <Button variant="dark" className="flex-1 flex gap-1"
                     onClick={() => onViewPersonalAnalysis(member.id)}
-                    className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                 >
                     <FaFileAlt className="w-3 h-3" />
                     <span className="text-xs text-white">Ver análise</span>
-                </button>
+                </Button>
 
                 {member.role_name !== 'Consultant' && (
-                    <button
+                    <Button variant="dark" className="flex-1 flex gap-1"
                         onClick={() => onViewTeam(member.id)}
-                        className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaUsers className="w-3 h-3" />
                         <span className="text-xs text-white">Ver equipa</span>
-                    </button>
+                    </Button>
                 )}
             </div>
         </div>

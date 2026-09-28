@@ -11,6 +11,7 @@ import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
+import { Button } from "@/Components/ui/button";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -1049,9 +1050,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         {historyOpen && (
                             <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none lf-drawer-above-cookies">
                                 <div className="p-3 border-b">
-                                    <button type="button" onClick={newConversation} disabled={loading || historyBusy} className="w-full rounded-lg bg-neutral-900 px-3 py-2 text-left text-sm text-white hover:bg-primary disabled:opacity-40">
+                                    <Button variant="dark" className="w-full text-left" type="button" onClick={newConversation} disabled={loading || historyBusy}>
                                         + Nova conversa
-                                    </button>
+                                    </Button>
                                 </div>
                                 {historyError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{historyError}</p>}
                                 <p className="px-4 pt-3 text-xs font-semibold text-neutral-500">Conversas recentes</p>

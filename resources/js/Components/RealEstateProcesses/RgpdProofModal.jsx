@@ -44,8 +44,8 @@ export default function RgpdProofModal({ rgpd, onClose }) {
             `}</style>
             <div id="re-rgpd-proof">
                 <div className="flex items-center justify-end gap-2 p-4 border-b border-neutral-100 print:hidden">
-                    <Button type="button" onClick={() => window.print()}>Imprimir / Guardar PDF</Button>
-                    <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Fechar"><FaTimes className="w-4 h-4" /></Button>
+                    <Button variant="dark" type="button" onClick={() => window.print()}>Imprimir / Guardar PDF</Button>
+                    <Button variant="ghost" size="icon" type="button" onClick={onClose} aria-label="Fechar"><FaTimes className="w-4 h-4" /></Button>
                 </div>
 
                 <div className="px-8 sm:px-12 pt-10 pb-8 text-neutral-900">

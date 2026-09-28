@@ -1,6 +1,7 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
+import { Button } from "@/Components/ui/button";
 
 // Os quatro campos que o proprietário confirma antes de consentir — a mesma
 // tabela da página do crédito (Public/RgpdConsent.jsx).
@@ -123,7 +124,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
 
                             <div className="mt-8 flex flex-wrap items-center gap-6">
                                 <button type="button" onClick={handleReject} disabled={processing} className="text-base text-accent-ink underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50">Não autorizo</button>
-                                <button type="submit" disabled={processing || !data.terms_accepted} className="rounded-full bg-accent px-9 py-3 text-base font-bold text-black transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50">{processing ? "A registar…" : "Autorizar e avançar"}</button>
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || !data.terms_accepted}>{processing ? "A registar…" : "Autorizar e avançar"}</Button>
                             </div>
                         </form>
                     </>

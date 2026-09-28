@@ -770,15 +770,14 @@ export default function BanksCommunicationCard({
                         <div className="sm:w-[168px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
                             {contactedBankNames.has(b.bank_name) && (
                                 responses[b.bank_name]?.responded ? (
-                                    <button
+                                    <Button variant="primary" size="sm"
                                         type="button"
                                         onClick={() => toggleBankResponded(b.bank_name, false)}
                                         disabled={!canManage || busy}
                                         title={`Respondeu em ${responses[b.bank_name].responded_at}. Clica para desmarcar.`}
-                                        className="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-full px-3 py-1.5 hover:bg-green-100 disabled:opacity-60 whitespace-nowrap"
                                     >
                                         ✓ Respondeu
-                                    </button>
+                                    </Button>
                                 ) : (
                                     <button
                                         type="button"
@@ -1078,10 +1077,10 @@ export default function BanksCommunicationCard({
                                         <FaRegClock className="text-accent-ink" />
                                         <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                                     </label>
-                                    <button type="button" onClick={saveDailyTime} disabled={busy}
-                                        className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                    <Button variant="dark" type="button" onClick={saveDailyTime} disabled={busy}
+>
                                         {remindersOn ? 'Guardar horário' : 'Ligar lembretes automáticos'}
-                                    </button>
+                                    </Button>
                                     {remindersOn && (
                                         <button type="button" onClick={disableDaily} disabled={busy}
                                             className="text-sm font-bold text-red-600 underline disabled:opacity-60">
@@ -1227,15 +1226,15 @@ export default function BanksCommunicationCard({
 
                             <div className="flex flex-wrap items-center justify-end gap-3">
                                 {canManage && !responded && (
-                                    <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
-                                        className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                    <Button variant="dark" type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
+>
                                         Todos os bancos responderam
-                                    </button>
+                                    </Button>
                                 )}
-                                <button type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
-                                    className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                <Button variant="primary" type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
+>
                                     {busy ? <FaSpinner className="animate-spin" /> : null} Dispara o email agora
-                                </button>
+                                </Button>
                             </div>
                         </>
                     ) : (
@@ -1307,15 +1306,15 @@ export default function BanksCommunicationCard({
 
                             <div className="flex flex-wrap items-center justify-end gap-3">
                                 {customMode === 'enviar' ? (
-                                    <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
-                                        className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                    <Button variant="primary" type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
+>
                                         {busy ? <FaSpinner className="animate-spin" /> : null} Enviar Agora
-                                    </button>
+                                    </Button>
                                 ) : (
-                                    <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
-                                        className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                    <Button variant="primary" type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
+>
                                         {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
-                                    </button>
+                                    </Button>
                                 )}
                             </div>
                         </>
@@ -1345,10 +1344,10 @@ export default function BanksCommunicationCard({
                             : 'O processo volta a contar como estando à espera dos bancos. Podes reativar os lembretes automáticos na aba "Lembretes"; o histórico mantém-se.'}
                     </p>
                     <div className="flex flex-wrap justify-end gap-2">
-                        <Button type="button" variant="secondary" onClick={() => setConfirmAction(null)}>
+                        <Button variant="secondary" type="button" onClick={() => setConfirmAction(null)}>
                             Cancelar
                         </Button>
-                        <Button type="button" onClick={confirmChannelAction} disabled={busy}>
+                        <Button variant="dark" type="button" onClick={confirmChannelAction} disabled={busy}>
                             {shownConfirmAction === 'responded' ? 'Desligar lembretes' : 'Reabrir'}
                         </Button>
                     </div>

@@ -1263,11 +1263,9 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
               </div>
 
               <div className="flex gap-2 flex-col w-full mt-4">
-                <Button
+                <Button variant="dark" size="sm"
                   onClick={handlePreviewPdf}
                   disabled={isGenerating}
-                  className="bg-primary hover:bg-blue-600 text-white"
-                  size="sm"
                 >
                   {isGenerating ? (
                     <>
@@ -1282,11 +1280,9 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
                   )}
                 </Button>
 
-                <Button
+                <Button variant="primary" size="sm"
                   onClick={handleDownloadPdf}
                   disabled={isGenerating}
-                  className="bg-green-600 hover:bg-green-700 text-white"
-                  size="sm"
                 >
                   <Download className="mr-2 h-4 w-4" />
                   Download

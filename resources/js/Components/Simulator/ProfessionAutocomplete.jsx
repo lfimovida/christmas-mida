@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown } from "react-icons/bi";
+import { Button } from "@/Components/ui/button";
 
 export default function ProfessionAutocomplete({
     options = [],
@@ -78,11 +79,10 @@ export default function ProfessionAutocomplete({
             </div>
 
             <div className="relative mt-2">
-                <button
+                <Button variant="secondary" size="lg" className="w-full text-left flex justify-between"
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
                     disabled={loading}
-                    className="w-full rounded-full bg-white text-primary border-2 border-neutral-100 focus:border-accent focus:ring-0 px-4 py-3 text-left flex items-center justify-between transition-all hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     <span className={selectedProfession ? "text-primary font-semibold" : "text-neutral-600"}>
                         {loading 
@@ -97,7 +97,7 @@ export default function ProfessionAutocomplete({
                         }`}
                         size="20"
                     />
-                </button>
+                </Button>
 
                 {isOpen && (
                     <div className="absolute z-50 w-full mt-1 bg-white border-2 border-neutral-200 rounded-lg shadow-lg max-h-96 overflow-hidden">

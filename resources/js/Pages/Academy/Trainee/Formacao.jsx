@@ -17,6 +17,7 @@ import {
     FaRobot,
     FaStar,
 } from 'react-icons/fa';
+import { Button } from "@/Components/ui/button";
 
 /**
  * Área do Formando — "A Minha Formação" (XD "Formando - Detalhe do Vídeo").
@@ -211,22 +212,20 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
             O seu navegador não suporta a reprodução de vídeo.
         </video>
         <div className="flex items-center gap-2">
-            <button
+            <Button variant="secondary" size="sm" className="gap-1.5"
                 type="button"
                 onClick={() => skip(-10)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
                 title="Recuar 10 segundos"
             >
                 <FaBackward className="text-xs" /> 10 s
-            </button>
-            <button
+            </Button>
+            <Button variant="secondary" size="sm" className="gap-1.5"
                 type="button"
                 onClick={() => skip(10)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
                 title={alreadyDoneRef.current || completed ? 'Avançar 10 segundos' : 'Avançar 10 segundos (só até ao ponto que já viste)'}
             >
                 10 s <FaForward className="text-xs" />
-            </button>
+            </Button>
         </div>
         </div>
     );
@@ -476,13 +475,12 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                         placeholder="Escreve aqui a tua pergunta…"
                                                         className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                     />
-                                                    <button
+                                                    <Button variant="primary"
                                                         type="submit"
                                                         disabled={!question.trim() || busy}
-                                                        className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-5 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
                                                     >
                                                         Enviar pergunta
-                                                    </button>
+                                                    </Button>
                                                 </form>
 
                                                 <div className="space-y-4">
@@ -540,13 +538,12 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     placeholder="Escreve aqui as tuas notas…"
                                                     className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                 />
-                                                <button
+                                                <Button variant="dark"
                                                     type="submit"
                                                     disabled={busy}
-                                                    className="inline-flex items-center gap-2 rounded-full bg-primary hover:bg-primary-hover text-white px-5 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
                                                 >
                                                     Guardar observações
-                                                </button>
+                                                </Button>
                                             </form>
                                         )}
 
@@ -567,13 +564,12 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     placeholder="Comentário (opcional)…"
                                                     className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                 />
-                                                <button
+                                                <Button variant="primary"
                                                     type="submit"
                                                     disabled={!rating || busy}
-                                                    className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-5 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
                                                 >
                                                     {feedback ? 'Atualizar feedback' : 'Enviar feedback'}
-                                                </button>
+                                                </Button>
                                             </form>
                                         )}
                                     </div>

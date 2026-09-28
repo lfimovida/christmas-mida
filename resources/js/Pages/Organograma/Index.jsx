@@ -5,6 +5,7 @@ import { IoChevronDown, IoChevronUp, IoPeople, IoPersonOutline, IoAdd, IoRemove,
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
 import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
+import { Button } from "@/Components/ui/button";
 
 const ROLE_LABELS = {
     Consultant: "Consultor(a)",
@@ -385,13 +386,12 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             >
                                 Cancelar
                             </button>
-                            <button
+                            <Button variant="primary"
                                 onClick={confirmDrop}
                                 disabled={saving}
-                                className="px-5 py-2 rounded-lg bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50"
                             >
                                 {saving ? "A guardar..." : "Confirmar"}
-                            </button>
+                            </Button>
                         </div>
                     </div>
                 )}

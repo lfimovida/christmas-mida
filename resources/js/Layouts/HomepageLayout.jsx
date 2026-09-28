@@ -7,6 +7,7 @@ import Modal from "@/Components/Modal";
 import BirthdayPopup from "@/Components/Homepage/BirthdayPopup";
 import AtRiskPopup from "@/Components/Homepage/AtRiskPopup";
 import DevPopupSimulator from "@/Components/Homepage/DevPopupSimulator";
+import { Button } from "@/Components/ui/button";
 
 export default function Homepage({ auth, children }) {
     const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
@@ -99,12 +100,11 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                             {homepageNewsSection.buttonPdf && homepageNewsSection.buttonText && (
-                                <button
+                                <Button variant="dark" size="lg" className="uppercase self-start max-w-full break-words"
                                     onClick={() => setShowPdfPreview(true)}
-                                    className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors self-start max-w-full break-words text-center"
                                 >
                                     {homepageNewsSection.buttonText}
-                                </button>
+                                </Button>
                             )}
                         </div>
                         <div className="w-full lg:w-1/2 min-w-0 flex justify-center items-center gap-4">

@@ -24,10 +24,8 @@ export default function Pagination({ page, pageCount, onPageChange, className = 
             </p>
             <ul className="flex flex-wrap items-center justify-center gap-1">
                 <li>
-                    <Button
+                    <Button variant="secondary" size="sm"
                         type="button"
-                        variant="secondary"
-                        size="sm"
                         onClick={() => go(current - 1)}
                         disabled={current <= 1}
                         aria-label="Página anterior"
@@ -58,10 +56,8 @@ export default function Pagination({ page, pageCount, onPageChange, className = 
                     )
                 )}
                 <li>
-                    <Button
+                    <Button variant="secondary" size="sm"
                         type="button"
-                        variant="secondary"
-                        size="sm"
                         onClick={() => go(current + 1)}
                         disabled={current >= last}
                         aria-label="Página seguinte"

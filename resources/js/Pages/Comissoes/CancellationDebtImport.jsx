@@ -114,7 +114,7 @@ export default function CancellationDebtImport({ auth, result }) {
                                     Forçar reimportação (ignora verificação de duplicados)
                                 </label>
                             </div>
-                            <Button type="submit" disabled={processing || !data.file}>
+                            <Button variant="dark" type="submit" disabled={processing || !data.file}>
                                 <Upload size={16} className="mr-1" />
                                 {processing ? 'A importar...' : 'Importar'}
                             </Button>

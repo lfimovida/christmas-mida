@@ -5,6 +5,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -261,13 +262,12 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                     Abrir para imprimir / PDF
                                                 </a>
                                                 {canWrite && (
-                                                    <button
+                                                    <Button variant="primary" size="sm"
                                                         type="button"
                                                         onClick={() => setEditingId(editingId === f.id ? null : f.id)}
-                                                        className="text-xs font-bold text-accent-foreground px-4 py-2 rounded-full bg-accent hover:bg-accent-hover"
                                                     >
                                                         {editingId === f.id ? "Fechar edição" : "Editar criativo"}
-                                                    </button>
+                                                    </Button>
                                                 )}
                                             </div>
                                         </div>
@@ -355,10 +355,10 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                 </div>
 
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end pt-1">
-                                                    <button type="button" onClick={() => setEditingId(null)} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                                                    <button type="button" onClick={save} disabled={busy} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                                                    <Button variant="dark" type="button" onClick={() => setEditingId(null)}>Anular</Button>
+                                                    <Button variant="primary" type="button" onClick={save} disabled={busy}>
                                                         {busy ? "A guardar…" : "Guardar"}
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </div>
 

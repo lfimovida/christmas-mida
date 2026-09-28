@@ -2,6 +2,7 @@ import DetailModal from "@/Components/Proposals/Review/Modal/DetailModal";
 import { useState } from "react";
 import InputReadOnly from "./InputReadOnly";
 import FundingDetailModal from "./Modal/FundingDetailModal";
+import { Button } from "@/Components/ui/button";
 
 export default function FundingDetailsProposal({ proposal }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -53,15 +54,14 @@ export default function FundingDetailsProposal({ proposal }) {
                     />
                 </div>
                 <div className="mt-6 flex justify-center">
-                    <button
+                    <Button variant="primary"
                         onClick={(e) => {
                             e.target.blur();
                             openModal();
                         }}
-                        className="px-6 py-2 text-accent-foreground font-bold rounded-full bg-accent transition"
                     >
                         Ver mais
-                    </button>
+                    </Button>
                 </div>
             </div>
 

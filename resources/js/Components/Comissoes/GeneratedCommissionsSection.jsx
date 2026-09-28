@@ -3,6 +3,7 @@ import { handleToast } from "@/Components/toast";
 import { formatarCurrency } from "@/lib/format-currency";
 import { Eye, CheckCircle2, Lock } from "lucide-react";
 import { ViewMoreCommission } from "./viewMoreCommission";
+import { Button } from "@/Components/ui/button";
 
 const MONTH_NAMES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -179,9 +180,9 @@ function CommissionsListForMonth({ year, month }) {
               <div className="text-sm font-semibold text-primary">{formatarCurrency(c.net_amount)}</div>
             </div>
             <ViewMoreCommission commissionId={c.id} month={month} year={year}>
-              <button className="flex items-center gap-1 text-xs px-3 py-1 rounded-full bg-primary text-white hover:bg-primary/90">
+              <Button variant="dark" size="sm" className="flex gap-1">
                 <Eye size={14} /> Ver
-              </button>
+              </Button>
             </ViewMoreCommission>
           </div>
         </div>

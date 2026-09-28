@@ -22,13 +22,10 @@ export default function ApprovalSuccessModal({
         >
             {/* Close Button */}
             <div className="flex justify-end mb-4">
-                <Button
+                <Button variant="ghost" size="icon"
                     type="button"
-                    variant="ghost"
-                    size="icon"
                     onClick={onClose}
                     aria-label="Fechar"
-                    className="text-neutral-600"
                 >
                     <IoClose size={24} />
                 </Button>
@@ -58,14 +55,14 @@ export default function ApprovalSuccessModal({
 
             {/* Action Buttons */}
             <div className="flex flex-col gap-3">
-                <Button asChild variant="primary" size="lg" className="w-full">
+                <Button variant="secondary" size="lg" className="w-full" asChild>
                     <Link href={route("proposal.review")}>
                         Voltar para Propostas
                     </Link>
                 </Button>
 
                 {policy && (
-                    <Button asChild variant="secondary" size="lg" className="w-full">
+                    <Button variant="secondary" size="lg" className="w-full" asChild>
                         <Link href={route("policies", { id: policy.id })}>
                             Ver Apólice
                         </Link>

@@ -11,6 +11,7 @@ import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, lotSizeLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { Button } from "@/Components/ui/button";
 
 // wa.me needs the number in international form with no «+», spaces or «00».
 // Agents' phones are stored as typed (usually 9 digits), which sent the
@@ -267,9 +268,9 @@ export default function PropertyDetails({ property }) {
                                     href={route("real-estate")}
                                     className="inline-block"
                                 >
-                                    <button className="bg-primary hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors w-full sm:w-auto">
+                                    <Button variant="dark" className="w-full sm:w-auto">
                                         Voltar
-                                    </button>
+                                    </Button>
                                 </Link>
 
                                 {/* Light Gray Content Box */}

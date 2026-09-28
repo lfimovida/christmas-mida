@@ -15,6 +15,7 @@ import MonetaryInput from "@/Components/MonetaryInput";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 export default function ReviewFundingProposal({
     auth,
@@ -114,14 +115,13 @@ export default function ReviewFundingProposal({
                     </h2>
                     {/* Delete Button - CEO Only */}
                     {isCEO && (
-                        <button
+                        <Button variant="danger" className="flex"
                             type="button"
                             onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
                         >
                             <Trash2 size={18} />
                             Eliminar Proposta
-                        </button>
+                        </Button>
                     )}
                 </div>
             }
@@ -329,19 +329,18 @@ export default function ReviewFundingProposal({
 
                                     <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                         <Link href={route("proposal.review")}>
-                                            <button className="w-full sm:w-auto px-6 py-2 bg-accent text-accent-foreground font-bold rounded-full hover:bg-accent transition">
+                                            <Button variant="primary" className="w-full sm:w-auto">
                                                 Voltar
-                                            </button>
+                                            </Button>
                                         </Link>
 
                                         {!isReadOnly && (
-                                            <button
+                                            <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
                                                 type="submit"
                                                 disabled={processing}
-                                                className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             >
                                                 CONFIRMAR
-                                            </button>
+                                            </Button>
                                         )}
                                         {isReadOnly && (
                                             <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
@@ -384,12 +383,11 @@ export default function ReviewFundingProposal({
                                                 </span>
                                             </div>
                                             <div className="flex justify-end p-4">
-                                                <button
-                                                    className="px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition"
+                                                <Button variant="dark"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL
-                                                </button>
+                                                </Button>
                                             </div>
                                         </>
                                     )}

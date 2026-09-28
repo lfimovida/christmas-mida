@@ -249,7 +249,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
             {/* Quick Actions */}
             <div className="flex justify-end">
                 <a href={route('cancellation-debt.import')}>
-                    <Button variant="secondary" size="sm" className="border-warning/40 text-warning [&:not(:disabled)]:hover:bg-warning-light" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                    <Button variant="secondary" size="sm" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                         <AlertCircle size={14} className="mr-1" />
                         Importar Dívida de Cancelados
                     </Button>
@@ -415,19 +415,16 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                 <span className="font-medium">
                                     {selectedCommissionIds.length} comissões selecionadas
                                 </span>
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
+                                <Button variant="secondary" size="sm"
                                     onClick={toggleSelectAll}
                                 >
                                     Desmarcar Todas
                                 </Button>
                             </div>
                             <div className="flex gap-2">
-                                <Button
+                                <Button variant="dark"
                                     onClick={handleBulkMarkPaid}
                                     disabled={isBulkMarking}
-                                    className="border-transparent bg-success text-white [&:not(:disabled)]:hover:bg-success/90"
                                 >
                                     {isBulkMarking ? 'A marcar...' : 'Marcar como Pagas'}
                                 </Button>
@@ -439,11 +436,9 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
             {/* Export Button */}
             <div className="flex justify-end">
-                <Button
+                <Button variant="secondary" className="flex"
                     onClick={handleExportReceipts}
                     disabled={isExporting}
-                    variant="secondary"
-                    className="flex items-center gap-2"
                 >
                     <Download size={16} />
                     {isExporting ? 'A exportar...' : 'Exportar Recibos'}
@@ -480,10 +475,8 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                 A mostrar {from}–{to} de {total}
                                             </span>
                                         )}
-                                        <Button
+                                        <Button variant="ghost" size="sm"
                                             type="button"
-                                            variant="ghost"
-                                            size="sm"
                                             onClick={() => setOpenOverrides((prev) => setAllOverrides(prev, pageIds, !allOpen))}
                                         >
                                             {allOpen
@@ -618,16 +611,14 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                 month={commission.month}
                                                 year={commission.year}
                                             >
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm"
                                                 >
                                                     <FileText size={14} className="mr-1" />
                                                     Resumo
                                                 </Button>
                                             </ViewMoreCommission>
                                             <a href={route('cancellation-debt.page', commission.user_id)}>
-                                                <Button variant="secondary" size="sm" className="border-warning/40 text-warning [&:not(:disabled)]:hover:bg-warning-light" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                                                <Button variant="secondary" size="sm" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                                                     <AlertCircle size={14} className="mr-1" />
                                                     Gestão de cancelados
                                                 </Button>
@@ -635,17 +626,13 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             
                                             {commission.has_receipt && (
                                                 <>
-                                                    <Button
-                                                        variant="secondary"
-                                                        size="sm"
+                                                    <Button variant="secondary" size="sm"
                                                         onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/view`), '_blank')}
                                                     >
                                                         <FileCheck size={14} className="mr-1" />
                                                         Recibo
                                                     </Button>
-                                                    <Button
-                                                        variant="secondary"
-                                                        size="sm"
+                                                    <Button variant="secondary" size="sm"
                                                         onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/download`), '_blank')}
                                                     >
                                                         <Download size={14} className="mr-1" />
@@ -655,9 +642,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             )}
                                             
                                             {commission.has_receipt && !commission.is_paid && (
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm"
                                                     onClick={async () => {
                                                         if (!confirm('Tem a certeza que deseja marcar esta comissão como paga?')) {
                                                             return;
@@ -677,16 +662,13 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                             handleToast({ message: msg, type: 'error' });
                                                         }
                                                     }}
-                                                    className="border-transparent bg-success text-white [&:not(:disabled)]:hover:bg-success/90"
                                                 >
                                                     Marcar como Paga
                                                 </Button>
                                             )}
 
                                             {commission.is_paid && (
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm"
                                                     onClick={async () => {
                                                         if (!confirm('Tem a certeza que deseja reverter esta comissão para Pendente de Pagamento?')) {
                                                             return;
@@ -706,7 +688,6 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                             handleToast({ message: msg, type: 'error' });
                                                         }
                                                     }}
-                                                    className="border-warning/40 text-warning [&:not(:disabled)]:hover:bg-warning-light"
                                                 >
                                                     Reverter para Pendente
                                                 </Button>

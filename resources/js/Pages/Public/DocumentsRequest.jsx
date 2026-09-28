@@ -942,22 +942,16 @@ export default function DocumentsRequest({
                             Queres submeter assim?
                         </p>
                         <div className="flex flex-col sm:flex-row gap-3 mt-6">
-                            <Button
+                            <Button variant="secondary" size="lg" className="flex-1"
                                 type="button"
-                                variant="secondary"
-                                size="lg"
                                 onClick={() => setShowConfirm(false)}
-                                className="flex-1"
                             >
                                 Continuar a carregar
                             </Button>
-                            <Button
+                            <Button variant="secondary" size="lg" className="flex-1"
                                 type="button"
-                                variant="primary"
-                                size="lg"
                                 onClick={postSubmit}
                                 disabled={isSubmitting}
-                                className="flex-1"
                             >
                                 {isSubmitting ? 'A submeter…' : 'Submeter assim mesmo'}
                             </Button>
@@ -997,12 +991,9 @@ export default function DocumentsRequest({
                                 </div>
                             )}
                         </div>
-                        <Button
+                        <Button variant="secondary" size="lg" className="w-full mt-6"
                             type="button"
-                            variant="primary"
-                            size="lg"
                             onClick={() => setShowInfo(false)}
-                            className="w-full mt-6"
                         >
                             Entendi
                         </Button>

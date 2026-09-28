@@ -112,15 +112,14 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                 <InputReadOnly title="Número da Apólice" value={policy.number || "—"} />
                             </div>
                             {canEditNumber && (
-                                <button
+                                <Button variant="primary" size="sm" className="mb-1 gap-1.5"
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"
-                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                 >
                                     <Pencil size={14} />
                                     Editar número
-                                </button>
+                                </Button>
                             )}
                         </div>
                         <InputReadOnly title="Estado" value={status?.name || "—"} />
@@ -238,9 +237,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                 <div role="alert" className="text-sm text-danger">{editError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <Button
+                                <Button variant="secondary"
                                     type="button"
-                                    variant="secondary"
                                     onClick={() => setIsEditOpen(false)}
                                     disabled={saving}
                                 >

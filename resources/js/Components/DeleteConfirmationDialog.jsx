@@ -43,18 +43,15 @@ export default function DeleteConfirmationDialog({
                     typography and shape are overridden — the colours stay with the
                     Button variants, which is what keeps dark mode working. */}
                 <DialogFooter>
-                    <Button
+                    <Button variant="secondary"
                         type="button"
-                        variant="outline"
-                        className="h-auto px-5 py-2 rounded-lg text-base font-bold"
                         onClick={onClose}
                         disabled={loading}
                     >
                         {cancelText}
                     </Button>
-                    <Button
+                    <Button variant="danger"
                         type="button"
-                        className="h-auto px-6 py-2 rounded-lg text-base font-bold bg-red-600 hover:bg-red-700 text-white"
                         onClick={onConfirm}
                         disabled={loading}
                     >

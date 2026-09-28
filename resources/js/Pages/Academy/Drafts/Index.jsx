@@ -6,6 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
 import Modal from '@/Components/Modal';
 import { router } from '@inertiajs/react';
+import { Button } from "@/Components/ui/button";
 
 export default function Index({ auth, drafts, isTrainer }) {
     // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
@@ -93,12 +94,11 @@ export default function Index({ auth, drafts, isTrainer }) {
                                             <Link href={route(`${routePrefix}.edit`, draft.id)} className="flex-1">
                                                 <PrimaryButton className="w-full text-sm">Continuar Edição</PrimaryButton>
                                             </Link>
-                                            <button
+                                            <Button variant="danger"
                                                 onClick={() => handleDelete(draft.id)}
-                                                className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-full"
                                             >
                                                 Eliminar
-                                            </button>
+                                            </Button>
                                         </div>
                                     </div>
                                 ))}
@@ -154,12 +154,11 @@ export default function Index({ auth, drafts, isTrainer }) {
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         <div className="flex gap-2">
                                                             <PrimaryButton href={route(`${routePrefix}.edit`, draft.id)} className="text-sm">Continuar</PrimaryButton>
-                                                            <button
+                                                            <Button variant="danger"
                                                                 onClick={() => handleDelete(draft.id)}
-                                                                className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-full"
                                                             >
                                                                 Eliminar
-                                                            </button>
+                                                            </Button>
                                                         </div>
                                                     </td>
                                                 </tr>

@@ -175,31 +175,22 @@ export default function SalaryReceiptUploader({
                     <span className="text-sm font-medium text-green-700">Recibo carregado</span>
                     <span className="text-xs text-green-700 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
-                <Button
-                    variant="outline"
-                    size="sm"
+                <Button variant="secondary" size="sm"
                     onClick={viewReceipt}
-                    className="h-8"
                 >
                     <MdVisibility size={16} className="mr-1" />
                     Ver
                 </Button>
-                <Button
-                    variant="outline"
-                    size="sm"
+                <Button variant="secondary" size="sm"
                     onClick={downloadReceipt}
-                    className="h-8"
                 >
                     <MdDownload size={16} className="mr-1" />
                     Descarregar
                 </Button>
                 {canDelete && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="danger" size="sm"
                         onClick={deleteReceipt}
                         disabled={isDeleting}
-                        className="h-8 text-red-600 hover:text-red-700 hover:bg-red-50"
                     >
                         <MdDelete size={16} />
                     </Button>
@@ -221,9 +212,7 @@ export default function SalaryReceiptUploader({
                                 {(previewFile.size / 1024).toFixed(2)} KB
                             </p>
                         </div>
-                        <Button
-                            variant="outline"
-                            size="sm"
+                        <Button variant="secondary" size="sm"
                             onClick={() => {
                                 if (!amount && !receiptAmount) {
                                     setShowAmountDialog(true);
@@ -232,19 +221,15 @@ export default function SalaryReceiptUploader({
                                 }
                             }}
                             disabled={isUploading}
-                            className="h-8 bg-blue-600 text-white hover:bg-blue-700"
                         >
                             {isUploading ? 'A carregar...' : 'Confirmar'}
                         </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
+                        <Button variant="secondary" size="sm"
                             onClick={() => {
                                 setPreviewFile(null);
                                 setShowAmountDialog(false);
                             }}
                             disabled={isUploading}
-                            className="h-8"
                         >
                             <MdClose size={16} />
                         </Button>
@@ -302,8 +287,7 @@ export default function SalaryReceiptUploader({
                         </p>
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => {
                                 setShowAmountDialog(false);
                                 setPreviewFile(null);
@@ -311,7 +295,7 @@ export default function SalaryReceiptUploader({
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={() => {
                                 if (!receiptAmount || parseFloat(receiptAmount) <= 0) {
                                     handleToast({
@@ -322,7 +306,6 @@ export default function SalaryReceiptUploader({
                                 }
                                 handleConfirmUpload();
                             }}
-                            className="bg-accent hover:bg-accent-hover text-accent-foreground"
                         >
                             Confirmar
                         </Button>

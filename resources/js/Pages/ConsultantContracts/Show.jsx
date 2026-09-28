@@ -3,6 +3,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { UploadCloud, FileText, Trash2, ExternalLink } from "lucide-react";
+import { Button } from "@/Components/ui/button";
 
 const STATUS_META = {
     finalizado: { label: "Finalizado", badge: "bg-green-100 text-green-800" },
@@ -151,13 +152,12 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                             />
                         </label>
                         {error && <p className="text-sm text-red-600">{error}</p>}
-                        <button
+                        <Button variant="primary" className="w-full sm:w-auto"
                             type="submit"
                             disabled={uploading || !file}
-                            className="w-full sm:w-auto px-5 py-2.5 text-sm bg-accent text-accent-foreground rounded-lg hover:bg-accent/90 disabled:opacity-60"
                         >
                             {uploading ? "A carregar…" : "Guardar contrato"}
-                        </button>
+                        </Button>
                     </form>
                 </div>
 

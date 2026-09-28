@@ -195,11 +195,11 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
             </div>
             {onResend && (
                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                    <Button
+                    <Button variant="secondary" size="sm"
                         type="button"
                         onClick={onResend}
                         disabled={resending}
-                        variant="dark" size="sm" className="whitespace-nowrap"
+
                     >
                         {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
                     </Button>
@@ -821,11 +821,11 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                             Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
                         </p>
                         <div className="flex justify-end gap-2 mt-5">
-                            <Button
+                            <Button variant="ghost"
                                 type="button"
                                 onClick={() => setOfferResponsible(null)}
                                 disabled={savingResponsible}
-                                variant="ghost" size="md"
+
                             >
                                 Agora não
                             </Button>
@@ -882,11 +882,11 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
                         </Button>
-                        <Button
+                        <Button variant="secondary" size="sm"
                             type="button"
                             onClick={() => setIsEditing(false)}
                             disabled={isSaving}
-                            variant="secondary" size="sm"
+
                         >
                             Cancelar
                         </Button>
@@ -1160,11 +1160,11 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
                         </Button>
-                        <Button
+                        <Button variant="secondary" size="sm"
                             type="button"
                             onClick={() => setIsEditing(false)}
                             disabled={isSaving}
-                            variant="secondary" size="sm"
+
                         >
                             Cancelar
                         </Button>
@@ -1446,10 +1446,10 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                 </label>
             )}
             {canEdit && (
-                <Button
+                <Button variant="secondary" className="w-full lg:w-auto lg:self-start mt-auto"
                     onClick={onSave}
                     disabled={isSaving}
-                    variant="primary" size="md" className="w-full lg:w-auto lg:self-start mt-auto"
+
                 >
                     {isSaving ? "A guardar..." : "Guardar"}
                 </Button>
@@ -1864,7 +1864,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </h2>
                 <div className="flex items-center gap-2">
                     {canEdit && (
-                        <button
+                        <Button variant="primary"
                             onClick={() => {
                                 if (isEditing) {
                                     handleSave();
@@ -1873,10 +1873,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 }
                             }}
                             disabled={isSaving}
-                            className="bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors disabled:opacity-50"
                         >
                             {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
-                        </button>
+                        </Button>
                     )}
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
@@ -2162,11 +2161,11 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             )}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && docsBannerAction({ docsSubmitted, docsMissing, canRemind: canRemindDocs }) === 'resend' && (
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                                    <Button
+                                    <Button variant="secondary" size="sm"
                                         type="button"
                                         onClick={onResendClick}
                                         disabled={resendingDocs}
-                                        variant="primary" size="sm" className="whitespace-nowrap"
+
                                     >
                                         {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
                                     </Button>
@@ -2240,12 +2239,12 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         </div>
 
                         <div className="flex justify-end gap-2 mt-4">
-                            <Button
+                            <Button variant="secondary"
                                 type="button"
                                 autoFocus
                                 data-autofocus
                                 onClick={() => setPhoneChangeConfirmOpen(false)}
-                                variant="secondary" size="md"
+
                             >
                                 Rever o número
                             </Button>
@@ -2335,12 +2334,12 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             decorrer (a caixa e a edição do titular) e "Cancelar"
                             não diria qual das duas se estava a anular. */}
                         <div className="flex justify-end gap-2 mt-4">
-                            <Button
+                            <Button variant="secondary"
                                 type="button"
                                 autoFocus
                                 data-autofocus
                                 onClick={() => setWithdrawConsentOpen(false)}
-                                variant="secondary" size="md"
+
                             >
                                 Manter a autorização
                             </Button>
@@ -4651,10 +4650,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     </select>
                 )}
                 {canEdit && isTransfer && (
-                    <Button
+                    <Button variant="secondary" size="sm"
                         onClick={() => handleAddScenario(null)}
                         title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário com a mesma estrutura para preencheres a oferta do novo montante."
-                        variant="secondary" size="sm"
+
                     >
                         + Multiopções
                     </Button>
@@ -5036,9 +5035,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     não aparece quando só existe uma (banks.length > 1), portanto
                     a coluna também não se perde. */}
                 {canEdit && !exclusiveBankColumn && (
-                    <Button
+                    <Button variant="secondary"
                         onClick={handleAddBank}
-                        variant="secondary" size="md"
+
                     >
                         + Adicionar banco
                     </Button>
@@ -5325,10 +5324,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         </div>
 
                         <div className="flex justify-end gap-3">
-                            <Button
+                            <Button variant="secondary"
                                 onClick={closeFineReview}
                                 disabled={fineSubmitting}
-                                variant="secondary" size="md"
+
                             >
                                 Cancelar
                             </Button>
@@ -5759,11 +5758,11 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             )}
                         </p>
                         <div className="flex justify-end gap-2 mt-4">
-                            <Button
+                            <Button variant="secondary"
                                 type="button"
                                 onClick={handleCancelTypeChange}
                                 disabled={isResending}
-                                variant="secondary" size="md"
+
                             >
                                 Cancelar
                             </Button>
@@ -6765,14 +6764,13 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <p className="break-words">{fineError.message}</p>
                         </div>
                         {onRetryFine && (
-                            <button
+                            <Button variant="danger" size="sm" className="shrink-0"
                                 type="button"
                                 onClick={onRetryFine}
                                 disabled={fineAnalyzing}
-                                className="shrink-0 rounded-full border border-red-300 bg-white px-2 py-1 font-semibold text-danger hover:bg-red-100 disabled:opacity-50"
                             >
                                 {fineAnalyzing ? 'A analisar…' : 'Tentar de novo'}
-                            </button>
+                            </Button>
                         )}
                         {onDismissFineError && (
                             <button type="button" onClick={onDismissFineError} title="Fechar" aria-label="Fechar aviso" className="shrink-0 p-1 text-neutral-600 hover:text-danger-hover">
@@ -6816,7 +6814,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Relatório para o cliente */}
             {canManage && (
                 <div className="mt-8">
-                    <Button type="button" onClick={() => setShowReport(true)} variant="primary" size="md" className="w-full">
+                    <Button variant="secondary" className="w-full" type="button" onClick={() => setShowReport(true)}>
                         <FaEnvelope /> Escrever relatório para enviar ao cliente
                     </Button>
                     {clientReport?.status === 'sent' && (
@@ -6905,8 +6903,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             />
                         )}
                         <div className="flex justify-end gap-2">
-                            <Button type="button" onClick={cancelFine} disabled={uploading}
-                                variant="secondary" size="md">
+                            <Button variant="secondary" type="button" onClick={cancelFine} disabled={uploading}
+>
                                 Cancelar
                             </Button>
                             <Button type="button" onClick={addFine} disabled={uploading || pendingFineChoiceMissing}
@@ -6933,8 +6931,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             aceitar uma nova escolha do cliente. A etapa do processo não é alterada — ajusta-a no seletor de etapas se for preciso.
                         </p>
                         <div className="flex justify-end gap-2">
-                            <Button type="button" onClick={() => setReopenChoiceOpen(false)}
-                                variant="secondary" size="md">
+                            <Button variant="secondary" type="button" onClick={() => setReopenChoiceOpen(false)}
+>
                                 Cancelar
                             </Button>
                             <Button type="button" onClick={reopenChoice}
@@ -6977,8 +6975,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <div className="mb-4 rounded-lg border border-accent/30 bg-accent/5 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                                     <span className="text-sm font-bold text-neutral-800">Rascunho da Mida</span>
-                                    <Button type="button" onClick={generateAiDraft} disabled={aiBusy}
-                                        variant="secondary" size="sm">
+                                    <Button variant="secondary" size="sm" type="button" onClick={generateAiDraft} disabled={aiBusy}
+>
                                         {aiBusy ? (<><FaSpinner className="animate-spin" /> {aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
                                     </Button>
                                 </div>
@@ -7030,8 +7028,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                                 <span className="text-sm font-bold text-neutral-800">Simulação de seguro (opcional)</span>
                                 {!uploadedInsurance && (
-                                    <Button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
-                                        variant="secondary" size="sm">
+                                    <Button variant="secondary" size="sm" type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
+>
                                         {insuranceBusy ? (<><FaSpinner className="animate-spin" /> A carregar…</>) : 'Carregar PDF'}
                                     </Button>
                                 )}
@@ -9090,7 +9088,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                         <div className="flex-1 min-w-0">
                                                             <p className="truncate text-sm text-neutral-700" title={d.name}>{d.name}</p>
                                                         </div>
-                                                        <Button asChild variant="secondary" size="sm" className="shrink-0">
+                                                        <Button variant="secondary" size="sm" className="shrink-0" asChild>
                                                             <a
                                                                 href={route('documents.view', d.id)}
                                                                 target="_blank"
@@ -9099,7 +9097,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                                 Visualizar
                                                             </a>
                                                         </Button>
-                                                        <Button asChild variant="dark" size="sm" className="shrink-0">
+                                                        <Button variant="secondary" size="sm" className="shrink-0" asChild>
                                                             <a href={route('documents.download', d.id)}>
                                                                 Descarregar
                                                             </a>

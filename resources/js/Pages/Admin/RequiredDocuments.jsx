@@ -3,6 +3,7 @@ import { Head, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { FaArrowDown, FaArrowUp, FaExclamationTriangle, FaPlus, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -100,14 +101,13 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                                     {/* Se a lista estiver certa como está, confirmar tem de ser
                                         possível sem lhe mexer — senão a única forma de calar o
                                         aviso era estragá-la. */}
-                                    <button
+                                    <Button variant="primary" size="sm" className="mt-3"
                                         type="button"
                                         onClick={confirmList}
                                         disabled={confirming}
-                                        className="mt-3 text-xs font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50"
                                     >
                                         {confirming ? "A confirmar…" : "A L&F confirmou esta lista"}
-                                    </button>
+                                    </Button>
                                 </div>
                             )}
                             {/* A frase é sobre uma lista concreta. Depois de alguém a
@@ -216,8 +216,8 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h2 className="text-primary font-extrabold text-lg">{label} <span className="text-neutral-600 text-sm font-normal">({items.length})</span></h2>
                 <div className="flex gap-3">
-                    <button type="button" onClick={() => setItems(group.items)} disabled={!dirty} className="bg-black text-white px-5 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
-                    <button type="button" onClick={save} disabled={!dirty || saving} className="bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                    <Button variant="dark" type="button" onClick={() => setItems(group.items)} disabled={!dirty}>Anular</Button>
+                    <Button variant="primary" type="button" onClick={save} disabled={!dirty || saving}>{saving ? "A guardar…" : "Guardar"}</Button>
                 </div>
             </div>
 
@@ -395,9 +395,9 @@ function NewTypeCard({ list, suggestedTypes = [], existingTypes = [] }) {
                 <datalist id={`tipos-${list}`}>
                     {available.map((t) => <option key={t} value={t} />)}
                 </datalist>
-                <button type="button" onClick={create} disabled={!type.trim() || saving} className="bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">
+                <Button variant="primary" type="button" onClick={create} disabled={!type.trim() || saving}>
                     {saving ? "A criar…" : "Criar lista"}
-                </button>
+                </Button>
             </div>
         </section>
     );

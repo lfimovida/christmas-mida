@@ -5,6 +5,7 @@ import Carousel from 'react-multi-carousel';
 import 'react-multi-carousel/lib/styles.css';
 import SearchInput from '../SearchInput';
 import UserAvatar from '../UserAvatar';
+import { Button } from "@/Components/ui/button";
 
 // Independent arrow components
 const LeftArrow = ({ onClick, disabled = false }) => (
@@ -361,22 +362,20 @@ export default function BossTeamView({
 
                 {/* Action Buttons */}
                 <div className="flex flex-col lg:flex-row gap-2 mt-auto">
-                    <button
+                    <Button variant="dark" size="sm" className="flex-1 flex gap-1"
                         onClick={() => onViewPersonalAnalysis(member.id)}
-                        className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaFileAlt className="w-3 h-3" />
                         <span className="text-xs lg:text-xs text-white">Ver análise</span>
-                    </button>
+                    </Button>
 
                     {member.role_name !== 'Consultant' && (
-                        <button
+                        <Button variant="dark" size="sm" className="flex-1 flex gap-1"
                             onClick={() => onViewTeam(member.id)}
-                            className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                         >
                             <FaUsers className="w-3 h-3" />
                             <span className="text-xs lg:text-xs text-white">Ver equipa</span>
-                        </button>
+                        </Button>
                     )}
                 </div>
             </div>
@@ -467,13 +466,12 @@ export default function BossTeamView({
 
                 {/* Action Button */}
                 <div className="mt-auto">
-                    <button
+                    <Button variant="primary" className="w-full flex"
                         onClick={() => onViewPersonalAnalysis(boss.id)}
-                        className="w-full bg-accent text-accent-foreground py-2 px-3 rounded-lg font-medium hover:bg-accent-hover transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
                     >
                         <FaFileAlt className="w-3 h-3" />
                         <span>Ver análise</span>
-                    </button>
+                    </Button>
                 </div>
             </div>
         );

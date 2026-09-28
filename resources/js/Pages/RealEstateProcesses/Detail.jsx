@@ -18,6 +18,7 @@ import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -113,7 +114,7 @@ function StatusBand({ rgpd, contract, ownerName, canSendRgpd, canManageContract 
                 <p className="text-sm text-neutral-900 mt-1 ml-5">{text}</p>
             </div>
             {action && (
-                <button type="button" onClick={() => focusOwnerSection(action.section)} className="self-start sm:self-center ml-5 sm:ml-0 shrink-0 text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">{action.label}</button>
+                <Button variant="primary" className="self-start sm:self-center ml-5 sm:ml-0 shrink-0" type="button" onClick={() => focusOwnerSection(action.section)}>{action.label}</Button>
             )}
         </div>
     );
@@ -175,7 +176,7 @@ function StageCard({ constants, currentStage, selected, onSelect, onSave, saving
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 pt-4 border-t border-neutral-50 flex-1">{(constants.terminalStages || []).map(option)}</div>
             {gateBlockReason && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 mb-4 flex items-start gap-2"><FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />{gateBlockReason}</p>}
             {canEdit && (
-                <button type="button" onClick={onSave} disabled={saving || selected === currentStage} className="self-start px-8 bg-accent text-accent-foreground text-sm font-bold py-3 rounded-full hover:bg-accent-hover disabled:opacity-50 uppercase tracking-wide">{saving ? "A guardar..." : "Guardar"}</button>
+                <Button variant="primary" size="lg" className="self-start uppercase" type="button" onClick={onSave} disabled={saving || selected === currentStage}>{saving ? "A guardar..." : "Guardar"}</Button>
             )}
         </div>
     );
@@ -356,8 +357,8 @@ function OwnerCard({ process, permissions, constants }) {
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Proprietário</h3>
                 <div className="flex items-center gap-2">
                     {permissions.canEditOwner && !collapsed && (editing
-                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button><button type="button" onClick={saveOwner} disabled={saving} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
-                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button><Button variant="primary" type="button" onClick={saveOwner} disabled={saving}>{saving ? "A guardar…" : "Guardar"}</Button></>
+                        : <Button variant="primary" type="button" onClick={() => setEditing(true)}>Editar</Button>)}
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
                 </div>
             </div>
@@ -426,7 +427,7 @@ function OwnerCard({ process, permissions, constants }) {
                                 <p className="mt-1 text-xs text-amber-800">Enviado pelo proprietário em {contract.request.uploaded_at_formatted}. Abre-o e confirma que é o contrato assinado: o processo só avança depois de validares.</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-3">
                                     {contract.request.document && <a href={contract.request.document.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent-ink hover:underline">Ver ficheiro ({contract.request.document.name})</a>}
-                                    {permissions.canManageContract && <button type="button" onClick={validateContract} disabled={contractSaving} className="text-xs font-bold text-accent-foreground px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">Validar contrato</button>}
+                                    {permissions.canManageContract && <Button variant="primary" size="sm" type="button" onClick={validateContract} disabled={contractSaving}>Validar contrato</Button>}
                                 </div>
                             </div>
                         )}
@@ -490,8 +491,8 @@ function OwnerCard({ process, permissions, constants }) {
                                 )}
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => { setContractForm(savedTerms); clearFiles(); setContractErrors({}); setContractOpen(false); }} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button>
-                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <button type="button" onClick={requestContract} disabled={contractSaving} className="text-sm font-bold text-accent-ink px-5 py-2 rounded-full bg-accent/10 hover:bg-accent/20 disabled:opacity-50 inline-flex items-center gap-2">{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</button>}
-                                    <button type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2">{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</button>
+                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <Button variant="primary" type="button" onClick={requestContract} disabled={contractSaving}>{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</Button>}
+                                    <Button variant="primary" type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"}>{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</Button>
                                 </div>
                             </form>
                         )}
@@ -532,8 +533,8 @@ function HouseCard({ process, permissions }) {
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Detalhes do Imóvel</h3>
                 <div className="flex items-center gap-2">
                     {permissions.canEditHouse && !collapsed && (editing
-                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button><button type="button" onClick={save} disabled={saving} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button></>
-                        : <button type="button" onClick={() => setEditing(true)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Editar</button>)}
+                        ? <><button type="button" onClick={() => setEditing(false)} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button><Button variant="primary" type="button" onClick={save} disabled={saving}>{saving ? "A guardar…" : "Guardar"}</Button></>
+                        : <Button variant="primary" type="button" onClick={() => setEditing(true)}>Editar</Button>)}
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}><FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} /></button>
                 </div>
             </div>
@@ -588,7 +589,7 @@ function NotesCard({ process, canAdd }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Notas sobre o processo</h3>
-                <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-sm font-bold text-accent-foreground px-5 py-2 rounded-full bg-accent hover:bg-accent-hover">Histórico{notes.length ? ` (${notes.length})` : ""}</button>
+                <Button variant="primary" type="button" onClick={() => setShowHistory((v) => !v)}>Histórico{notes.length ? ` (${notes.length})` : ""}</Button>
             </div>
             {canAdd && (
                 <>
@@ -596,8 +597,8 @@ function NotesCard({ process, canAdd }) {
                     <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
                         <span className="text-xs text-accent-ink">{notes[0] ? `Atualizado no dia ${notes[0].created_at_formatted}` : "Ainda sem notas"}</span>
                         <div className="flex gap-3">
-                            <button type="button" onClick={() => setNote("")} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold">Anular</button>
-                            <button type="button" onClick={save} disabled={!note.trim() || saving} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{saving ? "A guardar…" : "Guardar"}</button>
+                            <Button variant="dark" type="button" onClick={() => setNote("")}>Anular</Button>
+                            <Button variant="primary" type="button" onClick={save} disabled={!note.trim() || saving}>{saving ? "A guardar…" : "Guardar"}</Button>
                         </div>
                     </div>
                 </>
@@ -674,7 +675,7 @@ function RemindersCard({ process, canManage }) {
                                 <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg bg-neutral-50 border-none text-sm px-3 py-1.5 focus:ring-2 focus:ring-accent" />
                                 <label className="flex items-center gap-2 text-neutral-800 cursor-pointer"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="rounded-none text-accent-ink focus:ring-accent" />Lembretes ativos</label>
                                 <button type="button" onClick={save} disabled={saving || (time === r.time && enabled === r.enabled)} className="text-sm font-bold text-accent-ink hover:underline disabled:opacity-40">{saving ? "A guardar…" : "Alterar horário"}</button>
-                                <button type="button" onClick={sendNow} disabled={sending || !process.owner.email || !r.owner_pending_items?.length} title={!process.owner.email ? "Indica o email do proprietário" : !r.owner_pending_items?.length ? "Não há nada do lado do proprietário para lembrar" : undefined} className="ml-auto inline-flex items-center gap-2 bg-accent text-accent-foreground px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"><FaPaperPlane />{sending ? "A enviar…" : "Dispara o email agora"}</button>
+                                <Button variant="primary" className="ml-auto" type="button" onClick={sendNow} disabled={sending || !process.owner.email || !r.owner_pending_items?.length} title={!process.owner.email ? "Indica o email do proprietário" : !r.owner_pending_items?.length ? "Não há nada do lado do proprietário para lembrar" : undefined}><FaPaperPlane />{sending ? "A enviar…" : "Dispara o email agora"}</Button>
                             </div>
                         )}
                     </>

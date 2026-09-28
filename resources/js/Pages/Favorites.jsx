@@ -6,6 +6,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import { Button } from "@/Components/ui/button";
 
 export default function Favorites({ houses: initialHouses }) {
     const [loadFailed, setLoadFailed] = useState(false);
@@ -126,9 +127,9 @@ export default function Favorites({ houses: initialHouses }) {
                     <div className="max-w-7xl mx-auto">
                         <div className="mb-8">
                             <Link href={route("real-estate")}>
-                                <button className="bg-primary hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors mb-4">
+                                <Button variant="dark" className="mb-4">
                                     ← Voltar
-                                </button>
+                                </Button>
                             </Link>
                             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-neutral-900">
                                 Favoritos

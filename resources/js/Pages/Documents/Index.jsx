@@ -4,6 +4,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 
 export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
@@ -108,9 +109,9 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         placeholder="Procurar por nome…"
                                         className="flex-1 min-w-0 rounded-full bg-white border border-transparent focus:border-primary focus:ring-2 focus:ring-accent px-4 py-2"
                                     />
-                                    <button type="submit" className="rounded-full bg-primary text-white px-4 py-2 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                                    <Button variant="dark" type="submit">
                                         Procurar
-                                    </button>
+                                    </Button>
                                 </form>
                                 <Link href={route("documents.create")} className="w-full sm:w-auto">
                                     <PrimaryButton className="w-full sm:w-auto">Criar Novo Documento</PrimaryButton>
@@ -182,12 +183,11 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                         >
                                                             Editar
                                                         </Link>
-                                                        <button
+                                                        <Button variant="danger" className="w-full sm:w-auto"
                                                             onClick={() => handleDelete(item.id, item.name)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                 </div>
                                             </div>

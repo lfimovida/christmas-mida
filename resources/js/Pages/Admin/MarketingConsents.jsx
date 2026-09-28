@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
+import { Button } from "@/Components/ui/button";
 
 const STATUS_META = {
     active: { label: "Ativo", className: "bg-green-100 text-green-800" },
@@ -131,12 +132,11 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 <option value="withdrawn">Retirados</option>
                                 <option value="declined">Recusados</option>
                             </select>
-                            <button
+                            <Button variant="dark"
                                 type="submit"
-                                className="px-6 py-2 rounded-lg bg-primary text-white font-semibold hover:bg-primary-hover"
                             >
                                 Filtrar
-                            </button>
+                            </Button>
                         </form>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">

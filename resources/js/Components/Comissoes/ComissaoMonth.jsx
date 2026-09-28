@@ -156,9 +156,8 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                             Total: <span className="font-medium">{formatarCurrency(calculateTotal())}</span>
                         </span>
                     </div>
-                    <Button
+                    <Button variant="primary"
                         onClick={() => setIsGroupDialogOpen(true)}
-                        className="bg-accent hover:bg-accent-hover text-accent-foreground"
                     >
                         <FolderPlus size={16} className="mr-2" /> Agrupar Comissões
                     </Button>
@@ -320,16 +319,14 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
 
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => setIsGroupDialogOpen(false)}
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             type="button"
-                            className="bg-accent hover:bg-accent-hover text-accent-foreground"
                             onClick={handleSaveGroup}
                             disabled={isLoadingComission || selectedCommissionIds.length === 0}
                         >

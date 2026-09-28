@@ -3,6 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import { FaQuestionCircle, FaReply } from 'react-icons/fa';
+import { Button } from "@/Components/ui/button";
 
 /**
  * Academia (formador / Diretor da Academia) — perguntas dos formandos nos
@@ -39,13 +40,12 @@ function ReplyForm({ questionId }) {
                 placeholder="Escreve a resposta…"
                 className="flex-1 rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
             />
-            <button
+            <Button variant="primary"
                 type="submit"
                 disabled={!body.trim() || busy}
-                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
             >
                 <FaReply /> Responder
-            </button>
+            </Button>
         </form>
     );
 }

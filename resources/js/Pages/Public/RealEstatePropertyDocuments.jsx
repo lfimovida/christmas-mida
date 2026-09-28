@@ -207,14 +207,13 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
 
                         <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                             <p className="text-sm text-neutral-600">Enviaste o ficheiro errado? Podes removê-lo enquanto o teu consultor não o aceitar.</p>
-                            <button
+                            <Button variant="primary" size="lg" className="w-full flex-shrink-0 sm:w-auto"
                                 type="button"
                                 onClick={requestSubmit}
                                 disabled={draftCount === 0 || submitting || busyId !== null}
-                                className="w-full flex-shrink-0 rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
                             >
                                 {submitting ? "A submeter…" : draftCount > 0 ? `Submeter documentos (${draftCount})` : "Submeter documentos"}
-                            </button>
+                            </Button>
                         </div>
 
                         {/* Modal partilhado (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}
@@ -234,10 +233,10 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                     </p>
                                     <p className="mt-2 text-center text-sm text-neutral-700">Queres submeter assim?</p>
                                     <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                                        <Button type="button" variant="secondary" size="lg" onClick={() => setShowConfirm(false)} className="flex-1">
+                                        <Button variant="secondary" size="lg" className="flex-1" type="button" onClick={() => setShowConfirm(false)}>
                                             Continuar a carregar
                                         </Button>
-                                        <Button type="button" variant="primary" size="lg" onClick={postSubmit} disabled={submitting} className="flex-1">
+                                        <Button variant="secondary" size="lg" className="flex-1" type="button" onClick={postSubmit} disabled={submitting}>
                                             {submitting ? "A submeter…" : "Submeter assim mesmo"}
                                         </Button>
                                     </div>

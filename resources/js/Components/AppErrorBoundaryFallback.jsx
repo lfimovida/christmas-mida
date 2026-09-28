@@ -1,3 +1,4 @@
+import { Button } from "@/Components/ui/button";
 /**
  * LF-100369 D2 — o que se vê quando uma página rebenta a desenhar.
  *
@@ -16,13 +17,12 @@ export default function AppErrorBoundaryFallback() {
                     Não foi possível mostrar esta página. A equipa técnica foi avisada.
                 </p>
                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
-                    <button
+                    <Button variant="primary" size="lg"
                         type="button"
                         onClick={() => window.location.reload()}
-                        className="rounded-full bg-accent px-6 py-3 font-bold text-accent-foreground hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
                     >
                         Recarregar
-                    </button>
+                    </Button>
                     <a
                         href="/"
                         className="rounded-full border-2 border-neutral-900 px-6 py-3 font-bold text-neutral-900 hover:bg-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"

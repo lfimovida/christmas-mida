@@ -4,6 +4,7 @@ import { FaSpinner } from "react-icons/fa";
 import { BiChevronDown } from "react-icons/bi";
 import { matchesPersonQuery } from "@/lib/personSearch";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 /**
  * AssignmentCard Component - for reassigning process/proposal to another user
@@ -107,10 +108,9 @@ export default function AssignmentCard({
                         {currentAssignedId ? 'Novo Responsável' : 'Responsável'}
                     </label>
                     <div className="relative" ref={dropdownRef}>
-                        <button
+                        <Button variant="secondary" className="w-full text-left flex justify-between"
                             type="button"
                             onClick={() => setIsOpen((open) => !open)}
-                            className="w-full px-4 py-2 border border-neutral-200 rounded-lg text-sm bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
                         >
                             <span className={selectedUser ? "text-neutral-800 truncate" : "text-neutral-600"}>
                                 {selectedUser ? labelFor(selectedUser) : 'Selecione um utilizador...'}
@@ -119,7 +119,7 @@ export default function AssignmentCard({
                                 className={`text-accent-ink flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
                                 size="20"
                             />
-                        </button>
+                        </Button>
 
                         {isOpen && (
                             <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden">
@@ -157,10 +157,9 @@ export default function AssignmentCard({
                         )}
                     </div>
                 </div>
-                <button
+                <Button variant="primary" className="w-full sm:w-auto flex"
                     onClick={handleAssign}
                     disabled={!selectedUserId || String(selectedUserId) === String(currentAssignedId) || isSaving}
-                    className="w-full sm:w-auto bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                     {isSaving ? (
                         <>
@@ -170,7 +169,7 @@ export default function AssignmentCard({
                     ) : (
                         currentAssignedId ? 'Reatribuir' : 'Atribuir'
                     )}
-                </button>
+                </Button>
             </div>
         </div>
     );

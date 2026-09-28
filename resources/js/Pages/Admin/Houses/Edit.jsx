@@ -12,6 +12,7 @@ import Modal from "@/Components/Modal";
 import { useState } from "react";
 import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
+import { Button } from "@/Components/ui/button";
 
 export default function HousesEdit({ auth, house, agents }) {
     const { errors: pageErrors } = usePage().props;
@@ -697,20 +698,18 @@ export default function HousesEdit({ auth, house, agents }) {
                                     <div className="mt-4 pt-4 border-t border-neutral-100">
                                         <p className="text-sm font-semibold text-neutral-800 mb-3">Ações:</p>
                                         <div className="flex gap-3">
-                                            <button
+                                            <Button variant="primary"
                                                 type="button"
                                                 onClick={handleApprove}
-                                                className="bg-green-500 hover:bg-green-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
                                             >
                                                 Aprovar
-                                            </button>
-                                            <button
+                                            </Button>
+                                            <Button variant="danger"
                                                 type="button"
                                                 onClick={handleReject}
-                                                className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
                                             >
                                                 Rejeitar
-                                            </button>
+                                            </Button>
                                         </div>
                                     </div>
                                 )}

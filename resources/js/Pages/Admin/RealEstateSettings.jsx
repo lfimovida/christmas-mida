@@ -9,6 +9,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
 import { handleToast } from "@/Components/toast";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { Button } from "@/Components/ui/button";
 
 export default function RealEstateSettings({ auth, settings, statistics }) {
     const { data, setData, put, processing, errors } = useForm({
@@ -468,26 +469,24 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                     </div>
                                                 </div>
                                                 <div className="flex gap-2">
-                                                    <button
+                                                    <Button variant="dark"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             e.preventDefault();
                                                             handleEditStatistic(stat);
                                                         }}
-                                                        className="bg-primary hover:bg-primary-hover text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                                     >
                                                         Editar
-                                                    </button>
-                                                    <button
+                                                    </Button>
+                                                    <Button variant="danger"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             e.preventDefault();
                                                             handleDeleteStatistic(stat.id);
                                                         }}
-                                                        className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                                     >
                                                         Eliminar
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </div>
                                         )}

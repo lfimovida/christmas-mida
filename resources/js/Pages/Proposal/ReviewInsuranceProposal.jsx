@@ -490,17 +490,15 @@ export default function ReviewInsuranceProposal({
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => { setIsCancelProposalDialogOpen(false); setCancelProposalReason(''); }}
                             disabled={isProcessingAction}
                         >
                             Voltar
                         </Button>
-                        <Button
+                        <Button variant="dark"
                             type="button"
-                            className="bg-primary hover:bg-primary-hover text-white"
                             onClick={handleCancelProposal}
                             disabled={isProcessingAction}
                         >
@@ -526,17 +524,15 @@ export default function ReviewInsuranceProposal({
                         </DialogDescription>
                     </div>
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => setIsReactivateProposalDialogOpen(false)}
                             disabled={isProcessingAction}
                         >
                             Voltar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             type="button"
-                            className="bg-green-600 hover:bg-green-700 text-white"
                             onClick={handleReactivateProposal}
                             disabled={isProcessingAction}
                         >
@@ -596,9 +592,8 @@ export default function ReviewInsuranceProposal({
                                 <div role="alert" className="text-sm text-danger">{editNumberError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <Button
+                                <Button variant="secondary"
                                     type="button"
-                                    variant="secondary"
                                     onClick={() => setIsEditNumberOpen(false)}
                                     disabled={savingNumber}
                                 >
@@ -663,9 +658,8 @@ export default function ReviewInsuranceProposal({
                                 <div role="alert" className="text-sm text-danger">{editApiError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <Button
+                                <Button variant="secondary"
                                     type="button"
-                                    variant="secondary"
                                     onClick={() => setIsEditApiOpen(false)}
                                     disabled={savingApi}
                                 >
@@ -708,34 +702,31 @@ export default function ReviewInsuranceProposal({
                         <div className="flex items-center gap-2">
                             {canEdit && !policy && (
                                 !isCancelled ? (
-                                    <button
+                                    <Button variant="dark" className="flex"
                                         type="button"
                                         onClick={() => setIsCancelProposalDialogOpen(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full transition-colors"
                                         disabled={isProcessingAction}
                                     >
                                         Cancelar Proposta
-                                    </button>
+                                    </Button>
                                 ) : (
-                                    <button
+                                    <Button variant="primary" className="flex"
                                         type="button"
                                         onClick={() => setIsReactivateProposalDialogOpen(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-full transition-colors"
                                         disabled={isProcessingAction}
                                     >
                                         Reativar Proposta
-                                    </button>
+                                    </Button>
                                 )
                             )}
                             {isCEO && (
-                                <button
+                                <Button variant="danger" className="flex"
                                     type="button"
                                     onClick={() => setIsDeleteDialogOpen(true)}
-                                    className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
                                 >
                                     <Trash2 size={18} />
                                     {policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta"}
-                                </button>
+                                </Button>
                             )}
                         </div>
                     )}
@@ -891,15 +882,14 @@ export default function ReviewInsuranceProposal({
                                                 className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                             {canEditNumber && (
-                                                <button
+                                                <Button variant="primary" size="sm" className="mt-2 gap-1.5"
                                                     type="button"
                                                     onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
                                                     title="Editar número da apólice"
-                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                                 >
                                                     <Pencil size={14} />
                                                     Editar número
-                                                </button>
+                                                </Button>
                                             )}
                                         </div>
                                         <div>
@@ -969,7 +959,7 @@ export default function ReviewInsuranceProposal({
                                         </div>
                                     </div>
                                     {canEditApi && (
-                                        <button
+                                        <Button variant="primary" size="sm" className="gap-1.5"
                                             type="button"
                                             onClick={() => {
                                                 setNewBaseApi(String(policy.base_api ?? ""));
@@ -978,11 +968,10 @@ export default function ReviewInsuranceProposal({
                                                 setIsEditApiOpen(true);
                                             }}
                                             title="Editar valores de API da apólice"
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                         >
                                             <Pencil size={14} />
                                             Editar API
-                                        </button>
+                                        </Button>
                                     )}
                                     <PolicyPriceHistory priceHistory={policy.price_history} />
                                     <PolicyNumberHistory numberHistory={numberHistory} />
@@ -995,23 +984,21 @@ export default function ReviewInsuranceProposal({
                             <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
-                                        <button
+                                        <Button variant="danger"
                                             type="button"
                                             onClick={() => setIsCancelDialogOpen(true)}
-                                            className="px-6 py-2 bg-red-500 text-white font-bold rounded-full hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             disabled={isProcessingAction}
                                         >
                                             Cancelar Apólice
-                                        </button>
+                                        </Button>
                                     ) : (
-                                        <button
+                                        <Button variant="primary"
                                             type="button"
                                             onClick={() => setIsReactivateDialogOpen(true)}
-                                            className="px-6 py-2 bg-green-500 text-white font-bold rounded-full hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             disabled={isProcessingAction}
                                         >
                                             Reativar Apólice
-                                        </button>
+                                        </Button>
                                     )}
                                 </div>
                             </div>
@@ -1147,19 +1134,18 @@ export default function ReviewInsuranceProposal({
 
                                             <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                                 <Link href={route("proposal.review")}>
-                                                    <button className="w-full sm:w-auto px-6 py-2 bg-accent text-accent-foreground font-bold rounded-full hover:bg-accent transition">
+                                                    <Button variant="primary" className="w-full sm:w-auto">
                                                         Voltar
-                                                    </button>
+                                                    </Button>
                                                 </Link>
 
                                                 {!isReadOnly && (
-                                                    <button
+                                                    <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
                                                         type="submit"
                                                         disabled={processing}
-                                                        className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         CONFIRMAR
-                                                    </button>
+                                                    </Button>
                                                 )}
                                                 {isReadOnly && (
                                                     <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
@@ -1226,12 +1212,11 @@ export default function ReviewInsuranceProposal({
                                                 </span>
                                             </div>
                                             <div className="flex justify-end p-4">
-                                                <button
-                                                    className="px-6 py-2 bg-primary text-accent-foreground font-bold rounded-full hover:bg-accent transition"
+                                                <Button variant="dark"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL
-                                                </button>
+                                                </Button>
                                             </div>
                                         </>
                                     )}

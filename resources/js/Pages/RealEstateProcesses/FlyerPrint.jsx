@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Head } from "@inertiajs/react";
 import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
+import { Button } from "@/Components/ui/button";
 
 /**
  * O flyer sozinho, pronto a imprimir — LF-100243.
@@ -40,14 +41,13 @@ export default function FlyerPrint({ flyer, process }) {
                             <p className="font-extrabold text-primary text-lg">Flyer — {flyer.template_label}</p>
                             <p className="text-xs text-neutral-600">Processo N° {process.number}</p>
                         </div>
-                        <button
+                        <Button variant="primary" className="w-full sm:w-auto"
                             type="button"
                             onClick={() => window.print()}
-                            className="w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover inline-flex items-center justify-center gap-2"
                         >
                             <FaPrint className="w-3.5 h-3.5" />
                             Imprimir / guardar em PDF
-                        </button>
+                        </Button>
                     </div>
 
                     {flyer.hero_status !== "ok" && (

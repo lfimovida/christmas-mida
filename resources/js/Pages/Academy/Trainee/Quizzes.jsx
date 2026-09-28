@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { FaArrowLeft, FaChevronDown, FaChevronUp, FaLayerGroup, FaSearch } from 'react-icons/fa';
+import { Button } from "@/Components/ui/button";
 
 /**
  * Área do Formando — "Os meus testes de Avaliação" (XD "Formando - Os Meus
@@ -244,15 +245,14 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                     <div className="bg-white rounded-2xl shadow-sm p-5 sm:p-6">
                         <div className="flex items-center justify-between gap-3 mb-4">
                             <h2 className="font-extrabold text-lg text-primary">Testes de Avaliação Realizados</h2>
-                            <button
+                            <Button variant="primary" size="sm"
                                 type="button"
                                 onClick={() =>
                                     setOpenGroups(openGroups.size === groups.length ? new Set() : new Set(groups.map((g) => g.nome)))
                                 }
-                                className="rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-1.5 text-xs font-bold transition-colors"
                             >
                                 {openGroups.size === groups.length && groups.length > 0 ? 'Fechar Todos' : 'Ver Todos'}
-                            </button>
+                            </Button>
                         </div>
 
                         {groups.length === 0 ? (
@@ -291,13 +291,12 @@ export default function Quizzes({ auth, quizzes = [], attempts = {} }) {
                                                     >
                                                         {g.estado}
                                                     </span>
-                                                    <button
+                                                    <Button variant="primary" size="sm" className="gap-1.5"
                                                         type="button"
                                                         onClick={() => toggleGroup(g.nome)}
-                                                        className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-1.5 text-xs font-bold transition-colors"
                                                     >
                                                         Ver Detalhes {open ? <FaChevronUp className="h-3 w-3" /> : <FaChevronDown className="h-3 w-3" />}
-                                                    </button>
+                                                    </Button>
                                                 </div>
                                             </div>
 

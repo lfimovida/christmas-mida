@@ -11,6 +11,7 @@ import SessionEditor from '@/Components/Academy/SessionEditor';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { Button } from "@/Components/ui/button";
 
 export default function Show({ auth, schedule, classes, modules, trainers, trainees, documents = [], enrollments = [], isTrainer = false, isAcademyDirector = false }) {
     const [isEditing, setIsEditing] = useState(false);
@@ -582,40 +583,36 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                         <p className="text-sm font-medium text-neutral-800 mb-3">Alterar estado para:</p>
                                         <div className="flex flex-wrap gap-2">
                                             {schedule.status !== 'scheduled' && (
-                                                <button
+                                                <Button variant="secondary" className="gap-1.5"
                                                     onClick={() => handleUpdateStatus('scheduled')}
-                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-neutral-200 bg-white text-neutral-800 shadow-sm hover:bg-neutral-50 hover:border-neutral-400 transition-colors"
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-neutral-400"></span>
                                                     Agendado
-                                                </button>
+                                                </Button>
                                             )}
                                             {schedule.status !== 'in_progress' && (
-                                                <button
+                                                <Button variant="secondary" className="gap-1.5"
                                                     onClick={() => handleUpdateStatus('in_progress')}
-                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-yellow-300 bg-white text-yellow-800 shadow-sm hover:bg-yellow-50 hover:border-yellow-400 transition-colors"
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-yellow-500"></span>
                                                     Em Progresso
-                                                </button>
+                                                </Button>
                                             )}
                                             {schedule.schedule_type === 'other' && (
-                                                <button
+                                                <Button variant="secondary" className="gap-1.5"
                                                     onClick={() => handleUpdateStatus('completed')}
-                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-green-300 bg-white text-green-700 shadow-sm hover:bg-green-50 hover:border-green-400 transition-colors"
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-green-500"></span>
                                                     Concluído
-                                                </button>
+                                                </Button>
                                             )}
                                             {schedule.status !== 'cancelled' && (
-                                                <button
+                                                <Button variant="danger" className="gap-1.5"
                                                     onClick={() => handleUpdateStatus('cancelled')}
-                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-red-300 bg-white text-red-700 shadow-sm hover:bg-red-50 hover:border-red-400 transition-colors"
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-red-500"></span>
                                                     Cancelado
-                                                </button>
+                                                </Button>
                                             )}
                                         </div>
                                     </div>
@@ -795,7 +792,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                         </div>
                                                     </div>
                                                     <div className="flex rounded-lg border border-neutral-200 overflow-hidden shadow-sm">
-                                                        <button type="button" onClick={() => markAllAs(session.id, 'present')} className="px-3 py-1.5 text-sm font-medium bg-white text-neutral-800 hover:bg-green-50 hover:text-green-800 transition-colors border-r border-neutral-200">Todos Presente</button>
+                                                        <Button variant="secondary" size="sm" type="button" onClick={() => markAllAs(session.id, 'present')}>Todos Presente</Button>
                                                         <button type="button" onClick={() => markAllAs(session.id, 'absent')} className="px-3 py-1.5 text-sm font-medium bg-white text-neutral-800 hover:bg-red-50 hover:text-red-800 transition-colors">Todos Falta</button>
                                                     </div>
                                                 </div>

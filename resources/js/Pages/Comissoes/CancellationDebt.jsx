@@ -114,7 +114,7 @@ export default function CancellationDebt({
             <div className="space-y-6">
                 {/* Header */}
                 <div className="flex items-center gap-4">
-                    <Button variant="outline" size="sm" onClick={() => window.history.back()}>
+                    <Button variant="secondary" size="sm" onClick={() => window.history.back()}>
                         <ArrowLeft size={16} className="mr-1" />
                         Voltar
                     </Button>
@@ -246,7 +246,7 @@ export default function CancellationDebt({
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base">Saldos Iniciais</CardTitle>
                         {!editOpening && (
-                            <Button variant="outline" size="sm" onClick={() => setEditOpening(true)}>
+                            <Button variant="secondary" size="sm" onClick={() => setEditOpening(true)}>
                                 <Pencil size={14} className="mr-1" />
                                 Editar
                             </Button>
@@ -298,10 +298,10 @@ export default function CancellationDebt({
                                     </div>
                                 </div>
                                 <div className="flex gap-2">
-                                    <Button type="submit" disabled={editSubmitting}>
+                                    <Button variant="dark" type="submit" disabled={editSubmitting}>
                                         {editSubmitting ? 'A guardar...' : 'Guardar'}
                                     </Button>
-                                    <Button type="button" variant="outline" onClick={() => {
+                                    <Button variant="secondary" type="button" onClick={() => {
                                         setEditOpening(false);
                                         setEditDebt(String(opening_debt ?? 0));
                                         setEditRetention(String(opening_retention_fund ?? 0));
@@ -357,7 +357,7 @@ export default function CancellationDebt({
                                 />
                             </div>
                             <div className="flex items-center gap-3">
-                                <Button type="submit" disabled={submitting || debt_balance <= 0 || !amount}>
+                                <Button variant="dark" type="submit" disabled={submitting || debt_balance <= 0 || !amount}>
                                     <TrendingDown size={16} className="mr-1" />
                                     {submitting ? 'A registar...' : 'Registar Abate'}
                                 </Button>

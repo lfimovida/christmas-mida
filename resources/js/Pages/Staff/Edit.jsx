@@ -21,6 +21,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import Modal from '@/Components/Modal';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
+import { Button } from "@/Components/ui/button";
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
@@ -618,17 +619,16 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
             <div className="flex justify-between items-center">
                 <span className="text-primary text-lg font-black">Histórico de Cargos</span>
                 {!readOnly && (
-                    <button
+                    <Button variant="dark" className="flex"
                         type="button"
                         onClick={() => {
                             setAddingNew(true);
                             setEditData({ role_name: '', start_date: '', end_date: '', notes: '' });
                         }}
-                        className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
                     >
                         <Plus size={16} />
                         Adicionar
-                    </button>
+                    </Button>
                 )}
             </div>
 

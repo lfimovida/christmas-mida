@@ -361,14 +361,13 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     >
                                         Não autorizo
                                     </button>
-                                    <button
+                                    <Button variant="primary" size="lg"
                                         type="submit"
                                         disabled={processing || !data.terms_accepted}
                                         aria-describedby={!data.terms_accepted ? "rgpd-submit-reason" : undefined}
-                                        className="rounded-full bg-accent px-9 py-3 text-base font-bold text-black transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {processing ? "A registar…" : "Autorizar e avançar"}
-                                    </button>
+                                    </Button>
                                 </div>
                                 {/* LF-100369 D9 — o botão ficava desativado sem dizer porquê. */}
                                 {!data.terms_accepted && (
@@ -590,9 +589,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 <p className="mt-2 text-center text-xs text-danger">{withdrawForm.errors.rgpd_withdraw}</p>
                             )}
                             <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-                                <Button
+                                <Button variant="secondary"
                                     type="button"
-                                    variant="secondary"
                                     onClick={() => setWithdrawModalOpen(false)}
                                     disabled={withdrawForm.processing}
                                 >

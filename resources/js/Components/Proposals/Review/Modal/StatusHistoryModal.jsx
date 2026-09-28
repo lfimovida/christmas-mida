@@ -87,11 +87,9 @@ function StatusHistoryModalContent({ isOpen, onClose, statusHistory }) {
                         </div>
 
                         <div className="flex justify-center p-4 pb-14">
-                            <Button
+                            <Button variant="dark" size="lg" className="uppercase"
                                 type="button"
-                                size="lg"
                                 onClick={onClose}
-                                className="uppercase"
                             >
                                 Voltar
                             </Button>

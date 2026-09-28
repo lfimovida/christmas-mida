@@ -5,6 +5,7 @@ import { FaChevronDown, FaDownload, FaExclamationTriangle, FaGlobe, FaLock, FaMa
 import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -270,8 +271,8 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             </p>
                             {canWrite && (
                                 <div className="flex gap-3">
-                                    <button type="button" onClick={() => setText(marketing.listing_text || "")} disabled={!dirty} className="bg-black text-white px-6 py-2 rounded-full text-sm font-bold disabled:opacity-40">Anular</button>
-                                    <button type="button" onClick={saveText} disabled={savingText || !dirty} className="bg-accent text-accent-foreground px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50">{savingText ? "A guardar…" : "Guardar"}</button>
+                                    <Button variant="dark" type="button" onClick={() => setText(marketing.listing_text || "")} disabled={!dirty}>Anular</Button>
+                                    <Button variant="primary" type="button" onClick={saveText} disabled={savingText || !dirty}>{savingText ? "A guardar…" : "Guardar"}</Button>
                                 </div>
                             )}
                         </div>

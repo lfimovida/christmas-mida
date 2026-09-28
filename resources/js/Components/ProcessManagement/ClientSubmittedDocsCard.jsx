@@ -228,13 +228,12 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             <FaEye className="text-accent-ink" /> Visualizar
                         </a>
                         {canDelete && (
-                            <button
+                            <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                 type="button"
                                 onClick={() => onDelete(file)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                             >
                                 <Trash2 size={13} className="text-accent-ink" /> Eliminar
-                            </button>
+                            </Button>
                         )}
                     </>
                 ) : canUpload ? (
@@ -246,14 +245,13 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             className="hidden"
                             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, key); }}
                         />
-                        <button
+                        <Button variant="primary" size="sm" className="gap-1.5 shrink-0"
                             type="button"
                             onClick={() => inputRefs.current[key]?.click()}
                             disabled={uploading !== null}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 shrink-0"
                         >
                             {uploading === key ? <FaSpinner className="animate-spin" /> : <FaPlus />} Carregar
-                        </button>
+                        </Button>
                     </>
                 ) : null}
             </div>
@@ -1067,20 +1065,19 @@ export default function ClientSubmittedDocsCard({
                                 o cliente tem de fazer é corrigir, e essa
                                 mensagem é a do email de devolução. */}
                             {canManage && canRemind && !isReturned && missingDocuments.length > 0 && onSendReminder && (
-                                <button
+                                <Button variant="primary" size="sm" className="gap-1.5"
                                     type="button"
                                     onClick={() => setReminderOpen(true)}
                                     disabled={reminding || reminderSentToday}
                                     title={reminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
                                         : `Envia ao cliente a lista dos ${missingDocuments.length} documentos em falta`}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-foreground hover:bg-accent-hover disabled:opacity-60 transition-colors"
                                 >
                                     {reminding ? <FaSpinner className="animate-spin" /> : <FaEnvelope />}
                                     {reminderSentToday
                                         ? 'Lembrado hoje'
                                         : `Lembrar cliente (${missingDocuments.length} em falta)`}
-                                </button>
+                                </Button>
                             )}
                             {/* The step that notifies the client. Approving still
                                 requires every document validated and no slot
@@ -1463,7 +1460,7 @@ export default function ClientSubmittedDocsCard({
                                                     consequences and whoever holds the permission
                                                     decides. */}
                                                 {canDelete && (
-                                                    <button
+                                                    <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                                         type="button"
                                                         onClick={() => setDeleteTarget({
                                                             id: f.id,
@@ -1488,10 +1485,9 @@ export default function ClientSubmittedDocsCard({
                                                             // the email would disagree.
                                                             docValidated: f.review_status === 'approved',
                                                         })}
-                                                        className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
                                                         <Trash2 size={13} className="text-accent-ink" /> Eliminar
-                                                    </button>
+                                                    </Button>
                                                 )}
                                             </div>
                                         </div>
@@ -1643,7 +1639,7 @@ export default function ClientSubmittedDocsCard({
                         </div>
 
                         <div className="flex justify-end p-6 pt-0">
-                            <Button type="button" variant="secondary" onClick={() => setHistoryTab(null)}>
+                            <Button variant="secondary" type="button" onClick={() => setHistoryTab(null)}>
                                 Fechar
                             </Button>
                         </div>
@@ -1772,9 +1768,8 @@ export default function ClientSubmittedDocsCard({
                                     className={cn(fieldClass({ multiline: true }), 'w-full min-h-0 bg-white resize-y')}
                                 />
                                 <div className="flex justify-end mt-2">
-                                    <Button
+                                    <Button variant="dark" size="sm"
                                         type="button"
-                                        size="sm"
                                         onClick={applyCommonNote}
                                         disabled={!rejectCommonNote.trim()}
                                     >
@@ -1812,7 +1807,7 @@ export default function ClientSubmittedDocsCard({
                         </div>
 
                         <div className="flex flex-wrap justify-end gap-2 mt-4">
-                            <Button type="button" variant="secondary" onClick={() => setRejectOpen(false)} disabled={busy}>
+                            <Button variant="secondary" type="button" onClick={() => setRejectOpen(false)} disabled={busy}>
                                 Cancelar
                             </Button>
                             <Button
@@ -1925,7 +1920,7 @@ export default function ClientSubmittedDocsCard({
                         )}
 
                         <div className="flex flex-wrap justify-end gap-2">
-                            <Button type="button" variant="secondary" onClick={() => setFinalizeOpen(false)} disabled={finalizing}>
+                            <Button variant="secondary" type="button" onClick={() => setFinalizeOpen(false)} disabled={finalizing}>
                                 Cancelar
                             </Button>
                             <Button
@@ -1975,10 +1970,10 @@ export default function ClientSubmittedDocsCard({
                             ))}
                         </div>
                         <div className="flex flex-wrap justify-end gap-2">
-                            <Button type="button" variant="secondary" onClick={() => setDownloadOpen(false)}>
+                            <Button variant="secondary" type="button" onClick={() => setDownloadOpen(false)}>
                                 Cancelar
                             </Button>
-                            <Button type="button" onClick={confirmBulkDownload}>
+                            <Button variant="dark" type="button" onClick={confirmBulkDownload}>
                                 Download
                             </Button>
                         </div>
@@ -2010,10 +2005,10 @@ export default function ClientSubmittedDocsCard({
                             {lastReminderAt ? ` O último lembrete saiu em ${lastReminderAt}.` : ''}
                         </p>
                         <div className="flex flex-wrap justify-end gap-2">
-                            <Button type="button" variant="secondary" onClick={() => setReminderOpen(false)} disabled={reminding}>
+                            <Button variant="secondary" type="button" onClick={() => setReminderOpen(false)} disabled={reminding}>
                                 Cancelar
                             </Button>
-                            <Button
+                            <Button variant="dark"
                                 type="button"
                                 onClick={() => {
                                     setReminding(true);
@@ -2410,13 +2405,12 @@ export function OtherDocumentsCard({
                                             <FaEye className="text-accent-ink" /> Visualizar
                                         </a>
                                         {canDelete && (
-                                            <button
+                                            <Button variant="dark" size="sm" className="gap-1.5 shrink-0"
                                                 type="button"
                                                 onClick={() => setDeleteTarget({ id: d.id, name: d.name, clientVisible: d.clientVisible !== false })}
-                                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                             >
                                                 <Trash2 size={13} className="text-accent-ink" /> Eliminar
-                                            </button>
+                                            </Button>
                                         )}
                                     </div>
                                     );
@@ -2524,10 +2518,10 @@ export function OtherDocumentsCard({
                         )}
 
                         <div className="flex flex-wrap justify-end gap-2">
-                            <Button type="button" variant="secondary" onClick={() => setPending(null)} disabled={uploading}>
+                            <Button variant="secondary" type="button" onClick={() => setPending(null)} disabled={uploading}>
                                 Cancelar
                             </Button>
-                            <Button
+                            <Button variant="dark"
                                 type="button"
                                 onClick={() => doUpload(shownPending.files, shownPending.kind === 'identity' ? pendingSide : null)}
                                 disabled={!pending || uploading || (shownPending.kind === 'identity' && !pendingSide)}

@@ -15,6 +15,7 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
  */
 const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
+import { Button } from "@/Components/ui/button";
 
 /** "A, B e C" — and a tail count once the list would run long. */
 function formatNameList(names, max = 6) {
@@ -632,13 +633,12 @@ export default function ReviewProposals({
                             equipa" — que já estão todos aqui. O botão diz o que faz;
                             o que aparece a seguir depende do que o cargo pode ver.
                             Também evita ficar ao lado do "Mostrar todas" das datas. */}
-                        <button
+                        <Button variant="dark" className="self-start sm:self-auto"
                             onClick={() => handleUserFilter(0)}
                             title="Mostra a lista sem esta limitação"
-                            className="px-4 py-2 bg-primary text-accent-foreground text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
                         >
                             Remover filtro
-                        </button>
+                        </Button>
                     </div>
                 )}
 
@@ -676,12 +676,11 @@ export default function ReviewProposals({
                         <p className="text-sm text-amber-800">
                             <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
                         </p>
-                        <button
+                        <Button variant="dark" className="ml-4"
                             onClick={handleShowAllPolicies}
-                            className="ml-4 px-4 py-2 bg-primary text-accent-foreground text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
                         >
                             Mostrar todas
-                        </button>
+                        </Button>
                     </div>
                 )}
 
