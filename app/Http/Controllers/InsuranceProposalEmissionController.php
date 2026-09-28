@@ -1202,12 +1202,6 @@ class InsuranceProposalEmissionController extends Controller
 
         $insuranceProposal = $proposalDB->proposalDetails;
 
-        // Reposta de propósito (revisão do 7a151eaa7): esta linha estava dentro do
-        // bloco de debug, mas é um acesso à relação — carrega os segurados em cache
-        // antes do ciclo que mapeia cada documento ao seu titular. A análise diz que
-        // é neutra, mas este caminho não tem teste nenhum, por isso o commit apaga
-        // apenas escritas de debug e não muda mais nada aqui.
-        $insuredPeopleCollection = $insuranceProposal->insuredPeople;
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {

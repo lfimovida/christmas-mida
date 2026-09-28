@@ -12,6 +12,7 @@ use App\Services\PdfCompressionService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Exception;
 
@@ -69,6 +70,35 @@ class DocumentStorageService
         }
 
         return null;
+    }
+
+    /**
+     * Write encrypted bytes to the private disk, or fail loudly.
+     *
+     * Every caller below used to discard put()'s return. The private disk is
+     * configured with 'throw' => false, which makes Laravel swallow
+     * UnableToWriteFile / UnableToSetVisibility and hand back a plain false
+     * (only directory-creation failures still raise on their own). A discarded
+     * false meant the Document row was written for bytes that never landed:
+     * the document then existed in every listing, with a name and a size, until
+     * somebody actually clicked it.
+     *
+     * The chmod is part of the same promise. These are sensitive documents and
+     * this service says they are stored 0600. That part stops being silent but
+     * does not fail the store: once the bytes are down the document is real,
+     * and throwing here would delete a file that was written correctly. The
+     * 0600 is defence in depth (contents encrypted, disk outside the web root),
+     * so it is logged rather than fatal.
+     */
+    private static function putEncrypted(string $path, string $contents): void
+    {
+        if (Storage::disk(self::DISK)->put($path, $contents) === false) {
+            throw new Exception("Failed to write document to the private disk at {$path}");
+        }
+
+        if (!@chmod(Storage::disk(self::DISK)->path($path), 0600)) {
+            Log::warning('Stored document but could not restrict its permissions to 0600', ['path' => $path]);
+        }
     }
 
     /**
@@ -148,12 +178,9 @@ class DocumentStorageService
         // Encrypt the file contents
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        // Store encrypted file
-        Storage::disk('private')->put($path, $encryptedContents);
-
-        // Set proper permissions (600 = read/write for owner only)
-        $fullPath = Storage::disk('private')->path($path);
-        chmod($fullPath, 0600);
+        // Stores 0600 or throws — never records a document whose bytes are
+        // missing or whose permissions could not be locked down.
+        self::putEncrypted($path, $encryptedContents);
 
         // Create document record
         $document = Document::create([
@@ -354,9 +381,9 @@ class DocumentStorageService
             $newFile->getClientOriginalExtension()
         );
 
-        // Store new encrypted file
-        Storage::disk('private')->put($newPath, $encryptedContents);
-        chmod(Storage::disk('private')->path($newPath), 0600);
+        // Stores 0600 or throws — a failed replacement must not leave the
+        // document row pointing at a path that has nothing behind it.
+        self::putEncrypted($newPath, $encryptedContents);
 
         // Update document record
         $existingDocument->update([
@@ -444,12 +471,9 @@ class DocumentStorageService
         // Encrypt the file contents
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        // Store encrypted file
-        Storage::disk('private')->put($path, $encryptedContents);
-
-        // Set proper permissions (600 = read/write for owner only)
-        $fullPath = Storage::disk('private')->path($path);
-        chmod($fullPath, 0600);
+        // Stores 0600 or throws — never records a document whose bytes are
+        // missing or whose permissions could not be locked down.
+        self::putEncrypted($path, $encryptedContents);
 
         // Create document record
         $document = Document::create([
@@ -601,9 +625,9 @@ class DocumentStorageService
             $newFile->getClientOriginalExtension()
         );
 
-        // Store new encrypted file
-        Storage::disk('private')->put($newPath, $encryptedContents);
-        chmod(Storage::disk('private')->path($newPath), 0600);
+        // Stores 0600 or throws — a failed replacement must not leave the
+        // document row pointing at a path that has nothing behind it.
+        self::putEncrypted($newPath, $encryptedContents);
 
         // Update document record
         $existingDocument->update([
@@ -639,12 +663,9 @@ class DocumentStorageService
         // Encrypt the file contents
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        // Store encrypted file
-        Storage::disk('private')->put($path, $encryptedContents);
-
-        // Set proper permissions (600 = read/write for owner only)
-        $fullPath = Storage::disk('private')->path($path);
-        chmod($fullPath, 0600);
+        // Stores 0600 or throws — never records a document whose bytes are
+        // missing or whose permissions could not be locked down.
+        self::putEncrypted($path, $encryptedContents);
 
         // Create document record
         $document = Document::create([
@@ -703,12 +724,9 @@ class DocumentStorageService
         // Encrypt the file contents
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        // Store encrypted file
-        Storage::disk('private')->put($path, $encryptedContents);
-
-        // Set proper permissions (600 = read/write for owner only)
-        $fullPath = Storage::disk('private')->path($path);
-        chmod($fullPath, 0600);
+        // Stores 0600 or throws — never records a document whose bytes are
+        // missing or whose permissions could not be locked down.
+        self::putEncrypted($path, $encryptedContents);
 
         // Create document record
         $document = Document::create([

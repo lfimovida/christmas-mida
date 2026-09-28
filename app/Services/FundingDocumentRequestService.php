@@ -208,9 +208,33 @@ class FundingDocumentRequestService
         $fileContents = file_get_contents($file->getRealPath());
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        Storage::disk('private')->put($path, $encryptedContents);
+        // The private disk is configured with 'throw' => false, so a failed
+        // write comes back as a plain false instead of an exception (Laravel
+        // swallows UnableToWriteFile / UnableToSetVisibility there; only
+        // directory-creation failures still surface on their own). Ignoring
+        // that return is how a Document row could be created for a file that
+        // never reached disk — the slot then showed a name and a timestamp,
+        // "Submeter" unlocked, ccRequirementMet() counted the phantom row so the
+        // mandatory Cartão de Cidadão gate passed, staff were told the client
+        // had submitted everything, and the GC opening the file got a 404.
+        if (Storage::disk('private')->put($path, $encryptedContents) === false) {
+            throw new \RuntimeException("Failed to write funding document to the private disk at {$path}");
+        }
+
+        // The chmod stops being silenced, but deliberately does NOT fail the
+        // upload. By this point the bytes are on disk and the document is real:
+        // refusing it would delete a stored file and tell the client his upload
+        // failed, which is the same kind of untruth this fix exists to remove.
+        // The 0600 is defence in depth here — the contents are encrypted and the
+        // disk is outside the web root — so a filesystem that cannot apply it
+        // deserves a visible log, not a broken upload path.
         $fullPath = Storage::disk('private')->path($path);
-        @chmod($fullPath, 0600);
+        if (!@chmod($fullPath, 0600)) {
+            Log::warning('Stored funding document but could not restrict its permissions to 0600', [
+                'proposal_id' => $proposal->id,
+                'path'        => $path,
+            ]);
+        }
 
         return Document::create([
             'name'                          => $file->getClientOriginalName(),
@@ -359,9 +383,18 @@ class FundingDocumentRequestService
      * goes back to where the invalidation took it from (e.g. "Crédito
      * Aprovado"). Sending it to "Documentos Aprovados" would silently undo the
      * bank simulation / approval the process had already earned.
+     *
+     * The return value only says whether the state change happened. Whether the
+     * client actually received the email is a separate outcome and comes back in
+     * $clientNotified — the address can fail validation, or the send can fail
+     * (type disabled in Email Settings, relay error: send() returns false),
+     * without any of that stopping the approval. Callers that put a message on
+     * screen must read $clientNotified before claiming the client was told.
      */
-    public static function approve(Proposal $proposal, ?\App\Models\User $approver = null): bool
+    public static function approve(Proposal $proposal, ?\App\Models\User $approver = null, ?bool &$clientNotified = null): bool
     {
+        $clientNotified = false;
+
         if (!$proposal->docs_submitted_at) {
             return false; // client hasn't submitted yet — nothing to approve
         }
@@ -415,7 +448,10 @@ class FundingDocumentRequestService
                 ?? $details?->accountHolders()->first();
             self::recordInvalidClientAddress($proposal, 'funding_documents_approved', $firstHolder);
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-                EmailNotificationService::send(
+                // send() nunca lança desde o LF-1133: devolve false com o tipo
+                // desligado, sem destinatários ou com a falha do relay. É esse
+                // valor que diz se o cliente foi avisado.
+                $clientNotified = EmailNotificationService::send(
                     'funding_documents_approved',
                     [
                         'client_name'           => $firstHolder->name,
@@ -468,11 +504,14 @@ class FundingDocumentRequestService
      * again, and the proposal rolls back to "Documentos requisitados" so the
      * client can fix the flagged items and re-submit.
      *
-     * $clientNotified comes back false when no "documentação devolvida" email
-     * actually reached the client (no holder on file, or an address that isn't
-     * a valid email — the column is NOT NULL, so junk values are real). The
-     * caller's confirmation message must not promise a notification that never
-     * left.
+     * The return value only says whether the state change happened. Whether the
+     * note actually reached the client is a separate outcome and comes back in
+     * $clientNotified: notifyRejection() gives up silently when the first
+     * holder's address does not validate. That distinction matters more here
+     * than anywhere else in the flow — the rejection restarts the 30-day window
+     * and re-arms auto-cancellation, so a client who never got the note is on a
+     * cancellation clock he cannot see. Callers that put a message on screen
+     * must read $clientNotified before claiming the client was told.
      */
     public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
     {
@@ -597,7 +636,7 @@ class FundingDocumentRequestService
 
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-                EmailNotificationService::send(
+                $sentToClient = EmailNotificationService::send(
                     'funding_documents_rejected',
                     $sharedPayload + [
                         'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
@@ -606,7 +645,6 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
-                $sentToClient = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_rejected notification', [

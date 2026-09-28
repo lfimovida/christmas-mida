@@ -168,6 +168,26 @@ class BankChoiceScenariosTest extends TestCase
             );
     }
 
+    /**
+     * LF-100233 — o id da FINE de origem de cada coluna é proveniência interna:
+     * a página pública (sem autenticação) recebe o banco e os valores, não o id.
+     */
+    public function test_the_source_fine_id_never_reaches_the_public_page(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD') + ['source_bank_fine_id' => 42]]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                // Âncora: a coluna chega, com os valores.
+                ->where('scenarios.0.banks.0.bank_name', 'CGD')
+                ->where('scenarios.0.banks.0.prestacao', '350,00€')
+                ->missing('scenarios.0.banks.0.source_bank_fine_id')
+            );
+    }
+
     public function test_a_single_filled_scenario_has_no_label_lf1090(): void
     {
         $proposal = $this->makeProcess([
