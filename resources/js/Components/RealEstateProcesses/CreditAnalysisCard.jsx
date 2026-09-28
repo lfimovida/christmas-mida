@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaFilePdf, FaUserTie } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
@@ -62,15 +62,24 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
         });
     };
 
+    // The file's name shows only while it is being sent: after a failed upload
+    // the input is empty again, so nothing looks attached that was not saved.
+    const [sendingFile, setSendingFile] = useState(null);
+    const fileRef = useRef(null);
     const uploadApproval = (file) => {
         if (!file) return;
+        setSendingFile(file);
         setBusy(true);
         router.post(route("real-estate.process.upload-credit-approval", { id: process.id }), { file }, {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Documento registado."),
             onError: (e) => toastErrors(e, "Não foi possível carregar o documento."),
-            onFinish: () => setBusy(false),
+            onFinish: () => {
+                setBusy(false);
+                setSendingFile(null);
+                if (fileRef.current) fileRef.current.value = "";
+            },
         });
     };
 
@@ -245,6 +254,8 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                                 <div className="mt-4">
                                     <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o documento</label>
                                     <FileInput
+                                        ref={fileRef}
+                                        file={sendingFile}
                                         accept={(credit.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
                                         onChange={(e) => uploadApproval(e.target.files?.[0])}
                                         disabled={busy}

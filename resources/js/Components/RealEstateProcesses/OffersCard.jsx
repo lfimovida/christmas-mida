@@ -407,10 +407,17 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
 
 // Same rule as the rest of the app (NifInput, SimulateController::validateNIF):
 // 9 digits, or 5–20 letters/digits when marked as foreign. Empty is allowed.
-const nifError = (nif, foreign) => {
+export const nifError = (nif, foreign) => {
     if (!nif) return null;
-    if (foreign) return nif.length < 5 ? "O NIF estrangeiro deve ter pelo menos 5 caracteres." : null;
+    if (foreign) return /^[A-Za-z0-9]{5,20}$/.test(nif) ? null : "O NIF estrangeiro deve ter entre 5 e 20 letras ou números.";
     return /^\d{9}$/.test(nif) ? null : "O NIF deve ter exatamente 9 dígitos.";
+};
+
+// A NIF stored before this rule (edited offers still take free text, e.g.
+// «123 456 789») opens already in the shape the rule accepts.
+export const initialNif = (stored) => {
+    const compact = (stored || "").replace(/[^A-Za-z0-9]/g, "");
+    return /^\d{9}$/.test(compact) ? { nif: compact, foreign: false } : { nif: compact.toUpperCase().slice(0, 20), foreign: compact !== "" };
 };
 
 /**
@@ -420,8 +427,8 @@ const nifError = (nif, foreign) => {
  */
 function RegisterOfferDialog({ offer, busy, onCancel, onConfirm }) {
     const [notes, setNotes] = useState(offer.consultant_notes || "");
-    const [nif, setNif] = useState(offer.buyer_nif || "");
-    const [nifForeign, setNifForeign] = useState(!!offer.buyer_nif && !/^\d{9}$/.test(offer.buyer_nif));
+    const [nif, setNif] = useState(() => initialNif(offer.buyer_nif).nif);
+    const [nifForeign, setNifForeign] = useState(() => initialNif(offer.buyer_nif).foreign);
     const [serverError, setServerError] = useState(null);
     const [tried, setTried] = useState(false);
     const localError = nifError(nif, nifForeign);

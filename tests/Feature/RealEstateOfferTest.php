@@ -183,17 +183,36 @@ class RealEstateOfferTest extends TestCase
         $this->assertSame('ES12345678Z', $offer->fresh()->buyer_nif);
     }
 
-    public function test_registering_without_a_nif_keeps_the_one_the_buyer_gave(): void
+    public function test_registering_without_sending_a_nif_keeps_the_one_the_buyer_gave(): void
     {
-        $offer = $this->receivedOffer(['buyer_nif' => '987654321']);
+        $offer = $this->receivedOffer(['buyer_nif' => '987654321', 'consultant_notes' => 'Ligar à tarde.']);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]))
+            ->assertSessionHasNoErrors();
+
+        $offer = $offer->fresh();
+        $this->assertSame('987654321', $offer->buyer_nif);
+        $this->assertSame('Ligar à tarde.', $offer->consultant_notes);
+    }
+
+    public function test_clearing_the_nif_and_notes_shown_in_the_registration_clears_them(): void
+    {
+        // The dialog opens with the stored values; emptying a field is a
+        // decision, not «leave it as it was».
+        $offer = $this->receivedOffer(['buyer_nif' => '987654321', 'consultant_notes' => 'Nota errada.']);
 
         $this->actingAs($this->consultant)
             ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
                 'buyer_nif' => '',
+                'consultant_notes' => '',
             ])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame('987654321', $offer->fresh()->buyer_nif);
+        $offer = $offer->fresh();
+        $this->assertSame('registada', $offer->status());
+        $this->assertNull($offer->buyer_nif);
+        $this->assertNull($offer->consultant_notes);
     }
 
     public function test_registering_twice_is_refused(): void

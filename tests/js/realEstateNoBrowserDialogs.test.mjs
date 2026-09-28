@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadComponent, loadPage, plain } from './renderPage.mjs';
+import { loadComponent, loadModule, loadPage, plain } from './renderPage.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const js = (p) => join(root, 'resources/js', p);
@@ -74,5 +74,25 @@ test('the owner\'s public pages render the pt-PT file button', async () => {
         const html = plain(renderToStaticMarkup(React.createElement(Page, props)));
         assert.match(html, /Escolher ficheiro/, `${props.state}`);
         assert.match(html, /Nenhum ficheiro escolhido/, `${props.state}`);
+    }
+});
+
+const { nifError, initialNif } = await loadModule('Components/RealEstateProcesses/OffersCard.jsx');
+
+test('the registration NIF follows the server rule, and a stored NIF opens in that shape', () => {
+    assert.strictEqual(nifError('', false), null);
+    assert.strictEqual(nifError('123456789', false), null);
+    assert.match(nifError('12345678', false), /9 dígitos/);
+    assert.strictEqual(nifError('ES12345678Z', true), null);
+    assert.match(nifError('AB12', true), /entre 5 e 20/);
+    assert.match(nifError('PT-123456', true), /entre 5 e 20/);
+
+    // Saved as free text by editing the offer: it opens valid, not blocking.
+    assert.deepStrictEqual(initialNif('123 456 789'), { nif: '123456789', foreign: false });
+    assert.deepStrictEqual(initialNif('pt-123456'), { nif: 'PT123456', foreign: true });
+    assert.deepStrictEqual(initialNif(null), { nif: '', foreign: false });
+    for (const stored of ['123 456 789', 'pt-123456']) {
+        const { nif, foreign } = initialNif(stored);
+        assert.strictEqual(nifError(nif, foreign), null, stored);
     }
 });

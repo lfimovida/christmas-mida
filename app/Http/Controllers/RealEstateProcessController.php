@@ -3271,8 +3271,10 @@ class RealEstateProcessController extends Controller
         $offer->update([
             'registered_at' => now(),
             'registered_by' => Auth::id(),
-            'consultant_notes' => $validated['consultant_notes'] ?? $offer->consultant_notes,
-            'buyer_nif' => $validated['buyer_nif'] ?? $offer->buyer_nif,
+            // The registration dialog shows the current values: a field that
+            // is sent replaces them (empty clears), one left out keeps them.
+            'consultant_notes' => $request->has('consultant_notes') ? ($validated['consultant_notes'] ?? null) : $offer->consultant_notes,
+            'buyer_nif' => $request->has('buyer_nif') ? ($validated['buyer_nif'] ?? null) : $offer->buyer_nif,
         ]);
 
         return redirect()->back()->with('success', 'Proposta registada. Já pode ir ao proprietário.');

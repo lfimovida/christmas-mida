@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
 import { FaArrowDown, FaArrowUp, FaCheckCircle, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
@@ -131,15 +131,24 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
         }
     };
 
+    // The file's name shows only while it is being sent: after a failed upload
+    // the input is empty again, so nothing looks attached that was not saved.
+    const [sendingFile, setSendingFile] = useState(null);
+    const fileRef = useRef(null);
     const upload = (file) => {
         if (!file) return;
+        setSendingFile(file);
         setUploading(true);
         router.post(route("real-estate.process.upload-signed-cpcv", { id: process.id }), { file }, {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "CPCV assinado registado."),
             onError: (e) => toastErrors(e, "Não foi possível carregar o CPCV."),
-            onFinish: () => setUploading(false),
+            onFinish: () => {
+                setUploading(false);
+                setSendingFile(null);
+                if (fileRef.current) fileRef.current.value = "";
+            },
         });
     };
 
@@ -435,6 +444,8 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                 <div>
                                     <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o CPCV assinado</label>
                                     <FileInput
+                                        ref={fileRef}
+                                        file={sendingFile}
                                         accept={(cpcv.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
                                         onChange={(e) => upload(e.target.files?.[0])}
                                         disabled={uploading}
