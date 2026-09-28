@@ -274,7 +274,7 @@ export default function PersonalDashboard({ resultados }) {
                     that is the only place it is shown. */}
                 <span className="inline-flex items-center gap-1.5">
                     {walletUnlocked ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
+                        <span className="text-center text-xs text-green-700 font-bold">
                             ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
                         </span>
                     ) : (
@@ -343,7 +343,7 @@ export default function PersonalDashboard({ resultados }) {
                     exact fault the wallet caption had. */}
                 <span className="inline-flex items-center gap-1.5">
                     {fundingReached ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
+                        <span className="text-center text-xs text-green-700 font-bold">
                             ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {maxValueFunding.toLocaleString("de-DE")} €
                         </span>
                     ) : (

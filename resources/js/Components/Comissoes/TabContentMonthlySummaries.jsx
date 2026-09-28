@@ -42,7 +42,7 @@ const getStatusBadgeColor = (status) => {
     case 'pending-payment':
       return 'bg-yellow-200 text-yellow-700';
     case 'paid':
-      return 'bg-green-200 text-green-700';
+      return 'bg-green-200 text-green-800';
     default:
       return 'bg-gray-200 text-gray-700';
   }

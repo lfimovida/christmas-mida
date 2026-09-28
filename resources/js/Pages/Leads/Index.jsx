@@ -138,7 +138,7 @@ export default function Index({
                         <h1 className="uppercase font-black text-2xl sm:text-3xl lg:text-4xl text-primary">
                             Leads
                         </h1>
-                        <span className="text-xs text-gray-500">
+                        <span className="text-xs text-neutral-600">
                             {can?.seeAll ? "Todas as leads da L&F" : "As tuas leads e as da tua estrutura"}
                         </span>
                     </div>
@@ -206,7 +206,7 @@ export default function Index({
                     <div className="mt-4 rounded-2xl border border-primary/15 bg-primary-light/40 px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0">
                             <p className="text-sm font-semibold text-primary">O teu microsite</p>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 Partilha esta página — as leads que a preencherem entram direitas no teu cesto.
                             </p>
                             <a
@@ -257,7 +257,7 @@ export default function Index({
                                 {o.name}
                                 <span
                                     className={`text-xs rounded-full px-1.5 py-0.5 ${
-                                        activeOrigin === o.id ? "bg-white/25 text-white" : "bg-gray-100 text-gray-600"
+                                        activeOrigin === o.id ? "bg-white/40 text-accent-foreground" : "bg-gray-100 text-gray-600"
                                     }`}
                                 >
                                     {o.count}
@@ -361,7 +361,7 @@ export default function Index({
                                                                 {lead.display_name || lead.name}
                                                             </span>
                                                         </div>
-                                                        <div className="text-xs text-gray-500 truncate">
+                                                        <div className="text-xs text-neutral-600 truncate">
                                                             {lead.phone || lead.email || "—"}
                                                         </div>
                                                     </div>
@@ -490,7 +490,7 @@ export default function Index({
                                     propósito: guardá-lo por inteiro aqui desfazia o apagamento.
                                 </p>
                                 {deletionLog.length === 0 ? (
-                                    <p className="mt-4 text-sm text-gray-500">Ainda não foi apagada nenhuma lead.</p>
+                                    <p className="mt-4 text-sm text-neutral-600">Ainda não foi apagada nenhuma lead.</p>
                                 ) : (
                                     <ul className="mt-4 space-y-3 max-h-72 overflow-y-auto">
                                         {deletionLog.map((entry) => (
@@ -498,11 +498,11 @@ export default function Index({
                                                 <div className="text-gray-900">
                                                     Lead #{entry.lead_id} — <span className="font-medium">{entry.lead_email_masked || "—"}</span>
                                                 </div>
-                                                <div className="text-xs text-gray-500">
+                                                <div className="text-xs text-neutral-600">
                                                     {entry.created_at ? new Date(entry.created_at).toLocaleString("pt-PT") : ""}
                                                     {entry.deleted_by_name ? ` · ${entry.deleted_by_name}` : ""}
                                                 </div>
-                                                {entry.reason ? <div className="text-xs text-gray-500 italic">{entry.reason}</div> : null}
+                                                {entry.reason ? <div className="text-xs text-neutral-600 italic">{entry.reason}</div> : null}
                                             </li>
                                         ))}
                                     </ul>
@@ -589,7 +589,7 @@ export default function Index({
                             Marcar como prioritária
                         </label>
                         <div className="flex items-center gap-2">
-                            <span className="text-sm text-gray-500">Classificação</span>
+                            <span className="text-sm text-neutral-600">Classificação</span>
                             <StarRating value={data.rating} onChange={(r) => setData("rating", r)} />
                         </div>
                     </div>

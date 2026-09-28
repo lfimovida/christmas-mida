@@ -97,7 +97,7 @@ function IssuerCard({ id, name, isMe = false }) {
                 <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
             </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
-                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+                {name}{isMe && <span className="text-neutral-600"> (eu)</span>}
             </span>
         </div>
     );
@@ -119,10 +119,10 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
                 )}
             </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
-                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+                {name}{isMe && <span className="text-neutral-600"> (eu)</span>}
             </span>
             {isSuper && (
-                <span className="mt-1 text-gray-500 text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
+                <span className="mt-1 text-neutral-600 text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
             )}
         </div>
     );
@@ -363,7 +363,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                    <div className="text-center text-neutral-600 text-sm mt-4">
                                         Nenhum emissor com pendências
                                     </div>
                                 )}
@@ -394,7 +394,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                    <div className="text-center text-neutral-600 text-sm mt-4">
                                         Nenhum processo delegado a uma Gestor(a) de Crédito
                                     </div>
                                 )}

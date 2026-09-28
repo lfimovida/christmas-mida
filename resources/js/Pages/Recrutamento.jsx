@@ -235,7 +235,7 @@ export default function RecrutamentoPage() {
                             {/* Nome Completo */}
                             <div>
                                 <label htmlFor="nomeCompleto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                    Nome Completo <span className="text-red-500">*</span>
+                                    Nome Completo <span className="text-red-600">*</span>
                                 </label>
                                 <input
                                     type="text"
@@ -256,7 +256,7 @@ export default function RecrutamentoPage() {
                                 {/* Email */}
                                 <div>
                                     <label htmlFor="email" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Email <span className="text-red-500">*</span>
+                                        Email <span className="text-red-600">*</span>
                                     </label>
                                     <input
                                         type="text"
@@ -275,7 +275,7 @@ export default function RecrutamentoPage() {
                                 {/* Contacto */}
                                 <div>
                                     <label htmlFor="contacto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Contacto <span className="text-red-500">*</span>
+                                        Contacto <span className="text-red-600">*</span>
                                     </label>
                                     <PhoneInput
                                         value={data.contacto}

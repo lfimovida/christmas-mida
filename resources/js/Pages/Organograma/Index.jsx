@@ -108,7 +108,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
                         className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm flex-shrink-0"
                     />
                 ) : (
-                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg font-bold text-gray-500 border border-gray-200 flex-shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg font-bold text-neutral-600 border border-gray-200 flex-shrink-0">
                         {node.name?.charAt(0) || "?"}
                     </div>
                 )}
@@ -119,7 +119,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
                         {isMe && <span className="text-neutral-600 font-normal"> (eu)</span>}
                     </p>
                     <div className="flex items-center gap-1 flex-wrap">
-                        <span className="text-xs text-gray-500">{roleLabel}</span>
+                        <span className="text-xs text-neutral-600">{roleLabel}</span>
                         {node.agent_code && (
                             <span className="text-xs text-neutral-600">({node.agent_code})</span>
                         )}
@@ -129,7 +129,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
 
             {/* Subordinate badge + expand/collapse indicator */}
             {hasChildren && (
-                <div className="flex items-center justify-end gap-1 px-3 pb-2 -mt-1 text-xs text-gray-500">
+                <div className="flex items-center justify-end gap-1 px-3 pb-2 -mt-1 text-xs text-neutral-600">
                     <IoPeople className="text-neutral-600" />
                     <span className="font-medium">{countDescendants(node)}</span>
                     {expanded ? <IoChevronUp size={13} /> : <IoChevronDown size={13} />}
@@ -269,12 +269,12 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                 <div className="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-bold text-gray-900">Organograma</h1>
-                        <p className="text-sm text-gray-500 mt-1">
+                        <p className="text-sm text-neutral-600 mt-1">
                             {linkedCount} membros na hierarquia
                             {unlinked.length > 0 && ` · ${unlinked.length} sem supervisor atribuído`}
                         </p>
                         {scope === "propria_estrutura" && (
-                            <p className="text-xs text-gray-500 mt-1">
+                            <p className="text-xs text-neutral-600 mt-1">
                                 A mostrar a sua estrutura e o seu superior direto.
                             </p>
                         )}
@@ -295,7 +295,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                         >
                             <IoRemove size={16} />
                         </button>
-                        <span className="text-xs font-medium text-gray-500 w-10 text-center tabular-nums">
+                        <span className="text-xs font-medium text-neutral-600 w-10 text-center tabular-nums">
                             {Math.round(zoom * 100)}%
                         </span>
                         <button
@@ -354,7 +354,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             <div className="border-t border-gray-100 p-4">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                                     {unlinked.map((u) => (
-                                        <div key={u.id} className="text-xs text-gray-500 py-1">
+                                        <div key={u.id} className="text-xs text-neutral-600 py-1">
                                             <span className="font-medium text-gray-700">{u.name}</span>
                                             <span className="ml-1">· {ROLE_LABELS[u.role] || u.role}</span>
                                         </div>
@@ -375,7 +375,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             Tornar <span className="font-semibold text-gray-900">{names[pending.dragId]}</span> subordinado(a) de{" "}
                             <span className="font-semibold text-gray-900">{names[pending.targetId]}</span>?
                             <br />
-                            <span className="text-gray-500">O ramo inteiro acompanha esta mudança.</span>
+                            <span className="text-neutral-600">O ramo inteiro acompanha esta mudança.</span>
                         </p>
                         <div className="flex justify-end gap-3">
                             <button
