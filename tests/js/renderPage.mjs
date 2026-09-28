@@ -78,7 +78,20 @@ export async function loadPage(pagePath, options = {}) {
  * @returns {Promise<Function>} o componente
  */
 export async function loadComponent(componentPath, options = {}) {
-    return (await loadEntry(join(root, 'resources/js', componentPath), options)).default;
+    return (await loadModule(componentPath, options)).default;
+}
+
+/**
+ * O mesmo empacotamento para um módulo qualquer de resources/js — serve para
+ * um componente partilhado cujos exports nomeados também se testam (ex.:
+ * 'Components/ProcessManagement/MessageTextarea.jsx', LF-100174).
+ *
+ * @param {string} modulePath  caminho relativo a resources/js
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<object>} o módulo inteiro (default + named exports)
+ */
+export async function loadModule(modulePath, options = {}) {
+    return loadEntry(join(root, 'resources/js', modulePath), options);
 }
 
 async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
