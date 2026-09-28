@@ -37,10 +37,10 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                 {filtered.length} aniversário(s) nos próximos {windowDays} dias
                             </p>
                             <p className="text-xs text-gray-500">
-                                Lembretes automáticos {leadDays} dia(s) antes e no próprio dia; fins de semana e feriados
-                                são antecipados para o dia útil anterior. Só aparecem clientes com apólice ativa
-                                (proposta aprovada ou já na carteira) e data de nascimento registada.
-                                {canSeeAll ? " (a ver toda a empresa)" : showOwner ? " (a ver a sua equipa)" : " (a ver a sua carteira)"}
+                                Lembretes automáticos {leadDays} dia(s) antes e no próprio dia (fins de semana e
+                                feriados antecipados para o dia útil anterior). Só aparecem clientes com apólice ativa e
+                                data de nascimento registada.
+                                {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                             </p>
                         </div>
                     </div>
@@ -64,11 +64,9 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                     <th className="p-2 border">NIF</th>
                                     <th className="p-2 border">Contacto</th>
                                     <th className="p-2 border">Aniversário</th>
-                                    <th className="p-2 border">Lembrete (dia útil)</th>
                                     <th className="p-2 border text-center">Faz</th>
                                     <th className="p-2 border text-center">Faltam</th>
                                     {showOwner && <th className="p-2 border">Consultor</th>}
-                                    {showOwner && <th className="p-2 border">Contacto Consultor</th>}
                                     <th className="p-2 border text-center">Apólices</th>
                                 </tr>
                             </thead>
@@ -78,12 +76,14 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                         <td className="p-2 border font-medium">{c.name || "—"}</td>
                                         <td className="p-2 border font-mono">{c.nif || "—"}</td>
                                         <td className="p-2 border font-mono">{c.client_phone || "—"}</td>
-                                        <td className="p-2 border">{fmtDate(c.next_birthday)}</td>
                                         <td className="p-2 border">
-                                            {fmtDate(c.observed_date)}
+                                            {fmtDate(c.next_birthday)}
                                             {c.is_weekend_or_holiday && (
-                                                <span className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
-                                                    antecipado
+                                                <span
+                                                    className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded"
+                                                    title={`Lembrete antecipado para ${fmtDate(c.observed_date)} (fim de semana ou feriado)`}
+                                                >
+                                                    lembrete {fmtDate(c.observed_date)}
                                                 </span>
                                             )}
                                         </td>
@@ -95,8 +95,14 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                                 `${c.days_until} dia(s)`
                                             )}
                                         </td>
-                                        {showOwner && <td className="p-2 border">{c.owner_name || "—"}</td>}
-                                        {showOwner && <td className="p-2 border font-mono">{c.owner_phone || "—"}</td>}
+                                        {showOwner && (
+                                            <td className="p-2 border">
+                                                {c.owner_name || "—"}
+                                                {c.owner_phone && (
+                                                    <div className="text-xs text-gray-500 font-mono">{c.owner_phone}</div>
+                                                )}
+                                            </td>
+                                        )}
                                         <td className="p-2 border">
                                             {c.policies?.length ? (
                                                 <div className="flex flex-col gap-1">
