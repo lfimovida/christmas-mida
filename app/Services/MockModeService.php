@@ -9,13 +9,8 @@ use Illuminate\Support\Facades\Session;
 class MockModeService
 {
     /**
-     * Formando(a) e MAIS NADA — o único utilizador que entra em modo simulação.
-     *
-     * LF-100204: era hasRole('Trainee'). Um Consultor que também tivesse o
-     * papel de Formando ficava "em simulação" para este serviço, enquanto os
-     * controladores o tratavam como Consultor e seguiam para a base de dados,
-     * onde ensureNotMockMode() rebentava com HTTP 500 (detalhe do processo).
-     * Mesma regra que User::isTraineeOnly() do #293 (LF-100140).
+     * Check if the current user has the "Trainee" role
+     * This is the ONLY role that can access mock mode
      */
     public static function isFormandoUser(): bool
     {
@@ -23,8 +18,8 @@ class MockModeService
             return false;
         }
 
-        $roles = Auth::user()->getRoleNames();
-        return $roles->contains('Trainee') && $roles->diff(['Trainee'])->isEmpty();
+        $user = Auth::user();
+        return $user->hasRole('Trainee');
     }
 
     /**

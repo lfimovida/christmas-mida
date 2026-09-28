@@ -21,7 +21,7 @@ use Tests\TestCase;
  * LF-100151 — a rede de segurança do MODO DE FORMAÇÃO.
  *
  * Um Formando (papel Trainee) está PERMANENTEMENTE em modo de treino:
- * MockModeService::isMockModeEnabled() é «Formando e mais nada» (LF-100204). Os
+ * MockModeService::isMockModeEnabled() é literalmente hasRole('Trainee'). Os
  * ecrãs de crédito abrem-lhe (checkAccess() deixa o Trainee passar de
  * propósito, para ele ver a aplicação) e os dados que manipula vivem em
  * sessão. ensureNotMockMode() é o que impede que um pedido dele chegue à base
