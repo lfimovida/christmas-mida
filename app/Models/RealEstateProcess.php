@@ -1019,6 +1019,13 @@ class RealEstateProcess extends Model
         // documentation a second time — not repeated here.)
         $rejectedOpen = $rejected->filter(fn (Document $d) => $returnedAt === null
             || ($d->reviewed_at !== null && \Illuminate\Support\Carbon::parse($d->reviewed_at)->gt($returnedAt)));
+        // A row already accepted stays accepted: an extra file the owner added
+        // and the consultant turned down is informative only — it neither
+        // forces «Devolver» nor blocks «Concluir», and is not in the email
+        // (Ricardo, 28/09/2026).
+        if ($approved !== null) {
+            $rejectedOpen = collect();
+        }
         $newestOwnerSubmitted = $ownerFiles->first(fn (Document $d) => $d->submitted_at !== null);
 
         return [

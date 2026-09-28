@@ -670,6 +670,40 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
     }
 
+    public function test_an_extra_file_rejected_on_an_accepted_row_is_informative_only(): void
+    {
+        // Ricardo, 28/09/2026: the row stays accepted; the extra file neither
+        // forces «Devolver» nor blocks «Concluir», and the owner is told there
+        // is nothing to do.
+        $request = $this->enterDocumentsStage();
+        foreach ($this->rows() as $row) {
+            $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+                'property_required_document_id' => $row->id,
+                'file' => UploadedFile::fake()->create('equipa.pdf', 40, 'application/pdf'),
+            ]);
+        }
+        $first = $this->rows()->first();
+        $this->ownerSends($request->token, $first->id);
+        $extra = $this->ownerFile($first->id);
+        $this->reject([$extra->id], [$extra->id => 'Não era preciso.'])->assertSessionHasNoErrors();
+
+        $summary = $this->process->fresh()->propertyDocumentsValidationSummary();
+        $this->assertSame(0, $summary['rejected']);
+        $this->assertSame('approve', $summary['ready']);
+
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents.0.state', 'accepted')
+                ->where('documents.0.rejectionNote', null)
+                ->where('documents.0.files.0.state', 'not_needed')
+                ->where('documents.0.files.0.note', 'Não era preciso.')
+                ->where('documents.0.files.0.canRemove', true));
+
+        $this->finalize()->assertSessionHasNoErrors();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentRejectedNotification::class, 0);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private function approve(array $ids)

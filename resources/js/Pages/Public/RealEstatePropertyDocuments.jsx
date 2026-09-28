@@ -17,6 +17,8 @@ const FILE_META = {
     draft: { label: "Por submeter", className: "text-sky-800" },
     waiting: { label: "A aguardar validação", className: "text-amber-800" },
     rejected: { label: "Rejeitado", className: "text-red-700" },
+    // Extra file on a row already accepted, turned down: informative only.
+    not_needed: { label: "Não aceite — este documento já está aceite, não precisas de fazer nada.", className: "text-neutral-600" },
 };
 
 /**
@@ -174,8 +176,8 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                                                 <p className="break-all text-sm text-black">{file.name}</p>
                                                                 {/* The row badge already says «Aceite»: not repeated per file. */}
                                                                 {file.state !== "accepted" && <p className={`text-xs ${fm.className}`}>{fm.label}</p>}
-                                                                {file.state === "rejected" && file.note && (
-                                                                    <p className="mt-0.5 text-xs text-red-700"><span className="font-bold">Motivo:</span> {file.note}</p>
+                                                                {(file.state === "rejected" || file.state === "not_needed") && file.note && (
+                                                                    <p className={`mt-0.5 text-xs ${file.state === "rejected" ? "text-red-700" : "text-neutral-600"}`}><span className="font-bold">Motivo:</span> {file.note}</p>
                                                                 )}
                                                             </div>
                                                             {file.canRemove && (

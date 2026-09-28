@@ -53,6 +53,18 @@ test('proprietário: o seu ficheiro devolvido tem «Remover», o motivo e a nota
     assert.ok(text.includes('Enviar outro'));
 });
 
+test('proprietário: ficheiro extra rejeitado num documento aceite é só informativo', () => {
+    const text = plain(renderPage(OwnerPage, ownerProps([
+        { id: 1, title: 'Caderneta Predial', isRequired: true, state: 'accepted', files: [
+            { id: 12, name: 'extra.pdf', state: 'not_needed', note: 'Não era preciso.', canRemove: true },
+            { id: 10, name: 'equipa.pdf', state: 'team', canRemove: false },
+        ] },
+    ])));
+    assert.ok(text.includes('não precisas de fazer nada'), text.slice(0, 700));
+    assert.ok(text.includes('Não era preciso.'));
+    assert.ok(!text.includes('a corrigir'), 'não pode pedir para corrigir um documento aceite');
+});
+
 test('proprietário: sem devolução, sem faixa vermelha (controlo)', () => {
     const text = plain(renderPage(OwnerPage, ownerProps([
         { id: 1, title: 'Certidão', isRequired: true, state: 'missing', files: [] },

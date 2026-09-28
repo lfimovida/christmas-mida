@@ -278,6 +278,9 @@ class RealEstatePropertyDocsController extends Controller
                         $f['staff_upload'] => 'team',
                         $f['status'] === 'approved' => 'accepted',
                         ! $f['submitted'] => 'draft',
+                        // The row is already accepted: this extra file was not
+                        // needed — nothing for him to do (Ricardo, 28/09/2026).
+                        $f['status'] === 'rejected' && $row['document'] !== null => 'not_needed',
                         $f['status'] === 'rejected' && $row['rejected_open_count'] === 0 => 'rejected',
                         default => 'waiting',
                     };
@@ -286,8 +289,8 @@ class RealEstatePropertyDocsController extends Controller
                         'id' => $f['id'],
                         'name' => $f['name'],
                         'state' => $state,
-                        'note' => $state === 'rejected' ? ($f['note'] ?: null) : null,
-                        'canRemove' => in_array($state, ['draft', 'waiting', 'rejected'], true),
+                        'note' => in_array($state, ['rejected', 'not_needed'], true) ? ($f['note'] ?: null) : null,
+                        'canRemove' => in_array($state, ['draft', 'waiting', 'rejected', 'not_needed'], true),
                     ];
                 })->values()->all();
 
