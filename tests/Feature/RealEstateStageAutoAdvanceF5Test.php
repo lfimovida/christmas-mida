@@ -188,12 +188,40 @@ class RealEstateStageAutoAdvanceF5Test extends TestCase
         $this->assertSame([], RealEstateStageAutoAdvance::evaluate($process));
     }
 
+    public function test_offers_sent_before_a_move_back_to_anuncio_do_not_push_it_forward_again(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $this->sendToOwner([$offer->id]);
+        $this->assertSame('Propostas Recebidas', $this->process->fresh()->stage);
+
+        // The owner turned them all down; back to «Anúncio» to collect new ones.
+        $this->travel(5)->minutes();
+        $manager = $this->userWithRole('RealEstateManager');
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $this->process->id]), ['stage' => 'Anúncio do Imóvel'])
+            ->assertSessionHasNoErrors();
+
+        // Switching the automatism back on must not replay the old sending.
+        $this->travel(5)->minutes();
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-auto-advance', ['id' => $this->process->id]), ['auto_advance_enabled' => true])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Anúncio do Imóvel', $this->process->fresh()->stage);
+        $this->assertFalse($this->process->fresh()->offersSentToOwner());
+
+        // A new sending does.
+        $this->travel(5)->minutes();
+        $this->sendToOwner([$offer->id])->assertSessionHasNoErrors();
+        $this->assertSame('Propostas Recebidas', $this->process->fresh()->stage);
+    }
+
     // ---------------------------------------------------- what the card says
 
     public function test_the_card_says_what_is_automatic_and_what_is_manual_at_every_stage(): void
     {
         $say = function (string $stage, array $attrs = []) {
-            $this->process->forceFill(['stage' => $stage] + $attrs)->save();
+            // Fresh each time: routes move the stage in the DB behind this model.
+            $this->process->fresh()->forceFill(['stage' => $stage] + $attrs)->save();
 
             return RealEstateStageAutoAdvance::pendingReason($this->process->fresh());
         };
@@ -208,6 +236,15 @@ class RealEstateStageAutoAdvanceF5Test extends TestCase
         $offer = $this->acceptedOffer();
         $this->openCredit($offer);
         $this->assertSame('Passar a «CPCV» é contigo, quando o CPCV avançar. Como o processo de crédito já está aberto connosco, a seguir avança sozinho para «Processo em Análise de Crédito».', $say('Propostas Recebidas'));
+
+        // Already met but still there (e.g. it happened with the automatism
+        // off): the card says what to do, not that it will move by itself.
+        $this->assertSame('O processo de crédito já está aberto connosco — muda a etapa para «Processo em Análise de Crédito».', $say('CPCV'));
+        $this->process->fresh()->forceFill(['stage' => 'Anúncio do Imóvel', 'auto_advance_enabled' => false])->save();
+        $this->sendToOwner([$offer->id]);
+        $this->process->fresh()->forceFill(['auto_advance_enabled' => true])->save();
+        $this->assertSame('Anúncio do Imóvel', $this->process->fresh()->stage);
+        $this->assertSame('As propostas já foram enviadas ao proprietário — muda a etapa para «Propostas Recebidas».', RealEstateStageAutoAdvance::pendingReason($this->process->fresh()));
 
         // Switched off, the card has no reason to give.
         $this->assertNull($say('CPCV', ['auto_advance_enabled' => false]));

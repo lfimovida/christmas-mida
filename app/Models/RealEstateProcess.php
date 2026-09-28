@@ -1294,13 +1294,24 @@ class RealEstateProcess extends Model
     }
 
     /**
-     * Offers have reached the owner by email at least once — the event that
-     * moves «Anúncio do Imóvel» to «Propostas Recebidas» (LF-100385). A request
-     * whose email did not leave keeps `sent_at` null and does not count.
+     * Offers have reached the owner by email since the process last entered
+     * «Anúncio do Imóvel» — the event that moves it to «Propostas Recebidas»
+     * (LF-100385). A request whose email did not leave keeps `sent_at` null and
+     * does not count. Neither does one from before a move back to «Anúncio»:
+     * the old request stays open, and counting it would push the process
+     * forward again (and restart the owner's reminders) with no new offers.
      */
     public function offersSentToOwner(): bool
     {
-        return $this->offerChoiceRequests()->whereNotNull('sent_at')->exists();
+        $since = $this->stageHistories()
+            ->reorder('id', 'desc')
+            ->where('to_stage', self::ADVERTISING_STAGE)
+            ->value('created_at');
+
+        return $this->offerChoiceRequests()
+            ->whereNotNull('sent_at')
+            ->when($since, fn ($q) => $q->where('sent_at', '>=', $since))
+            ->exists();
     }
 
     /**
