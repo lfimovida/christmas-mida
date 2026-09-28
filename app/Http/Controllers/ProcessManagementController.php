@@ -826,10 +826,12 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Put the last "documentação devolvida" email back in the client's inbox,
-     * unchanged. Clients lose emails and that message carries the only
-     * explanation of what has to be corrected; re-sending it must not touch the
-     * proposal state, so the deadline and history stay as they were.
+     * Put the last "documentação devolvida" email back in the client's inbox.
+     * Clients lose emails and that message carries the only explanation of what
+     * has to be corrected; re-sending it does not touch the deadline or the
+     * history. The one write: the note is rebuilt from what is rejected NOW
+     * (LF-1097), under the process lock (LF-100200), and the email goes out
+     * after the commit.
      */
     public function resendDocsRejection(Request $request, $proposalId)
     {
@@ -861,8 +863,10 @@ class ProcessManagementController extends Controller
         // what is rejected now instead of replaying the stored one.
         $note = $this->currentRejectionNote($proposal);
         if ($note !== '' && $note !== $proposal->docs_last_rejection_note) {
-            $proposal->docs_last_rejection_note = $note;
-            $proposal->save();
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $note) {
+                $proposal->docs_last_rejection_note = $note;
+                $proposal->save();
+            });
         }
 
         $ok = \App\Services\FundingDocumentRequestService::notifyRejection(
@@ -1194,6 +1198,14 @@ class ProcessManagementController extends Controller
         // try/catch —, por isso não há caminho em que o cliente receba o email
         // de um estado que acabe por reverter.
         $outcome = DB::transaction(function () use ($proposal, $data, $note, $actor) {
+            // Retirada de consentimento (LF-100200): relida debaixo do bloqueio,
+            // como todas as escritas de dados do cliente. Reabrir o ciclo
+            // reescreveria o review_note e mandaria a nota ao titular de um
+            // processo já expurgado.
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
             $locked = Proposal::where('business_sector_id', 2)
                 ->lockForUpdate()
                 ->find($proposal->id);

@@ -385,6 +385,24 @@ class DocsInvalidateValidatedDocTest extends TestCase
         }
     }
 
+    /**
+     * «Recusado RGPD» (LF-100200): o processo foi expurgado a pedido do
+     * titular. Reabrir o ciclo reescrevia o review_note e mandava-lhe a nota —
+     * recusa 403, relida debaixo do bloqueio, sem email nem mudança.
+     */
+    public function test_a_process_withdrawn_from_rgpd_refuses_the_invalidation(): void
+    {
+        $proposal = $this->makeApprovedProcess('Recusado RGPD');
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $this->invalidate($proposal, $doc)->assertForbidden();
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+        $this->assertSame('approved', $doc->fresh()->review_status);
+        $this->assertNull($doc->fresh()->review_note);
+        $this->assertSame(0, \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_documents_rejected')->count());
+    }
+
     public function test_the_note_is_mandatory(): void
     {
         $proposal = $this->makeApprovedProcess();
